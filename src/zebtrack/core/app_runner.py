@@ -18,6 +18,7 @@ from zebtrack.constants import SPLASH_CLOSE_DELAY_MS, SPLASH_MIN_STEP_SECONDS
 from zebtrack.core.exceptions import MissingDetectorWeightsError
 from zebtrack.i18n import _
 from zebtrack.logging_config import configure_logging
+from zebtrack.runtime_check import missing_dependency_message, unsupported_python_message
 from zebtrack.ui.tk_exception_handler import install_tk_exception_handler
 
 # Suppress pkg_resources deprecation from docxcompose (setuptools pinned to <81)
@@ -96,6 +97,27 @@ def run_app(
         # Safe to do ahead of i18n.install(): _() resolves the catalogue at call
         # time, and the handler only calls it when an exception actually fires.
         install_tk_exception_handler(root, messagebox_module=messagebox_module)
+
+        # First thing after the root exists, so the dialog has a parent: an
+        # interpreter outside pyproject's range is usually a system Python
+        # without the venv's packages, and it would otherwise run on until the
+        # first missing import and end in a generic "fatal error".
+        unsupported = unsupported_python_message()
+        if unsupported is not None:
+            log.critical(
+                "startup.python.unsupported",
+                python=sys.version.split()[0],
+                executable=sys.executable,
+            )
+            _handle_environment_error(
+                messagebox_module,
+                log,
+                "Unsupported Python version",
+                unsupported,
+                root=root,
+                splash=None,
+            )
+            sys.exit(1)
 
         _select_language_on_first_run(root, log=log)
 
@@ -225,6 +247,23 @@ def run_app(
         splash_obj = locals().get("splash")
         root_obj = locals().get("root")
         _handle_missing_weights(messagebox_module, log, exc, root=root_obj, splash=splash_obj)
+    except ModuleNotFoundError as exc:
+        # A missing package is an environment problem, not a bug: name the
+        # package and the interpreter instead of "a fatal error occurred".
+        log.critical(
+            "startup.dependency.missing",
+            module=exc.name,
+            executable=sys.executable,
+            exc_info=True,
+        )
+        _handle_environment_error(
+            messagebox_module,
+            log,
+            "Missing dependency",
+            missing_dependency_message(exc),
+            root=locals().get("root"),
+            splash=locals().get("splash"),
+        )
     except Exception:
         log.critical("unhandled.exception", exc_info=True)
         splash_obj = locals().get("splash")
@@ -701,6 +740,40 @@ def _handle_missing_weights(
             log.error("main.missing_weights", message=message)
 
     sys.exit(1)
+
+
+def _handle_environment_error(
+    messagebox_module: Any,
+    log: Any,
+    title: str,
+    message: str,
+    *,
+    root: Any | None,
+    splash: Any | None,
+) -> None:
+    """Report a startup failure caused by the interpreter, not by the code."""
+    try:
+        if splash is not None:
+            splash.destroy()
+    except Exception:
+        log.debug("main.splash_destroy.suppressed", exc_info=True)
+
+    try:
+        if root is not None:
+            root.deiconify()
+    except Exception:
+        log.debug("main.root_deiconify.suppressed", exc_info=True)
+
+    try:
+        messagebox_module.showerror(title, message, parent=root)
+    except Exception:
+        # Same fallback as _handle_missing_weights: under pythonw.exe there is
+        # no stderr, and the log already carries the critical record.
+        log.debug("main.environment_error_dialog.suppressed", exc_info=True)
+        if sys.stderr is not None:
+            print(message, file=sys.stderr)
+        else:
+            log.error("main.environment_error", message=message)
 
 
 def _handle_fatal_error(

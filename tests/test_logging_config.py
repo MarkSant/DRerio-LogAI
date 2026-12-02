@@ -1,5 +1,6 @@
 import logging
 import re
+import sys
 
 import pytest
 import structlog.dev
@@ -417,3 +418,171 @@ class TestConfigureLoggingWithoutConsole:
         console = self._console_handlers()
         assert console, "a console handler is expected when sys.stdout is a real stream"
         assert all(h.stream is not None for h in console)
+
+
+class TestExceptionsReachTheLogs:
+    """A crash logged with ``exc_info=True`` must carry its traceback.
+
+    Until this was fixed the file formatter had no ``format_exc_info``, so the
+    JSON line read ``"exc_info": true`` and nothing else: the startup crash on
+    an interpreter without ``shapely`` left a log that named no module, no file
+    and no line. Records are fed to the handlers directly because
+    ``tests/conftest.py`` disables logging for the whole run.
+    """
+
+    @staticmethod
+    def _structlog_record(event_dict):
+        """A record shaped exactly like ``ProcessorFormatter.wrap_for_formatter`` makes."""
+        record = logging.LogRecord(
+            name="zebtrack.core.app_runner",
+            level=logging.CRITICAL,
+            pathname=__file__,
+            lineno=1,
+            msg=event_dict,
+            args=(),
+            exc_info=None,
+        )
+        record._logger = None  # type: ignore[attr-defined]
+        record._name = "critical"  # type: ignore[attr-defined]
+        return record
+
+    @staticmethod
+    def _file_handler():
+        handlers = [h for h in logging.getLogger().handlers if isinstance(h, logging.FileHandler)]
+        assert handlers, "configure_logging must always install a file handler"
+        return handlers[0]
+
+    def test_file_log_contains_the_traceback_of_a_structlog_exc_info_record(
+        self, tmp_path, monkeypatch
+    ):
+        import json
+
+        from zebtrack.logging_config import configure_logging
+
+        monkeypatch.setenv("ZEBTRACK_LOG_DIR", str(tmp_path))
+        configure_logging()
+        handler = self._file_handler()
+
+        try:
+            raise ModuleNotFoundError("No module named 'shapely'", name="shapely")
+        except ModuleNotFoundError:
+            handler.handle(
+                self._structlog_record(
+                    {"event": "unhandled.exception", "exc_info": True, "level": "critical"}
+                )
+            )
+        handler.flush()
+
+        lines = (tmp_path / "analysis.log").read_text(encoding="utf-8").splitlines()
+        entry = json.loads(lines[-1])
+        assert entry["event"] == "unhandled.exception"
+        assert "exc_info" not in entry
+        assert "Traceback (most recent call last)" in entry["exception"]
+        assert "No module named 'shapely'" in entry["exception"]
+
+    def test_foreign_records_get_level_and_timestamp_in_the_file(self, tmp_path, monkeypatch):
+        import json
+
+        from zebtrack.logging_config import configure_logging
+
+        monkeypatch.setenv("ZEBTRACK_LOG_DIR", str(tmp_path))
+        configure_logging()
+        handler = self._file_handler()
+
+        handler.handle(
+            logging.LogRecord(
+                name="PIL.PngImagePlugin",
+                level=logging.DEBUG,
+                pathname=__file__,
+                lineno=1,
+                msg="STREAM b'IHDR' 16 13",
+                args=(),
+                exc_info=None,
+            )
+        )
+        handler.flush()
+
+        entry = json.loads((tmp_path / "analysis.log").read_text(encoding="utf-8").splitlines()[-1])
+        assert entry["event"] == "STREAM b'IHDR' 16 13"
+        assert entry["level"] == "debug"
+        assert entry["logger"] == "PIL.PngImagePlugin"
+        assert "timestamp" in entry
+
+
+class TestConsoleSurvivesANonUtf8Terminal:
+    """A cp1252 console must print the crash, not ``--- Logging error ---``.
+
+    The default exception formatter draws the traceback with box characters.
+    On a cp1252 stream the handler raised ``UnicodeEncodeError`` inside
+    ``emit`` and the critical record never reached the terminal.
+    """
+
+    @staticmethod
+    def _cp1252_stdout(monkeypatch):
+        import io
+
+        raw = io.BytesIO()
+        stream = io.TextIOWrapper(raw, encoding="cp1252")
+        monkeypatch.setattr(sys, "stdout", stream)
+        return raw, stream
+
+    def test_prepare_console_stream_escapes_what_cp1252_cannot_encode(self, monkeypatch):
+        from zebtrack.logging_config import _prepare_console_stream
+
+        raw, stream = self._cp1252_stdout(monkeypatch)
+
+        assert _prepare_console_stream(stream) is False
+        stream.write("seta → ok")
+        stream.flush()
+        assert raw.getvalue().decode("cp1252") == r"seta \u2192 ok"
+
+    def test_prepare_console_stream_reports_utf8_and_tolerates_none(self):
+        import io
+
+        from zebtrack.logging_config import _prepare_console_stream
+
+        utf8 = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+        assert _prepare_console_stream(utf8) is True
+        assert utf8.errors == "strict"
+        assert _prepare_console_stream(None) is True
+
+    def test_critical_record_with_traceback_is_printed_on_cp1252(self, tmp_path, monkeypatch):
+        from zebtrack.logging_config import CompactConsoleRenderer, configure_logging
+
+        raw, stream = self._cp1252_stdout(monkeypatch)
+        monkeypatch.setenv("ZEBTRACK_LOG_DIR", str(tmp_path))
+        monkeypatch.delenv("ZEBTRACK_SUPPRESS_CONSOLE_LOGS", raising=False)
+        monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+        configure_logging()
+
+        console = [
+            h
+            for h in logging.getLogger().handlers
+            if isinstance(h, logging.StreamHandler)
+            and not isinstance(h, logging.FileHandler)
+            and any(
+                isinstance(p, CompactConsoleRenderer)
+                for p in getattr(h.formatter, "processors", ())
+            )
+        ]
+        assert console, "a console handler is expected when sys.stdout is a real stream"
+        handler = console[0]
+        assert handler.stream is stream
+
+        errors = []
+        monkeypatch.setattr(handler, "handleError", lambda record: errors.append(record))
+        try:
+            raise ValueError("boom ✓")
+        except ValueError:
+            handler.handle(
+                TestExceptionsReachTheLogs._structlog_record(
+                    {"event": "unhandled.exception", "exc_info": True, "level": "critical"}
+                )
+            )
+        stream.flush()
+
+        assert errors == []
+        printed = raw.getvalue().decode("cp1252")
+        assert "unhandled.exception" in printed
+        assert "Traceback (most recent call last)" in printed
+        assert r"ValueError: boom \u2713" in printed

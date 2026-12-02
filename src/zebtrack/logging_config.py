@@ -26,6 +26,28 @@ class CompactConsoleRenderer(structlog.dev.ConsoleRenderer):
         return result
 
 
+def _prepare_console_stream(stream: object) -> bool:
+    """Make ``stream`` safe for any log text and report whether it speaks UTF-8.
+
+    A non-UTF-8 console is switched to ``errors="backslashreplace"``, so a
+    character it cannot encode is escaped instead of raising inside the logging
+    handler. ``None`` (pythonw.exe, no console) and streams without
+    ``reconfigure`` are left alone.
+    """
+    if stream is None:
+        return True
+    encoding = str(getattr(stream, "encoding", None) or "").lower().replace("-", "")
+    is_utf8 = encoding in {"utf8", "utf8sig"}
+    if not is_utf8:
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            try:
+                reconfigure(errors="backslashreplace")
+            except Exception:
+                logging.debug("logging_config.console_reconfigure.failed", exc_info=True)
+    return is_utf8
+
+
 def resolve_log_path(log_file: str) -> str:
     """Resolve the effective path for a log file.
 
@@ -114,7 +136,7 @@ def configure_logging(log_file: str = "analysis.log"):
         _truncate_file(effective_log_file)
         _truncate_if_exists_in_cwd(log_name)
     # Shared processors for both structlog and stdlib logging
-    shared_processors = [
+    shared_processors: list[structlog.typing.Processor] = [
         structlog.stdlib.add_log_level,
         structlog.stdlib.add_logger_name,
         structlog.processors.TimeStamper(fmt="%Y-%m-%d %H:%M:%S", utc=False),
@@ -134,17 +156,46 @@ def configure_logging(log_file: str = "analysis.log"):
         cache_logger_on_first_use=True,
     )
 
-    # Formatter for console output (human-readable, compact)
-    console_formatter = structlog.stdlib.ProcessorFormatter(
-        processor=CompactConsoleRenderer(
+    console_stream = sys.stdout
+    console_is_utf8 = _prepare_console_stream(console_stream)
+
+    # Formatter for console output (human-readable, compact).
+    #
+    # The default exception formatter draws the traceback with box characters,
+    # which a cp1252 console (a plain Windows terminal, VS Code's integrated one)
+    # cannot encode. The handler then failed inside ``emit`` and printed
+    # "--- Logging error ---" in place of the record, so the one line that
+    # explained a crash never reached the console.
+    if console_is_utf8:
+        console_renderer = CompactConsoleRenderer(
             colors=True,
             pad_event_to=1,  # Minimal padding (1 space between event and fields)
-        ),
+        )
+    else:
+        console_renderer = CompactConsoleRenderer(
+            colors=True,
+            pad_event_to=1,
+            exception_formatter=structlog.dev.plain_traceback,
+        )
+    console_formatter = structlog.stdlib.ProcessorFormatter(
+        processor=console_renderer,
+        foreign_pre_chain=shared_processors,
     )
 
-    # Formatter for file output (JSON for structured logs)
+    # Formatter for file output (JSON for structured logs).
+    #
+    # ``format_exc_info`` is what turns ``exc_info=True`` into the traceback
+    # text. Without it JSONRenderer wrote the literal ``"exc_info": true`` and
+    # every crash logged with ``exc_info`` reached analysis.log with no stack.
+    # ``foreign_pre_chain`` gives stdlib records (PIL, OpenVINO, warnings) the
+    # level, logger name and timestamp the structlog records already carry.
     file_formatter = structlog.stdlib.ProcessorFormatter(
-        processor=structlog.processors.JSONRenderer(),
+        processors=[
+            structlog.stdlib.ProcessorFormatter.remove_processors_meta,
+            structlog.processors.format_exc_info,
+            structlog.processors.JSONRenderer(),
+        ],
+        foreign_pre_chain=shared_processors,
     )
 
     # File handler
@@ -168,7 +219,7 @@ def configure_logging(log_file: str = "analysis.log"):
     # single log record would raise AttributeError inside ``emit`` before the
     # window ever appeared. The file handler above is the real diagnostic
     # channel and is unaffected; it is where ``logs/analysis.log`` comes from.
-    console_handler = logging.StreamHandler(sys.stdout) if sys.stdout is not None else None
+    console_handler = logging.StreamHandler(console_stream) if console_stream is not None else None
     if console_handler is not None:
         console_handler.setFormatter(console_formatter)
 
