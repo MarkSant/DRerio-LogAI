@@ -68,3 +68,43 @@ class TestBarnesStrategyCorrectionWiring:
         dialogs.show_error.assert_called_once()
         assert "left unchanged" in dialogs.show_error.call_args.args[1]
         dialogs.show_info.assert_not_called()
+
+
+class TestVideoPathForItem:
+    """The tree manager owns the row-id -> video-path mapping and hands it to the widget."""
+
+    def test_maps_a_video_row_and_ignores_the_rest(self):
+        manager = ReportsTreeManager(MagicMock(), dialog_manager=MagicMock())
+        manager._tree_metadata.clear()
+        manager._tree_metadata.update(
+            {
+                "group_A_video_/v/a.mp4": {"type": "video", "video_path": "/v/a.mp4"},
+                "group_A": {"type": "group"},
+            }
+        )
+
+        assert manager.video_path_for_item("group_A_video_/v/a.mp4") == "/v/a.mp4"
+        assert manager.video_path_for_item("group_A") is None
+        assert manager.video_path_for_item("unknown") is None
+
+    def test_refresh_installs_the_resolver_on_the_widget(self):
+        gui = MagicMock()
+        manager = ReportsTreeManager(gui, dialog_manager=MagicMock())
+        manager._tree_builder = MagicMock()
+
+        manager.refresh_processing_reports_tab()
+
+        gui.processing_reports_widget.set_video_path_resolver.assert_called_once_with(
+            manager.video_path_for_item
+        )
+
+    def test_update_installs_the_resolver_on_the_widget(self):
+        gui = MagicMock()
+        manager = ReportsTreeManager(gui, dialog_manager=MagicMock())
+        manager._tree_builder = MagicMock()
+
+        manager.update_reports_tree()
+
+        gui.processing_reports_widget.set_video_path_resolver.assert_called_with(
+            manager.video_path_for_item
+        )

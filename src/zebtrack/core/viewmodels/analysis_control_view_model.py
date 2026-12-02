@@ -13,6 +13,7 @@ from zebtrack.analysis.analysis_service import (
 from zebtrack.analysis.analysis_window_service import resolve_analysis_window
 from zebtrack.analysis.protocols import protocol_inputs_of_entry
 from zebtrack.analysis.time_base import RECORDING_CLOCK_SOURCES, resolve_recording_time_base
+from zebtrack.core.project.output_registration_manager import resolve_entry_results_dir
 from zebtrack.i18n import _
 from zebtrack.ui import payloads as payloads
 from zebtrack.ui.event_bus_v2 import Event, UIEvents
@@ -317,21 +318,32 @@ class AnalysisControlViewModel:
                 experiment_id = entry.get("experiment_id", video_stem)
 
                 metadata = dict(entry.get("metadata", {}))
-                metadata.update(
-                    {
-                        "experiment_id": experiment_id,
-                        "subject": entry.get("subject", "Unknown"),
-                        "group": entry.get("group", "Unknown"),
-                    }
-                )
+                metadata["experiment_id"] = experiment_id
+                # Fill, never overwrite: the entry's metadata may already hold the
+                # group/subject, and a top-level key the entry lacks is no reason
+                # to replace it with "Unknown".
+                for key in ("subject", "group"):
+                    if metadata.get(key) in (None, ""):
+                        metadata[key] = entry.get(key, "Unknown")
 
-                results_dir = self.project_manager.resolve_results_directory(
-                    experiment_id=experiment_id, video_path=video_path, metadata=metadata
+                # The folder the worker wrote to. Resolving it again from the
+                # "Unknown" placeholders above pointed at Grupo_Unknown/.../Sujeito_Unknown,
+                # a folder nothing ever writes to.
+                results_dir = str(
+                    resolve_entry_results_dir(
+                        video_path,
+                        entry,
+                        experiment_id=experiment_id,
+                        resolve_results_directory_fn=self.project_manager.resolve_results_directory,
+                    )
                 )
 
                 # Check for trajectory file using correct naming convention
                 parquet_filename = f"3_CoordMovimento_{experiment_id}.parquet"
                 parquet_path = os.path.join(results_dir, parquet_filename)
+                registered = (entry.get("parquet_files") or {}).get("trajectory")
+                if not os.path.exists(parquet_path) and registered and os.path.exists(registered):
+                    parquet_path = str(registered)
 
                 if not os.path.exists(parquet_path):
                     # Fallback to check generic name just in case

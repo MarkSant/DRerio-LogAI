@@ -5,6 +5,7 @@ Phase 3C: Refactored to use ProjectLifecycleCoordinator instead of ProjectOrches
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import structlog
@@ -12,8 +13,6 @@ import structlog
 from zebtrack.core.state_manager import StateCategory
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from zebtrack.core.application_bootstrapper import BootstrapResult
     from zebtrack.core.dependency_container import MainViewModelDependencies
 
@@ -56,9 +55,19 @@ class ProjectViewModel:
         return None
 
     def on_video_selected(self, video_path: Path | str):
-        """Handle video selection event."""
-        if self.project_manager:
-            self.project_manager.set_active_zone_video(video_path)
+        """Handle video selection event.
+
+        Only a video the project knows, or a file that exists, becomes the active
+        zone video. Anything else (a tree row id, a stale path) would key the next
+        zone save under a name no video has.
+        """
+        if not self.project_manager:
+            return
+        known = self.project_manager.find_video_entry(path=str(video_path)) is not None
+        if not known and not Path(str(video_path)).is_file():
+            log.warning("project_vm.video_selected.not_a_video", value=str(video_path))
+            return
+        self.project_manager.set_active_zone_video(video_path)
 
     def handle_delete_project_asset(
         self, video_path: Path | str, asset: str, delete_source: bool = False

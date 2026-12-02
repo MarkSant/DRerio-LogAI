@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Any
 import structlog
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterable
 
 log = structlog.get_logger()
 
@@ -37,6 +37,88 @@ REFERENCE_ZONES_DIRNAME = "Zonas_Referencia"
 LEGACY_NO_GROUP_DIRNAME = "Grupo_Sem_Grupo"
 LEGACY_NO_DAY_DIRNAME = "Dia_Indefinido"
 LEGACY_NO_SUBJECT_DIRNAME = "Sujeito_Indefinido"
+
+# Every key a folder component reads. Metadata with none of them filled has no
+# group, day or subject, so the hierarchy has nothing to name.
+_DESIGN_KEYS = (
+    "group_display_name",
+    "group_label",
+    "group_name",
+    "group",
+    "day",
+    "dia",
+    "day_id",
+    "subject",
+    "subject_id",
+    "animal",
+    "sujeito",
+)
+
+
+def _normalize_video_path(path: str | Path) -> str:
+    """Normalize a video path for identity comparison (same rule as VideoManager)."""
+    try:
+        return os.path.abspath(str(path)).replace("\\", "/").lower()
+    except (OSError, ValueError):
+        return str(path).replace("\\", "/").lower()
+
+
+def should_use_per_video_results_dir(project_data: dict[str, Any] | None) -> bool:
+    """Return whether a design-less video of this project gets its own results folder.
+
+    Only a project that declares itself non-live does. A live project keeps its
+    own rule (sessions without a design go to ``live_analysis_sessions/``), and
+    a project with no declared type (single video, ad-hoc live) keeps the legacy
+    layout — the same split ``ZoneManager.should_mirror_to_global`` uses.
+    """
+    if not project_data:
+        return False
+    project_type = project_data.get("project_type")
+    return bool(project_type) and project_type != "live"
+
+
+def resolve_entry_results_dir(
+    video_path: str | Path,
+    entry: dict | None,
+    *,
+    experiment_id: str | None = None,
+    resolve_results_directory_fn: Callable[..., Path],
+) -> Path:
+    """Folder holding a video's results — the one rule for whoever READS them.
+
+    The folder recorded when the video was processed wins, then the folder of its
+    registered trajectory, and only then the resolver, fed the entry's own metadata
+    and never placeholders. A reader that re-resolved with placeholder metadata
+    (``single_video``/1/1, ``Unknown``) looked in a folder the worker never wrote
+    to, and the individual report was skipped with only a warning in the log.
+
+    Args:
+        video_path: The video whose results are wanted.
+        entry: Its project entry, or None when it is not registered.
+        experiment_id: Defaults to the video stem.
+        resolve_results_directory_fn: ``ProjectManager.resolve_results_directory``.
+    """
+    exp_id = experiment_id or Path(str(video_path)).stem
+    if entry:
+        stored = entry.get("results_dir")
+        if stored:
+            return Path(stored)
+        trajectory = (entry.get("parquet_files") or {}).get("trajectory")
+        if trajectory:
+            return Path(trajectory).parent
+    metadata = dict(entry.get("metadata") or {}) if entry else {}
+    if entry:
+        # The design may live at the entry's top level instead of in its metadata
+        # (the same keys ``derive_processing_metadata`` merges).
+        for key in ("group", "group_display_name", "day", "subject"):
+            value = entry.get(key)
+            if value not in (None, "") and metadata.get(key) in (None, ""):
+                metadata[key] = value
+    return Path(
+        resolve_results_directory_fn(
+            experiment_id=exp_id, video_path=str(video_path), metadata=metadata or None
+        )
+    )
 
 
 class OutputRegistrationManager:
@@ -62,11 +144,15 @@ class OutputRegistrationManager:
         metadata: dict | None = None,
         get_metadata_for_experiment_fn: Callable[..., dict] | None = None,
         derive_processing_metadata_fn: Callable[..., dict] | None = None,
+        per_video_fallback: bool = False,
+        sibling_video_paths_fn: Callable[[], Iterable[str]] | None = None,
     ) -> Path:
         """Compute the destination directory for analysis artifacts.
 
         For projects with metadata, returns: project/group/day/subject/
         All files for a given subject are stored together in the subject folder.
+        When ``per_video_fallback`` is set and no group, day or subject can be
+        resolved, returns ``project/<video stem>/`` instead.
 
         Args:
             experiment_id: Experiment identifier (usually video stem).
@@ -75,6 +161,10 @@ class OutputRegistrationManager:
             metadata: Optional pre-resolved metadata dict.
             get_metadata_for_experiment_fn: Callback to look up metadata by experiment_id.
             derive_processing_metadata_fn: Callback to derive metadata from video path.
+            per_video_fallback: Use one folder per video when the project has no
+                design for this video (``should_use_per_video_results_dir``).
+            sibling_video_paths_fn: Callback returning every video path of the
+                project; used to keep two homonymous videos in distinct folders.
 
         Returns:
             Path to the resolved results directory.
@@ -95,20 +185,39 @@ class OutputRegistrationManager:
             if is_reference_frame:
                 return Path(project_path) / REFERENCE_ZONES_DIRNAME
 
-            meta_lookup = metadata or {}
+            meta_lookup = dict(metadata or {})
 
-            if not meta_lookup and get_metadata_for_experiment_fn:
+            # The lookups run whenever the metadata carries no design value, not
+            # only when the dict is empty: a caller that passes just
+            # ``{"experiment_id": ...}`` must still get the entry's group/day/subject.
+            if not self.has_design_metadata(meta_lookup) and get_metadata_for_experiment_fn:
                 # video_path MUST be forwarded: the experiment_id alone is the video
                 # stem, which repeats across days in a longitudinal project. Looking
                 # up metadata without the path resolves to whichever day comes first,
                 # and this directory is where the summary parquet gets written — the
                 # day-2 summary would land in (and overwrite) the day-1 folder.
-                meta_lookup = get_metadata_for_experiment_fn(experiment_id, video_path) or {}
+                found = get_metadata_for_experiment_fn(experiment_id, video_path) or {}
+                meta_lookup = self._merge_missing(meta_lookup, found)
 
-            if not meta_lookup and video_path and derive_processing_metadata_fn:
-                meta_lookup = derive_processing_metadata_fn(
-                    experiment_id,
+            if (
+                not self.has_design_metadata(meta_lookup)
+                and video_path
+                and derive_processing_metadata_fn
+            ):
+                derived = derive_processing_metadata_fn(experiment_id, video_path) or {}
+                meta_lookup = self._merge_missing(meta_lookup, derived)
+
+            if per_video_fallback and not self.has_design_metadata(meta_lookup):
+                # A project without an experimental design (no group, day or subject
+                # anywhere) used to send every video to the same
+                # ``Grupo_Sem_Grupo/Dia_Indefinido/Sujeito_Indefinido`` folder, where
+                # the videos' outputs piled up together. Each video gets its own folder.
+                siblings = list(sibling_video_paths_fn()) if sibling_video_paths_fn else []
+                return Path(project_path) / self._per_video_dirname(
+                    experiment_source,
                     video_path,
+                    sibling_video_paths=siblings,
+                    fallback=experiment_component,
                 )
 
             group_component = self._format_group_component(meta_lookup)
@@ -157,6 +266,64 @@ class OutputRegistrationManager:
         sanitized = sanitized.strip("._")
 
         return sanitized or fallback
+
+    @staticmethod
+    def has_design_metadata(metadata: dict | None) -> bool:
+        """Return whether ``metadata`` names a group, a day or a subject.
+
+        These are exactly the keys the folder components read; an entry without
+        any of them has no place in the ``Grupo_/Dia_/Sujeito_`` hierarchy.
+        """
+        if not metadata:
+            return False
+        return any(metadata.get(key) not in (None, "") for key in _DESIGN_KEYS)
+
+    @staticmethod
+    def _merge_missing(base: dict, extra: dict) -> dict:
+        """Return ``base`` completed with the keys of ``extra`` it lacks or leaves blank."""
+        merged = dict(base)
+        for key, value in extra.items():
+            if merged.get(key) in (None, ""):
+                merged[key] = value
+        return merged
+
+    def _per_video_dirname(
+        self,
+        experiment_source: Any,
+        video_path: Path | str | None,
+        *,
+        sibling_video_paths: list[str],
+        fallback: str,
+    ) -> str:
+        """Name of the per-video results folder of a project without a design.
+
+        The name is the video stem, or the explicit ``experiment_id`` when it differs
+        from the stem (sequential multi-aquarium passes ``<stem>_aqN``, and each
+        aquarium needs its own folder). The stem is not unique in a project — the
+        same file name can sit in two input folders — so when another registered
+        video has the same stem, the name of the video's own folder is appended.
+        Every homonym gets the suffix, which keeps the name independent of the
+        order the videos were processed in.
+        """
+        video_stem = Path(video_path).stem if video_path else None
+        explicit_id = str(experiment_source) if experiment_source else None
+        raw_name = explicit_id if explicit_id and explicit_id != video_stem else video_stem
+        name = self._sanitize_path_component(raw_name or explicit_id, fallback=fallback)
+
+        if not video_path or not video_stem:
+            return name
+
+        own_path = _normalize_video_path(video_path)
+        has_homonym = any(
+            Path(other).stem == video_stem and _normalize_video_path(other) != own_path
+            for other in sibling_video_paths
+            if other
+        )
+        if not has_homonym:
+            return name
+
+        parent_name = self._sanitize_path_component(Path(video_path).parent.name, fallback="")
+        return f"{name}__{parent_name}" if parent_name else name
 
     def _format_group_component(self, metadata: dict | None) -> str:
         """Format group name for use as a directory path component."""

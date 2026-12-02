@@ -288,3 +288,43 @@ def test_action_callbacks_invoked(widget):
 
     widget._on_generate_unified_clicked()
     on_unified.assert_called_once()
+
+
+@pytest.mark.gui
+def test_selection_publishes_video_paths_never_row_ids(widget):
+    """Regression: the row id became the active zone video and keyed the zones."""
+    row_id = "group_Sem Grupo_day_Sem Dia_subject_??_video_C:/v/a.mp4"
+    _insert_video_item(widget, row_id, "C:/v/a.mp4")
+    _insert_video_item(widget, "group_Sem Grupo", "")
+    paths = {row_id: "C:/v/a.mp4"}
+    widget.set_video_path_resolver(paths.get)
+    widget.emit_event = Mock()
+
+    widget.tree.selection_set((row_id, "group_Sem Grupo"))
+    widget._on_selection_changed(None)
+
+    widget.emit_event.assert_called_once()
+    event_type, payload = widget.emit_event.call_args.args
+    assert event_type is UIEvents.PROJECT_SELECTION_CHANGED
+    assert list(payload.selection) == ["C:/v/a.mp4"]
+
+
+@pytest.mark.gui
+def test_selection_of_rows_without_a_video_publishes_nothing(widget):
+    _insert_video_item(widget, "group_A", "")
+    widget.set_video_path_resolver(lambda item_id: None)
+    widget.emit_event = Mock()
+
+    widget.tree.selection_set("group_A")
+    widget._on_selection_changed(None)
+
+    widget.emit_event.assert_not_called()
+
+
+def test_selected_video_paths_dedupes_and_needs_a_resolver():
+    widget = object.__new__(ProcessingReportsWidget)
+    widget._video_path_resolver = None
+    assert widget._selected_video_paths(["row"]) == []
+
+    widget.set_video_path_resolver({"r1": "/a.mp4", "r2": "/a.mp4", "r3": "/b.mp4"}.get)
+    assert widget._selected_video_paths(["r1", "r2", "x", "r3"]) == ["/a.mp4", "/b.mp4"]

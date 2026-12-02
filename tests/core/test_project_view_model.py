@@ -472,3 +472,22 @@ def test_copy_to_project_path_targets_the_given_directory(view_model):
 def test_apply_project_settings_to_batch_returns_the_services_result(view_model):
     assert view_model.apply_project_settings_to_batch([{"p": 1}]) == ["ok"]
     view_model.batch_configuration_service.apply_settings.assert_called_once_with([{"p": 1}])
+
+
+def test_on_video_selected_rejects_a_value_that_is_no_video(view_model, tmp_path):
+    """A tree row id is neither a registered video nor a file."""
+    view_model.project_manager.find_video_entry.return_value = None
+
+    view_model.on_video_selected(f"group_A_day_1_subject_2_video_{tmp_path / 'a.mp4'}")
+
+    view_model.project_manager.set_active_zone_video.assert_not_called()
+
+
+def test_on_video_selected_accepts_an_unregistered_file_on_disk(view_model, tmp_path):
+    video = tmp_path / "a.mp4"
+    video.write_bytes(b"")
+    view_model.project_manager.find_video_entry.return_value = None
+
+    view_model.on_video_selected(str(video))
+
+    view_model.project_manager.set_active_zone_video.assert_called_once_with(str(video))

@@ -949,12 +949,42 @@ def test_summaries_resolve_the_results_directory_by_path_and_metadata(summaries)
     (call,) = summaries.pm.resolve_calls
     assert call["video_path"] == "v.mp4"
     assert call["experiment_id"] == "exp1"
+    # The entry's own metadata, never the placeholders the report metadata gets.
     assert call["metadata"] == {
         "day": "Dia_1",
-        "experiment_id": "exp1",
         "subject": "S 1",
         "group": "Grupo_A",
     }
+
+
+def test_summaries_read_the_trajectory_from_the_stored_results_dir(summaries):
+    """The worker's folder, never one re-derived from "Unknown" placeholders.
+
+    Regression: a project without a design resolved ``Grupo_Unknown/.../Sujeito_Unknown``
+    here, found nothing, and listed the video as having no trajectory.
+    """
+    worker_dir = summaries.tmp_path / "Grupo_Sem_Grupo"
+    worker_dir.mkdir()
+    (worker_dir / "3_CoordMovimento_exp1.parquet").write_text("x")
+    summaries.entry["results_dir"] = str(worker_dir)
+
+    summaries.vm._generate_summaries_impl(["v.mp4"])
+
+    assert summaries.pm.resolve_calls == []
+    (call,) = summaries.service.analysis_calls
+    assert call["trajectory_df"] == f"df:{worker_dir / '3_CoordMovimento_exp1.parquet'}"
+
+
+def test_summaries_fill_the_report_design_without_overwriting_it(summaries):
+    """A design already in the entry's metadata is not replaced by "Unknown"."""
+    summaries.entry.pop("group")
+    summaries.entry["metadata"] = {"day": "Dia_1", "group": "CBD"}
+
+    summaries.vm._generate_summaries_impl(["v.mp4"])
+
+    (call,) = summaries.service.analysis_calls
+    assert call["metadata"]["group"] == "CBD"
+    assert call["metadata"]["subject"] == "S 1"
 
 
 def _shown_errors(vm):

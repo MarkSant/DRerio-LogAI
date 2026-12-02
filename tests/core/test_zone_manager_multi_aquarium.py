@@ -1092,3 +1092,40 @@ class TestMultiAquariumRegistryEdges:
 
         assert project["multi_aquarium_zones"] == {"x": {}}
         assert calls == [1]
+
+
+class TestTreeRowZoneKeys:
+    """Zones stored under a Processing & Reports row id are dropped on load."""
+
+    ROW_KEY = (
+        "c:/users/x/zebtrack-ai/group_sem grupo_day_sem dia_subject_??_video_"
+        "c:/users/x/videos/exemp_1.mp4"
+    )
+
+    def test_recognises_the_row_id_with_and_without_the_folder_prefix(self):
+        from zebtrack.core.project.zone_manager import ZoneManager
+
+        assert ZoneManager.is_tree_row_zone_key(self.ROW_KEY)
+        assert ZoneManager.is_tree_row_zone_key("group_A_day_1_subject_2_video_/v/a.mp4")
+        assert not ZoneManager.is_tree_row_zone_key("c:/users/x/videos/exemp_1.mp4")
+        assert not ZoneManager.is_tree_row_zone_key("c:/data/group_A/day_1/subject_2/video.mp4")
+        assert not ZoneManager.is_tree_row_zone_key("c:/x/my_group_A_day_1_subject_2_video_.mp4")
+
+    def test_drop_removes_only_the_row_keys(self):
+        from zebtrack.core.project.zone_manager import ZoneManager
+
+        real = "c:/users/x/videos/exemp_1.mp4"
+        data: dict[str, dict[str, dict[str, list]]] = {
+            "zones_by_video": {real: {"polygon": []}, self.ROW_KEY: {"polygon": []}}
+        }
+
+        dropped = ZoneManager.drop_tree_row_zone_keys(data)
+
+        assert dropped == [self.ROW_KEY]
+        assert list(data["zones_by_video"]) == [real]
+
+    def test_drop_tolerates_a_project_without_the_map(self):
+        from zebtrack.core.project.zone_manager import ZoneManager
+
+        assert ZoneManager.drop_tree_row_zone_keys({}) == []
+        assert ZoneManager.drop_tree_row_zone_keys({"zones_by_video": []}) == []
