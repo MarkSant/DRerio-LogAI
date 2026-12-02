@@ -17,6 +17,8 @@ from zebtrack.core.project.output_registration_manager import (
     LIVE_REFERENCE_FRAME_STEM,
     REFERENCE_ZONES_DIRNAME,
     OutputRegistrationManager,
+    resolve_entry_results_dir,
+    should_use_per_video_results_dir,
 )
 
 
@@ -521,3 +523,267 @@ class TestMultiAquariumRegistration:
             is False
         )
         assert OutputRegistrationManager.get_batch_reports({}) == {}
+
+
+class TestPerVideoResultsDirWithoutDesign:
+    """A project without group/day/subject gives each video its own folder.
+
+    Regression: a pre-recorded Barnes project created with no design sent every
+    video to ``Grupo_Sem_Grupo/Dia_Indefinido/Sujeito_Indefinido``. The videos'
+    outputs piled up in one folder.
+    """
+
+    @pytest.fixture
+    def manager(self) -> OutputRegistrationManager:
+        return OutputRegistrationManager()
+
+    def test_no_design_resolves_to_a_folder_named_after_the_video(
+        self, manager: OutputRegistrationManager, tmp_path: Path
+    ):
+        res = manager.resolve_results_directory(
+            "WhatsApp Video 1",
+            project_path=tmp_path,
+            video_path="C:/videos/WhatsApp Video 1.mp4",
+            metadata={"experiment_id": "WhatsApp Video 1", "video_name": "WhatsApp Video 1"},
+            per_video_fallback=True,
+        )
+        assert res == tmp_path / "WhatsApp_Video_1"
+
+    def test_two_videos_without_design_never_share_a_folder(
+        self, manager: OutputRegistrationManager, tmp_path: Path
+    ):
+        first = manager.resolve_results_directory(
+            "a", project_path=tmp_path, video_path="/v/a.mp4", per_video_fallback=True
+        )
+        second = manager.resolve_results_directory(
+            "b", project_path=tmp_path, video_path="/v/b.mp4", per_video_fallback=True
+        )
+        assert first == tmp_path / "a"
+        assert second == tmp_path / "b"
+
+    def test_without_the_flag_the_legacy_hierarchy_stays(
+        self, manager: OutputRegistrationManager, tmp_path: Path
+    ):
+        """Live and type-less projects keep their own rules."""
+        res = manager.resolve_results_directory("a", project_path=tmp_path, video_path="/v/a.mp4")
+        assert res == (
+            tmp_path / LEGACY_NO_GROUP_DIRNAME / LEGACY_NO_DAY_DIRNAME / LEGACY_NO_SUBJECT_DIRNAME
+        )
+
+    def test_a_partial_design_keeps_the_hierarchy(
+        self, manager: OutputRegistrationManager, tmp_path: Path
+    ):
+        res = manager.resolve_results_directory(
+            "a",
+            project_path=tmp_path,
+            video_path="/v/a.mp4",
+            metadata={"group": "CBD"},
+            per_video_fallback=True,
+        )
+        assert res == tmp_path / "Grupo_CBD" / LEGACY_NO_DAY_DIRNAME / LEGACY_NO_SUBJECT_DIRNAME
+
+    def test_metadata_without_design_still_runs_the_lookup(
+        self, manager: OutputRegistrationManager, tmp_path: Path
+    ):
+        """An experiment id alone is no reason to skip the entry's design."""
+        lookup = MagicMock(return_value={"group": "CBD", "day": 2, "subject": 5})
+
+        res = manager.resolve_results_directory(
+            "a",
+            project_path=tmp_path,
+            video_path="/v/a.mp4",
+            metadata={"experiment_id": "a"},
+            get_metadata_for_experiment_fn=lookup,
+            per_video_fallback=True,
+        )
+
+        lookup.assert_called_once_with("a", "/v/a.mp4")
+        assert res == tmp_path / "Grupo_CBD" / "Dia_02" / "Sujeito_05"
+
+    def test_derived_design_is_used_when_the_lookup_has_none(
+        self, manager: OutputRegistrationManager, tmp_path: Path
+    ):
+        derive = MagicMock(return_value={"group": "G", "day": 1, "subject": 2})
+
+        res = manager.resolve_results_directory(
+            "a",
+            project_path=tmp_path,
+            video_path="/v/a.mp4",
+            get_metadata_for_experiment_fn=MagicMock(return_value={}),
+            derive_processing_metadata_fn=derive,
+            per_video_fallback=True,
+        )
+
+        assert res == tmp_path / "Grupo_G" / "Dia_01" / "Sujeito_02"
+
+    def test_homonymous_videos_get_their_folder_name_appended(
+        self, manager: OutputRegistrationManager, tmp_path: Path
+    ):
+        """The stem is not unique: Dia_1/rato.mp4 and Dia_2/rato.mp4."""
+        siblings = ["/in/Dia_1/rato.mp4", "/in/Dia_2/rato.mp4", "/in/Dia_2/outro.mp4"]
+
+        def resolve(video_path: str) -> Path:
+            return manager.resolve_results_directory(
+                Path(video_path).stem,
+                project_path=tmp_path,
+                video_path=video_path,
+                per_video_fallback=True,
+                sibling_video_paths_fn=lambda: siblings,
+            )
+
+        assert resolve("/in/Dia_1/rato.mp4") == tmp_path / "rato__Dia_1"
+        assert resolve("/in/Dia_2/rato.mp4") == tmp_path / "rato__Dia_2"
+        assert resolve("/in/Dia_2/outro.mp4") == tmp_path / "outro"
+
+    def test_the_video_itself_is_not_its_own_homonym(
+        self, manager: OutputRegistrationManager, tmp_path: Path
+    ):
+        res = manager.resolve_results_directory(
+            "rato",
+            project_path=tmp_path,
+            video_path="/in/Dia_1/rato.mp4",
+            per_video_fallback=True,
+            sibling_video_paths_fn=lambda: ["/in/Dia_1/rato.mp4"],
+        )
+        assert res == tmp_path / "rato"
+
+    def test_an_explicit_experiment_id_names_the_folder(
+        self, manager: OutputRegistrationManager, tmp_path: Path
+    ):
+        """Sequential multi-aquarium passes <stem>_aqN: one folder per aquarium."""
+        res = manager.resolve_results_directory(
+            "a_aq2",
+            project_path=tmp_path,
+            video_path="/v/a.mp4",
+            metadata={"group": "", "subject": "", "day": ""},
+            per_video_fallback=True,
+        )
+        assert res == tmp_path / "a_aq2"
+
+    @pytest.mark.parametrize(
+        ("metadata", "expected"),
+        [
+            (None, False),
+            ({}, False),
+            ({"experiment_id": "a", "video_name": "a"}, False),
+            ({"group": ""}, False),
+            ({"group": "G"}, True),
+            ({"day_id": 1}, True),
+            ({"sujeito": "3"}, True),
+        ],
+    )
+    def test_has_design_metadata(self, metadata, expected):
+        assert OutputRegistrationManager.has_design_metadata(metadata) is expected
+
+    @pytest.mark.parametrize(
+        ("project_data", "expected"),
+        [
+            (None, False),
+            ({}, False),
+            ({"project_type": "live"}, False),
+            ({"project_type": "pre-recorded"}, True),
+        ],
+    )
+    def test_should_use_per_video_results_dir(self, project_data, expected):
+        assert should_use_per_video_results_dir(project_data) is expected
+
+
+class TestResolveEntryResultsDir:
+    """Readers of results use the folder the worker wrote to."""
+
+    def test_stored_results_dir_wins(self, tmp_path: Path):
+        resolve = MagicMock()
+        entry = {"results_dir": str(tmp_path / "Grupo_Sem_Grupo"), "metadata": {}}
+
+        res = resolve_entry_results_dir("/v/a.mp4", entry, resolve_results_directory_fn=resolve)
+
+        assert res == tmp_path / "Grupo_Sem_Grupo"
+        resolve.assert_not_called()
+
+    def test_registered_trajectory_folder_is_next(self, tmp_path: Path):
+        resolve = MagicMock()
+        trajectory = tmp_path / "x" / "3_CoordMovimento_a.parquet"
+        entry = {"parquet_files": {"trajectory": str(trajectory)}}
+
+        res = resolve_entry_results_dir("/v/a.mp4", entry, resolve_results_directory_fn=resolve)
+
+        assert res == tmp_path / "x"
+        resolve.assert_not_called()
+
+    def test_resolver_gets_the_entry_design_and_no_placeholders(self, tmp_path: Path):
+        resolve = MagicMock(return_value=tmp_path / "r")
+        entry = {"group": "G", "subject": "S1", "metadata": {"day": "Dia_1"}}
+
+        res = resolve_entry_results_dir(
+            "/v/a.mp4", entry, experiment_id="exp", resolve_results_directory_fn=resolve
+        )
+
+        assert res == tmp_path / "r"
+        resolve.assert_called_once_with(
+            experiment_id="exp",
+            video_path="/v/a.mp4",
+            metadata={"day": "Dia_1", "group": "G", "subject": "S1"},
+        )
+
+    def test_without_an_entry_the_resolver_looks_it_up_itself(self, tmp_path: Path):
+        resolve = MagicMock(return_value=tmp_path / "r")
+
+        resolve_entry_results_dir("/v/a.mp4", None, resolve_results_directory_fn=resolve)
+
+        resolve.assert_called_once_with(experiment_id="a", video_path="/v/a.mp4", metadata=None)
+
+
+class TestProjectManagerResultsDirWiring:
+    """ProjectManager turns the per-video folder on for non-live projects only."""
+
+    @staticmethod
+    def _manager(tmp_path: Path, project_type: str | None):
+        from zebtrack.core.project.project_manager import ProjectManager
+
+        pm = ProjectManager(settings_obj=None)
+        pm.project_path = tmp_path
+        pm.project_data = {
+            "batches": [
+                {
+                    "videos": [
+                        {"path": "/in/Dia_1/rato.mp4", "metadata": {}},
+                        {"path": "/in/Dia_2/rato.mp4", "metadata": {}},
+                        {"path": "/in/solo.mp4", "metadata": {}},
+                    ]
+                }
+            ]
+        }
+        if project_type:
+            pm.project_data["project_type"] = project_type
+        return pm
+
+    def test_prerecorded_project_without_design(self, tmp_path: Path):
+        pm = self._manager(tmp_path, "pre-recorded")
+
+        assert pm.resolve_results_directory("solo", video_path="/in/solo.mp4") == (
+            tmp_path / "solo"
+        )
+        assert pm.resolve_results_directory("rato", video_path="/in/Dia_2/rato.mp4") == (
+            tmp_path / "rato__Dia_2"
+        )
+
+    def test_live_project_keeps_the_legacy_layout(self, tmp_path: Path):
+        pm = self._manager(tmp_path, "live")
+
+        assert pm.resolve_results_directory("solo", video_path="/in/solo.mp4") == (
+            tmp_path / LEGACY_NO_GROUP_DIRNAME / LEGACY_NO_DAY_DIRNAME / LEGACY_NO_SUBJECT_DIRNAME
+        )
+
+    def test_copying_zones_leaves_the_target_active(self, tmp_path: Path):
+        """The copy activates the source to sync it; the target must be active after."""
+        pm = self._manager(tmp_path, "pre-recorded")
+        pm.parquet_io_manager = MagicMock()
+        pm.parquet_io_manager.copy_zone_parquet_files.side_effect = (
+            lambda source, target, **kw: kw["set_active_zone_video_fn"](source) or {}
+        )
+
+        pm.copy_zone_parquet_files("/in/Dia_1/rato.mp4", "/in/solo.mp4", persist=False)
+
+        from zebtrack.core.project.video_manager import VideoManager
+
+        assert pm.get_active_zone_video() == VideoManager.normalize_path("/in/solo.mp4")

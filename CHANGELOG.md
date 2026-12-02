@@ -56,6 +56,16 @@ zebrafish-em-aquário. Plano e contratos em `docs/tasks/v8.1/barnes/`; decisão 
 
 ### Fixed
 
+- **Projeto sem grupos/dias passa a gerar o relatório individual de cada vídeo.** O processamento
+  gravava em `Grupo_Sem_Grupo/Dia_Indefinido/Sujeito_Indefinido/`, mas o gerador do relatório
+  preenchia grupo/dia/sujeito fictícios e procurava a trajetória em `Grupo_single_video/Dia_01/...`
+  (e "Gerar sumários" em `Grupo_Unknown/...`): o `.docx`/`.xlsx` nunca era escrito e a árvore de
+  Processamento & Relatórios não o mostrava. Quem lê resultados agora usa a pasta registrada pelo
+  processamento. Num projeto não live sem delineamento, cada vídeo ganha a própria pasta,
+  `<projeto>/<nome do vídeo>/`, em vez de dividir `Sujeito_Indefinido` com os demais.
+- **Selecionar um vídeo na árvore de Processamento & Relatórios não grava mais as zonas sob o id
+  da linha** (`group_..._video_<caminho>`); as chaves já gravadas assim são removidas ao abrir o
+  projeto. Depois de reaproveitar as zonas de outro vídeo, o vídeo de destino volta a ser o ativo.
 - **O teste noturno de flakiness (3× a suíte) deixa de abortar com `Tcl_AsyncDelete` (#735).**
   `ROITemplateManager` criava um `tkinter.Tcl()` próprio quando o pai não tinha raiz Tk e nunca
   o destruía. Centenas de testes depois, o coletor de ciclos o liberava na thread de leitura da

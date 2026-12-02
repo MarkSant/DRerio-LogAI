@@ -17,7 +17,10 @@ from zebtrack.core.detection import MultiAquariumZoneData, ZoneData
 from zebtrack.core.exceptions import ProjectInvalidError
 from zebtrack.core.project.asset_manager import AssetManager
 from zebtrack.core.project.metadata_manager import MetadataManager
-from zebtrack.core.project.output_registration_manager import OutputRegistrationManager
+from zebtrack.core.project.output_registration_manager import (
+    OutputRegistrationManager,
+    should_use_per_video_results_dir,
+)
 from zebtrack.core.project.parquet_io_manager import ParquetIOManager
 from zebtrack.core.project.project_lifecycle_manager import ProjectLifecycleManager
 from zebtrack.core.project.project_service import ProjectService
@@ -366,18 +369,28 @@ class ProjectManager:
         *,
         persist: bool = True,
     ) -> dict[str, str]:
-        """Copy arena/ROI parquet files from one video to another. Delegates to ParquetIOManager."""
-        return self.parquet_io_manager.copy_zone_parquet_files(
-            source_video_path,
-            target_video_path,
-            project_path=self.project_path,
-            set_active_zone_video_fn=self.set_active_zone_video,
-            persist=persist,
-            scan_input_paths_fn=self.scan_input_paths,
-            find_video_entry_fn=self.find_video_entry,
-            resolve_results_directory_fn=self.resolve_results_directory,
-            save_project_fn=self.save_project,
-        )
+        """Copy arena/ROI parquet files from one video to another. Delegates to ParquetIOManager.
+
+        The copy activates the SOURCE video to sync its files; the target is made
+        active again afterwards. Left on the source, the redraw and any edit that
+        follow the copy drew and saved the source video's zones over the target's
+        frame.
+        """
+        try:
+            return self.parquet_io_manager.copy_zone_parquet_files(
+                source_video_path,
+                target_video_path,
+                project_path=self.project_path,
+                set_active_zone_video_fn=self.set_active_zone_video,
+                persist=persist,
+                scan_input_paths_fn=self.scan_input_paths,
+                find_video_entry_fn=self.find_video_entry,
+                resolve_results_directory_fn=self.resolve_results_directory,
+                save_project_fn=self.save_project,
+            )
+        finally:
+            if target_video_path:
+                self.set_active_zone_video(target_video_path)
 
     def resolve_zone_parquet_candidates(self, video_path: Path | str) -> dict[str, str]:
         """Parquets de zona que existem em disco para *video_path*.
@@ -1183,7 +1196,13 @@ class ProjectManager:
             metadata=metadata,
             get_metadata_for_experiment_fn=self.get_metadata_for_experiment,
             derive_processing_metadata_fn=self.derive_processing_metadata,
+            per_video_fallback=should_use_per_video_results_dir(self.project_data),
+            sibling_video_paths_fn=self._registered_video_paths,
         )
+
+    def _registered_video_paths(self) -> list[str]:
+        """Every video path registered in the project (homonym check of the resolver)."""
+        return [str(video["path"]) for video in self.get_all_videos() if video.get("path")]
 
     def register_processing_outputs(
         self,

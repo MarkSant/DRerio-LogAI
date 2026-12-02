@@ -519,8 +519,12 @@ Pattern: `domain.action.result`.
                                       #   per-animal metrics exist)
 ```
 
-`<results>` is `Grupo_X/Dia_Y/Sujeito_Z/` inside a project, and `<video_dir>/<stem>_results/`
-for a single video without a project (same file names). The `<video>_report.docx` /
+`<results>` is `Grupo_X/Dia_Y/Sujeito_Z/` inside a project, `<project>/<stem>/` for a video of a
+non-live project with no group, day or subject (`<stem>__<parent folder>` when two videos share a
+stem), and `<video_dir>/<stem>_results/` for a single video without a project (same file names).
+Whoever READS results resolves the folder with `output_registration_manager.resolve_entry_results_dir()`
+(stored `results_dir` > registered trajectory > resolver), never by re-resolving with placeholder
+metadata: that sent the individual report to an empty `Grupo_single_video/Dia_01/Sujeito_01`. The `<video>_report.docx` /
 `<video>_summary.xlsx` names exist only in `AnalysisPipelineRunnerMixin`, which no flow reaches
 (A4-13); do not document or depend on them.
 

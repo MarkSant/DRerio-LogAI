@@ -20,6 +20,7 @@ import structlog
 import yaml
 
 from zebtrack.core.exceptions import ProjectInvalidError
+from zebtrack.core.project.zone_manager import ZoneManager
 from zebtrack.i18n import _
 from zebtrack.utils import IntegrityError, calculate_sha256
 
@@ -661,6 +662,16 @@ class ProjectLifecycleManager:
             )
 
         # Add defaults for legacy projects missing interval/camera/arduino fields
+        dropped_zone_keys = ZoneManager.drop_tree_row_zone_keys(loaded_data)
+        if dropped_zone_keys:
+            migration_applied = True
+            migrated_fields.append("zones_by_video")
+            log_context.info(
+                "project.load.dropped_tree_row_zone_keys",
+                count=len(dropped_zone_keys),
+                keys=dropped_zone_keys,
+            )
+
         if "analysis_interval_frames" not in loaded_data:
             loaded_data["analysis_interval_frames"] = 10
             migration_applied = True

@@ -14,6 +14,7 @@ to reduce the God Object pattern and improve maintainability.
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, cast
@@ -24,6 +25,10 @@ from zebtrack.core.detection import AquariumData, MultiAquariumZoneData, ZoneDat
 from zebtrack.i18n import _
 
 log = structlog.get_logger()
+
+# A Processing & Reports row id (``group_<g>_day_<d>_subject_<s>_video_<path>``),
+# possibly behind the folder ``normalize_path`` prefixed it with.
+_TREE_ROW_KEY_RE = re.compile(r"(?:^|/)group_[^/]*_day_[^/]*_subject_[^/]*_video_")
 
 
 class ZoneManager:
@@ -68,6 +73,29 @@ class ZoneManager:
             project_data.get("roi_templates"), list
         ):
             project_data["roi_templates"] = []
+
+    @staticmethod
+    def is_tree_row_zone_key(key: str) -> bool:
+        """Return whether a ``zones_by_video`` key is a Processing & Reports row id.
+
+        Those rows are named ``group_<g>_day_<d>_subject_<s>_video_<path>``. Until the
+        tree published video paths, selecting a row made that id the active zone
+        video, and the zones got stored under it — a key no video ever looks up.
+        The keys are normalized paths, so the id survives with the project folder
+        prefixed (``<cwd>/group_..._video_<path>``).
+        """
+        return _TREE_ROW_KEY_RE.search(str(key).replace("\\", "/")) is not None
+
+    @staticmethod
+    def drop_tree_row_zone_keys(project_data: dict) -> list[str]:
+        """Remove the ``zones_by_video`` entries keyed by a tree row id; return the keys."""
+        zones_map = project_data.get("zones_by_video")
+        if not isinstance(zones_map, dict):
+            return []
+        bogus = [key for key in zones_map if ZoneManager.is_tree_row_zone_key(key)]
+        for key in bogus:
+            del zones_map[key]
+        return bogus
 
     @staticmethod
     def zone_data_to_dict(zone_data: ZoneData | None) -> dict:
