@@ -8728,3 +8728,120 @@ _load_registry()"
         description: "#735: o guarda apaga do registro do ttkbootstrap widgets que nao sao do teste"
         find: "if any(value is root for value in defaults):"
         replace: "if True:"
+  results_dir_per_video:
+    source: src/zebtrack/core/project/output_registration_manager.py
+    tests:
+      - tests/core/project/test_output_registration_manager.py
+    mutations:
+      - id: per-video-fallback-ignored
+        description: "projeto sem delineamento volta a jogar todo video em Grupo_Sem_Grupo/.../Sujeito_Indefinido"
+        find: "if per_video_fallback and not self.has_design_metadata(meta_lookup):"
+        replace: "if False:"
+      - id: lookup-only-when-empty
+        description: "metadata so com experiment_id volta a pular a busca do delineamento"
+        find: "if not self.has_design_metadata(meta_lookup) and get_metadata_for_experiment_fn:"
+        replace: "if not meta_lookup and get_metadata_for_experiment_fn:"
+      - id: homonym-not-suffixed
+        description: "dois videos com o mesmo nome passam a dividir a mesma pasta"
+        find: "        if not has_homonym:\n            return name"
+        replace: "        if True:\n            return name"
+      - id: self-counted-as-homonym
+        description: "o proprio video conta como homonimo e ganha sufixo sem motivo"
+        find: "Path(other).stem == video_stem and _normalize_video_path(other) != own_path"
+        replace: "Path(other).stem == video_stem"
+      - id: live-gets-per-video
+        description: "projeto live passa a usar pasta por video em vez da regra propria"
+        find: 'return bool(project_type) and project_type != "live"'
+        replace: "return bool(project_type)"
+      - id: stored-results-dir-ignored
+        description: "leitor ignora a pasta gravada pelo worker e re-resolve"
+        find: "        if stored:\n            return Path(stored)"
+        replace: "        if False:\n            return Path(stored)"
+      - id: entry-top-level-design-dropped
+        description: "grupo/sujeito no topo do entry deixam de chegar ao resolvedor"
+        find: 'if value not in (None, "") and metadata.get(key) in (None, ""):'
+        replace: "if False:"
+  project_manager_zone_copy_target_active:
+    source: src/zebtrack/core/project/project_manager.py
+    tests:
+      - tests/core/project/test_output_registration_manager.py
+    mutations:
+      - id: source-left-active-after-copy
+        description: "apos copiar zonas o video de origem continua ativo e o redesenho usa as zonas erradas"
+        find: "            if target_video_path:\n                self.set_active_zone_video(target_video_path)"
+        replace: "            if target_video_path:\n                pass"
+  report_standard_reads_worker_folder:
+    source: src/zebtrack/coordinators/report_generation_coordinator.py
+    tests:
+      - tests/coordinators/test_report_generation_coordinator.py
+    mutations:
+      - id: results-dir-not-registered
+        description: "relatorio individual deixa de registrar a pasta onde foi escrito"
+        find: "            video_path=path,\n            results_dir=str(results_path),\n            report_path"
+        replace: "            video_path=path,\n            report_path"
+      - id: registered-trajectory-ignored
+        description: "trajetoria registrada fora da pasta deixa de ser usada"
+        find: "            traj_path = str(registered)"
+        replace: "            pass"
+  summaries_report_design_not_overwritten:
+    source: src/zebtrack/core/viewmodels/analysis_control_view_model.py
+    tests:
+      - tests/core/test_analysis_control_view_model.py
+    mutations:
+      - id: design-overwritten-by-unknown
+        description: "grupo do metadata volta a ser sobrescrito pelo placeholder Unknown"
+        find: 'if metadata.get(key) in (None, ""):'
+        replace: "if True:"
+  project_vm_rejects_non_video_selection:
+    source: src/zebtrack/core/viewmodels/project_view_model.py
+    tests:
+      - tests/core/test_project_view_model.py
+    mutations:
+      - id: row-id-becomes-active-video
+        description: "um id de linha da arvore volta a virar o video ativo das zonas"
+        find: "if not known and not Path(str(video_path)).is_file():"
+        replace: "if False:"
+  processing_reports_selection_paths:
+    source: src/zebtrack/ui/components/processing_reports.py
+    tests:
+      - tests/ui/components/test_processing_reports_widget.py
+    mutations:
+      - id: empty-selection-published
+        description: "selecao sem video passa a publicar PROJECT_SELECTION_CHANGED vazio"
+        find: "        if video_paths:\n            self.emit_event("
+        replace: "        if True:\n            self.emit_event("
+      - id: duplicates-kept
+        description: "o mesmo video selecionado duas vezes sai duplicado"
+        find: "if video_path and video_path not in paths:"
+        replace: "if video_path:"
+  reports_tree_video_path_resolver:
+    source: src/zebtrack/ui/components/project_views/reports_tree_manager.py
+    tests:
+      - tests/ui/components/test_reports_tree_manager_extended.py
+    mutations:
+      - id: resolver-not-installed
+        description: "o widget fica sem o mapa linha->video e nunca publica a selecao"
+        find: "            setter(self.video_path_for_item)"
+        replace: "            pass"
+  zone_manager_tree_row_keys:
+    source: src/zebtrack/core/project/zone_manager.py
+    tests:
+      - tests/core/test_zone_manager_multi_aquarium.py
+    mutations:
+      - id: row-key-anywhere-in-name
+        description: "um caminho real com group_..._video_ no nome do arquivo passa a ser apagado"
+        find: '_TREE_ROW_KEY_RE = re.compile(r"(?:^|/)group_'
+        replace: '_TREE_ROW_KEY_RE = re.compile(r"group_'
+      - id: row-keys-kept
+        description: "as zonas guardadas sob um id de linha deixam de ser removidas"
+        find: "        for key in bogus:\n            del zones_map[key]"
+        replace: "        for key in bogus:\n            pass"
+  lifecycle_drops_tree_row_zone_keys:
+    source: src/zebtrack/core/project/project_lifecycle_manager.py
+    tests:
+      - tests/core/project/test_project_lifecycle_manager_extended.py
+    mutations:
+      - id: cleanup-not-reported
+        description: "a limpeza das chaves deixa de marcar a migracao (o projeto nao e salvo)"
+        find: "        if dropped_zone_keys:\n            migration_applied = True"
+        replace: "        if False:\n            migration_applied = True"

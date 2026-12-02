@@ -641,6 +641,18 @@ class ReportsTreeManager:
     # Public API — Tree building (delegate to ReportTreeBuilder)
     # ------------------------------------------------------------------
 
+    def video_path_for_item(self, item_id: str) -> str | None:
+        """Video path behind a Processing & Reports row, or None for a non-video row."""
+        metadata = self._tree_metadata.get(item_id) or {}
+        video_path = metadata.get("video_path")
+        return str(video_path) if video_path else None
+
+    def _install_video_path_resolver(self, widget: object) -> None:
+        """Hand the widget the row-id -> video-path mapping this manager owns."""
+        setter = getattr(widget, "set_video_path_resolver", None)
+        if callable(setter):
+            setter(self.video_path_for_item)
+
     def refresh_processing_reports_tab(self) -> None:
         """Refresh the unified Processing and Reports tab (public entry)."""
         # Sync shared metadata to gui attribute for backward compat
@@ -651,6 +663,7 @@ class ReportsTreeManager:
 
         # Refresh delegate widget reference (may have been created after init)
         widget = getattr(self.gui, "processing_reports_widget", None)
+        self._install_video_path_resolver(widget)
         self._tree_builder._processing_reports_widget = widget
         self._assets._processing_reports_widget = widget
         self._generator._processing_reports_widget = widget
@@ -667,6 +680,7 @@ class ReportsTreeManager:
 
         # Refresh delegate widget reference
         widget = getattr(self.gui, "processing_reports_widget", None)
+        self._install_video_path_resolver(widget)
         self._tree_builder._processing_reports_widget = widget
         self._assets._processing_reports_widget = widget
         self._generator._processing_reports_widget = widget

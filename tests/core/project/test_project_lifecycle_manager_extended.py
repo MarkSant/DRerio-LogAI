@@ -470,3 +470,35 @@ class TestLegacyFixture:
             assert key in reloaded
         assert reloaded["model_overrides"]["class_roles"] is None
         assert pm.project_data["analysis_window"] is None
+
+
+_ROW_KEY = (
+    "c:/users/x/zebtrack-ai/group_sem grupo_day_sem dia_subject_??_video_"
+    "c:/users/x/videos/exemp_1.mp4"
+)
+
+
+class TestTreeRowZoneKeyMigration:
+    """Loading a project drops the zones a tree row id was used to store."""
+
+    def test_row_keys_are_dropped_and_the_migration_reported(self):
+        real = "c:/users/x/videos/exemp_1.mp4"
+        data: dict[str, Any] = {
+            "zones_by_video": {
+                real: {"polygon": []},
+                _ROW_KEY: {"polygon": []},
+            }
+        }
+
+        migrated, applied, fields = _migrate(data)
+
+        assert list(migrated["zones_by_video"]) == [real]
+        assert applied is True
+        assert "zones_by_video" in fields
+
+    def test_a_clean_map_is_not_reported(self):
+        data: dict[str, Any] = {"zones_by_video": {"c:/v/a.mp4": {}}}
+
+        _migrated, _applied, fields = _migrate(data)
+
+        assert "zones_by_video" not in fields

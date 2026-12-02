@@ -5,7 +5,7 @@ This widget consolidates functionality from the old "Trajectories and Summaries"
 "Reports" tabs into a single, cohesive interface.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from tkinter import StringVar, ttk
 
@@ -85,6 +85,7 @@ class ProcessingReportsWidget(BaseWidget):
 
         # Tree state
         self._tree_expanded = False
+        self._video_path_resolver: Callable[[str], str | None] | None = None
 
         super().__init__(parent, event_bus=event_bus, **kwargs)
 
@@ -359,14 +360,39 @@ class ProcessingReportsWidget(BaseWidget):
         for item in tree.get_children():
             collapse_recursive(item)
 
+    def set_video_path_resolver(self, resolver: Callable[[str], str | None] | None) -> None:
+        """Install the row-id -> video-path mapping of the tree's current contents.
+
+        The tree's row ids (``group_<g>_day_<d>_subject_<s>_video_<path>``) are not
+        paths. The builder that names the rows owns the mapping and installs it here.
+        """
+        self._video_path_resolver = resolver
+
+    def _selected_video_paths(self, selection: Sequence[str]) -> list[str]:
+        """Video paths behind the selected rows; rows without a video are dropped."""
+        resolver = self._video_path_resolver
+        if resolver is None:
+            return []
+        paths: list[str] = []
+        for item_id in selection:
+            video_path = resolver(item_id)
+            if video_path and video_path not in paths:
+                paths.append(video_path)
+        return paths
+
     def _on_selection_changed(self, event) -> None:
         """Handle tree selection change."""
         selection = self.tree.selection() if self.tree else []
         log.debug("processing_reports.selection_changed", count=len(selection))
-        self.emit_event(
-            UIEvents.PROJECT_SELECTION_CHANGED,
-            payloads.ProjectSelectionChangedPayload(selection=selection),
-        )
+        # Publish VIDEO PATHS, never row ids: the subscriber makes the first one the
+        # active zone video, and a row id there stored the zones under a key no
+        # video has (``group_Sem Grupo_day_Sem Dia_subject_??_video_<path>``).
+        video_paths = self._selected_video_paths(selection)
+        if video_paths:
+            self.emit_event(
+                UIEvents.PROJECT_SELECTION_CHANGED,
+                payloads.ProjectSelectionChangedPayload(selection=video_paths),
+            )
         self._update_button_states()
 
     def _on_item_right_click(self, event) -> None:

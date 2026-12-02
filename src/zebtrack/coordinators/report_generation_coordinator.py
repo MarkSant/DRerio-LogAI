@@ -40,6 +40,7 @@ from zebtrack.coordinators._unified_report_mixin import UnifiedReportMixin
 from zebtrack.coordinators.base_coordinator import BaseCoordinator
 from zebtrack.core.detection import MultiAquariumZoneData, ZoneData
 from zebtrack.core.detection.calibration import Calibration
+from zebtrack.core.project.output_registration_manager import resolve_entry_results_dir
 from zebtrack.core.services.project_settings_snapshot import (
     build_project_settings_snapshot,
 )
@@ -503,19 +504,30 @@ class ReportGenerationCoordinator(BaseCoordinator, UnifiedReportMixin):
         metadata = dict(metadata) if isinstance(metadata, dict) else {}
         metadata.setdefault("experiment_id", exp_id)
         metadata.setdefault("video_name", exp_id)
-        metadata.setdefault("group", "single_video")
-        metadata.setdefault("day", "1")
-        metadata.setdefault("subject", "1")
 
-        results_path = self.project_manager.resolve_results_directory(
-            exp_id, video_path=str(path), metadata=metadata
+        # The folder the worker wrote to, never one re-derived here. Filling in
+        # placeholder group/day/subject ("single_video"/1/1) before resolving sent
+        # this lookup to an empty ``Grupo_single_video/Dia_01/Sujeito_01`` in any
+        # project without a design, and the individual report was skipped.
+        results_path = resolve_entry_results_dir(
+            str(path),
+            entry or None,
+            experiment_id=exp_id,
+            resolve_results_directory_fn=self.project_manager.resolve_results_directory,
         )
-        os.makedirs(results_path, exist_ok=True)
 
+        registered = (entry.get("parquet_files") or {}).get("trajectory") if entry else None
         traj_path = os.path.join(results_path, f"3_CoordMovimento_{exp_id}.parquet")
+        if not os.path.exists(traj_path) and registered and os.path.exists(registered):
+            traj_path = str(registered)
         if not os.path.exists(traj_path):
-            log.warning("workflow.reports.missing_trajectory", video=path)
+            log.warning(
+                "workflow.reports.missing_trajectory",
+                video=path,
+                results_dir=str(results_path),
+            )
             return
+        os.makedirs(results_path, exist_ok=True)
 
         df = self._read_trajectory(traj_path)
         settings_fps = float(self.settings.video_processing.fps)
@@ -604,6 +616,7 @@ class ReportGenerationCoordinator(BaseCoordinator, UnifiedReportMixin):
         report_paths = self._export_individual_outputs(analysis_result, str(results_path), exp_id)
         self.project_manager.register_processing_outputs(
             video_path=path,
+            results_dir=str(results_path),
             report_path=report_paths["docx"],
             summary_excel=report_paths["xlsx"],
         )
@@ -875,7 +888,12 @@ class ReportGenerationCoordinator(BaseCoordinator, UnifiedReportMixin):
         """Process standard single-aquarium video for summary generation."""
         from zebtrack.analysis.reporters import ParquetSummaryReporter, ReporterContext
 
-        res_path = self.project_manager.resolve_results_directory(exp_id, video_path=str(path))
+        res_path = resolve_entry_results_dir(
+            str(path),
+            video or None,
+            experiment_id=exp_id,
+            resolve_results_directory_fn=self.project_manager.resolve_results_directory,
+        )
         res_dir = str(res_path)
         traj_path = video.get("parquet_files", {}).get("trajectory")
         if not traj_path or not os.path.exists(traj_path):

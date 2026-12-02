@@ -2179,9 +2179,9 @@ class TestFacadeAssets:
         assert pm._resolve_zone_entry(video["path"])[1]["polygon"] == SQUARE  # type: ignore[index]
         exported = Path(pm.find_video_entry(path=video["path"])["parquet_files"]["arena"])  # type: ignore[index]
         assert exported.name == "1_ProcessingArea_v.parquet"
-        assert exported.parent == Path(pm.project_path) / "Grupo_Sem_Grupo" / "Dia_Indefinido" / (  # type: ignore[arg-type]
-            "Sujeito_Indefinido"
-        )
+        # A pre-recorded project with no design: one folder per video, never the
+        # shared Grupo_Sem_Grupo/Dia_Indefinido/Sujeito_Indefinido.
+        assert exported.parent == Path(pm.project_path) / "v"  # type: ignore[arg-type]
         assert pm.resolve_zone_parquet_candidates(video["path"]) == {"arena": str(exported)}
 
         pm.clear_multi_aquarium_zone_data(video["path"])

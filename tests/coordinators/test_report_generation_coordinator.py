@@ -311,8 +311,94 @@ class TestGenerateStandardReport:
         mock_analysis_service.run_full_analysis_as_dto.assert_called_once()
         mock_project_manager.register_processing_outputs.assert_called_once_with(
             video_path="video.mp4",
+            results_dir=str(Path("/results")),
             report_path="rep.docx",
             summary_excel="rep.xlsx",
+        )
+
+
+class TestStandardReportReadsTheWorkerFolder:
+    """The individual report looks where the worker wrote, not in a re-derived folder.
+
+    Regression: in a project without a design, ``_generate_standard_report`` filled in
+    ``single_video``/1/1 and looked in an empty ``Grupo_single_video/Dia_01/Sujeito_01``,
+    so no ``4_Relatorio_*`` was ever written.
+    """
+
+    @staticmethod
+    def _stub_analysis(coordinator):
+        coordinator._read_trajectory = MagicMock(
+            return_value=pd.DataFrame({"x": [1.0], "y": [2.0]})
+        )
+        coordinator._probe_video_dimensions = MagicMock(return_value=(100, 100))
+        coordinator._compute_local_space_geometry = MagicMock(return_value=(0, 0, 100, 100))
+        coordinator._collect_rois_for_standard = MagicMock(return_value=({}, {}))
+        coordinator._normalize_df_to_local_space = MagicMock(side_effect=lambda df, *a: df)
+        coordinator._resolve_pixel_cm = MagicMock(return_value=(10.0, 10.0))
+        coordinator._prepare_background_image = MagicMock(return_value="bg.png")
+        coordinator.analysis_service = MagicMock()
+        coordinator._export_individual_outputs = MagicMock(
+            return_value={"docx": "rep.docx", "xlsx": "rep.xlsx"}
+        )
+
+    def test_report_is_generated_from_the_stored_results_dir(
+        self, coordinator, mock_project_manager, tmp_path
+    ):
+        results = tmp_path / "Grupo_Sem_Grupo" / "Dia_Indefinido" / "Sujeito_Indefinido"
+        results.mkdir(parents=True)
+        trajectory = results / "3_CoordMovimento_exp1.parquet"
+        trajectory.write_text("x")
+        entry = {"results_dir": str(results), "metadata": {}}
+        mock_project_manager.get_zone_data.return_value = MagicMock(polygon=[])
+        mock_project_manager.project_data = {}
+        self._stub_analysis(coordinator)
+
+        coordinator._generate_standard_report(str(tmp_path / "exp1.mp4"), "exp1", entry, {})
+
+        mock_project_manager.resolve_results_directory.assert_not_called()
+        coordinator._read_trajectory.assert_called_once_with(str(trajectory))
+        coordinator._export_individual_outputs.assert_called_once()
+        assert coordinator._export_individual_outputs.call_args.args[1] == str(results)
+        mock_project_manager.register_processing_outputs.assert_called_once_with(
+            video_path=str(tmp_path / "exp1.mp4"),
+            results_dir=str(results),
+            report_path="rep.docx",
+            summary_excel="rep.xlsx",
+        )
+        # The report metadata carries no invented design.
+        metadata = coordinator.analysis_service.run_full_analysis_as_dto.call_args.kwargs[
+            "metadata"
+        ]
+        assert "group" not in metadata
+        assert "subject" not in metadata
+
+    def test_the_registered_trajectory_is_used_when_the_folder_has_none(
+        self, coordinator, mock_project_manager, tmp_path
+    ):
+        elsewhere = tmp_path / "elsewhere" / "3_CoordMovimento_exp1.parquet"
+        elsewhere.parent.mkdir()
+        elsewhere.write_text("x")
+        results = tmp_path / "results"
+        entry = {"results_dir": str(results), "parquet_files": {"trajectory": str(elsewhere)}}
+        mock_project_manager.get_zone_data.return_value = MagicMock(polygon=[])
+        mock_project_manager.project_data = {}
+        self._stub_analysis(coordinator)
+
+        coordinator._generate_standard_report("exp1.mp4", "exp1", entry, {})
+
+        coordinator._read_trajectory.assert_called_once_with(str(elsewhere))
+
+    def test_missing_trajectory_creates_no_placeholder_folder(
+        self, coordinator, mock_project_manager, tmp_path
+    ):
+        mock_project_manager.resolve_results_directory.return_value = tmp_path / "video_x"
+
+        coordinator._generate_standard_report("x.mp4", "x", {"metadata": {}}, {})
+
+        assert not (tmp_path / "video_x").exists()
+        mock_project_manager.register_processing_outputs.assert_not_called()
+        mock_project_manager.resolve_results_directory.assert_called_once_with(
+            experiment_id="x", video_path="x.mp4", metadata=None
         )
 
 
