@@ -56,6 +56,19 @@ zebrafish-em-aquário. Plano e contratos em `docs/tasks/v8.1/barnes/`; decisão 
 
 ### Fixed
 
+- **Iniciar com o Python errado diz qual é o problema, em vez de "A fatal error occurred".**
+  A configuração "ZebTrack: Run App" do VS Code usava o interpretador selecionado — o Python
+  3.14 do sistema, fora do `>=3.12,<3.14` do `pyproject.toml` e sem `shapely`/`punq` — e a
+  inicialização morria no bloco de imports da DI. `zebtrack/runtime_check.py` agora recusa uma
+  versão fora da faixa antes de ler as settings e transforma um `ModuleNotFoundError` em um
+  diálogo que nomeia o pacote e o interpretador. As configurações de `.vscode/launch.json`
+  fixam `.venv\Scripts\python.exe`.
+- **`logs/analysis.log` volta a gravar o traceback.** O formatter JSON não tinha
+  `format_exc_info`, então todo `exc_info=True` saía como `"exc_info": true`, sem pilha;
+  registros de bibliotecas (PIL, OpenVINO) ganham também nível, logger e horário.
+- **Um console cp1252 mostra o erro em vez de `--- Logging error ---`.** O traceback desenhado
+  com caracteres de caixa não era codificável; o console fora de UTF-8 passa a usar o traceback
+  simples e `errors="backslashreplace"`.
 - **Projeto sem grupos/dias passa a gerar o relatório individual de cada vídeo.** O processamento
   gravava em `Grupo_Sem_Grupo/Dia_Indefinido/Sujeito_Indefinido/`, mas o gerador do relatório
   preenchia grupo/dia/sujeito fictícios e procurava a trajetória em `Grupo_single_video/Dia_01/...`

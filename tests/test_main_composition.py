@@ -676,3 +676,83 @@ class TestStartupCrashIsVisibleWithoutAConsole:
         # reporter's own.
         with pytest.raises(RuntimeError, match="original failure"):
             app_main.main()
+
+
+class TestWrongInterpreterIsNamedNotHidden:
+    """Starting under the wrong Python must say so, not "a fatal error occurred".
+
+    The crash that motivated this: VS Code ran the app with the system Python
+    3.14, which had torch and structlog but neither ``shapely`` nor ``punq``.
+    Startup got as far as the DI import block and ended in the generic dialog,
+    with a log line that carried no traceback.
+    """
+
+    def test_unsupported_python_stops_before_settings_with_a_specific_dialog(self, monkeypatch):
+        app_main = _setup_main_mocks(monkeypatch)
+        monkeypatch.setattr("zebtrack.runtime_check.sys.version_info", (3, 14, 0, "final", 0))
+        monkeypatch.setattr("zebtrack.runtime_check.sys.executable", r"C:\Python314\python.exe")
+        # Raises instead of returning a mock: if the check ever stops gating,
+        # startup must fail here at once rather than run on into the mocked app.
+        load_settings = MagicMock(side_effect=AssertionError("startup passed the version check"))
+        monkeypatch.setattr("zebtrack.settings.load_settings", load_settings)
+
+        with pytest.raises(SystemExit) as excinfo:
+            app_main.main()
+
+        assert excinfo.value.code == 1
+        load_settings.assert_not_called()
+        app_main.messagebox.showerror.assert_called_once()
+        title, message = app_main.messagebox.showerror.call_args[0][:2]
+        assert title == "Unsupported Python version"
+        assert "Python 3.14" in message
+        assert r"C:\Python314\python.exe" in message
+        assert "poetry run zebtrack" in message
+
+    def test_missing_package_names_the_module_instead_of_the_generic_fatal_error(self, monkeypatch):
+        app_main = _setup_main_mocks(monkeypatch)
+        mock_settings = _make_settings()
+        monkeypatch.setattr("zebtrack.settings.load_settings", lambda: mock_settings)
+        mock_splash = MagicMock()
+        monkeypatch.setattr("zebtrack.ui.splash_screen.create_splash", lambda parent: mock_splash)
+
+        def missing_shapely(*args, **kwargs):
+            raise ModuleNotFoundError("No module named 'shapely'", name="shapely")
+
+        monkeypatch.setattr("zebtrack.core.state_manager.StateManager", missing_shapely)
+
+        app_main.main()
+
+        app_main.messagebox.showerror.assert_called_once()
+        title, message = app_main.messagebox.showerror.call_args[0][:2]
+        assert title == "Missing dependency"
+        assert "'shapely'" in message
+        assert sys.executable in message
+        assert "Fatal" not in title
+        mock_splash.destroy.assert_called()
+
+    def test_missing_package_dialog_failure_falls_back_to_stderr(self, monkeypatch, capsys):
+        from zebtrack.core import app_runner
+
+        log = MagicMock()
+        messagebox = MagicMock()
+        messagebox.showerror.side_effect = RuntimeError("no display")
+
+        app_runner._handle_environment_error(
+            messagebox, log, "Missing dependency", "install shapely", root=None, splash=None
+        )
+
+        assert "install shapely" in capsys.readouterr().err
+
+    def test_missing_package_dialog_failure_without_stderr_goes_to_the_log(self, monkeypatch):
+        from zebtrack.core import app_runner
+
+        monkeypatch.setattr(sys, "stderr", None)
+        log = MagicMock()
+        messagebox = MagicMock()
+        messagebox.showerror.side_effect = RuntimeError("no display")
+
+        app_runner._handle_environment_error(
+            messagebox, log, "Missing dependency", "install shapely", root=None, splash=None
+        )
+
+        log.error.assert_called_once_with("main.environment_error", message="install shapely")

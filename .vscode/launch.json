@@ -6,6 +6,9 @@
         {
             "name": "ZebTrack: Run App",
             "type": "debugpy",
+            // Pinned to the project venv: VS Code otherwise uses whichever interpreter
+            // is selected, and a system Python (3.14) without shapely/punq crashed startup.
+            "python": "${workspaceFolder}/.venv/Scripts/python.exe",
             "request": "launch",
             "module": "zebtrack",
             "justMyCode": false,
@@ -20,6 +23,9 @@
         {
             "name": "ZebTrack: Run App (Verbose Logs)",
             "type": "debugpy",
+            // Pinned to the project venv: VS Code otherwise uses whichever interpreter
+            // is selected, and a system Python (3.14) without shapely/punq crashed startup.
+            "python": "${workspaceFolder}/.venv/Scripts/python.exe",
             "request": "launch",
             "module": "zebtrack",
             // Enables DEBUG level for all zebtrack modules.
@@ -40,6 +46,9 @@
         {
             "name": "ZebTrack: Run with Local Config",
             "type": "debugpy",
+            // Pinned to the project venv: VS Code otherwise uses whichever interpreter
+            // is selected, and a system Python (3.14) without shapely/punq crashed startup.
+            "python": "${workspaceFolder}/.venv/Scripts/python.exe",
             "request": "launch",
             "module": "zebtrack",
             "args": ["--config", "config.local.yaml"],
@@ -54,6 +63,9 @@
         {
             "name": "ZebTrack: Debug Tests (Fast)",
             "type": "debugpy",
+            // Pinned to the project venv: VS Code otherwise uses whichever interpreter
+            // is selected, and a system Python (3.14) without shapely/punq crashed startup.
+            "python": "${workspaceFolder}/.venv/Scripts/python.exe",
             "request": "launch",
             "module": "pytest",
             "args": [
@@ -72,6 +84,9 @@
         {
             "name": "ZebTrack: Debug GUI Tests",
             "type": "debugpy",
+            // Pinned to the project venv: VS Code otherwise uses whichever interpreter
+            // is selected, and a system Python (3.14) without shapely/punq crashed startup.
+            "python": "${workspaceFolder}/.venv/Scripts/python.exe",
             "request": "launch",
             "module": "pytest",
             "args": [
@@ -91,6 +106,9 @@
         {
             "name": "ZebTrack: Debug All Tests (with timeout)",
             "type": "debugpy",
+            // Pinned to the project venv: VS Code otherwise uses whichever interpreter
+            // is selected, and a system Python (3.14) without shapely/punq crashed startup.
+            "python": "${workspaceFolder}/.venv/Scripts/python.exe",
             "request": "launch",
             "module": "pytest",
             "args": [
@@ -110,6 +128,9 @@
         {
             "name": "ZebTrack: Debug Current Test File",
             "type": "debugpy",
+            // Pinned to the project venv: VS Code otherwise uses whichever interpreter
+            // is selected, and a system Python (3.14) without shapely/punq crashed startup.
+            "python": "${workspaceFolder}/.venv/Scripts/python.exe",
             "request": "launch",
             "module": "pytest",
             "args": [
@@ -128,6 +149,9 @@
         {
             "name": "ZebTrack: Debug Specific Test",
             "type": "debugpy",
+            // Pinned to the project venv: VS Code otherwise uses whichever interpreter
+            // is selected, and a system Python (3.14) without shapely/punq crashed startup.
+            "python": "${workspaceFolder}/.venv/Scripts/python.exe",
             "request": "launch",
             "module": "pytest",
             "args": [
@@ -146,6 +170,9 @@
         {
             "name": "ZebTrack: Debug Wizard Flow",
             "type": "debugpy",
+            // Pinned to the project venv: VS Code otherwise uses whichever interpreter
+            // is selected, and a system Python (3.14) without shapely/punq crashed startup.
+            "python": "${workspaceFolder}/.venv/Scripts/python.exe",
             "request": "launch",
             "module": "zebtrack",
             "justMyCode": false,
@@ -159,6 +186,9 @@
         {
             "name": "ZebTrack: Debug Processing Pipeline",
             "type": "debugpy",
+            // Pinned to the project venv: VS Code otherwise uses whichever interpreter
+            // is selected, and a system Python (3.14) without shapely/punq crashed startup.
+            "python": "${workspaceFolder}/.venv/Scripts/python.exe",
             "request": "launch",
             "module": "zebtrack",
             "justMyCode": false,
@@ -172,6 +202,9 @@
         {
             "name": "ZebTrack: Smoke Test (< 30s)",
             "type": "debugpy",
+            // Pinned to the project venv: VS Code otherwise uses whichever interpreter
+            // is selected, and a system Python (3.14) without shapely/punq crashed startup.
+            "python": "${workspaceFolder}/.venv/Scripts/python.exe",
             "request": "launch",
             "module": "pytest",
             "args": [
