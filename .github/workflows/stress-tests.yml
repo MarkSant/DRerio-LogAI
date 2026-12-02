@@ -37,28 +37,11 @@ jobs:
       # display tests/conftest.py falls back to a MagicMock Tk root, a mode CI never
       # runs, and the slow tests read real video files.
       - name: Install system dependencies
+        # Shared installer (#749): a slow mirror is resumed within a budget, only a
+        # silent connection counts as stalled. Budget sized against timeout-minutes.
         env:
-          DEBIAN_FRONTEND: noninteractive
-        run: |
-          set -uo pipefail
-          packages="xvfb ffmpeg libavcodec-extra"
-          for attempt in 1 2 3; do
-            if timeout 120 sudo -E apt-get update \
-               && timeout 240 sudo -E apt-get install -y --no-install-recommends $packages; then
-              echo "apt: succeeded on attempt ${attempt}"
-              exit 0
-            fi
-            echo "::warning::apt attempt ${attempt} stalled or failed; retrying"
-            sudo pkill -9 -f 'apt-get|dpkg' || true
-            sudo rm -f /var/lib/apt/lists/lock \
-                       /var/cache/apt/archives/lock \
-                       /var/lib/dpkg/lock \
-                       /var/lib/dpkg/lock-frontend
-            sudo dpkg --configure -a || true
-            sleep 5
-          done
-          echo "::error::apt failed after 3 attempts"
-          exit 1
+          APT_BUDGET_S: '1200'
+        run: bash .github/scripts/install_apt_packages.sh xvfb ffmpeg libavcodec-extra
 
       # pytest-repeat (--count) is a dev dependency. Until it was, this step died at
       # argument parsing -- "unrecognized arguments: --count" -- before collecting a
@@ -101,11 +84,15 @@ jobs:
         # Scheduled runs only, so cancelling a manual run by hand files nothing.
         if: failure() || (cancelled() && github.event_name == 'schedule')
         uses: actions/github-script@v8
+        env:
+          SUITE_OUTCOME: ${{ steps.stress-run.outcome }}
         with:
           script: |
             const fileNightlyIssue = require('./.github/scripts/file_nightly_issue.js');
             await fileNightlyIssue({
               github, context, core,
+              job: 'Threading Stress Tests',
+              suiteOutcome: process.env.SUITE_OUTCOME,
               title: 'Nightly Stress Test Failed - Threading Tests',
               body: `## Threading Stress Test Failure\n\n` +
                     `**Workflow:** ${context.workflow}\n` +
@@ -151,29 +138,11 @@ jobs:
       # tkinter.Misc._root(), so from 2026-09-17 on this job died on pytest-timeout
       # at ~90% of the suite, night after night (#576 and 55 duplicates).
       - name: Install system dependencies
+        # Shared installer (#749): a slow mirror is resumed within a budget, only a
+        # silent connection counts as stalled. Budget sized against timeout-minutes.
         env:
-          DEBIAN_FRONTEND: noninteractive
-        run: |
-          set -uo pipefail
-          packages="xvfb ffmpeg libavcodec-extra"
-          # Same retry as ci.yml: a stalled apt mirror never recovers on its own.
-          for attempt in 1 2 3; do
-            if timeout 120 sudo -E apt-get update \
-               && timeout 240 sudo -E apt-get install -y --no-install-recommends $packages; then
-              echo "apt: succeeded on attempt ${attempt}"
-              exit 0
-            fi
-            echo "::warning::apt attempt ${attempt} stalled or failed; retrying"
-            sudo pkill -9 -f 'apt-get|dpkg' || true
-            sudo rm -f /var/lib/apt/lists/lock \
-                       /var/cache/apt/archives/lock \
-                       /var/lib/dpkg/lock \
-                       /var/lib/dpkg/lock-frontend
-            sudo dpkg --configure -a || true
-            sleep 5
-          done
-          echo "::error::apt failed after 3 attempts"
-          exit 1
+          APT_BUDGET_S: '1200'
+        run: bash .github/scripts/install_apt_packages.sh xvfb ffmpeg libavcodec-extra
 
       - name: Install dependencies + memray
         run: |
@@ -240,6 +209,7 @@ jobs:
         uses: actions/github-script@v8
         env:
           JOB_STATUS: ${{ job.status }}
+          SUITE_OUTCOME: ${{ steps.profiled-run.outcome }}
         with:
           script: |
             const fs = require('fs');
@@ -266,6 +236,8 @@ jobs:
                 `the memray-results tarball.`;
             await fileNightlyIssue({
               github, context, core,
+              job: 'Memory Leak Detection',
+              suiteOutcome: process.env.SUITE_OUTCOME,
               title: incomplete
                 ? 'Nightly memory profiling run did not finish - timeout or cancelled'
                 : 'Nightly memory profiling run failed',
@@ -293,28 +265,11 @@ jobs:
           echo "$HOME/.local/bin" >> $GITHUB_PATH
 
       - name: Install system dependencies
+        # Shared installer (#749): a slow mirror is resumed within a budget, only a
+        # silent connection counts as stalled. Budget sized against timeout-minutes.
         env:
-          DEBIAN_FRONTEND: noninteractive
-        run: |
-          set -uo pipefail
-          packages="xvfb ffmpeg libavcodec-extra"
-          for attempt in 1 2 3; do
-            if timeout 120 sudo -E apt-get update \
-               && timeout 240 sudo -E apt-get install -y --no-install-recommends $packages; then
-              echo "apt: succeeded on attempt ${attempt}"
-              exit 0
-            fi
-            echo "::warning::apt attempt ${attempt} stalled or failed; retrying"
-            sudo pkill -9 -f 'apt-get|dpkg' || true
-            sudo rm -f /var/lib/apt/lists/lock \
-                       /var/cache/apt/archives/lock \
-                       /var/lib/dpkg/lock \
-                       /var/lib/dpkg/lock-frontend
-            sudo dpkg --configure -a || true
-            sleep 5
-          done
-          echo "::error::apt failed after 3 attempts"
-          exit 1
+          APT_BUDGET_S: '1200'
+        run: bash .github/scripts/install_apt_packages.sh xvfb ffmpeg libavcodec-extra
 
       - name: Install dependencies
         run: poetry install --no-interaction
@@ -362,18 +317,40 @@ jobs:
         # Scheduled runs only, so cancelling a manual run by hand files nothing.
         if: failure() || (cancelled() && github.event_name == 'schedule')
         uses: actions/github-script@v8
+        env:
+          JOB_STATUS: ${{ job.status }}
+          SUITE_OUTCOME: ${{ steps.flakiness-run.outcome }}
         with:
           script: |
+            const fs = require('fs');
             const fileNightlyIssue = require('./.github/scripts/file_nightly_issue.js');
+            // pytest writes the JUnit XML when the session ends, -x included. No file
+            // means the run was killed (timeout, cancel, interpreter abort as in #735)
+            // before a verdict; a suite that never started is a setup issue (#749).
+            const finished = fs.existsSync('flakiness-results.xml');
+            const incomplete = process.env.JOB_STATUS === 'cancelled' || !finished;
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const header = `**Workflow:** ${context.workflow}\n` +
+                           `**Run:** ${context.runNumber}\n` +
+                           `**Commit:** ${context.sha}\n\n`;
+            const body = incomplete
+              ? `## The 3x suite did not finish\n\n` + header +
+                `It was cancelled, timed out or the interpreter died (e.g. SIGABRT) ` +
+                `before pytest wrote its report. A crash in the middle of the suite IS ` +
+                `worth chasing (#735 was one), but no test verdict exists: read the end ` +
+                `of the job log for the last test and the fatal error.\n\n[View workflow run](${runUrl})`
+              : `## Flakiness Detection Failure\n\n` + header +
+                `A test failed when the suite ran 3 times consecutively (-x stops at the ` +
+                `first one). Its name and traceback are in the log and in the ` +
+                `flakiness-results artifact.\n\n[View workflow run](${runUrl})`;
             await fileNightlyIssue({
               github, context, core,
-              title: 'Nightly Stress Test Failed - Flaky Tests Detected',
-              body: `## Flakiness Detection Failure\n\n` +
-                    `**Workflow:** ${context.workflow}\n` +
-                    `**Run:** ${context.runNumber}\n` +
-                    `**Commit:** ${context.sha}\n\n` +
-                    `Some tests failed when run 3 times consecutively. This indicates flaky tests.\n\n` +
-                    `[View workflow run](${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId})`,
+              job: 'Flakiness Detection',
+              suiteOutcome: process.env.SUITE_OUTCOME,
+              title: incomplete
+                ? 'Nightly flakiness run did not finish - crash, timeout or cancelled'
+                : 'Nightly Stress Test Failed - Flaky Tests Detected',
+              body,
               labels: ['stress-test-failure', 'flaky-test', 'needs-investigation'],
             });
 
@@ -463,9 +440,9 @@ jobs:
       - name: Install system dependencies
         env:
           DEBIAN_FRONTEND: noninteractive
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb ffmpeg libavcodec-extra
+        env:
+          APT_BUDGET_S: '1200'
+        run: bash .github/scripts/install_apt_packages.sh xvfb ffmpeg libavcodec-extra
 
       - name: Install Poetry
         run: |
@@ -482,6 +459,7 @@ jobs:
         run: poetry run python scripts/compile_translations.py
 
       - name: Run the curated mutation catalogue
+        id: catalogue-run
         timeout-minutes: 105
         run: |
           poetry run python scripts/mutation_check.py \
@@ -502,6 +480,7 @@ jobs:
         uses: actions/github-script@v8
         env:
           JOB_STATUS: ${{ job.status }}
+          SUITE_OUTCOME: ${{ steps.catalogue-run.outcome }}
         with:
           script: |
             const fs = require('fs');
@@ -531,6 +510,8 @@ jobs:
                 `[View workflow run](${runUrl})`;
             await fileNightlyIssue({
               github, context, core,
+              job: 'Curated Mutation Catalogue',
+              suiteOutcome: process.env.SUITE_OUTCOME,
               title: incomplete
                 ? 'Nightly Mutation Catalogue Did Not Finish - timeout or cancelled'
                 : 'Nightly Mutation Catalogue Failed - surviving mutations',

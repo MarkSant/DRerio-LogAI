@@ -8,9 +8,40 @@
 //
 // Called from actions/github-script after actions/checkout:
 //   const fileNightlyIssue = require('./.github/scripts/file_nightly_issue.js');
-//   await fileNightlyIssue({ github, context, core, title, body, labels });
+//   await fileNightlyIssue({ github, context, core, title, body, labels,
+//                            job: 'Flakiness Detection',
+//                            suiteOutcome: process.env.SUITE_OUTCOME });
+//
+// suiteOutcome is `steps.<suite step>.outcome`. When the suite step never ran
+// ('skipped', or '' if the job was cancelled before it), the night says nothing
+// about the code: setup failed. #749 was an apt mirror killing the install three
+// times, filed as "Flaky Tests Detected" with zero tests run. Such a night files
+// its own setup issue instead of the job's verdict title, so the verdict issues
+// keep meaning what they say.
 
-module.exports = async function fileNightlyIssue({ github, context, core, title, body, labels }) {
+function setupFailure({ context, job, title, labels }) {
+  const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+  return {
+    title: `Nightly setup failed - ${job} (no tests ran)`,
+    body:
+      `## ${job}: setup failed before the suite started\n\n` +
+      `**Workflow:** ${context.workflow}\n` +
+      `**Run:** ${context.runNumber}\n` +
+      `**Commit:** ${context.sha}\n\n` +
+      `A step before the test run failed or was cancelled (system packages, Poetry, ` +
+      `templates, translations), so no test ran. This is NOT evidence about the ` +
+      `code; it would otherwise have been filed as "${title}". Read the first red ` +
+      `step of the job log.\n\n[View workflow run](${runUrl})`,
+    labels: [labels[0], 'needs-investigation'],
+  };
+}
+
+module.exports = async function fileNightlyIssue(args) {
+  const { github, context, core, job, suiteOutcome } = args;
+  let { title, body, labels } = args;
+  if (job && (suiteOutcome === 'skipped' || suiteOutcome === '')) {
+    ({ title, body, labels } = setupFailure({ context, job, title, labels }));
+  }
   const { owner, repo } = context.repo;
 
   // labels[0] narrows the listing; the exact title is what identifies the issue.
