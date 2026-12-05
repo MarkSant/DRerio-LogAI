@@ -6,6 +6,22 @@ This document tracks all major agent interventions, technical debt resolutions, 
 
 ## Active Tasks
 
+### [2026-12-02] Nightly "Flaky Tests Detected" with no test run (#749)
+
+__Agent:__ Claude Code (Opus 5.5)
+__Status:__ Completed ✅
+__Branch:__ `claude/issue-749-audit-fix-275388` (from `main`, 81eb2d11)
+__Description:__
+Audit #749, a "flaky tests" issue from nightly run 381, and fix what it actually shows.
+__Outcome:__
+No test ran. Every `apt-get install` attempt was killed by `timeout 240` against a slow but
+progressing mirror, and the issue step called that "flaky tests". A shared installer
+(`.github/scripts/install_apt_packages.sh`) is now used by `ci.yml` and all four nightly
+jobs. apt detects stalls itself, and retries resume within a time budget. `file_nightly_issue.js`
+files "Nightly setup failed - <job> (no tests ran)" when the suite step was skipped. The
+flakiness job also separates "did not finish" from "a test failed". Details:
+`docs/archive/fixes/2026-11.md` § 2.
+
 ### [2026-11-27] Nightly flakiness job aborts with `Tcl_AsyncDelete` (#735)
 
 __Agent:__ Claude Code (Opus 5.5) — side session of the Barnes hub
