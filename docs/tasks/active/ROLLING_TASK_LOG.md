@@ -6,6 +6,27 @@ This document tracks all major agent interventions, technical debt resolutions, 
 
 ## Active Tasks
 
+### [2026-12-14] Tentativas por sujeito/dia (universal) + Barnes fiel ao protocolo do laboratório
+
+__ID:__ TASK-089
+__Agent:__ Claude Code (Opus 5.5) — hub + sub-sessões em worktrees
+__Status:__ In Progress 🔄 (plano aprovado; estágio S0 a lançar)
+__Branch:__ hub `claude/barnes-maze-protocol-audit-b66457` (a partir de `main`, 64f44211); cada
+sessão trabalha na sua própria branch, mesclada pelo hub com aprovação do usuário.
+__Description:__
+Auditoria do Barnes contra o protocolo do laboratório e a planilha manual de 45 vídeos
+(GC, Dia 1, 15 animais × 3 tentativas). Dois problemas: (1) o projeto só conhece um vídeo por
+sujeito por dia, e com tentativas sequenciais as estatísticas de grupo contam tentativas como
+animais; (2) as métricas Barnes divergem do protocolo (score só no probe, "Direta" com 3 erros,
+nose poke por sobreposição da bbox, teto fora da UI). A tentativa vira a 4ª dimensão opcional do
+projeto em todos os fluxos, sem regressão em projetos sem tentativas. Plano:
+[`docs/tasks/v8.2/trials/PLAN.md`](../v8.2/trials/PLAN.md).
+
+Frentes (uma sessão cada): S0 contratos + inventário + rede de caracterização; S1 fundação;
+S2 wizard; S3 relatórios/estatística; S4 visões do projeto; S5 ao vivo; S6 métricas Barnes v2;
+S7 validação Barnes; S8 nose poke `head_point`; S9 integração. Marcos para `main`: M1
+(pré-gravado), M2 (relatórios), M3 (ao vivo), M4 (Barnes).
+
 ### [2026-12-02] Nightly "Flaky Tests Detected" with no test run (#749)
 
 __Agent:__ Claude Code (Opus 5.5)
