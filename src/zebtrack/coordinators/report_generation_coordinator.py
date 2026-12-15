@@ -36,7 +36,7 @@ from zebtrack.analysis.time_base import (
     resolve_recording_time_base,
     retime_from_ledger,
 )
-from zebtrack.coordinators._unified_report_mixin import UnifiedReportMixin
+from zebtrack.coordinators._unified_report_mixin import UnifiedReportMixin, unified_day
 from zebtrack.coordinators.base_coordinator import BaseCoordinator
 from zebtrack.core.detection import MultiAquariumZoneData, ZoneData
 from zebtrack.core.detection.calibration import Calibration
@@ -1071,7 +1071,8 @@ class ReportGenerationCoordinator(BaseCoordinator, UnifiedReportMixin):
             df.drop(columns=["group"], inplace=True)
 
         df["subject"] = entry_meta.get("subject") or "N/A"
-        df["day"] = entry_meta.get("day") or "N/A"
+        # One value per day in every flow: live stores "Dia_1", pre-recorded 1 (B5).
+        df["day"] = unified_day(entry_meta.get("day")) or "N/A"
 
         auth_exp_id = entry_meta.get("experiment_id") or process_entry.get("experiment_id")
         if auth_exp_id:

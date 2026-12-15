@@ -33,6 +33,57 @@ if TYPE_CHECKING:
 
 log = structlog.get_logger()
 
+#: Columns that identify a row, in the order they lead the unified table.
+#: ``group`` is replaced by ``group_id`` before alignment; it stays here for a
+#: frame that never went through ``_enrich_unified_report_metadata``.
+_IDENTITY_LEAD = (
+    "group_id",
+    "group",
+    "subject",
+    "day",
+    "experiment_id",
+    "aquarium_id",
+    "is_multi_aquarium",
+)
+
+#: Numeric columns that label a row rather than measure it: never averaged in
+#: ``Descriptive Stats``.
+_NON_METRIC_COLUMNS = frozenset(
+    {
+        "day",
+        "subject",
+        "subject_id",
+        "aquarium_id",
+        "camera_index",
+        "num_aquariums",
+        "animals_per_aquarium",
+        "is_multi_aquarium",
+    }
+)
+
+
+def unified_day(value: Any) -> Any:
+    """One day, one value: ``1``, ``"1"``, ``"Dia_01"`` and ``"D1"`` are day 1.
+
+    Live sessions store ``"Dia_1"`` and pre-recorded videos ``1``; the unified
+    table carried both, and ``Descriptive Stats`` split one day into two rows
+    (INVENTORY B5). A label that is not a day number is kept as written.
+    """
+    from zebtrack.core.services.session_duration_resolver import normalize_day
+
+    if value is None or (isinstance(value, float) and value != value):
+        return value
+    normalized = normalize_day(value)
+    if normalized.startswith("Dia_") and normalized[4:].isdigit():
+        return int(normalized[4:])
+    return value
+
+
+def _lead_with_identity(columns: list[str]) -> list[str]:
+    """``columns`` with the identity columns first, the rest in their order."""
+    lead = [c for c in _IDENTITY_LEAD if c in columns]
+    return lead + [c for c in columns if c not in lead]
+
 
 class UnifiedReportMixin:
     """Mixin providing unified report generation.
@@ -476,23 +527,17 @@ class UnifiedReportMixin:
         # it used to skip: an older summary's empty Portuguese duplicates then
         # reached the report, one as ``Latency to latencia_para_X (s)`` (B6).
         if len(dfs) == 1:
-            return dfs[0], False, list(dfs[0].columns)
+            single = dfs[0][_lead_with_identity(list(dfs[0].columns))]
+            return single, False, list(single.columns)
 
         all_columns_set: set[str] = set()
         for df in dfs:
             all_columns_set.update(df.columns)
 
-        priority_cols = [
-            "group",
-            "subject",
-            "day",
-            "experiment_id",
-            "aquarium_id",
-            "is_multi_aquarium",
-        ]
-        priority_present = [c for c in priority_cols if c in all_columns_set]
-        other_cols = sorted(c for c in all_columns_set if c not in priority_cols)
-        all_columns = priority_present + other_cols
+        # ``group_id`` leads: it replaced ``group`` in the enrichment step, and
+        # without it in this list the group column landed alphabetically among
+        # the metrics (INVENTORY B12).
+        all_columns = _lead_with_identity(sorted(all_columns_set))
 
         reference_cols = set(dfs[0].columns)
         schema_mismatch = any(set(df.columns) != reference_cols for df in dfs[1:])
@@ -841,8 +886,14 @@ class UnifiedReportMixin:
         # carry censored latencies (the trial ceiling, not a measurement): their
         # means live in the censoring-aware Barnes aggregates, never here.
         exclude_prefixes = ("validation_", "roi_color_", "barnes_")
+        # Identity columns label a row; averaging them filled the sheet with
+        # ``subject_mean`` and ``day_mean`` (INVENTORY B5).
         numeric_cols = [
-            c for c in numeric_cols if not any(c.startswith(p) for p in exclude_prefixes)
+            c
+            for c in numeric_cols
+            if not any(c.startswith(p) for p in exclude_prefixes)
+            and c not in _NON_METRIC_COLUMNS
+            and c not in group_cols
         ]
         if not numeric_cols:
             return None

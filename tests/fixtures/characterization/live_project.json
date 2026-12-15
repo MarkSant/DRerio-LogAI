@@ -410,11 +410,12 @@
    },
    "project/unified_reports/total/unified_summary_<TS>.csv": {
     "columns": [
-     "Day",
-     "group_display_name",
+     "Group",
      "Subject",
-     "subject_id",
+     "Day",
      "Experiment ID",
+     "group_display_name",
+     "subject_id",
      "Total Distance (cm)",
      "Mean Speed (cm/s)",
      "Median Speed (cm/s)",
@@ -469,7 +470,6 @@
      "Latency to Esquerda Censored",
      "In Esquerda at Window Start",
      "Analysis Date",
-     "Group",
      "Analysis Window Status",
      "Analysis Window Start (s)",
      "Analysis Window Stop (s)",
@@ -479,7 +479,7 @@
     "rows": 1,
     "values": {
      "Day": [
-      "Dia_1"
+      1
      ],
      "Experiment ID": [
       "day1_CTRL_1"
@@ -500,11 +500,12 @@
    },
    "project/unified_reports/total/unified_summary_<TS>.parquet": {
     "columns": [
-     "day",
-     "group_display_name",
+     "group_id",
      "subject",
-     "subject_id",
+     "day",
      "experiment_id",
+     "group_display_name",
+     "subject_id",
      "total_distance_cm",
      "mean_speed_cm_s",
      "median_speed_cm_s",
@@ -559,7 +560,6 @@
      "latency_censored_Esquerda",
      "latency_present_at_start_Esquerda",
      "analysis_timestamp",
-     "group_id",
      "window_status",
      "window_start_s",
      "window_stop_s",
@@ -569,7 +569,7 @@
     "rows": 1,
     "values": {
      "day": [
-      "Dia_1"
+      1
      ],
      "experiment_id": [
       "day1_CTRL_1"
@@ -596,11 +596,12 @@
     "sheets": {
      "Data": {
       "header": [
-       "Day",
-       "group_display_name",
+       "Group",
        "Subject",
-       "subject_id",
+       "Day",
        "Experiment ID",
+       "group_display_name",
+       "subject_id",
        "Total Distance (cm)",
        "Mean Speed (cm/s)",
        "Median Speed (cm/s)",
@@ -655,7 +656,6 @@
        "Latency to Esquerda Censored",
        "In Esquerda at Window Start",
        "Analysis Date",
-       "Group",
        "Analysis Window Status",
        "Analysis Window Start (s)",
        "Analysis Window Stop (s)",

@@ -6762,6 +6762,7 @@
   },
   "project/unified_reports/total/unified_summary_<TS>.csv": {
    "columns": [
+    "Group",
     "Subject",
     "Day",
     "Experiment ID",
@@ -6903,7 +6904,6 @@
     "Geotaxis Zone 1 - Bottom (%)",
     "Geotaxis Zone 2 (%)",
     "Geotaxis Zone 3 (%)",
-    "Group",
     "Inactivity Periods (count)",
     "Inactivity (% of time)",
     "Inactivity Threshold (cm/s)",
@@ -7079,6 +7079,7 @@
   },
   "project/unified_reports/total/unified_summary_<TS>.parquet": {
    "columns": [
+    "group_id",
     "subject",
     "day",
     "experiment_id",
@@ -7220,7 +7221,6 @@
     "geotaxis_zone_0_pct",
     "geotaxis_zone_1_pct",
     "geotaxis_zone_2_pct",
-    "group_id",
     "inactivity_count",
     "inactivity_percentage_of_recording",
     "inactivity_threshold_cm_s",
@@ -7405,6 +7405,7 @@
    "sheets": {
     "Data": {
      "header": [
+      "Group",
       "Subject",
       "Day",
       "Experiment ID",
@@ -7546,7 +7547,6 @@
       "Geotaxis Zone 1 - Bottom (%)",
       "Geotaxis Zone 2 (%)",
       "Geotaxis Zone 3 (%)",
-      "Group",
       "Inactivity Periods (count)",
       "Inactivity (% of time)",
       "Inactivity Threshold (cm/s)",
@@ -7721,6 +7721,7 @@
      "rows": 4,
      "values": [
       [
+       "Group",
        "Subject",
        "Day",
        "Experiment ID",
@@ -7862,7 +7863,6 @@
        "Geotaxis Zone 1 - Bottom (%)",
        "Geotaxis Zone 2 (%)",
        "Geotaxis Zone 3 (%)",
-       "Group",
        "Inactivity Periods (count)",
        "Inactivity (% of time)",
        "Inactivity Threshold (cm/s)",
@@ -8035,6 +8035,7 @@
        "Analysis Window Stop (s)"
       ],
       [
+       "A",
        1,
        1,
        "BARNES_A",
@@ -8176,7 +8177,6 @@
        0,
        100,
        0,
-       "A",
        0,
        0,
        1,
@@ -8349,6 +8349,7 @@
        4.9
       ],
       [
+       "B",
        1,
        1,
        "BARNES_B",
@@ -8490,7 +8491,6 @@
        0,
        100,
        0,
-       "B",
        0,
        0,
        1,
@@ -8663,6 +8663,7 @@
        8.9
       ],
       [
+       "B",
        2,
        1,
        "BARNES_C",
@@ -8804,7 +8805,6 @@
        0,
        100,
        0,
-       "B",
        1,
        42.1875,
        1,
@@ -8982,16 +8982,6 @@
      "header": [
       "group_id",
       "day",
-      "subject_mean",
-      "subject_std",
-      "subject_count",
-      "subject_min",
-      "subject_max",
-      "day_mean",
-      "day_std",
-      "day_count",
-      "day_min",
-      "day_max",
       "angular_velocity_std_dev_deg_s_mean",
       "angular_velocity_std_dev_deg_s_std",
       "angular_velocity_std_dev_deg_s_count",
@@ -9948,16 +9938,6 @@
       [
        "group_id",
        "day",
-       "subject_mean",
-       "subject_std",
-       "subject_count",
-       "subject_min",
-       "subject_max",
-       "day_mean",
-       "day_std",
-       "day_count",
-       "day_min",
-       "day_max",
        "angular_velocity_std_dev_deg_s_mean",
        "angular_velocity_std_dev_deg_s_std",
        "angular_velocity_std_dev_deg_s_count",
@@ -10912,16 +10892,6 @@
       [
        "A",
        1,
-       1,
-       null,
-       1,
-       1,
-       1,
-       1,
-       null,
-       1,
-       1,
-       1,
        2.009704,
        null,
        1,
@@ -11875,16 +11845,6 @@
       ],
       [
        "B",
-       1,
-       1.5,
-       0.707107,
-       2,
-       1,
-       2,
-       1,
-       0,
-       2,
-       1,
        1,
        42.604296,
        60.251573,

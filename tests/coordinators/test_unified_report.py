@@ -964,6 +964,67 @@ class TestDescriptiveStats:
         assert "validation_score_mean" not in result.columns
         assert "total_distance_cm_mean" in result.columns
 
+    def test_identity_columns_are_not_averaged(self, coordinator):
+        """Subject, day and aquarium are labels: their "mean" is meaningless and
+        crowded the sheet (``subject_mean``, ``day_mean``; INVENTORY B5)."""
+        df = pd.DataFrame(
+            {
+                "group_id": ["ctrl", "ctrl", "treat"],
+                "day": [1, 1, 1],
+                "subject": [1, 2, 3],
+                "subject_id": [1, 2, 3],
+                "aquarium_id": [1, 2, 1],
+                "camera_index": [0, 0, 0],
+                "num_aquariums": [2, 2, 2],
+                "animals_per_aquarium": [1, 1, 1],
+                "total_distance_cm": [100.0, 120.0, 200.0],
+            }
+        )
+
+        result = coordinator._generate_descriptive_stats(df)
+
+        assert result is not None
+        assert sorted({c.rsplit("_", 1)[0] for c in result.columns}) == ["total_distance_cm"]
+        assert result.loc[("ctrl", 1), "total_distance_cm_mean"] == 110.0
+        assert result.loc[("ctrl", 1), "total_distance_cm_count"] == 2
+
+
+class TestUnifiedIdentityColumns:
+    """The design columns read the same in every flow and lead the table."""
+
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [(1, 1), ("1", 1), ("Dia_1", 1), ("Dia_01", 1), ("D2", 2), ("baseline", "baseline")],
+    )
+    def test_day_is_one_value_in_every_flow(self, coordinator, raw, expected):
+        """Live wrote ``Dia_1`` and pre-recorded ``1``, so one day became two rows
+        of ``Descriptive Stats`` in a project with both (B5)."""
+        df = pd.DataFrame({"experiment_id": ["e"], "total_distance_cm": [1.0]})
+
+        enriched = coordinator._enrich_unified_report_metadata(
+            df, {"group": "CTRL", "subject": "1", "day": raw}, {}
+        )
+
+        assert enriched["day"].tolist() == [expected]
+
+    def test_group_leads_the_columns(self, coordinator):
+        """``group`` is replaced by ``group_id`` before alignment, and ``group_id``
+        was not a priority column, so it landed alphabetically among the metrics
+        (B12)."""
+        a = pd.DataFrame(
+            {"total_distance_cm": [1.0], "experiment_id": ["a"], "group_id": ["G"], "day": [1]}
+        )
+        b = a.assign(experiment_id=["b"], mean_speed_cm_s=[2.0])
+
+        multi, _mismatch, cols = coordinator._align_and_concatenate_unified_dfs([a, b])
+        single, _m, single_cols = coordinator._align_and_concatenate_unified_dfs([a])
+
+        assert cols[:3] == ["group_id", "day", "experiment_id"]
+        assert list(multi.columns) == cols
+        # One summary keeps the order of the rest of its columns.
+        assert single_cols == ["group_id", "day", "experiment_id", "total_distance_cm"]
+        assert list(single.columns) == single_cols
+
 
 # =============================================================================
 # TESTS: CSV Export

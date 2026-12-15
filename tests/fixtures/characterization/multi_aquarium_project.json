@@ -1231,6 +1231,7 @@
    },
    "project/unified_reports/total/unified_summary_<TS>.csv": {
     "columns": [
+     "Group",
      "Subject",
      "Day",
      "Experiment ID",
@@ -1251,7 +1252,6 @@
      "Geotaxis Zone 1 - Bottom (%)",
      "Geotaxis Zone 2 (%)",
      "Geotaxis Zone 3 (%)",
-     "Group",
      "Inactivity Periods (count)",
      "Inactivity (% of time)",
      "Inactivity Threshold (cm/s)",
@@ -1302,6 +1302,7 @@
    },
    "project/unified_reports/total/unified_summary_<TS>.parquet": {
     "columns": [
+     "group_id",
      "subject",
      "day",
      "experiment_id",
@@ -1322,7 +1323,6 @@
      "geotaxis_zone_0_pct",
      "geotaxis_zone_1_pct",
      "geotaxis_zone_2_pct",
-     "group_id",
      "inactivity_count",
      "inactivity_percentage_of_recording",
      "inactivity_threshold_cm_s",
@@ -1379,6 +1379,7 @@
     "sheets": {
      "Data": {
       "header": [
+       "Group",
        "Subject",
        "Day",
        "Experiment ID",
@@ -1399,7 +1400,6 @@
        "Geotaxis Zone 1 - Bottom (%)",
        "Geotaxis Zone 2 (%)",
        "Geotaxis Zone 3 (%)",
-       "Group",
        "Inactivity Periods (count)",
        "Inactivity (% of time)",
        "Inactivity Threshold (cm/s)",
@@ -1449,6 +1449,7 @@
       "rows": 3,
       "values": [
        [
+        "Group",
         "Subject",
         "Day",
         "Experiment ID",
@@ -1469,7 +1470,6 @@
         "Geotaxis Zone 1 - Bottom (%)",
         "Geotaxis Zone 2 (%)",
         "Geotaxis Zone 3 (%)",
-        "Group",
         "Inactivity Periods (count)",
         "Inactivity (% of time)",
         "Inactivity Threshold (cm/s)",
@@ -1517,6 +1517,7 @@
         "Analysis Window Stop (s)"
        ],
        [
+        "CTRL",
         "1",
         1,
         "DUAL_01_aq1",
@@ -1537,7 +1538,6 @@
         8.333333,
         33.333333,
         58.333333,
-        "CTRL",
         0,
         0,
         1,
@@ -1585,6 +1585,7 @@
         null
        ],
        [
+        "CBD",
         "2",
         1,
         "DUAL_01_aq2",
@@ -1605,7 +1606,6 @@
         8.333333,
         33.333333,
         58.333333,
-        "CBD",
         0,
         0,
         1,
@@ -1658,16 +1658,6 @@
       "header": [
        "group_id",
        "day",
-       "day_mean",
-       "day_std",
-       "day_count",
-       "day_min",
-       "day_max",
-       "aquarium_id_mean",
-       "aquarium_id_std",
-       "aquarium_id_count",
-       "aquarium_id_min",
-       "aquarium_id_max",
        "angular_velocity_std_dev_deg_s_mean",
        "angular_velocity_std_dev_deg_s_std",
        "angular_velocity_std_dev_deg_s_count",
@@ -1879,16 +1869,6 @@
        [
         "group_id",
         "day",
-        "day_mean",
-        "day_std",
-        "day_count",
-        "day_min",
-        "day_max",
-        "aquarium_id_mean",
-        "aquarium_id_std",
-        "aquarium_id_count",
-        "aquarium_id_min",
-        "aquarium_id_max",
         "angular_velocity_std_dev_deg_s_mean",
         "angular_velocity_std_dev_deg_s_std",
         "angular_velocity_std_dev_deg_s_count",
@@ -2098,16 +2078,6 @@
        [
         "CBD",
         1,
-        1,
-        null,
-        1,
-        1,
-        1,
-        2,
-        null,
-        1,
-        2,
-        2,
         8.962037,
         null,
         1,
@@ -2316,16 +2286,6 @@
        ],
        [
         "CTRL",
-        1,
-        1,
-        null,
-        1,
-        1,
-        1,
-        1,
-        null,
-        1,
-        1,
         1,
         9.030501,
         null,
