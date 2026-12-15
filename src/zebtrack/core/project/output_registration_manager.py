@@ -297,8 +297,14 @@ class OutputRegistrationManager:
         """
         if not trial_policy.trials_enabled(project_data):
             return None
-        explicit = trial_policy.trial_of_entry({"metadata": caller_metadata or {}})
         entry = find_video_entry_fn(path=video_path) if find_video_entry_fn and video_path else None
+        explicit = None
+        # The entry's OWN metadata handed back by the caller is the stored trial, not
+        # an explicit one: reading it twice would warn twice about one bad value.
+        if not (entry and caller_metadata is entry.get("metadata")):
+            explicit = trial_policy.trial_of_entry(
+                {"path": video_path, "metadata": caller_metadata or {}}
+            )
         source = entry if entry else {"path": video_path or "", "metadata": resolved_metadata}
         return trial_policy.resolve_entry_trial(source, project_data, explicit=explicit)
 
@@ -562,10 +568,10 @@ class OutputRegistrationManager:
         resolved in memory (stored > pattern > 1) and written to this fresh dict
         only, never to the entry (read-only migration).
         """
+        # ``metadata`` was just built from the entry, so its trial IS the stored one:
+        # the entry alone is read (once, and its warnings name the video).
         source = video_entry or {"path": str(video_path or ""), "metadata": metadata}
-        trial = trial_policy.resolve_entry_trial(
-            source, project_data, explicit=trial_policy.trial_of_entry({"metadata": metadata})
-        )
+        trial = trial_policy.resolve_entry_trial(source, project_data)
         if trial is not None:
             trial_policy.set_trial({"metadata": metadata}, trial)
 

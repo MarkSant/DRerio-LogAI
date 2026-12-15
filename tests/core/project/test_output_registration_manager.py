@@ -861,6 +861,56 @@ class TestTrialFolders:
             self._subject(tmp_path) / "Tentativa_1"
         )
 
+    @staticmethod
+    def _corrupt_trial_warnings(logs: list) -> list[tuple]:
+        return [
+            (e["event"], e.get("path"), e.get("value"))
+            for e in logs
+            if e["event"] == "trial_policy.entry_trial.invalid"
+        ]
+
+    def test_a_corrupt_stored_trial_is_warned_once_naming_the_video(self, tmp_path: Path):
+        """Hub review #5: the warning names the video, and the caller passing the
+        entry's own metadata does not make it a second, path-less "explicit" read."""
+        import structlog.testing
+
+        pm = self._manager(tmp_path)
+        video = "/in/VideosGC-Dia1/GC1-2.mp4"
+        entry = pm.find_video_entry(path=video)
+        assert entry is not None
+        entry["metadata"]["trial"] = "x"
+
+        with structlog.testing.capture_logs() as logs:
+            res = pm.resolve_results_directory(
+                "GC1-2", video_path=video, metadata=entry["metadata"]
+            )
+            derived = pm.derive_processing_metadata(video_path=video, experiment_id="GC1-2")
+
+        assert res == self._subject(tmp_path) / "Tentativa_2"  # falls to the pattern
+        assert derived["trial"] == 2
+        assert self._corrupt_trial_warnings(logs) == [
+            ("trial_policy.entry_trial.invalid", video, "'x'"),
+            ("trial_policy.entry_trial.invalid", video, "'x'"),
+        ]  # one per call, never path-less
+
+    def test_a_corrupt_explicit_trial_names_the_video(self, tmp_path: Path):
+        import structlog.testing
+
+        pm = self._manager(tmp_path)
+        video = "/in/VideosGC-Dia1/GC1-2.mp4"
+
+        with structlog.testing.capture_logs() as logs:
+            res = pm.resolve_results_directory(
+                "GC1-2",
+                video_path=video,
+                metadata={"group": "GC", "day": 1, "subject": 1, "trial": 0},
+            )
+
+        assert res == self._subject(tmp_path) / "Tentativa_2"
+        assert self._corrupt_trial_warnings(logs) == [
+            ("trial_policy.entry_trial.invalid", video, "0")
+        ]
+
     def test_a_trial_in_the_callers_metadata_is_explicit(self, tmp_path: Path):
         pm = self._manager(tmp_path)
 

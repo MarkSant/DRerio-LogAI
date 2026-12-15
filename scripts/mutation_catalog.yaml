@@ -8994,6 +8994,14 @@ _load_registry()"
     tests:
       - tests/core/project/test_output_registration_manager.py
     mutations:
+      - id: explicit-read-is-pathless
+        description: "o aviso de tentativa corrompida do chamador deixa de nomear o video"
+        find: '{"path": video_path, "metadata": caller_metadata or {}}'
+        replace: '{"metadata": caller_metadata or {}}'
+      - id: entry-metadata-read-twice
+        description: "o metadata do proprio entry devolvido pelo chamador e lido de novo (aviso duplo)"
+        find: 'if not (entry and caller_metadata is entry.get("metadata")):'
+        replace: "if True:"
       - id: batch-sequential-without-trial
         description: "as pastas do lote sequencial multi-aquario perdem a Tentativa_N"
         find: |-
@@ -9016,8 +9024,12 @@ _load_registry()"
         replace: "return subject_dir"
       - id: caller-trial-ignored
         description: "a tentativa que o chamador passa (ao vivo) e ignorada"
-        find: 'explicit = trial_policy.trial_of_entry({"metadata": caller_metadata or {}})'
-        replace: "explicit = None"
+        find: |-
+          explicit = trial_policy.trial_of_entry(
+                          {"path": video_path, "metadata": caller_metadata or {}}
+                      )
+        replace: |-
+          explicit = None
       - id: entry-not-looked-up
         description: "a tentativa gravada no entry do video deixa de ser lida"
         find: "entry = find_video_entry_fn(path=video_path) if find_video_entry_fn and video_path else None"
