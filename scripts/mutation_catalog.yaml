@@ -9224,6 +9224,10 @@ _load_registry()"
         replace: |-
           if False:
                           msg += _(
+      - id: failures-zero-based
+        description: "a lista de falhas volta a numerar os aquarios a partir de 0"
+        find: 'str(f + 1) if isinstance(f, int) else str(f)'
+        replace: 'str(f)'
       - id: reason-not-shown
         description: "o resumo final deixa de dizer por que o aquario foi recusado"
         find: 'for aq_id, folder, foreign, error in ctx.get("refused", []):'

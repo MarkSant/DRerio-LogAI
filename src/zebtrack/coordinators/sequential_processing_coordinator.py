@@ -688,7 +688,9 @@ class SequentialProcessingCoordinator(BaseCoordinator):
             done=len(completed), total=total
         )
         if failed:
-            msg += _("\n\n❌ Failures: {names}").format(names=", ".join(str(f) for f in failed))
+            # Aquarium ids are 0-based; the user reads "Aquarium 1", as below.
+            names = ", ".join(str(f + 1) if isinstance(f, int) else str(f) for f in failed)
+            msg += _("\n\n❌ Failures: {names}").format(names=names)
         for aq_id, folder, foreign, error in ctx.get("refused", []):
             if error is not None:
                 msg += _(

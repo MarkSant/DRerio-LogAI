@@ -498,3 +498,22 @@ def test_the_summary_says_an_aquarium_folder_could_not_be_read(coordinator):
     assert "Aquarium 1 was not processed: its folder could not be read (denied)" in message
     assert "/p/Sujeito_01" in message
     assert "another video" not in message
+
+
+def test_the_summary_numbers_failed_aquariums_from_one(coordinator):
+    """Hub review #9: the failures list said "0" for the aquarium the next
+    paragraph calls "Aquarium 1"."""
+    coordinator._sequential_context = {
+        "video_path": "VID.mp4",
+        "completed": [1],
+        "failed": [0, 2],
+    }
+
+    coordinator._finalize_sequential_processing()
+
+    (event,) = [
+        call.args[0]
+        for call in coordinator.event_bus.publish.call_args_list
+        if call.args[0].type.name == "UI_SHOW_WARNING"
+    ]
+    assert "Failures: 1, 3" in event.data["message"]
