@@ -8,8 +8,8 @@ then owned by the hub). Related: [Barnes v8.1 plan](../../v8.1/barnes/PLAN.md),
 ## Context
 
 The lab protocol (`PROTOCOLO DE ANÁLISE DO LABIRINTO DE BARNES`, 18 numbered steps) and the
-lab's manual scoring sheet (`Treinos - Barnes (Youssef).xlsx`) expose two gaps. Both live in the
-user's folder `C:\Users\santa\OneDrive\Desktop\Anchieta_ratos\`, next to
+lab's manual scoring sheet (the training-trials workbook) expose two gaps. Both are private lab
+files kept outside the repository, next to the videos folder
 `VideosGC-Dia1\`: group GC, day 1, 15 animals × 3 sequential trials, files named
 `GC<animal>-<trial>.mp4` (`GC1-1.mp4` … `GC15-3.mp4`).
 
