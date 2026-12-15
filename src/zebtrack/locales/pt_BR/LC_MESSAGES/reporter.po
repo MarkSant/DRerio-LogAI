@@ -325,7 +325,7 @@ msgstr "Detalhes de validação adicionados"
 
 #: src/zebtrack/analysis/reporters/barnes_section.py
 msgid "A censored latency (≥) means the event did not happen before the end of the trial: the value is the trial ceiling, a lower bound, not a measurement."
-msgstr "Uma latência censurada (≥) significa que o evento não ocorreu antes do fim do ensaio: o valor é o teto do ensaio, um limite inferior, não uma medida."
+msgstr "Uma latência censurada (≥) significa que o evento não ocorreu antes do fim da tentativa: o valor é o teto da tentativa, um limite inferior, não uma medida."
 
 #: src/zebtrack/analysis/reporters/barnes_section.py
 msgid "Animal"
@@ -389,7 +389,7 @@ msgstr "Primeiro buraco visitado (deslocamento em relação ao alvo)"
 
 #: src/zebtrack/analysis/reporters/barnes_section.py
 msgid "Fraction of trials"
-msgstr "Fração dos ensaios"
+msgstr "Fração das tentativas"
 
 #: src/zebtrack/analysis/reporters/barnes_section.py
 msgid "Group"
@@ -409,7 +409,7 @@ msgstr "Curvas de aprendizagem"
 
 #: src/zebtrack/analysis/reporters/barnes_section.py
 msgid "Learning curves (mean ± SEM; hollow = censored trials, k/n)"
-msgstr "Curvas de aprendizagem (média ± EPM; vazado = ensaios censurados, k/n)"
+msgstr "Curvas de aprendizagem (média ± EPM; vazado = tentativas censuradas, k/n)"
 
 #: src/zebtrack/analysis/reporters/barnes_section.py
 msgid "More than one animal was tracked; the Barnes metrics need a single animal."
@@ -425,11 +425,11 @@ msgstr "N/D (nenhum buraco foi visitado)"
 
 #: src/zebtrack/analysis/reporters/barnes_section.py
 msgid "No Barnes trial with computed metrics is in this report."
-msgstr "Nenhum ensaio de Barnes com métricas calculadas está neste relatório."
+msgstr "Nenhuma tentativa de Barnes com métricas calculadas está neste relatório."
 
 #: src/zebtrack/analysis/reporters/barnes_section.py
 msgid "Not applicable (probe trial: there is no escape box)"
-msgstr "Não se aplica (ensaio de sonda: não há caixa de fuga)"
+msgstr "Não se aplica (tentativa de sonda: não há caixa de fuga)"
 
 #: src/zebtrack/analysis/reporters/barnes_section.py
 msgid "Not measured (the analysis window has no burrow-entry rule)"
@@ -461,11 +461,11 @@ msgstr "Sonda"
 
 #: src/zebtrack/analysis/reporters/barnes_section.py
 msgid "Probe trial"
-msgstr "Ensaio de sonda"
+msgstr "Tentativa de sonda"
 
 #: src/zebtrack/analysis/reporters/barnes_section.py
 msgid "Probe trial by group (mean ± SEM)"
-msgstr "Ensaio de sonda por grupo (média ± EPM)"
+msgstr "Tentativa de sonda por grupo (média ± EPM)"
 
 #: src/zebtrack/analysis/reporters/barnes_section.py
 msgid "Random"
@@ -525,7 +525,7 @@ msgstr "O vídeo não tem ROIs; as métricas de Barnes precisam das ROIs dos bur
 
 #: src/zebtrack/analysis/reporters/barnes_section.py
 msgid "There is no trajectory inside the trial to measure."
-msgstr "Não há trajetória dentro do ensaio para medir."
+msgstr "Não há trajetória dentro da tentativa para medir."
 
 #: src/zebtrack/analysis/reporters/barnes_section.py
 msgid "Time in the target quadrant"
@@ -541,7 +541,7 @@ msgstr "Treino"
 
 #: src/zebtrack/analysis/reporters/barnes_section.py
 msgid "Training trials, mean ± SEM per group and day. A censored latency (the event did not happen before the end of the trial) is counted at the trial ceiling: it is a lower bound, not a measurement. The number of censored trials is shown next to each latency."
-msgstr "Ensaios de treino, média ± EPM por grupo e dia. Uma latência censurada (o evento não ocorreu antes do fim do ensaio) é contada no teto do ensaio: é um limite inferior, não uma medida. O número de ensaios censurados aparece ao lado de cada latência."
+msgstr "Tentativas de treino, média ± EPM por grupo e dia. Uma latência censurada (o evento não ocorreu antes do fim da tentativa) é contada no teto da tentativa: é um limite inferior, não uma medida. O número de tentativas censuradas aparece ao lado de cada latência."
 
 #: src/zebtrack/analysis/reporters/barnes_section.py
 msgid "Trajectory and hole visits"
@@ -549,15 +549,15 @@ msgstr "Trajetória e visitas aos buracos"
 
 #: src/zebtrack/analysis/reporters/barnes_section.py
 msgid "Trial"
-msgstr "Ensaio"
+msgstr "Tentativa"
 
 #: src/zebtrack/analysis/reporters/barnes_section.py
 msgid "Trial type"
-msgstr "Tipo de ensaio"
+msgstr "Tipo de tentativa"
 
 #: src/zebtrack/analysis/reporters/barnes_section.py
 msgid "Trials"
-msgstr "Ensaios"
+msgstr "Tentativas"
 
 #: src/zebtrack/analysis/reporters/barnes_section.py
 msgid "Visits by hole distance (distance: visits): {pairs}"
