@@ -3893,11 +3893,10 @@ def test_the_split_options_of_validate_need_a_split_file_to_mean_anything(tmp_pa
 
 def test_no_lab_member_is_named_in_the_validation_tool_or_its_guide():
     root = Path(bv.__file__).resolve().parents[1]
-    owned = [
-        root / "scripts" / "barnes_validation.py",
-        root / "docs" / "tasks" / "v8.1" / "barnes" / "VALIDATION.md",
-        Path(__file__),
-    ]
+    guide = root / "docs" / "tasks" / "v8.1" / "barnes" / "VALIDATION.md"
+    # the mutation runner's private copy has no docs/ folder: the guide is read where it exists
+    owned = [root / "scripts" / "barnes_validation.py", Path(__file__)]
+    owned += [guide] if guide.is_file() else []
     needle = "You" + "ssef"  # spelled in two parts so this file does not name them either
 
     assert [p.name for p in owned if needle in p.read_text(encoding="utf-8")] == []
