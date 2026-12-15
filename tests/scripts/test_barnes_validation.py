@@ -796,7 +796,7 @@ def test_probe_sheet_score_attempts_and_first_error_presence():
             "group": "A",
             "day": 1,
             "subject": 1,
-            "probe_score": 1,
+            "first_hole_score": 1,
             "first_error_latency_s": math.nan,
             "attempts": 1,
         },
@@ -804,7 +804,7 @@ def test_probe_sheet_score_attempts_and_first_error_presence():
             "group": "A",
             "day": 1,
             "subject": 2,
-            "probe_score": 4,
+            "first_hole_score": 4,
             "first_error_latency_s": 12.0,
             "attempts": 3,
         },
@@ -812,7 +812,7 @@ def test_probe_sheet_score_attempts_and_first_error_presence():
             "group": "A",
             "day": 1,
             "subject": 3,
-            "probe_score": 10,
+            "first_hole_score": 10,
             "first_error_latency_s": 5.0,
             "attempts": 6,
         },
@@ -820,7 +820,7 @@ def test_probe_sheet_score_attempts_and_first_error_presence():
             "group": "A",
             "day": 1,
             "subject": 4,
-            "probe_score": 2,
+            "first_hole_score": 2,
             "first_error_latency_s": 8.0,
             "attempts": 2,
         },
@@ -2360,7 +2360,7 @@ def test_import_wide_gives_one_row_per_animal_day_and_trial(tmp_path):
     assert first.encounter_latency_s == 33 and first.entry_latency_s == 44
     assert first.strategy == "Direta"
     assert (first.target_quadrant_time_s, first.outside_quadrant_time_s) == (33.5, 10.5)
-    assert (first.probe_score, first.path_length_cm) == (2, 915.25)
+    assert (first.first_hole_score, first.path_length_cm) == (2, 915.25)
     second = table[(table.subject == "1") & (table.trial == 2)].iloc[0]
     assert (second.video, second.encounter_latency_s) == ("TG1-2.mp4", 34)
 
@@ -2400,7 +2400,7 @@ def test_import_wide_tolerates_irregular_headers_and_maps_each_one(tmp_path):
         "strategy": ["E", "L"],
         "target_quadrant_time_s": ["F", "M"],
         "outside_quadrant_time_s": ["G", "N"],
-        "probe_score": ["H", "O"],
+        "first_hole_score": ["H", "O"],
         "path_length_cm": ["I", "P"],
     }
 
@@ -3446,3 +3446,53 @@ def test_cli_split_options_build_a_three_way_split_and_refuse_half_given_ones(tm
         bv._split_spec_from(parser.parse_args([*base, "--test-subjects", "1"]))
     with pytest.raises(bv.ValidationInputError, match="cannot read the split file"):
         bv._split_spec_from(parser.parse_args([*base, "--split-file", str(tmp_path / "no.json")]))
+
+
+# --- the lab's "Score Erro (1-10)" is the first-hole score ---------------------------------------
+
+
+def test_the_lab_score_column_is_named_first_hole_score_and_probe_score_is_an_alias(tmp_path):
+    csv = tmp_path / "p.csv"
+    pd.DataFrame({"g": ["A"], "d": [1], "s": [3], "sc": [4]}).to_csv(csv, index=False)
+    for field in ("first_hole_score", "probe_score"):
+        mapping = tmp_path / f"m_{field}.yaml"
+        mapping.write_text(
+            "sheets:\n  probe:\n    file: p.csv\n"
+            f"    columns: {{group: g, day: d, subject: s, {field}: sc}}\n",
+            encoding="utf-8",
+        )
+
+        tables, _ = bv.load_lab_tables(bv.load_mapping(mapping))
+
+        assert tables["probe"].loc[0, "first_hole_score"] == 4
+        assert "probe_score" not in tables["probe"].columns
+
+
+def test_the_wide_import_names_the_score_first_hole_score(tmp_path):
+    spec = bv.WideSpec(file=_wide_workbook(tmp_path), group="TG")
+    wide = bv.read_wide_sheet(spec)
+
+    mapping = bv.wide_mapping(wide, spec, long_file="lab_long.csv", censor_at_s=180.0)
+
+    assert "first_hole_score" in wide.table.columns and "probe_score" not in wide.table.columns
+    assert "first_hole_score" in mapping["sheets"]["probe"]["columns"]
+
+
+def test_rows_where_toca_plus_fora_is_not_the_entry_latency_are_flagged_by_row(tmp_path):
+    # trial 1 of TG-1: 33.5 + 10.5 = 44 = entry (fine); TG-2's second trial: 90 + 90 != 200
+    rows = [
+        ["TG-1", 33, 44, "Direta", 33.5, 10.5, 2, 915.25],
+        ["TG-2", 20, 200, "Direta", 90.0, 90.0, 2, 800.0],
+        ["TG-3", 20, 25, "Direta", 20.0, 5.4, 2, 700.0],  # 25.4 vs 25: rounding, not flagged
+    ]
+    spec = bv.WideSpec(file=_wide_workbook(tmp_path, rows=rows), group="TG")
+
+    wide = bv.read_wide_sheet(spec)
+    paths = bv.write_wide_import(tmp_path / "out", wide, spec, censor_at_s=180.0)
+
+    assert wide.quadrant_mismatches == ["row 5 (day 1, trial 1)"]
+    report = paths["report"].read_text(encoding="utf-8")
+    assert "Rows where Toca + Fora differs from the entry latency (1)" in report
+    assert "row 5 (day 1, trial 1)" in report
+    for value in ("200", "90.0"):
+        assert f" {value} " not in report.split("Rows where Toca")[1]

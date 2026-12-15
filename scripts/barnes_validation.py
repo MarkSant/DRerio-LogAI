@@ -93,7 +93,7 @@ SHEET_FIELDS: Final[dict[str, tuple[str, ...]]] = {
         "subject",
         "trial",
         "start_time_s",
-        "probe_score",
+        "first_hole_score",
         "first_error_latency_s",
         "attempts",
     ),
@@ -120,7 +120,9 @@ _TIME_FIELDS: Final = (
     "target_quadrant_time_s",
     "outside_quadrant_time_s",
 )
-_COUNT_FIELDS: Final = ("primary_errors", "total_errors", "probe_score", "attempts")
+_COUNT_FIELDS: Final = ("primary_errors", "total_errors", "first_hole_score", "attempts")
+#: Names an older mapping may still use for a lab field: read as the canonical one.
+_LAB_FIELD_ALIASES: Final = {"probe_score": "first_hole_score"}
 #: Plain numbers (a distance in cm), read with the decimal comma tolerated.
 _NUMBER_FIELDS: Final = ("path_length_cm",)
 _FLAG_FIELDS: Final = ("encounter_censored", "entry_censored")
@@ -788,7 +790,7 @@ sheets:
       group: Grupo
       day: Dia
       subject: Animal
-      probe_score: "Score 1o buraco"
+      first_hole_score: "Score 1o buraco"      # the lab's "Score Erro (1-10)"
       first_error_latency_s: "Latencia 1o erro (s)"
       attempts: "Tentativas"
 
@@ -952,6 +954,7 @@ def _parse_sheet(name: str, block: Any, *, base: Path) -> SheetSpec:
     columns_raw = block.get("columns")
     if not isinstance(columns_raw, Mapping) or not columns_raw:
         raise ValidationInputError(f"sheets.{name}.columns is required")
+    columns_raw = {_LAB_FIELD_ALIASES.get(str(k), str(k)): v for k, v in columns_raw.items()}
     allowed = SHEET_FIELDS[name]
     unknown = [k for k in columns_raw if k not in allowed]
     if unknown:
@@ -1112,7 +1115,7 @@ WIDE_COLUMN_RULES: Final[tuple[tuple[str, str], ...]] = (
     ("strategy", r"\b(?:estrategia|strategy)\b"),
     ("target_quadrant_time_s", r"\b(?:quadrante|quadrant)\b.*\b(?:toca|target|alvo)\b"),
     ("outside_quadrant_time_s", r"\b(?:quadrante|quadrant)\b.*\b(?:fora|outside)\b"),
-    ("probe_score", r"\bscore\b"),
+    ("first_hole_score", r"\bscore\b"),
     ("path_length_cm", r"\b(?:distancia|distance)\b"),
 )
 WIDE_FIELDS: Final = tuple(name for name, _ in WIDE_COLUMN_RULES)
@@ -1166,6 +1169,8 @@ class WideImport:
     unmapped_headers: list[str] = field(default_factory=list)
     unreadable_cells: list[str] = field(default_factory=list)
     unreadable_animals: list[str] = field(default_factory=list)
+    #: Trials whose Toca + Fora is not the entry latency (by sheet row, never by value).
+    quadrant_mismatches: list[str] = field(default_factory=list)
     mapped: dict[str, list[str]] = field(default_factory=dict)
     blocks: list[tuple[int, int]] = field(default_factory=list)
     empty_blocks: int = 0
@@ -1265,6 +1270,7 @@ def _animal_column(grid: pd.DataFrame, spec: WideSpec, rows: Sequence[int]) -> i
 def _wide_rules(spec: WideSpec) -> list[tuple[str, re.Pattern[str]]]:
     rules: list[tuple[str, re.Pattern[str]]] = []
     for name, pattern in (*spec.column_rules, *WIDE_COLUMN_RULES):
+        name = _LAB_FIELD_ALIASES.get(name, name)
         if name not in WIDE_FIELDS:
             raise ValidationInputError(
                 f"unknown field '{name}' in the column map; use {WIDE_FIELDS}"
@@ -1445,6 +1451,11 @@ def _wide_notes(table: pd.DataFrame, spec: WideSpec, result: WideImport) -> list
                 .abs()
                 .le(_QUADRANT_SUM_TOLERANCE_S)
             )
+            result.quadrant_mismatches = [
+                f"row {int(table.loc[i, 'source_row'])} "
+                f"(day {table.loc[i, 'day']}, trial {table.loc[i, 'trial']})"
+                for i in both.index[~close]
+            ]
             notes.append(
                 f"Quadrant times: 'Toca + Fora' equals the entry latency (within "
                 f"{_QUADRANT_SUM_TOLERANCE_S:g} s) in {int(close.sum())} of {len(both)} trial(s) "
@@ -1504,7 +1515,7 @@ def wide_mapping(
     layout = {
         "latencies": ("encounter_latency_s", "entry_latency_s"),
         "strategy": ("strategy",),
-        "probe": ("probe_score",),
+        "probe": ("first_hole_score",),
         "spatial": ("target_quadrant_time_s", "outside_quadrant_time_s", "path_length_cm"),
     }
     for name, columns in layout.items():
@@ -1564,6 +1575,7 @@ def write_wide_import(
         ("Columns that matched no field", wide.unmapped_headers),
         ("Cells that could not be read", wide.unreadable_cells),
         ("Animal cells that could not be read", wide.unreadable_animals),
+        ("Rows where Toca + Fora differs from the entry latency", wide.quadrant_mismatches),
     ):
         lines += [f"## {title} ({len(items)})", ""]
         lines += [f"- {item}" for item in items[:100]] or ["- none"]
@@ -2170,10 +2182,10 @@ def compare_sheet(
         if has("lab", "strategy"):
             block["strategy"] = _strategy_block(pairs)
     elif name == "probe":
-        if has("lab", "probe_score"):
+        if has("lab", "first_hole_score"):
             block["score"] = count_block(
                 col("app", "first_hole_score").to_numpy(dtype=float),
-                col("lab", "probe_score").to_numpy(dtype=float),
+                col("lab", "first_hole_score").to_numpy(dtype=float),
             )
         if has("lab", "attempts"):
             block["attempts"] = count_block(
