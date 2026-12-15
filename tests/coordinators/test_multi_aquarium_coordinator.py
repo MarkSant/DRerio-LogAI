@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -591,6 +592,267 @@ class TestRelocationIntoSharedFolders:
 
         assert (old_dir / "3_CoordMovimento_A_aq1.parquet").read_text() == "A"
         assert self._warnings(publish) == []
+
+
+class TestRelocationReportsWhatItRefused:
+    """TASK-089 S1b: the relocation returns the aquariums it left in place."""
+
+    _folder = staticmethod(TestRelocationIntoSharedFolders._folder)
+    _entry = staticmethod(TestRelocationIntoSharedFolders._entry)
+    _config = staticmethod(TestRelocationIntoSharedFolders._config)
+    _warnings = staticmethod(TestRelocationIntoSharedFolders._warnings)
+    _setup = staticmethod(TestRelocationIntoSharedFolders._setup)
+
+    def test_a_refused_aquarium_is_returned(self, coordinator, tmp_path):
+        old_dir = self._folder(tmp_path, "Sujeito_Indefinido")
+        (old_dir / "3_CoordMovimento_A_aq1.parquet").write_text("A")
+        new_dir = self._folder(tmp_path, "Grupo_G", "Dia_01", "Sujeito_S")
+        (new_dir / "3_CoordMovimento_B_aq1.parquet").write_text("B")
+        self._setup(coordinator, tmp_path, new_dir)
+
+        with patch.object(coordinator, "_publish_event"):
+            refused = coordinator._relocate_multi_aquarium_folders(
+                str(tmp_path / "A.mp4"), self._entry(old_dir), [self._config()]
+            )
+
+        assert refused == [0]
+
+    def test_a_move_that_happens_is_not_returned(self, coordinator, tmp_path):
+        old_dir = self._folder(tmp_path, "Sujeito_Indefinido")
+        (old_dir / "3_CoordMovimento_A_aq1.parquet").write_text("A")
+        new_dir = tmp_path / "Grupo_G" / "Dia_01" / "Sujeito_S"
+        self._setup(coordinator, tmp_path, new_dir)
+
+        refused = coordinator._relocate_multi_aquarium_folders(
+            str(tmp_path / "A.mp4"), self._entry(old_dir), [self._config()]
+        )
+
+        assert refused == []
+
+    def test_an_entry_without_outputs_and_a_missing_project_return_nothing(
+        self, coordinator, tmp_path
+    ):
+        assert coordinator._relocate_multi_aquarium_folders("A.mp4", {}, [self._config()]) == []
+        coordinator.project_manager.project_path = None
+        entry = self._entry(tmp_path)
+
+        assert coordinator._relocate_multi_aquarium_folders("A.mp4", entry, [self._config()]) == []
+
+    def test_only_the_refused_one_of_two_is_returned(self, coordinator, tmp_path):
+        old_0 = self._folder(tmp_path, "Sujeito_Indefinido_1")
+        old_1 = self._folder(tmp_path, "Sujeito_Indefinido_2")
+        (old_0 / "3_CoordMovimento_A_aq1.parquet").write_text("0")
+        (old_1 / "3_CoordMovimento_A_aq2.parquet").write_text("1")
+        taken = self._folder(tmp_path, "Grupo_G", "Dia_01", "Sujeito_taken")
+        (taken / "3_CoordMovimento_B_aq1.parquet").write_text("B")
+        free = tmp_path / "Grupo_G" / "Dia_01" / "Sujeito_free"
+        entry = {
+            "multi_aquarium_outputs": {
+                "0": {"results_dir": str(old_0)},
+                "1": {"results_dir": str(old_1)},
+            }
+        }
+        coordinator.project_manager.project_path = str(tmp_path)
+        coordinator.project_manager.resolve_results_directory.side_effect = [free, taken]
+        coordinator.project_manager.get_all_videos.return_value = []
+
+        with patch.object(coordinator, "_publish_event"):
+            refused = coordinator._relocate_multi_aquarium_folders(
+                str(tmp_path / "A.mp4"), entry, [self._config(0), self._config(1)]
+            )
+
+        assert refused == [1]
+
+    def test_the_warning_says_the_assignment_was_not_applied(self, coordinator, tmp_path):
+        old_dir = self._folder(tmp_path, "Sujeito_Indefinido")
+        (old_dir / "3_CoordMovimento_A_aq1.parquet").write_text("A")
+        new_dir = self._folder(tmp_path, "Grupo_G", "Dia_01", "Sujeito_S")
+        (new_dir / "3_CoordMovimento_B_aq1.parquet").write_text("B")
+        self._setup(coordinator, tmp_path, new_dir)
+
+        with patch.object(coordinator, "_publish_event") as publish:
+            coordinator._relocate_multi_aquarium_folders(
+                str(tmp_path / "A.mp4"), self._entry(old_dir), [self._config()]
+            )
+
+        (message,) = self._warnings(publish)
+        assert "group, subject and day you chose for it were not applied" in message
+
+    def test_a_move_that_fails_is_returned_and_the_user_is_told(self, coordinator, tmp_path):
+        old_dir = self._folder(tmp_path, "Sujeito_Indefinido")
+        (old_dir / "3_CoordMovimento_A_aq1.parquet").write_text("A")
+        new_dir = tmp_path / "Grupo_G" / "Dia_01" / "Sujeito_S"
+        entry = self._entry(old_dir)
+        self._setup(coordinator, tmp_path, new_dir)
+
+        with (
+            patch.object(coordinator, "_publish_event") as publish,
+            patch("shutil.move", side_effect=OSError("disk is read-only")),
+        ):
+            refused = coordinator._relocate_multi_aquarium_folders(
+                str(tmp_path / "A.mp4"), entry, [self._config()]
+            )
+
+        assert refused == [0]
+        assert entry["multi_aquarium_outputs"]["0"]["results_dir"] == str(old_dir)
+        (message,) = self._warnings(publish)
+        assert "could not be moved" in message and "disk is read-only" in message
+        assert str(old_dir) in message and "A.mp4" in message
+        assert "group, subject and day you chose for it were not applied" in message
+
+
+class TestAssignmentKeepsTheDesignOfRefusedAquariums:
+    """TASK-089 S1b: metadata never points to a folder the files are not in."""
+
+    @staticmethod
+    def _aquarium(aq_id):
+        return SimpleNamespace(id=aq_id, group="Old", subject_id=f"OldS{aq_id}", day="9")
+
+    def _run(self, coordinator, tmp_path, *, taken_for, configs=None, entry_extra=None):
+        """Assign two aquariums; ``taken_for`` lists those whose new folder is occupied."""
+        video = str(tmp_path / "A.mp4")
+        multi = SimpleNamespace(aquariums=[self._aquarium(0), self._aquarium(1)])
+        olds = {}
+        outputs = {}
+        for aq_id in (0, 1):
+            old = tmp_path / f"Sujeito_Indefinido_{aq_id}"
+            old.mkdir()
+            (old / f"3_CoordMovimento_A_aq{aq_id + 1}.parquet").write_text("A")
+            olds[aq_id] = old
+            outputs[str(aq_id)] = {
+                "results_dir": str(old),
+                "group": "Old",
+                "subject_id": f"OldS{aq_id}",
+                "day": "9",
+            }
+        targets = {}
+        for aq_id in (0, 1):
+            target = tmp_path / "Grupo_G" / "Dia_01" / f"Sujeito_S{aq_id}"
+            if aq_id in taken_for:
+                target.mkdir(parents=True)
+                (target / f"3_CoordMovimento_B_aq{aq_id + 1}.parquet").write_text("B")
+            targets[aq_id] = target
+        entry: dict[str, Any] = {
+            "path": video,
+            "metadata": {"group": "Old", "subject": "OldS0", "day": "9"},
+            "multi_aquarium_outputs": outputs,
+            **(entry_extra or {}),
+        }
+        pm = coordinator.project_manager
+        pm.project_path = str(tmp_path)
+        pm.get_multi_aquarium_zone_data.return_value = multi
+        pm.find_video_entry.return_value = entry
+        pm.get_all_videos.return_value = [entry]
+        pm.resolve_results_directory.side_effect = [targets[0], targets[1]]
+        payload = {
+            "configs": configs
+            or [
+                {"aquarium_id": 0, "group": "G", "subject_id": "S0", "day": "1"},
+                {"aquarium_id": 1, "group": "G", "subject_id": "S1", "day": "1"},
+            ],
+            "video_path": video,
+        }
+
+        with (
+            patch.object(coordinator, "_publish_event") as publish,
+            patch(
+                "zebtrack.core.project.zone_manager.ZoneManager.multi_aquarium_zone_data_to_dict",
+                side_effect=lambda data: {
+                    "design": [(a.id, a.group, a.subject_id, a.day) for a in data.aquariums]
+                },
+            ),
+        ):
+            coordinator._on_aquarium_assignment_completed(payload)
+        return multi, entry, olds, targets, publish
+
+    def test_moves_that_succeed_apply_the_whole_design_as_before(self, coordinator, tmp_path):
+        multi, entry, _olds, targets, _publish = self._run(coordinator, tmp_path, taken_for=[])
+
+        assert [(a.group, a.subject_id, a.day) for a in multi.aquariums] == [
+            ("G", "S0", "1"),
+            ("G", "S1", "1"),
+        ]
+        assert entry["metadata"] == {"group": "G", "subject": "S0", "day": "1"}
+        assert entry["multi_aquarium_outputs"]["0"]["subject_id"] == "S0"
+        assert entry["multi_aquarium_outputs"]["1"]["results_dir"] == str(targets[1])
+        assert entry["multi_aquarium_zone_data"] == {
+            "design": [(0, "G", "S0", "1"), (1, "G", "S1", "1")]
+        }
+
+    def test_a_refused_aquarium_keeps_its_old_group_subject_and_day(self, coordinator, tmp_path):
+        multi, entry, olds, targets, publish = self._run(coordinator, tmp_path, taken_for=[1])
+
+        refused_zone = multi.aquariums[1]
+        assert (refused_zone.group, refused_zone.subject_id, refused_zone.day) == (
+            "Old",
+            "OldS1",
+            "9",
+        )
+        output = entry["multi_aquarium_outputs"]["1"]
+        assert (output["group"], output["subject_id"], output["day"]) == ("Old", "OldS1", "9")
+        assert output["results_dir"] == str(olds[1])
+        assert (olds[1] / "3_CoordMovimento_A_aq2.parquet").exists()
+        assert any(call.args[0] == UIEvents.UI_SHOW_WARNING for call in publish.call_args_list)
+
+    def test_the_aquarium_that_moved_takes_the_new_design(self, coordinator, tmp_path):
+        multi, entry, _olds, targets, _publish = self._run(coordinator, tmp_path, taken_for=[1])
+
+        moved = multi.aquariums[0]
+        assert (moved.group, moved.subject_id, moved.day) == ("G", "S0", "1")
+        output = entry["multi_aquarium_outputs"]["0"]
+        assert (output["group"], output["subject_id"], output["day"]) == ("G", "S0", "1")
+        assert output["results_dir"] == str(targets[0])
+        assert (targets[0] / "3_CoordMovimento_A_aq1.parquet").exists()
+
+    def test_the_serialised_design_and_the_saved_zones_follow_the_reverted_values(
+        self, coordinator, tmp_path
+    ):
+        multi, entry, _olds, _targets, _publish = self._run(coordinator, tmp_path, taken_for=[1])
+
+        assert entry["multi_aquarium_zone_data"] == {
+            "design": [(0, "G", "S0", "1"), (1, "Old", "OldS1", "9")]
+        }
+        saved = coordinator.project_manager.save_multi_aquarium_zone_data
+        assert saved.call_count == 2
+        assert all(call.args[1] is multi for call in saved.call_args_list)
+
+    def test_the_video_metadata_keeps_the_old_values_when_the_first_aquarium_is_refused(
+        self, coordinator, tmp_path
+    ):
+        multi, entry, _olds, _targets, _publish = self._run(coordinator, tmp_path, taken_for=[0])
+
+        assert entry["metadata"] == {"group": "Old", "subject": "OldS0", "day": "9"}
+        assert multi.aquariums[0].subject_id == "OldS0"
+        assert multi.aquariums[1].subject_id == "S1"
+
+    def test_the_video_metadata_takes_the_new_values_when_only_a_later_aquarium_is_refused(
+        self, coordinator, tmp_path
+    ):
+        _multi, entry, _olds, _targets, _publish = self._run(coordinator, tmp_path, taken_for=[1])
+
+        assert entry["metadata"] == {"group": "G", "subject": "S0", "day": "1"}
+
+    def test_a_field_the_aquarium_never_had_is_removed_again(self, coordinator, tmp_path):
+        multi, entry, _olds, _targets, _publish = self._run(
+            coordinator,
+            tmp_path,
+            taken_for=[0],
+            entry_extra={"metadata": {}},
+        )
+
+        assert entry["metadata"] == {}
+
+    def test_when_every_aquarium_is_refused_nothing_of_the_design_is_applied(
+        self, coordinator, tmp_path
+    ):
+        multi, entry, _olds, _targets, _publish = self._run(coordinator, tmp_path, taken_for=[0, 1])
+
+        assert [(a.group, a.subject_id, a.day) for a in multi.aquariums] == [
+            ("Old", "OldS0", "9"),
+            ("Old", "OldS1", "9"),
+        ]
+        assert entry["metadata"] == {"group": "Old", "subject": "OldS0", "day": "9"}
+        assert all(out["group"] == "Old" for out in entry["multi_aquarium_outputs"].values())
 
 
 class TestResolveSingleAnimalMode:

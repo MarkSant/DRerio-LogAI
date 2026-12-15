@@ -46,6 +46,12 @@ if TYPE_CHECKING:
 
 log = structlog.get_logger()
 
+# What an aquarium assignment writes, and under which names: on the zone's aquarium, on the
+# entry's per-aquarium outputs, and on the entry's video-level metadata.
+_ZONE_ASSIGNMENT_FIELDS = ("group", "subject_id", "day")
+_OUTPUT_ASSIGNMENT_FIELDS = ("group", "subject_id", "day")
+_METADATA_ASSIGNMENT_FIELDS = ("group", "subject", "day")
+
 
 def _payload_get(payload: payloads.EventPayload | dict[str, Any], key: str, default=None):
     if isinstance(payload, dict):
@@ -624,6 +630,9 @@ class MultiAquariumCoordinator(BaseCoordinator):
             if not multi_data:
                 continue
 
+            entry = self.project_manager.find_video_entry(path=vpath)
+            before = self._assignment_snapshot(multi_data, entry)
+
             # Apply assignment configs to aquariums
             for config in configs:
                 aq_id = config.get("aquarium_id", 0)
@@ -644,7 +653,6 @@ class MultiAquariumCoordinator(BaseCoordinator):
             # As atualizações abaixo dependem de uma entry registrada (espelho no
             # ``project_data`` + metadados para visibilidade na UI). Sem entry, os
             # sujeitos já foram gravados em ``multi_aquarium_zones`` acima.
-            entry = self.project_manager.find_video_entry(path=vpath)
             if entry:
                 from zebtrack.core.project.zone_manager import ZoneManager
 
@@ -676,8 +684,10 @@ class MultiAquariumCoordinator(BaseCoordinator):
                             multi_outputs[aq_id_str]["subject_id"] = config.get("subject_id", "")
                             multi_outputs[aq_id_str]["day"] = config.get("day", "1")
 
-                # Relocate folders if needed
-                self._relocate_multi_aquarium_folders(vpath, entry, configs)
+                # Relocate folders if needed. An aquarium whose files stayed where they
+                # were keeps its previous design: the metadata must never point to a
+                # folder the files are not in.
+                self._relocate_and_keep_refused(vpath, multi_data, entry, configs, before)
 
             self._assigned_videos.add(vpath)
 
@@ -694,7 +704,7 @@ class MultiAquariumCoordinator(BaseCoordinator):
 
     def _relocate_multi_aquarium_folders(
         self, video_path: Path | str, entry: dict, configs: list[dict]
-    ) -> None:
+    ) -> list[int]:
         """Relocate multi-aquarium output folders from generic to named paths.
 
         Moves files from 'Sujeito_Indefinido' folders to properly named
@@ -706,17 +716,22 @@ class MultiAquariumCoordinator(BaseCoordinator):
         file of the same name), and the user is told which folder and which files.
         A source folder that holds another video's files gives up only this
         video's own.
+
+        Returns the ``aquarium_id`` of every aquarium whose files stayed where they
+        were, because the move was refused or failed: the caller keeps those
+        aquariums' previous group, subject and day.
         """
         multi_outputs = entry.get("multi_aquarium_outputs")
         if not multi_outputs:
-            return
+            return []
 
         experiment_id = os.path.splitext(os.path.basename(video_path))[0]
         project_path = self.project_manager.project_path
         if not project_path:
-            return
+            return []
 
         refusals: list[str] = []
+        stayed: list[int] = []
         for config in configs:
             aq_id = config.get("aquarium_id", 0)
             aq_id_str = str(aq_id)
@@ -758,6 +773,7 @@ class MultiAquariumCoordinator(BaseCoordinator):
                     video_path, old_results_dir, new_results_dir
                 )
                 if blocked is not None:
+                    stayed.append(aq_id)
                     refusals.append(
                         self._relocation_refusal(
                             video_path, aq_id, old_results_dir, new_results_dir, *blocked
@@ -816,6 +832,10 @@ class MultiAquariumCoordinator(BaseCoordinator):
                     aq_id=aq_id,
                     error=str(e),
                 )
+                stayed.append(aq_id)
+                refusals.append(
+                    self._relocation_failure(video_path, aq_id, old_results_dir, new_results_dir, e)
+                )
 
         if refusals:
             self._publish_event(
@@ -824,6 +844,7 @@ class MultiAquariumCoordinator(BaseCoordinator):
                     title=_("Results folder not changed"), message="\n\n".join(refusals)
                 ),
             )
+        return stayed
 
     def _plan_folder_move(
         self, video_path: Path | str, old_dir: Path | str, new_dir: Path | str
@@ -876,12 +897,121 @@ class MultiAquariumCoordinator(BaseCoordinator):
         if reason == "foreign":
             return _(
                 "Aquarium {number} of {video} stays in '{old}': the folder '{new}' already "
-                "holds another video's results ({files}). Nothing was moved or overwritten."
+                "holds another video's results ({files}). Nothing was moved or overwritten. "
+                "The group, subject and day you chose for it were not applied."
             ).format(**fields)
         return _(
             "Aquarium {number} of {video} stays in '{old}': the folder '{new}' already holds "
-            "files with the same names ({files}). Nothing was moved or overwritten."
+            "files with the same names ({files}). Nothing was moved or overwritten. "
+            "The group, subject and day you chose for it were not applied."
         ).format(**fields)
+
+    @staticmethod
+    def _relocation_failure(
+        video_path: Path | str,
+        aq_id: int,
+        old_dir: Path | str,
+        new_dir: Path | str,
+        error: OSError,
+    ) -> str:
+        """The translated sentence for a relocation that could not be carried out."""
+        return _(
+            "Aquarium {number} of {video} stays in '{old}': its files could not be moved to "
+            "'{new}' ({error}). The group, subject and day you chose for it were not applied."
+        ).format(
+            number=aq_id + 1,
+            video=os.path.basename(str(video_path)),
+            old=old_dir,
+            new=new_dir,
+            error=error,
+        )
+
+    @staticmethod
+    def _assignment_snapshot(multi_data: Any, entry: dict | None) -> dict[str, Any]:
+        """The group, subject and day an assignment is about to overwrite."""
+        outputs = (entry or {}).get("multi_aquarium_outputs") or {}
+        metadata = (entry or {}).get("metadata") or {}
+        return {
+            "zones": {
+                aq.id: {name: getattr(aq, name, "") for name in _ZONE_ASSIGNMENT_FIELDS}
+                for aq in multi_data.aquariums
+            },
+            "outputs": {
+                key: {name: out[name] for name in _OUTPUT_ASSIGNMENT_FIELDS if name in out}
+                for key, out in outputs.items()
+            },
+            "metadata": {
+                name: metadata[name] for name in _METADATA_ASSIGNMENT_FIELDS if name in metadata
+            },
+        }
+
+    def _relocate_and_keep_refused(
+        self,
+        video_path: Path | str,
+        multi_data: Any,
+        entry: dict,
+        configs: list[dict],
+        before: dict[str, Any],
+    ) -> None:
+        """Relocate the folders, then put back the design of the aquariums that stayed."""
+        refused = self._relocate_multi_aquarium_folders(video_path, entry, configs)
+        if refused:
+            self._restore_refused_assignments(
+                video_path, multi_data, entry, configs, refused, before
+            )
+
+    def _restore_refused_assignments(
+        self,
+        video_path: Path | str,
+        multi_data: Any,
+        entry: dict,
+        configs: list[dict],
+        refused: list[int],
+        before: dict[str, Any],
+    ) -> None:
+        """Put back the design of the aquariums whose files did not move.
+
+        The zones, the entry's per-aquarium outputs and, when the first
+        aquarium's config feeds it, the video-level metadata go back to what they
+        were before the assignment; the aquariums that did move keep the new one.
+        """
+        for aq in multi_data.aquariums:
+            if aq.id in refused:
+                for name, value in before["zones"].get(aq.id, {}).items():
+                    setattr(aq, name, value)
+
+        multi_outputs = entry.get("multi_aquarium_outputs") or {}
+        for aq_id in refused:
+            key = str(aq_id)
+            if key in multi_outputs:
+                self._put_back(
+                    multi_outputs[key], before["outputs"].get(key, {}), _OUTPUT_ASSIGNMENT_FIELDS
+                )
+
+        first_aquarium = configs[0].get("aquarium_id", 0)
+        if first_aquarium in refused:
+            self._put_back(
+                entry.setdefault("metadata", {}), before["metadata"], _METADATA_ASSIGNMENT_FIELDS
+            )
+
+        from zebtrack.core.project.zone_manager import ZoneManager
+
+        entry["multi_aquarium_zone_data"] = ZoneManager.multi_aquarium_zone_data_to_dict(multi_data)
+        self.project_manager.save_multi_aquarium_zone_data(video_path, multi_data, persist=False)
+        log.info(
+            "processing_coordinator.assignment.kept_for_refused",
+            video=str(video_path),
+            aquariums=refused,
+        )
+
+    @staticmethod
+    def _put_back(target: dict, previous: dict[str, Any], names: tuple[str, ...]) -> None:
+        """Restore ``names`` in ``target``: the old value, or removed if there was none."""
+        for name in names:
+            if name in previous:
+                target[name] = previous[name]
+            else:
+                target.pop(name, None)
 
     # ========================================================================
     # Arena & ROI Polygon Management

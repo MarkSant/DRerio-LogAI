@@ -9552,3 +9552,47 @@ _load_registry()"
         description: "o aviso deixa de limitar a lista a cinco arquivos"
         find: 'shown = ", ".join(files[:5])'
         replace: 'shown = ", ".join(files)'
+      - id: refusal-not-returned
+        description: "uma mudanca recusada deixa de ser devolvida ao chamador"
+        find: "                    stayed.append(aq_id)\n                    refusals.append("
+        replace: "                    refusals.append("
+      - id: failed-move-not-returned
+        description: "uma mudanca que falhou por OSError deixa de ser devolvida"
+        find: "                stayed.append(aq_id)\n                refusals.append(\n                    self._relocation_failure("
+        replace: "                refusals.append(\n                    self._relocation_failure("
+      - id: refused-design-not-restored
+        description: "a recusa deixa de devolver o grupo/sujeito/dia antigo ao aquario"
+        find: "        if refused:\n            self._restore_refused_assignments("
+        replace: "        if False:\n            self._restore_refused_assignments("
+      - id: every-aquarium-reverted
+        description: "o desenho volta ao antigo em todos os aquarios, nao so nos recusados"
+        find: "            if aq.id in refused:\n"
+        replace: "            if True:\n"
+      - id: outputs-not-restored
+        description: "os dados por aquario da entry nao voltam ao valor antigo"
+        find: "            if key in multi_outputs:\n"
+        replace: "            if False:\n"
+      - id: video-metadata-always-reverted
+        description: "o metadado do video volta ao antigo mesmo quando o primeiro aquario moveu"
+        find: "        if first_aquarium in refused:\n"
+        replace: "        if True:\n"
+      - id: video-metadata-never-reverted
+        description: "o metadado do video fica no novo mesmo com o primeiro aquario recusado"
+        find: "        if first_aquarium in refused:\n"
+        replace: "        if False:\n"
+      - id: reverted-design-not-saved
+        description: "o desenho devolvido deixa de ser gravado nas zonas do projeto"
+        find: "        self.project_manager.save_multi_aquarium_zone_data(video_path, multi_data, persist=False)\n"
+        replace: "        pass\n"
+      - id: missing-field-kept
+        description: "um campo que o aquario nao tinha antes continua preenchido"
+        find: "                target.pop(name, None)"
+        replace: "                pass"
+      - id: snapshot-forgets-metadata
+        description: "o retrato de antes nao guarda o metadado do video"
+        find: "for name in _METADATA_ASSIGNMENT_FIELDS if name in metadata\n"
+        replace: "for name in _METADATA_ASSIGNMENT_FIELDS if False\n"
+      - id: snapshot-forgets-outputs
+        description: "o retrato de antes nao guarda os dados por aquario da entry"
+        find: "for name in _OUTPUT_ASSIGNMENT_FIELDS if name in out}"
+        replace: "for name in _OUTPUT_ASSIGNMENT_FIELDS if False}"

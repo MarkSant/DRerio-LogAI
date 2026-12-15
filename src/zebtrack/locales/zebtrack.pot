@@ -14544,10 +14544,15 @@ msgstr ""
 
 #: src/zebtrack/coordinators/multi_aquarium_coordinator.py
 #, python-brace-format
-msgid "Aquarium {number} of {video} stays in '{old}': the folder '{new}' already holds another video's results ({files}). Nothing was moved or overwritten."
+msgid "Aquarium {number} of {video} stays in '{old}': the folder '{new}' already holds another video's results ({files}). Nothing was moved or overwritten. The group, subject and day you chose for it were not applied."
 msgstr ""
 
 #: src/zebtrack/coordinators/multi_aquarium_coordinator.py
 #, python-brace-format
-msgid "Aquarium {number} of {video} stays in '{old}': the folder '{new}' already holds files with the same names ({files}). Nothing was moved or overwritten."
+msgid "Aquarium {number} of {video} stays in '{old}': the folder '{new}' already holds files with the same names ({files}). Nothing was moved or overwritten. The group, subject and day you chose for it were not applied."
+msgstr ""
+
+#: src/zebtrack/coordinators/multi_aquarium_coordinator.py
+#, python-brace-format
+msgid "Aquarium {number} of {video} stays in '{old}': its files could not be moved to '{new}' ({error}). The group, subject and day you chose for it were not applied."
 msgstr ""
