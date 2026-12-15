@@ -174,6 +174,31 @@ videos, even of two different days, the same `Grupo_X/Dia_YY/Sujeito_Z`. In that
 folders. S1's unified rule (with the trial level) must keep two videos apart, by stem or by
 refusing the collision, and S1 should fix the sequential exposure with it.
 
+**Hub review corrections of the S0 fixes** (one commit each, failing-first):
+
+- `905138a2` — B5's day normalisation mixed `int` and `"N/A"` in one column; parquet refused it
+  (ArrowInvalid lost the `.parquet`, ArrowTypeError lost the whole report). The column is now a
+  nullable `Int64` or all text, `Day01` is day 1, and the parquet export also catches `TypeError`.
+- `42edb6e9` — B7 reverted (above); B1 kept.
+- `e34b414d` — B1's design fill: day 0 is "undeclared", every skip is logged, `AttributeError` is
+  no longer swallowed, and the unified report no longer gives aquarium 2 aquarium 1's design (it
+  shows `N/A` and warns).
+- `e215af01` — B2 is visible: metadata-first precedence, the real reason in the log, a
+  `summary_distance_units: "px"` mark on the entry, and a warning plus a `.docx` caveat in the
+  unified / partial report (a second sentence when px and cm are mixed).
+
+**Recorded, not fixed (side effects of S0 fixes, owned by later stages):**
+
+- **B8 → S4.** The relaxed subject regex (`^Sujeito_(.+)$`) also counts
+  `Sujeito_Indefinido/<session>/` as a completed session, so the Progress grid's
+  `completed_count` (`ui/builders/project_widgets.py:160`) can exceed `subjects_per_group`. S4
+  owns the Progress grid with trials and should exclude the undefined-subject folder there.
+- **B4 → S5 / S7.** Live sessions now show their `day{d}_{g}_{s}` id, so re-recorded sessions of
+  one subject on one day share `day1_CTRL_1`. `scripts/barnes_validation.py:1052-1060` numbers
+  trials by sorting on `experiment_id` and then `video_path`, so with equal ids it falls back to
+  row order. The trial dimension (S5) and the Barnes validation (S7) must number trials from the
+  trial key, never from the id.
+
 ## 10. What the characterisation net pins
 
 `tests/integration/test_characterization_outputs.py` with goldens in
