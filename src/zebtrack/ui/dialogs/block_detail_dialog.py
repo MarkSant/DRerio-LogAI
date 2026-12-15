@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 import structlog
 
+from zebtrack.core.services import trial_policy, trial_view
 from zebtrack.core.services.experiment_notes import (
     NOTE_COLUMNS,
     NOTES_KEY,
@@ -117,6 +118,14 @@ class BlockDetailDialog(Toplevel):
         self.completed_sessions = (
             set(project_manager.get_completed_sessions())
             if hasattr(project_manager, "get_completed_sessions")
+            else set()
+        )
+        # (day, group, subject, trial) with a recorded session: only in a project that
+        # declares trials. ``completed_sessions`` already requires EVERY trial of a cell.
+        self.completed_trials = (
+            set(project_manager.get_completed_trials())
+            if trial_policy.trials_enabled(project_data)
+            and hasattr(project_manager, "get_completed_trials")
             else set()
         )
 
@@ -442,13 +451,30 @@ class BlockDetailDialog(Toplevel):
         return None
 
     def _results_dir_for_subject(self, subject: str) -> Path | None:
-        """Return the registered ``results_dir`` for the (day, group, subject) entry."""
-        project_data = (
-            self.project_manager.project_data
-            if hasattr(self.project_manager, "project_data")
-            else {}
-        )
+        """Return the first registered ``results_dir`` of the (day, group, subject).
+
+        For the folder to OPEN. The partial report must not use it: a subject can have
+        several entries (one per trial, or a recording made twice), and only
+        :meth:`_session_folders_for_subject` lists them all.
+        """
+        folders = self._session_folders_for_subject(subject)
+        return folders[0][1] if folders else None
+
+    def _session_folders_for_subject(self, subject: str) -> list[tuple[int | None, Path]]:
+        """EVERY registered session folder of the (day, group, subject), with its trial.
+
+        This used to return only the first entry of a subject, so a second video in a
+        block (a second trial, above all) was silently left out of the partial report
+        (bug B9). One folder is listed once even when two entries point at it. In a
+        project with trials the list is ordered by trial and each folder carries its
+        trial number; without trials every trial is ``None`` and the order is the
+        batches', as it always was.
+        """
+        project_data = self._project_data()
+        trials_on = trial_policy.trials_enabled(project_data)
         target_day = f"Dia_{self.day_num}"
+        found: list[tuple[int | None, Path]] = []
+        seen: set[Path] = set()
         for batch in project_data.get("batches", []):
             for video in batch.get("videos", []):
                 metadata = video.get("metadata") or {}
@@ -460,11 +486,53 @@ class BlockDetailDialog(Toplevel):
                 if str(metadata.get("subject", "")).strip() != str(subject).strip():
                     continue
                 results_dir = video.get("results_dir")
-                if results_dir:
-                    candidate = Path(results_dir)
-                    if candidate.exists() and candidate.is_dir():
-                        return candidate
-        return None
+                if not results_dir:
+                    continue
+                candidate = Path(results_dir)
+                if not (candidate.exists() and candidate.is_dir()) or candidate in seen:
+                    continue
+                seen.add(candidate)
+                trial = (
+                    self._trial_of_session(video, candidate, project_data) if trials_on else None
+                )
+                found.append((trial, candidate))
+        if trials_on:
+            found.sort(key=lambda item: item[0] or 0)
+        return found
+
+    @staticmethod
+    def _trial_of_session(video: dict, folder: Path, project_data: dict) -> int | None:
+        """The trial of a recorded session: its entry's, else its ``Tentativa_N`` folder's.
+
+        A session recorded before the trial was stored on the entry still sits in its
+        trial's folder, which says more than the default 1 would.
+        """
+        stored = trial_policy.trial_of_entry(video)
+        if stored is not None:
+            return stored
+        for part in reversed(folder.parts):
+            from_folder = trial_policy.parse_trial_dirname(part)
+            if from_folder is not None:
+                return from_folder
+        return trial_policy.resolve_entry_trial(video, project_data)
+
+    # -- trials ---------------------------------------------------------------
+
+    def _trials_per_day(self) -> int | None:
+        """The declared number of trials per subject per day, or ``None`` (no trials)."""
+        return trial_policy.trials_per_day(self._project_data())
+
+    def _subject_trials_done(self, subject: str) -> set[int]:
+        """The trials of ``subject`` that have a recorded session in this block."""
+        return {
+            trial
+            for day, group, who, trial in getattr(self, "completed_trials", ())
+            if day == self.day_num and group == self.group_name and who == subject
+        }
+
+    def _next_trial_for(self, subject: str) -> int | None:
+        """The trial to record next for ``subject``; ``None`` without trials or all done."""
+        return trial_policy.next_trial(self._subject_trials_done(subject), self._trials_per_day())
 
     def _get_polygon_source_for_subject(self, subject: str) -> str | None:
         """Return the polygon source ("auto" / "manual" / None) recorded for a subject.
@@ -541,6 +609,11 @@ class BlockDetailDialog(Toplevel):
         """
         # v2.3.1: Use day_num (int) for session lookup
         is_completed = (self.day_num, self.group_name, subject) in self.completed_sessions
+        # Trials (TASK-089): done when EVERY trial is, which ``completed_sessions``
+        # already says; ``trials_done`` lets the row show the ones in between.
+        trials_planned = self._trials_per_day()
+        trials_done = self._subject_trials_done(subject) if trials_planned else set()
+        is_partial = bool(trials_done) and not is_completed
 
         # v2.3.1: Get session folder and file status
         session_folder = self._find_session_folder(subject)
@@ -553,6 +626,9 @@ class BlockDetailDialog(Toplevel):
         if is_completed:
             status_label = Label(row, text="✅", font=("Segoe UI", 14), bg="white")
             status_text = _("Recorded")
+        elif is_partial:
+            status_label = Label(row, text="🔶", font=("Segoe UI", 14), bg="white")
+            status_text = _("Partially recorded")
         else:
             status_label = Label(row, text="⏸️", font=("Segoe UI", 14), bg="white")
             # NOT _("Pending"): that msgid is the status-legend label shared by
@@ -573,6 +649,9 @@ class BlockDetailDialog(Toplevel):
             font=("Segoe UI", 11, "bold"),
             bg="white",
         ).pack(anchor="w")
+
+        if trials_planned:
+            self._add_trial_status_line(info_frame, trials_done, trials_planned)
 
         # v2.3.1: Show file status icons for completed sessions
         if is_completed and files_status:
@@ -679,16 +758,21 @@ class BlockDetailDialog(Toplevel):
             ).pack(anchor="w")
 
         # Action buttons
-        if is_completed:
+        if is_completed or is_partial:
             Button(
                 row,
                 text=_("📊 View Results"),
                 command=lambda: self.view_results(subject),
             ).pack(side="right", padx=5, pady=10)
-        else:
+        if not is_completed:
+            next_trial = self._next_trial_for(subject)
             Button(
                 row,
-                text=_("▶️ Start"),
+                text=(
+                    _("▶️ Start {trial}").format(trial=trial_view.trial_title(next_trial))
+                    if next_trial is not None
+                    else _("▶️ Start")
+                ),
                 command=lambda: self.start_session(subject),
             ).pack(side="right", padx=5, pady=10)
             Button(
@@ -704,6 +788,22 @@ class BlockDetailDialog(Toplevel):
             text=_("📝 Note"),
             command=lambda: self._edit_subject_note(subject),
         ).pack(side="right", padx=5, pady=10)
+
+    def _add_trial_status_line(
+        self, info_frame: Frame, trials_done: set[int], trials_planned: int
+    ) -> None:
+        """One line per subject: ``Trials: 2/3`` and a chip per trial (done or not)."""
+        chips = "  ".join(
+            f"T{trial} {'✅' if trial in trials_done else '⏸️'}"
+            for trial in range(1, max(trials_planned, max(trials_done, default=0)) + 1)
+        )
+        Label(
+            info_frame,
+            text=f"{trial_view.trials_recorded_label(len(trials_done), trials_planned)}   {chips}",
+            font=("Segoe UI", 9),
+            fg="#666",
+            bg="white",
+        ).pack(anchor="w")
 
     def _format_current_camera(self) -> str:
         """Render the camera label: override (if set) or project default."""
@@ -1167,6 +1267,9 @@ class BlockDetailDialog(Toplevel):
         duration_s = resolve_session_duration(
             self._project_data(), self.day_num, self.group_name, subject
         )
+        # The next trial of this subject, only in a project that declares trials; without
+        # them the call below has exactly the arguments it always had.
+        next_trial = self._next_trial_for(subject)
 
         log.info(
             "block_detail.start_session",
@@ -1175,6 +1278,7 @@ class BlockDetailDialog(Toplevel):
             subject=subject,
             camera_override=self._camera_index_override,
             duration_s=duration_s,
+            trial=next_trial,
         )
 
         # v2.3.1: Actually start the session using session_coordinator
@@ -1187,6 +1291,9 @@ class BlockDetailDialog(Toplevel):
             self.destroy()
 
             # Start the live project session
+            # ``trial`` is passed only when there is one: the start path of a project
+            # without trials keeps the call it always had.
+            trial_kwargs: dict[str, Any] = {} if next_trial is None else {"trial": next_trial}
             success = self.session_coordinator.start_live_project_session(
                 day=self.day_num,
                 group=str(self.group_name),
@@ -1194,6 +1301,7 @@ class BlockDetailDialog(Toplevel):
                 duration_s=duration_s,
                 camera_index_override=override_index,
                 camera_friendly_name_override=override_name,
+                **trial_kwargs,
             )
 
             if not success:
@@ -1252,6 +1360,21 @@ class BlockDetailDialog(Toplevel):
             subject: Subject ID to view results for
         """
         session_folder = self._find_session_folder(subject)
+        # With trials a session sits in ``Sujeito_ZZ/Tentativa_N/live_<ts>``: open the
+        # subject's folder, so every trial is one click away, not only the first.
+        if (
+            session_folder
+            and trial_policy.trials_enabled(self._project_data())
+            and any(trial_policy.parse_trial_dirname(part) for part in session_folder.parts)
+        ):
+            session_folder = next(
+                (
+                    parent.parent
+                    for parent in (session_folder, *session_folder.parents)
+                    if trial_policy.parse_trial_dirname(parent.name) is not None
+                ),
+                session_folder,
+            )
 
         if not session_folder or not session_folder.exists():
             messagebox.showwarning(
@@ -1280,44 +1403,70 @@ class BlockDetailDialog(Toplevel):
             )
 
     def _get_completed_subjects_for_partial_report(self) -> list[str]:
+        """Subjects with something to report.
+
+        A subject whose every trial is recorded, as always; in a project with trials, also
+        one with only SOME recorded (a partial report of a block in progress must not drop
+        the animal that has trials 1 and 2 of 3).
+        """
         subjects = self._subjects()
         return [
             subject
             for subject in subjects
             if (self.day_num, self.group_name, subject) in self.completed_sessions
+            or self._subject_trials_done(subject)
         ]
 
-    def _collect_partial_report_summary_files(
-        self, completed_subjects: list[str]
-    ) -> list[tuple[str, Path]]:
-        summary_files = []
-        for subject in completed_subjects:
-            session_folder = self._find_session_folder(subject)
-            if not session_folder or not session_folder.exists():
-                continue
+    def _collect_partial_report_summary_files(self, completed_subjects: list[str]) -> list[tuple]:
+        """The summary workbook of EVERY session of ``completed_subjects``.
 
-            summary_file = find_summary_excel_file(session_folder)
-            if summary_file is not None:
-                summary_files.append((subject, summary_file))
+        ``(subject, path)`` without trials; ``(subject, path, trial)`` in a project that
+        has them. Until 8.2 this read one folder per subject (bug B9): a second video of
+        a subject, and with trials every trial after the first, was dropped without a word.
+        """
+        summary_files: list[tuple] = []
+        taken: set[Path] = set()
+        for subject in completed_subjects:
+            folders = self._session_folders_for_subject(subject)
+            if not folders:
+                # Sessions recorded before ``results_dir`` was stamped on the entry.
+                legacy_folder = self._find_session_folder(subject)
+                folders = [(None, legacy_folder)] if legacy_folder is not None else []
+
+            for trial, session_folder in folders:
+                if not session_folder or not session_folder.exists():
+                    continue
+
+                summary_file = find_summary_excel_file(session_folder)
+                if summary_file is None or summary_file in taken:
+                    continue
+                taken.add(summary_file)
+                summary_files.append(
+                    (subject, summary_file) if trial is None else (subject, summary_file, trial)
+                )
 
         return summary_files
 
-    def _build_partial_report_dataset(self, summary_files: list[tuple[str, Path]]):
+    def _build_partial_report_dataset(self, summary_files: list[tuple]):
         import warnings
 
         import pandas as pd
 
         all_data = []
         parsed_summary_files = []
-        for subject, summary_path in summary_files:
+        for item in summary_files:
+            subject, summary_path = item[0], item[1]
+            trial = item[2] if len(item) > 2 else None
             try:
                 df = pd.read_excel(summary_path)
                 df["animal"] = subject
                 df["dia"] = self.day_num
                 df["grupo"] = self.group_name
+                if trial is not None:
+                    df[trial_policy.TRIAL_COLUMN] = trial
                 df["source_file"] = summary_path.name
                 all_data.append(df)
-                parsed_summary_files.append((subject, summary_path))
+                parsed_summary_files.append(item)
             except Exception as e:
                 log.warning(
                     "block_detail.partial_report.read_failed",
@@ -1512,7 +1661,7 @@ class BlockDetailDialog(Toplevel):
 
         # A ressalva vai para DENTRO do documento, não só para o popup: quem lê o
         # relatório meses depois não viu a caixa de diálogo.
-        subjects_in_report = [subject for subject, _path in parsed_summary_files]
+        subjects_in_report = [item[0] for item in parsed_summary_files]
         durations = collect_block_durations(
             self._project_data(), self.day_num, self.group_name, subjects_in_report
         )
@@ -1543,16 +1692,32 @@ class BlockDetailDialog(Toplevel):
                 )
             )
 
+        repeated = self._subjects_with_repeated_sessions(parsed_summary_files)
+        if repeated:
+            document.add_paragraph(
+                _(
+                    "NOTE — these animals have more than one session in the same trial "
+                    "(or with no trial declared): {animals}. Every session is included "
+                    "and their metrics are averaged per animal; check the 'Sessions "
+                    "included' table."
+                ).format(animals=", ".join(repeated))
+            )
+
         document.add_heading(_("Sessions included"), level=2)
-        session_table = document.add_table(rows=1, cols=2)
+        with_trial = any(len(item) > 2 for item in parsed_summary_files)
+        session_table = document.add_table(rows=1, cols=3 if with_trial else 2)
         session_table.style = "Table Grid"
         session_table.rows[0].cells[0].text = _("Animal")
         session_table.rows[0].cells[1].text = _("Source file")
+        if with_trial:
+            session_table.rows[0].cells[2].text = _("Trial")
 
-        for subject, summary_path in parsed_summary_files:
+        for item in parsed_summary_files:
             row_cells = session_table.add_row().cells
-            row_cells[0].text = str(subject)
-            row_cells[1].text = summary_path.name
+            row_cells[0].text = str(item[0])
+            row_cells[1].text = item[1].name
+            if with_trial:
+                row_cells[2].text = str(item[2]) if len(item) > 2 else "-"
 
         # Barnes projects only (nothing is written for any other): the per-animal
         # headline metrics, then the block aggregates, before the wide landscape table.
@@ -1572,6 +1737,20 @@ class BlockDetailDialog(Toplevel):
         self._render_block_notes_section(document, subjects_in_report)
 
         document.save(str(path))
+
+    @staticmethod
+    def _subjects_with_repeated_sessions(parsed_summary_files: list[tuple]) -> list[str]:
+        """Animals that appear more than once for the SAME trial (or with no trial).
+
+        With trials, one session per trial is the design; two for one trial, or two
+        without any trial, is a second video of the same cell, and the report averages
+        them. It says so instead of doing it in silence.
+        """
+        counts: dict[tuple[str, int | None], int] = {}
+        for item in parsed_summary_files:
+            key = (str(item[0]), item[2] if len(item) > 2 else None)
+            counts[key] = counts.get(key, 0) + 1
+        return sorted({subject for (subject, _trial), count in counts.items() if count > 1})
 
     # Beyond this many columns a Word table stops being readable: each column
     # collapses to a few millimetres and every header wraps one character per

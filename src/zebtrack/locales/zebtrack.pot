@@ -14527,3 +14527,58 @@ msgid ""
 "Aquarium {number} was not processed: its folder could not be read ({error}):\n"
 "{folder}"
 msgstr ""
+
+#: src/zebtrack/core/services/trial_view.py
+#, python-brace-format
+msgid "Trial {number}"
+msgstr ""
+
+#: src/zebtrack/core/services/trial_view.py
+#, python-brace-format
+msgid "Trials: {done}/{total}"
+msgstr ""
+
+#: src/zebtrack/ui/components/validation_manager.py
+msgid "trial 1 assumed: no trial was recorded or found"
+msgstr ""
+
+#: src/zebtrack/ui/components/validation_manager.py
+msgid "another video has the same trial"
+msgstr ""
+
+#: src/zebtrack/ui/components/project_views/report_tree_builder.py
+msgid "⚠️ Trial warnings"
+msgstr ""
+
+#: src/zebtrack/ui/components/project_views/report_tree_builder.py
+#, python-brace-format
+msgid "{count} videos in this trial"
+msgstr ""
+
+#: src/zebtrack/ui/components/project_views/report_tree_builder.py
+#, python-brace-format
+msgid "{name}: trial 1 assumed (no trial was recorded or found)"
+msgstr ""
+
+#: src/zebtrack/ui/components/project_views/report_tree_builder.py
+#, python-brace-format
+msgid "{group}, {day}, subject {subject}, {trial}: {count} videos ({names})"
+msgstr ""
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+msgid "Partially recorded"
+msgstr ""
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+#, python-brace-format
+msgid "▶️ Start {trial}"
+msgstr ""
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+msgid "Trial"
+msgstr ""
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+#, python-brace-format
+msgid "NOTE — these animals have more than one session in the same trial (or with no trial declared): {animals}. Every session is included and their metrics are averaged per animal; check the 'Sessions included' table."
+msgstr ""

@@ -9406,3 +9406,191 @@ _load_registry()"
         description: "um video multi-aquario selecionado sozinho perde a pasta Tentativa_N que o lote da"
         find: "            self._stamp_resolved_trial(task)\n"
         replace: "            pass\n"
+
+  # --- TASK-089 S4 ---
+  trial_view_helpers:
+    source: src/zebtrack/core/services/trial_view.py
+    tests:
+      - tests/core/services/test_trial_view.py
+    mutations:
+      - id: pattern-match-no-longer-clears-the-default
+        description: "um video cuja tentativa o padrao extrai passa a ser avisado como presumido"
+        find: "if pattern is not None and trial_policy.extract_trial(str(path), pattern) is not None:"
+        replace: "if False:"
+      - id: stored-trial-no-longer-clears-the-default
+        description: "um video com tentativa gravada passa a ser avisado como presumido"
+        find: |-
+          if trial_policy.trial_of_entry(entry) is not None:
+                      continue
+        replace: |-
+          if False:
+                      continue
+      - id: planned-ignores-the-trials-seen
+        description: "uma tentativa gravada alem do plano deixa de contar"
+        find: "return max(declared, len(seen), max(seen, default=0))"
+        replace: "return declared or len(seen)"
+      - id: title-off-by-one
+        description: "o titulo da tentativa mostra o numero seguinte"
+        find: 'return _("Trial {number}").format(number=trial)'
+        replace: 'return _("Trial {number}").format(number=trial + 1)'
+  trial_project_views_validation:
+    source: src/zebtrack/ui/components/validation_manager.py
+    tests:
+      - tests/ui/components/test_trial_project_views.py
+    mutations:
+      - id: status-drops-the-trial-progress-prefix
+        description: "o progresso de tentativas substitui o status do sujeito em vez de acompanha-lo"
+        find: 'return f"{status} | {label}" if status and status != "-" else label'
+        replace: "return label"
+      - id: every-trial-counts-as-done
+        description: "uma tentativa sem trajetoria conta como feita"
+        find: 'done = {e["resolved_trial"] for e in carrying if e.get("has_trajectory")}'
+        replace: "done = set(seen)"
+      - id: videos-sorted-by-name-only
+        description: "os videos de um sujeito deixam de seguir a ordem das tentativas"
+        find: 'return (entry.get("resolved_trial") or 0, entry.get("filename", ""))'
+        replace: 'return (0, entry.get("filename", ""))'
+      - id: duplicate-warning-lost
+        description: "o video de uma celula com dois videos deixa de ser marcado"
+        find: "if text in warnings.duplicate_paths:"
+        replace: "if False:"
+      - id: defaulted-warning-lost
+        description: "o video que caiu na tentativa 1 por omissao deixa de ser marcado"
+        find: "if text in warnings.defaulted_paths:"
+        replace: "if False:"
+      - id: project-without-trials-reads-as-trials
+        description: "um projeto sem tentativas passa a ser lido como um projeto com tentativas"
+        find: "if isinstance(project_data, Mapping) and trial_policy.trials_enabled(project_data):"
+        replace: "if isinstance(project_data, Mapping):"
+      - id: overview-video-without-trial-tag
+        description: "o video da visao geral deixa de dizer a sua tentativa"
+        find: 'meta_snippet = f"{meta_snippet} T:{entry_trial}".strip()'
+        replace: "meta_snippet = meta_snippet"
+      - id: planned-trials-one-short
+        description: "o planejamento ao vivo esquece a ultima tentativa"
+        find: "planned_trials = tuple(range(1, per_day + 1))"
+        replace: "planned_trials = tuple(range(1, per_day))"
+      - id: hierarchy-always-carries-a-trial-key
+        description: "a hierarquia de um projeto sem tentativas passa a ter a chave da tentativa"
+        find: |-
+          if resolved_trial is not None:
+                      video_entry["resolved_trial"] = resolved_trial
+        replace: |-
+          if True:
+                      video_entry["resolved_trial"] = resolved_trial
+  trial_project_views_tree:
+    source: src/zebtrack/ui/components/project_views/report_tree_builder.py
+    tests:
+      - tests/ui/components/test_trial_project_views.py
+    mutations:
+      - id: trials-in-insertion-order
+        description: "as tentativas deixam de ser ordenadas numericamente"
+        find: "for trial in sorted(by_trial):"
+        replace: "for trial in by_trial:"
+      - id: trials-in-text-order
+        description: "a tentativa 10 vem antes da 2"
+        find: "for trial in sorted(by_trial):"
+        replace: "for trial in sorted(by_trial, key=str):"
+      - id: warning-node-without-warnings
+        description: "um projeto limpo ganha o no de avisos de tentativa"
+        find: |-
+          if not warnings:
+                      return
+        replace: |-
+          if False:
+                      return
+      - id: trial-processed-when-any-video-is
+        description: "a tentativa e marcada processada quando so um dos seus videos esta"
+        find: 'every_trajectory = all(video.get("has_trajectory") for video in videos)'
+        replace: 'every_trajectory = any(video.get("has_trajectory") for video in videos)'
+      - id: trial-always-processed
+        description: "a tentativa nunca aparece como nao processada"
+        find: 'status_label = _("Processed") if every_trajectory else _("Not processed")'
+        replace: 'status_label = _("Processed")'
+      - id: duplicate-count-lost
+        description: "o no da tentativa deixa de dizer quantos videos ela tem"
+        find: "repeated = sum(1 for video in videos if video.get(\"path\") in duplicates)"
+        replace: "repeated = 0"
+      - id: video-warning-mark-lost
+        description: "o no do video deixa de levar o aviso de tentativa"
+        find: "+ self._video_trial_warning(video_path),"
+        replace: '+ "",'
+  trial_project_views_asset_actions:
+    source: src/zebtrack/ui/components/project_views/report_asset_actions.py
+    tests:
+      - tests/ui/components/test_report_asset_actions.py
+    mutations:
+      - id: any-4-relatorio-file-is-a-report
+        description: "qualquer arquivo 4_Relatorio_* conta como relatorio, ate um .txt"
+        find: "entry.name.startswith(_REPORT_PREFIX) and entry.suffix.lower() in _REPORT_SUFFIXES"
+        replace: "entry.name.startswith(_REPORT_PREFIX)"
+      - id: aquarium-folders-not-looked-at
+        description: "a pasta de cada aquario deixa de ser consultada para saber se ha relatorio"
+        find: 'folder_has_reports(output.get("results_dir"), experiment_id)'
+        replace: "folder_has_reports(None, experiment_id)"
+  trial_project_views_analysis_control:
+    source: src/zebtrack/core/viewmodels/analysis_control_view_model.py
+    tests:
+      - tests/core/test_analysis_control_view_model.py
+    mutations:
+      - id: report-metadata-without-trial
+        description: "o relatorio de uma tentativa deixa de saber a que tentativa pertence"
+        find: "if video_trial is not None:"
+        replace: "if False:"
+  trial_project_views_block_dialog:
+    source: src/zebtrack/ui/dialogs/block_detail_dialog.py
+    tests:
+      - tests/ui/dialogs/test_block_detail_dialog.py
+    mutations:
+      - id: same-folder-listed-twice
+        description: "uma pasta registrada por duas entradas entra duas vezes no relatorio parcial"
+        find: "if not (candidate.exists() and candidate.is_dir()) or candidate in seen:"
+        replace: "if not (candidate.exists() and candidate.is_dir()):"
+      - id: sessions-not-ordered-by-trial
+        description: "as sessoes de um sujeito deixam de seguir a ordem das tentativas"
+        find: "found.sort(key=lambda item: item[0] or 0)"
+        replace: "pass"
+      - id: folder-to-open-is-the-last
+        description: "o botao Ver resultados abre a ultima pasta em vez da primeira"
+        find: "return folders[0][1] if folders else None"
+        replace: "return folders[-1][1] if folders else None"
+      - id: stored-trial-ignored
+        description: "a tentativa gravada na entrada deixa de valer sobre a pasta"
+        find: |-
+          if stored is not None:
+                      return stored
+        replace: |-
+          if False:
+                      return stored
+      - id: folder-trial-ignored
+        description: "a pasta Tentativa_N deixa de dizer a tentativa de uma sessao antiga"
+        find: "from_folder = trial_policy.parse_trial_dirname(part)"
+        replace: "from_folder = None"
+      - id: trial-argument-sent-without-trials
+        description: "a gravacao de um projeto sem tentativas passa a mandar trial=None"
+        find: 'trial_kwargs: dict[str, Any] = {} if next_trial is None else {"trial": next_trial}'
+        replace: 'trial_kwargs: dict[str, Any] = {"trial": next_trial}'
+      - id: trial-column-always-added
+        description: "o conjunto de dados sem tentativas ganha uma coluna trial vazia"
+        find: |-
+          if trial is not None:
+                              df[trial_policy.TRIAL_COLUMN] = trial
+        replace: |-
+          if True:
+                              df[trial_policy.TRIAL_COLUMN] = trial
+      - id: partially-recorded-subject-left-out
+        description: "o animal com so algumas tentativas gravadas sai do relatorio parcial"
+        find: "or self._subject_trials_done(subject)"
+        replace: "or False"
+      - id: one-session-per-trial-is-a-repetition
+        description: "uma sessao por tentativa passa a ser avisada como repeticao"
+        find: "return sorted({subject for (subject, _trial), count in counts.items() if count > 1})"
+        replace: "return sorted({subject for (subject, _trial), count in counts.items() if count > 0})"
+      - id: repetition-ignores-the-trial
+        description: "sessoes de tentativas diferentes passam a contar como repeticao"
+        find: "key = (str(item[0]), item[2] if len(item) > 2 else None)"
+        replace: "key = (str(item[0]), None)"
+      - id: view-results-opens-the-trial-folder
+        description: "Ver resultados abre a pasta de uma tentativa em vez da do sujeito"
+        find: "parent.parent\n"
+        replace: "parent\n"

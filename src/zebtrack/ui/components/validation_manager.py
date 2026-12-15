@@ -11,12 +11,14 @@ import copy
 import os
 import re
 from collections import Counter
+from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import structlog
 
 from zebtrack.core.detection import ZoneData
+from zebtrack.core.services import trial_policy, trial_view
 from zebtrack.i18n import _
 from zebtrack.settings import Settings
 from zebtrack.ui.sentinels import (
@@ -118,6 +120,8 @@ class ValidationManager:
         """
         hierarchy = self._build_video_hierarchy_data(all_videos, "")
         animal = animal_model_of_gui(self.gui)
+        trial_data = self.trial_project_data()
+        trial_warnings = trial_view.collect_trial_warnings(all_videos, trial_data)
 
         groups_list = []
 
@@ -183,20 +187,28 @@ class ValidationManager:
                     )
                     subj_status = self.format_status_summary(subj_counts)
                     subj_data = self.summarize_batch_data(entries)
+                    subj_status = self._with_trial_progress(subj_status, entries, trial_data)
 
                     # Prepare videos list for this subject
                     videos_list = []
-                    for entry in sorted(entries, key=lambda item: item.get("filename", "")):
+                    for entry in sorted(
+                        entries,
+                        key=self._trial_then_filename,
+                    ):
                         path = entry.get("path") or ""
                         filename = entry.get("filename") or (
                             os.path.basename(path) if path else _("(no file)")
                         )
                         metadata = entry.get("metadata") or {}
                         meta_snippet = self.format_video_metadata(metadata)
+                        entry_trial = entry.get("resolved_trial")
+                        if entry_trial is not None:
+                            meta_snippet = f"{meta_snippet} T:{entry_trial}".strip()
 
                         display_name = f"🎬 {filename}"
                         if meta_snippet:
                             display_name = f"{display_name} [{meta_snippet}]"
+                        display_name += self.trial_warning_suffix(path, trial_warnings)
 
                         status_key = str(entry.get("status") or "pending").strip().lower()
                         status_display = self.format_status_label(status_key)
@@ -565,6 +577,64 @@ class ValidationManager:
 
         return " ".join(parts)
 
+    # ========================================================================
+    # Trials (TASK-089): what the views say about the fourth dimension
+    # ========================================================================
+
+    def trial_project_data(self) -> Mapping[str, Any] | None:
+        """The open project's data when it declares trials, else ``None``.
+
+        ``None`` is how every view below reads "no trials": it draws exactly what it
+        drew before the dimension existed. Anything that is not a mapping (a view
+        built before a project is open) also reads as no trials.
+        """
+        controller = getattr(self.gui, "controller", None)
+        project_manager = getattr(controller, "project_manager", None) if controller else None
+        project_data = getattr(project_manager, "project_data", None)
+        if isinstance(project_data, Mapping) and trial_policy.trials_enabled(project_data):
+            return project_data
+        return None
+
+    def _with_trial_progress(
+        self, status: str, entries: list[dict], project_data: Mapping[str, Any] | None
+    ) -> str:
+        """Append ``Trials: done/total`` to a subject's status when it has trials.
+
+        A trial is done when one of its videos has a trajectory. Without trials the
+        status is returned untouched.
+        """
+        carrying = [e for e in entries if e.get("resolved_trial") is not None]
+        if not carrying:
+            return status
+        seen = [e["resolved_trial"] for e in carrying]
+        done = {e["resolved_trial"] for e in carrying if e.get("has_trajectory")}
+        label = trial_view.trials_recorded_label(
+            len(done), trial_view.planned_trial_count(project_data, seen)
+        )
+        return f"{status} | {label}" if status and status != "-" else label
+
+    @staticmethod
+    def _trial_then_filename(entry: dict) -> tuple[int, str]:
+        """Sort key of a hierarchy video: its trial, then its file name.
+
+        Without trials every video has trial ``0`` here, so the order is the file name's,
+        as it always was.
+        """
+        return (entry.get("resolved_trial") or 0, entry.get("filename", ""))
+
+    @staticmethod
+    def trial_warning_suffix(path: object, warnings: trial_view.TrialWarnings) -> str:
+        """`` ⚠️ ...`` for a video the trial warnings name, else ``""``."""
+        if not path or not warnings:
+            return ""
+        text = str(path)
+        parts: list[str] = []
+        if text in warnings.defaulted_paths:
+            parts.append(_("trial 1 assumed: no trial was recorded or found"))
+        if text in warnings.duplicate_paths:
+            parts.append(_("another video has the same trial"))
+        return f" ⚠️ {'; '.join(parts)}" if parts else ""
+
     @staticmethod
     def format_status_token(has_parquet: bool, symbol_key: str) -> str:
         """Format status token with checkmark or X.
@@ -836,9 +906,13 @@ class ValidationManager:
         hierarchy: dict[str, dict] = {}
 
         normalized = search_text.strip().lower()
+        trial_data = self.trial_project_data()
 
         for video in all_videos:
             metadata = video.get("metadata") or {}
+            # The trial belongs to the VIDEO: every subject of a multi-subject video
+            # shares it. ``None`` in a project without trials (nothing is added).
+            video_trial = trial_policy.resolve_entry_trial(video, trial_data)
 
             # Check for multi-subject video
             is_multi_subject = metadata.get("is_multi_subject", False)
@@ -857,6 +931,7 @@ class ValidationManager:
                         day_override=entry.get("day"),
                         is_multi_subject_entry=True,
                         multi_subject_index=idx,
+                        resolved_trial=video_trial,
                     )
             else:
                 # Single subject video - normal processing
@@ -865,6 +940,7 @@ class ValidationManager:
                     video,
                     metadata,
                     normalized,
+                    resolved_trial=video_trial,
                 )
 
         self._add_live_planned_session_placeholders(
@@ -942,7 +1018,16 @@ class ValidationManager:
                 exc_info=True,
             )
 
+        # With trials a planned session is one per trial (``trials_per_day``); without,
+        # one per subject, exactly as before.
+        trial_data = self.trial_project_data()
+        planned_trials: tuple[int | None, ...] = (None,)
+        per_day = trial_policy.trials_per_day(trial_data)
+        if per_day is not None:
+            planned_trials = tuple(range(1, per_day + 1))
+
         recorded_keys: set[tuple[str, str, str]] = set()
+        recorded_trial_keys: set[tuple[str, str, str, int]] = set()
         for video in all_videos:
             metadata = video.get("metadata") or {}
             group_value = metadata.get("group") or video.get("group")
@@ -958,6 +1043,9 @@ class ValidationManager:
             day_key = self._normalize_day_id(day_value)
             subject_key = self._normalize_subject_session_key(subject_value)
             recorded_keys.add((group_key, day_key, subject_key))
+            recorded_trial = trial_policy.resolve_entry_trial(video, trial_data)
+            if recorded_trial is not None:
+                recorded_trial_keys.add((group_key, day_key, subject_key, recorded_trial))
 
         # Audit Erro 3 round 3 (2026-05-25): diagnostic logging — if the
         # listbox still shows "Sessão planejada" after a successful recording,
@@ -998,41 +1086,54 @@ class ValidationManager:
                     subject_label = self.format_subject_label(subject_num)
                     subject_key = self._normalize_subject_session_key(subject_label)
 
-                    if (group_name, day_id, subject_key) in recorded_keys:
-                        continue
+                    for planned_trial in planned_trials:
+                        if planned_trial is None:
+                            if (group_name, day_id, subject_key) in recorded_keys:
+                                continue
+                        elif (group_name, day_id, subject_key, planned_trial) in (
+                            recorded_trial_keys
+                        ):
+                            continue
 
-                    safe_group = re.sub(r"[^\w-]+", "_", group_name).strip("_") or "grupo"
-                    placeholder_id = f"planned_{safe_group}_day{day_num:02d}_subject{subject_label}"
-                    placeholder_metadata = {
-                        "group": group_name,
-                        "group_display_name": group_name,
-                        "day": day_id,
-                        "day_label": day_label,
-                        "subject": subject_label,
-                        "subject_id": subject_label,
-                        "is_planned_session": True,
-                    }
-                    placeholder_video = {
-                        "path": placeholder_id,
-                        "filename": _("Planned session"),
-                        "metadata": placeholder_metadata,
-                        "status": "planejado",
-                        "has_arena": planned_has_arena,
-                        "has_rois": planned_has_rois,
-                        "has_trajectory": False,
-                        "has_complete_data": False,
-                        "has_summary": False,
-                    }
+                        safe_group = re.sub(r"[^\w-]+", "_", group_name).strip("_") or "grupo"
+                        placeholder_id = (
+                            f"planned_{safe_group}_day{day_num:02d}_subject{subject_label}"
+                        )
+                        if planned_trial is not None:
+                            placeholder_id += f"_trial{planned_trial}"
+                        placeholder_metadata = {
+                            "group": group_name,
+                            "group_display_name": group_name,
+                            "day": day_id,
+                            "day_label": day_label,
+                            "subject": subject_label,
+                            "subject_id": subject_label,
+                            "is_planned_session": True,
+                        }
+                        placeholder_video = {
+                            "path": placeholder_id,
+                            "filename": _("Planned session"),
+                            "metadata": placeholder_metadata,
+                            "status": "planejado",
+                            "has_arena": planned_has_arena,
+                            "has_rois": planned_has_rois,
+                            "has_trajectory": False,
+                            "has_complete_data": False,
+                            "has_summary": False,
+                        }
+                        if planned_trial is not None:
+                            trial_policy.set_trial(placeholder_video, planned_trial)
 
-                    self._add_video_entry_to_hierarchy(
-                        hierarchy,
-                        placeholder_video,
-                        placeholder_metadata,
-                        normalized_search,
-                        subject_override=subject_label,
-                        group_override=group_name,
-                        day_override=day_id,
-                    )
+                        self._add_video_entry_to_hierarchy(
+                            hierarchy,
+                            placeholder_video,
+                            placeholder_metadata,
+                            normalized_search,
+                            subject_override=subject_label,
+                            group_override=group_name,
+                            day_override=day_id,
+                            resolved_trial=planned_trial,
+                        )
 
     def _add_video_entry_to_hierarchy(
         self,
@@ -1046,6 +1147,7 @@ class ValidationManager:
         day_override: str | None = None,
         is_multi_subject_entry: bool = False,
         multi_subject_index: int = 0,
+        resolved_trial: int | None = None,
     ) -> None:
         """Add a single video entry to the hierarchy.
 
@@ -1059,6 +1161,9 @@ class ValidationManager:
             day_override: Override day from multi-subject expansion
             is_multi_subject_entry: Whether this is from a multi-subject expansion
             multi_subject_index: Index in multi-subject list (for display ordering)
+            resolved_trial: The trial the video belongs to
+                (``trial_policy.resolve_entry_trial``); ``None`` in a project without
+                trials, which adds no key to the entry.
         """
         # group_id and raw_day are GROUPING KEYS, not labels: raw_day feeds
         # _normalize_day_id, which returns values in the "Dia_N" id space. They
@@ -1132,6 +1237,8 @@ class ValidationManager:
             "is_multi_subject_entry": is_multi_subject_entry,
             "multi_subject_index": multi_subject_index,
         }
+        if resolved_trial is not None:
+            video_entry["resolved_trial"] = resolved_trial
 
         subject_key = str(subject_id) if subject_id is not None else "??"
         days_dict.setdefault(day_id, {}).setdefault(subject_key, []).append(video_entry)
@@ -1183,7 +1290,7 @@ class ValidationManager:
                     }
                     for video_entry in sorted(
                         videos,
-                        key=lambda entry: entry.get("filename", ""),
+                        key=self._trial_then_filename,
                     ):
                         has_arena = video_entry.get("has_arena", False)
                         has_rois = video_entry.get("has_rois", False)
@@ -1198,7 +1305,12 @@ class ValidationManager:
                         subject_entry["children"].append(
                             {
                                 "path": video_entry.get("path"),
-                                "label": f"🎬 {video_entry.get('filename', '')}",
+                                "label": f"🎬 {video_entry.get('filename', '')}"
+                                + (
+                                    f" ({trial_view.trial_title(video_entry['resolved_trial'])})"
+                                    if video_entry.get("resolved_trial") is not None
+                                    else ""
+                                ),
                                 "filename": video_entry.get("filename", ""),
                                 "status_label": status_tokens,
                             }

@@ -22,6 +22,40 @@ if TYPE_CHECKING:
 
 log = structlog.get_logger()
 
+#: Persistence token of the per-video / per-aquarium report: ``4_Relatorio_<anything>``.
+#: The part after it has changed (group_subject_Dia<N>, then stem + aquarium + trial) and
+#: will again, so a reader matches the prefix and never the rest.
+_REPORT_PREFIX = "4_Relatorio_"
+_REPORT_SUFFIXES = frozenset({".docx", ".xlsx"})
+
+
+def folder_has_reports(folder: Path | str | None, experiment_id: str | None = None) -> bool:
+    """Whether ``folder`` holds a report or summary of a video, whatever its file name.
+
+    Matches the three names the legacy summary flow writes (``<id>_summary.parquet``,
+    ``<id>_report.docx``, ``<id>_summary.xlsx``), every ``4_Relatorio_*`` document (the
+    per-aquarium report of projects processed before and after the trial dimension).
+    """
+    if not folder:
+        return False
+    directory = Path(folder)
+    if not directory.is_dir():
+        return False
+    if experiment_id and any(
+        (directory / f"{experiment_id}_{suffix}").exists()
+        for suffix in ("summary.parquet", "report.docx", "summary.xlsx")
+    ):
+        return True
+    try:
+        names = [entry for entry in directory.iterdir() if entry.is_file()]
+    except OSError:
+        log.warning("report_asset_actions.folder_unreadable", folder=str(directory))
+        return False
+    return any(
+        entry.name.startswith(_REPORT_PREFIX) and entry.suffix.lower() in _REPORT_SUFFIXES
+        for entry in names
+    )
+
 
 class ReportAssetActions:
     """Video asset deletion, file opening, and artifact helpers.
@@ -422,11 +456,19 @@ class ReportAssetActions:
             results_dir = str(results_path)
 
         if not has_results and results_dir:
-            summary_candidate = Path(results_dir) / f"{experiment_id}_summary.parquet"
-            report_candidate = Path(results_dir) / f"{experiment_id}_report.docx"
-            excel_candidate = Path(results_dir) / f"{experiment_id}_summary.xlsx"
-            if summary_candidate.exists() or report_candidate.exists() or excel_candidate.exists():
-                has_results = True
+            has_results = folder_has_reports(results_dir, experiment_id)
+
+        # A multi-aquarium video keeps its reports in each aquarium's own folder, not in
+        # the video's: look there too (the report name carries the stem, aquarium and
+        # trial, or the group/subject/day of a project processed before).
+        if not has_results and entry:
+            multi_outputs = entry.get("multi_aquarium_outputs")
+            if isinstance(multi_outputs, dict):
+                has_results = any(
+                    folder_has_reports(output.get("results_dir"), experiment_id)
+                    for output in multi_outputs.values()
+                    if isinstance(output, dict)
+                )
 
         if not results_dir or not os.path.isdir(results_dir) or not has_results:
             self.dialog_manager.show_warning(

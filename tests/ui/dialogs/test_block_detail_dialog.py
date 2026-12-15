@@ -757,3 +757,362 @@ def test_partial_report_of_a_generic_block_has_no_barnes_content(tmp_path):
     dialog._write_partial_report_excel(out, all_data, unified_df)
     with pd.ExcelFile(out) as workbook:
         assert not [s for s in workbook.sheet_names if s.startswith("barnes_")]
+
+
+# ---------------------------------------------------------------------------
+# TASK-089 (S4): the Trial dimension in the block dialog, and bug B9
+# ---------------------------------------------------------------------------
+
+_TRIAL_PROJECT = {"trials_per_day": 3}
+
+
+def _lab_block(tmp_path, *, trials: bool, subjects: int = 2, recorded=None):
+    """A live block (Dia 1 x Controle) with real result folders, one per recorded session.
+
+    ``recorded`` maps a subject to the trials recorded for it; without trials a subject
+    has exactly one session. Every folder holds a summary workbook.
+    """
+    recorded = recorded if recorded is not None else {"1": [1, 2, 3], "2": [1, 2]}
+    videos = []
+    done = set()
+    for subject, session_trials in recorded.items():
+        for trial in session_trials if trials else [None]:
+            parts = ["Grupo_Controle", "Dia_01", f"Sujeito_0{subject}"]
+            if trial is not None:
+                parts.append(f"Tentativa_{trial}")
+            folder = tmp_path.joinpath(*parts)
+            folder.mkdir(parents=True, exist_ok=True)
+            pd.DataFrame({"total_distance_cm": [float(subject) * 10 + (trial or 0)]}).to_excel(
+                folder / f"4_Relatorio_s{subject}_t{trial}.xlsx", index=False
+            )
+            entry: dict[str, Any] = {
+                "path": f"C:/rec/s{subject}_t{trial}.mp4",
+                "results_dir": str(folder),
+                "metadata": {"group": "Controle", "day": "Dia_1", "subject": subject},
+            }
+            if trial is not None:
+                entry["metadata"]["trial"] = trial
+                done.add((1, "Controle", subject, trial))
+            videos.append(entry)
+    project_data: dict = {"batches": [{"videos": videos}], "recording_duration_s": 300.0}
+    if trials:
+        project_data.update(_TRIAL_PROJECT)
+    dialog = cast(Any, BlockDetailDialog.__new__(BlockDetailDialog))
+    dialog.day_num = 1
+    dialog.group_name = "Controle"
+    dialog.subjects_per_group = subjects
+    dialog.completed_trials = done
+    dialog.completed_sessions = {
+        (1, "Controle", subject)
+        for subject, got in recorded.items()
+        if (len(got) >= 3 or not trials)
+    }
+    dialog._camera_index_override = None
+    dialog._camera_friendly_name_override = None
+    dialog.destroy = MagicMock()
+    dialog.project_manager = SimpleNamespace(project_data=project_data, project_path=str(tmp_path))
+    return cast(BlockDetailDialog, dialog)
+
+
+def _started(dialog) -> MagicMock:
+    coordinator = MagicMock()
+    coordinator.start_live_project_session.return_value = True
+    coordinator.live_calibration_coordinator = SimpleNamespace(pending_zone_confirmation=False)
+    coordinator.has_pending_external_trigger.return_value = False
+    cast(Any, dialog).session_coordinator = coordinator
+    return coordinator
+
+
+def test_b9_every_session_of_a_subject_is_listed_not_only_the_first(tmp_path):
+    dialog = _lab_block(tmp_path, trials=False)
+    second = tmp_path / "Grupo_Controle" / "Dia_01" / "Sujeito_01" / "retake"
+    second.mkdir(parents=True)
+    dialog.project_manager.project_data["batches"][0]["videos"].append(
+        {
+            "path": "C:/rec/s1_again.mp4",
+            "results_dir": str(second),
+            "metadata": {"group": "Controle", "day": "Dia_1", "subject": "1"},
+        }
+    )
+
+    folders = dialog._session_folders_for_subject("1")
+
+    assert [folder.name for _trial, folder in folders] == ["Sujeito_01", "retake"]
+    assert {trial for trial, _folder in folders} == {None}
+    # the folder to OPEN is still the first one, as before
+    assert dialog._results_dir_for_subject("1") == folders[0][1]
+
+
+def test_one_folder_registered_by_two_entries_is_listed_once(tmp_path):
+    dialog = _lab_block(tmp_path, trials=False)
+    videos = dialog.project_manager.project_data["batches"][0]["videos"]
+    videos.append(dict(videos[0], path="C:/rec/duplicate.mp4"))
+
+    assert len(dialog._session_folders_for_subject("1")) == 1
+
+
+def test_a_folder_that_does_not_exist_is_not_listed(tmp_path):
+    dialog = _lab_block(tmp_path, trials=False)
+    dialog.project_manager.project_data["batches"][0]["videos"][0]["results_dir"] = str(
+        tmp_path / "gone"
+    )
+
+    assert dialog._session_folders_for_subject("1") == []
+    assert dialog._results_dir_for_subject("1") is None
+
+
+def test_the_sessions_of_a_subject_come_with_their_trial_in_numeric_order(tmp_path):
+    dialog = _lab_block(tmp_path, trials=True, recorded={"1": [3, 1, 2]})
+
+    folders = dialog._session_folders_for_subject("1")
+
+    assert [(trial, folder.name) for trial, folder in folders] == [
+        (1, "Tentativa_1"),
+        (2, "Tentativa_2"),
+        (3, "Tentativa_3"),
+    ]
+
+
+def test_a_session_without_a_stored_trial_takes_it_from_its_folder(tmp_path):
+    folder = tmp_path / "Sujeito_01" / "Tentativa_2"
+    folder.mkdir(parents=True)
+
+    trial = BlockDetailDialog._trial_of_session({"path": "x.mp4"}, folder, dict(_TRIAL_PROJECT))
+
+    assert trial == 2  # not the default 1
+
+
+def test_a_stored_trial_beats_the_folder_and_without_either_it_is_one(tmp_path):
+    folder = tmp_path / "Tentativa_2"
+    folder.mkdir()
+    bare = tmp_path / "live_session"
+    bare.mkdir()
+
+    assert (
+        BlockDetailDialog._trial_of_session(
+            {"metadata": {"trial": 3}}, folder, dict(_TRIAL_PROJECT)
+        )
+        == 3
+    )
+    assert BlockDetailDialog._trial_of_session({}, bare, dict(_TRIAL_PROJECT)) == 1
+
+
+def test_the_partial_report_reads_every_trial_of_every_subject(tmp_path):
+    dialog = _lab_block(tmp_path, trials=True)
+
+    files = dialog._collect_partial_report_summary_files(["1", "2"])
+
+    assert [(subject, trial) for subject, _path, trial in files] == [
+        ("1", 1),
+        ("1", 2),
+        ("1", 3),
+        ("2", 1),
+        ("2", 2),
+    ]
+    assert [path.name for _subject, path, _trial in files] == [
+        f"4_Relatorio_s{subject}_t{trial}.xlsx"
+        for subject, trial in [("1", 1), ("1", 2), ("1", 3), ("2", 1), ("2", 2)]
+    ]
+
+
+def test_without_trials_a_subject_with_two_videos_contributes_both(tmp_path):
+    dialog = _lab_block(tmp_path, trials=False)
+    second = tmp_path / "second_take"
+    second.mkdir()
+    pd.DataFrame({"total_distance_cm": [99.0]}).to_excel(
+        second / "4_Relatorio_again.xlsx", index=False
+    )
+    dialog.project_manager.project_data["batches"][0]["videos"].append(
+        {
+            "path": "C:/rec/s1_again.mp4",
+            "results_dir": str(second),
+            "metadata": {"group": "Controle", "day": "Dia_1", "subject": "1"},
+        }
+    )
+
+    files = dialog._collect_partial_report_summary_files(["1"])
+
+    assert [(item[0], item[1].name) for item in files] == [
+        ("1", "4_Relatorio_s1_tNone.xlsx"),
+        ("1", "4_Relatorio_again.xlsx"),
+    ]
+    assert all(len(item) == 2 for item in files)  # no trial in the tuple without trials
+
+
+def test_a_subject_with_no_registered_folder_falls_back_to_the_legacy_lookup(tmp_path):
+    dialog = _lab_block(tmp_path, trials=False)
+    dialog.project_manager.project_data["batches"] = []
+    legacy = tmp_path / "day1_Controle_1_20260101_101500"
+    legacy.mkdir()
+    pd.DataFrame({"total_distance_cm": [1.0]}).to_excel(
+        legacy / "4_Relatorio_old.xlsx", index=False
+    )
+
+    files = dialog._collect_partial_report_summary_files(["1"])
+
+    assert [(item[0], item[1].name) for item in files] == [("1", "4_Relatorio_old.xlsx")]
+
+
+def test_the_dataset_gets_a_trial_column_only_when_the_sessions_have_one(tmp_path):
+    (tmp_path / "t").mkdir()
+    with_trials = _lab_block(tmp_path / "t", trials=True)
+    files = with_trials._collect_partial_report_summary_files(["1", "2"])
+
+    _all, unified, parsed = with_trials._build_partial_report_dataset(files)
+
+    assert list(unified["trial"]) == [1, 2, 3, 1, 2]
+    assert list(unified["animal"]) == ["1", "1", "1", "2", "2"]
+    assert parsed == files
+
+    (tmp_path / "n").mkdir()
+    without = _lab_block(tmp_path / "n", trials=False)
+    _all, unified, _parsed = without._build_partial_report_dataset(
+        without._collect_partial_report_summary_files(["1", "2"])
+    )
+    assert "trial" not in unified.columns
+
+
+def test_the_word_report_lists_each_session_with_its_trial(tmp_path):
+    dialog = _lab_block(tmp_path, trials=True)
+    files = dialog._collect_partial_report_summary_files(["1", "2"])
+    all_data, unified, parsed = dialog._build_partial_report_dataset(files)
+    out = tmp_path / "partial.docx"
+
+    dialog._write_partial_report_word(out, "partial.xlsx", parsed, all_data, unified)
+
+    rows = Document(out).tables[0].rows
+    assert [cell.text for cell in rows[0].cells][-1] == "Trial"
+    assert [(row.cells[0].text, row.cells[-1].text) for row in rows[1:]] == [
+        ("1", "1"),
+        ("1", "2"),
+        ("1", "3"),
+        ("2", "1"),
+        ("2", "2"),
+    ]
+
+
+def test_the_word_report_without_trials_has_no_trial_column(tmp_path):
+    dialog = _lab_block(tmp_path, trials=False)
+    files = dialog._collect_partial_report_summary_files(["1", "2"])
+    all_data, unified, parsed = dialog._build_partial_report_dataset(files)
+    out = tmp_path / "partial.docx"
+
+    dialog._write_partial_report_word(out, "partial.xlsx", parsed, all_data, unified)
+
+    assert len(Document(out).tables[0].rows[0].cells) == 2
+
+
+def test_repeated_sessions_of_one_cell_are_named_in_the_report(tmp_path):
+    parsed = [
+        ("1", tmp_path / "a.xlsx", 1),
+        ("1", tmp_path / "b.xlsx", 1),
+        ("2", tmp_path / "c.xlsx", 1),
+    ]
+
+    assert BlockDetailDialog._subjects_with_repeated_sessions(parsed) == ["1"]
+    # one session per trial is the design, not a repetition
+    assert (
+        BlockDetailDialog._subjects_with_repeated_sessions(
+            [("1", tmp_path / "a.xlsx", 1), ("1", tmp_path / "b.xlsx", 2)]
+        )
+        == []
+    )
+    # without trials, two sessions of an animal are a repetition
+    assert BlockDetailDialog._subjects_with_repeated_sessions(
+        [("3", tmp_path / "a.xlsx"), ("3", tmp_path / "b.xlsx")]
+    ) == ["3"]
+
+
+def test_the_word_report_carries_the_repetition_note(tmp_path):
+    dialog = _lab_block(tmp_path, trials=False)
+    second = tmp_path / "again"
+    second.mkdir()
+    pd.DataFrame({"total_distance_cm": [5.0]}).to_excel(second / "4_Relatorio_x.xlsx", index=False)
+    dialog.project_manager.project_data["batches"][0]["videos"].append(
+        {
+            "path": "C:/rec/again.mp4",
+            "results_dir": str(second),
+            "metadata": {"group": "Controle", "day": "Dia_1", "subject": "1"},
+        }
+    )
+    files = dialog._collect_partial_report_summary_files(["1", "2"])
+    all_data, unified, parsed = dialog._build_partial_report_dataset(files)
+    out = tmp_path / "partial.docx"
+
+    dialog._write_partial_report_word(out, "partial.xlsx", parsed, all_data, unified)
+
+    notes = [p.text for p in Document(out).paragraphs if "more than one session" in p.text]
+    assert len(notes) == 1 and "1" in notes[0]
+
+
+def test_a_subject_with_only_some_trials_still_enters_the_partial_report(tmp_path):
+    dialog = _lab_block(tmp_path, trials=True, subjects=3)
+
+    assert dialog._get_completed_subjects_for_partial_report() == ["1", "2"]  # 3 has none
+
+
+def test_without_trials_only_completed_subjects_enter_the_partial_report(tmp_path):
+    dialog = _lab_block(tmp_path, trials=False, subjects=3, recorded={"1": [1]})
+
+    assert dialog._get_completed_subjects_for_partial_report() == ["1"]
+
+
+def test_the_next_trial_is_the_first_one_not_yet_recorded(tmp_path):
+    dialog = _lab_block(tmp_path, trials=True, subjects=3)
+
+    assert dialog._next_trial_for("1") is None  # 3 of 3 done
+    assert dialog._next_trial_for("2") == 3
+    assert dialog._next_trial_for("3") == 1
+    assert dialog._subject_trials_done("2") == {1, 2}
+
+
+def test_a_gap_in_the_recorded_trials_is_filled_first(tmp_path):
+    dialog = _lab_block(tmp_path, trials=True, recorded={"1": [1, 3]})
+
+    assert dialog._next_trial_for("1") == 2
+
+
+def test_start_session_asks_for_the_next_trial_of_the_subject(tmp_path):
+    dialog = _lab_block(tmp_path, trials=True, subjects=3)
+    coordinator = _started(dialog)
+
+    with patch("zebtrack.ui.dialogs.block_detail_dialog.messagebox.showerror"):
+        dialog.start_session("2")
+
+    assert coordinator.start_live_project_session.call_args.kwargs["trial"] == 3
+
+
+def test_start_session_without_trials_has_no_trial_argument(tmp_path):
+    dialog = _lab_block(tmp_path, trials=False, subjects=3)
+    coordinator = _started(dialog)
+
+    with patch("zebtrack.ui.dialogs.block_detail_dialog.messagebox.showerror"):
+        dialog.start_session("2")
+
+    assert "trial" not in coordinator.start_live_project_session.call_args.kwargs
+
+
+def test_a_dialog_built_before_trials_existed_reads_as_no_trials(tmp_path):
+    dialog = _lab_block(tmp_path, trials=False)
+    del dialog.completed_trials
+
+    assert dialog._subject_trials_done("1") == set()
+    assert dialog._next_trial_for("1") is None
+
+
+def test_view_results_opens_the_subject_folder_not_one_trial(tmp_path):
+    dialog = _lab_block(tmp_path, trials=True)
+
+    with patch("zebtrack.utils.os_opener.open_path") as opener:
+        dialog.view_results("1")
+
+    opener.assert_called_once_with(tmp_path / "Grupo_Controle" / "Dia_01" / "Sujeito_01")
+
+
+def test_view_results_without_trials_opens_the_session_folder(tmp_path):
+    dialog = _lab_block(tmp_path, trials=False)
+
+    with patch("zebtrack.utils.os_opener.open_path") as opener:
+        dialog.view_results("1")
+
+    opener.assert_called_once_with(tmp_path / "Grupo_Controle" / "Dia_01" / "Sujeito_01")

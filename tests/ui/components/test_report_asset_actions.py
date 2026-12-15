@@ -720,6 +720,58 @@ class TestOpenResultsFolderOfAReportVideo:
 
         assert opened == [str(tmp_path)]
 
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "4_Relatorio_CTRL_1_Dia1.docx",  # the per-aquarium report before trials
+            "4_Relatorio_GC1-2_aquarium_1_Tentativa_2.xlsx",  # after: stem, aquarium, trial
+            "4_Relatorio_GC1-2.docx",
+        ],
+    )
+    def test_a_report_counts_under_the_old_and_the_new_name(self, tmp_path, opened, name):
+        (tmp_path / name).write_bytes(b"x")
+        actions, _dialogs, _menu = _actions(_Project(entry=None))
+
+        actions.handle_report_video_node(self._node(results_dir=str(tmp_path)))
+
+        assert opened == [str(tmp_path)]
+
+    def test_a_report_with_another_extension_is_not_a_result(self, tmp_path, opened):
+        (tmp_path / "4_Relatorio_GC1-2.txt").write_bytes(b"x")
+        (tmp_path / "Relatorio_GC1-2.docx").write_bytes(b"x")  # no 4_ prefix
+        actions, dialogs, _menu = _actions(_Project(entry=None))
+
+        actions.handle_report_video_node(self._node(results_dir=str(tmp_path)))
+
+        assert len(dialogs.warnings) == 1 and opened == []
+
+    def test_a_multi_aquarium_video_with_reports_only_in_an_aquarium_folder_opens(
+        self, tmp_path, opened
+    ):
+        video_folder = tmp_path / "Tentativa_2"
+        aquarium_folder = video_folder / "aquarium_2"
+        aquarium_folder.mkdir(parents=True)
+        (aquarium_folder / "4_Relatorio_GC1-2_aquarium_2_Tentativa_2.docx").write_bytes(b"x")
+        entry = {"multi_aquarium_outputs": {"1": {"results_dir": str(aquarium_folder)}}}
+        actions, _dialogs, _menu = _actions(_Project(entry=entry))
+
+        actions.handle_report_video_node(self._node(results_dir=str(video_folder)))
+
+        assert opened == [str(video_folder)]
+
+    def test_an_aquarium_folder_without_reports_does_not_make_the_video_ready(
+        self, tmp_path, opened
+    ):
+        video_folder = tmp_path / "Tentativa_2"
+        aquarium_folder = video_folder / "aquarium_2"
+        aquarium_folder.mkdir(parents=True)
+        entry = {"multi_aquarium_outputs": {"1": {"results_dir": str(aquarium_folder)}, "2": "x"}}
+        actions, dialogs, _menu = _actions(_Project(entry=entry))
+
+        actions.handle_report_video_node(self._node(results_dir=str(video_folder)))
+
+        assert len(dialogs.warnings) == 1 and opened == []
+
     def test_a_folder_without_results_warns_and_is_not_opened(self, tmp_path, opened):
         (tmp_path / "3_CoordMovimento_CECT_4.parquet").write_bytes(b"x")
         actions, dialogs, _menu = _actions(_Project(entry=None))

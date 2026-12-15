@@ -1,0 +1,15 @@
+{
+  "_comment": "TASK-089 S4: the project views with the Trial dimension. Appended by hand to the .pot/.po (CONTRACTS section 8); kept here for the next full regeneration.",
+  "Trial {number}": "Tentativa {number}",
+  "Trials: {done}/{total}": "Tentativas: {done}/{total}",
+  "trial 1 assumed: no trial was recorded or found": "tentativa 1 presumida: nenhuma tentativa foi registrada ou encontrada",
+  "another video has the same trial": "outro vídeo tem a mesma tentativa",
+  "⚠️ Trial warnings": "⚠️ Avisos de tentativa",
+  "{count} videos in this trial": "{count} vídeos nesta tentativa",
+  "{name}: trial 1 assumed (no trial was recorded or found)": "{name}: tentativa 1 presumida (nenhuma tentativa foi registrada ou encontrada)",
+  "{group}, {day}, subject {subject}, {trial}: {count} videos ({names})": "{group}, {day}, sujeito {subject}, {trial}: {count} vídeos ({names})",
+  "Partially recorded": "Parcialmente gravado",
+  "▶️ Start {trial}": "▶️ Iniciar {trial}",
+  "Trial": "Tentativa",
+  "NOTE — these animals have more than one session in the same trial (or with no trial declared): {animals}. Every session is included and their metrics are averaged per animal; check the 'Sessions included' table.": "NOTA — estes animais têm mais de uma sessão na mesma tentativa (ou sem tentativa declarada): {animals}. Todas as sessões estão incluídas e as métricas são calculadas pela média por animal; confira a tabela 'Sessões incluídas'."
+}

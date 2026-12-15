@@ -987,6 +987,45 @@ def test_summaries_fill_the_report_design_without_overwriting_it(summaries):
     assert call["metadata"]["subject"] == "S 1"
 
 
+_TRIAL_PATTERN = {"_wizard_metadata": {"custom_regex_patterns": {"trial_pattern": r"-(\d+)\.\w+$"}}}
+
+
+def test_summaries_tell_the_report_which_trial_the_video_is(summaries):
+    """TASK-089: the report of a trial names it; resolved, so the entry is not written."""
+    summaries.pm.project_data.update(_TRIAL_PATTERN)
+    summaries.entry["path"] = "GC1-3.mp4"
+    summaries.pm.entries["GC1-3.mp4"] = summaries.entry
+    (summaries.tmp_path / "3_CoordMovimento_exp1.parquet").write_text("x")
+
+    summaries.vm._generate_summaries_impl(["GC1-3.mp4"])
+
+    (call,) = summaries.service.analysis_calls
+    assert call["metadata"]["trial"] == 3
+    assert "trial" not in summaries.entry["metadata"]
+
+
+def test_a_recorded_trial_beats_the_name_of_the_file(summaries):
+    summaries.pm.project_data.update(_TRIAL_PATTERN)
+    summaries.entry["path"] = "GC1-3.mp4"
+    summaries.entry["metadata"]["trial"] = 2
+    summaries.pm.entries["GC1-3.mp4"] = summaries.entry
+
+    summaries.vm._generate_summaries_impl(["GC1-3.mp4"])
+
+    (call,) = summaries.service.analysis_calls
+    assert call["metadata"]["trial"] == 2
+
+
+def test_a_project_without_trials_adds_no_trial_to_the_report_metadata(summaries):
+    summaries.entry["path"] = "GC1-3.mp4"
+    summaries.pm.entries["GC1-3.mp4"] = summaries.entry  # the name looks like a trial; no pattern
+
+    summaries.vm._generate_summaries_impl(["GC1-3.mp4"])
+
+    (call,) = summaries.service.analysis_calls
+    assert "trial" not in call["metadata"]
+
+
 def _shown_errors(vm):
     """(video, reason) pairs listed in the SHOW_ERROR messages, in order."""
     pairs = []
