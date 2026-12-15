@@ -9639,3 +9639,20 @@ _load_registry()"
         description: "as escolhas nao seguem um modelo carregado depois do passo ja exibido"
         find: "        if declared and (not self._aggregation_visible() or held != self._loaded_aggregation):\n"
         replace: "        if declared and not self._aggregation_visible():\n"
+  project_workflow_public_enrichment:
+    source: src/zebtrack/core/project/project_workflow_service.py
+    tests:
+      - tests/core/test_project_workflow_service.py
+    mutations:
+      - id: public-design-drops-patterns
+        description: "o ajudante publico de desenho ignora os padroes do usuario"
+        find: "            scanned_videos, detected_design, custom_patterns, group_display_names\n        )\n\n    def _enrich_videos_with_design_metadata("
+        replace: "            scanned_videos, detected_design, None, group_display_names\n        )\n\n    def _enrich_videos_with_design_metadata("
+      - id: public-design-drops-display-names
+        description: "o ajudante publico de desenho ignora os nomes de exibicao dos grupos"
+        find: "        return object.__new__(cls)._enrich_videos_with_design_metadata(\n            scanned_videos, detected_design, custom_patterns, group_display_names\n"
+        replace: "        return object.__new__(cls)._enrich_videos_with_design_metadata(\n            scanned_videos, detected_design, custom_patterns, None\n"
+      - id: private-trial-name-diverges
+        description: "o nome privado do ajudante de tentativas deixa de ser a mesma funcao"
+        find: "    _enrich_videos_with_trials = enrich_videos_with_trials\n"
+        replace: "    _enrich_videos_with_trials = staticmethod(lambda videos, custom_patterns: [])\n"

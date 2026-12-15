@@ -23,6 +23,7 @@ from zebtrack.core.project.project_workflow_service import (
     _VALID_OPENVINO_DEVICES,
     ProjectWorkflowService,
 )
+from zebtrack.core.services import trial_policy
 
 
 class TestProjectWorkflowServiceInitialization(unittest.TestCase):
@@ -2157,6 +2158,60 @@ class TestNormalisers:
         assert groups == {"ctrl": "Ctrl"}
         assert days == {"day02": "Day02", "final": "Final", "02": "Day02"}
         assert subjects == {"Ctrl": {"s1": "S1"}}
+
+
+class TestPublicEnrichment:
+    """The wizard's preview calls the project's own enrichment through public helpers."""
+
+    DESIGN: ClassVar[dict[str, Any]] = {
+        "groups": ["Controle"],
+        "days": ["Day01"],
+        "subjects_per_group": {"Controle": ["S01", "S02"]},
+    }
+
+    def test_the_design_helper_needs_no_service_instance(self):
+        videos = [{"path": "C:/data/controle/D1/S02_video-3.mp4"}]
+        patterns = {"day_pattern": r"D(\d+)", "trial_pattern": r"-(\d+)\.\w+$"}
+
+        (public,) = ProjectWorkflowService.enrich_videos_with_design_metadata(
+            videos, self.DESIGN, patterns, {"controle": "Grupo Controle"}
+        )
+        (private,) = _service()._enrich_videos_with_design_metadata(
+            videos, self.DESIGN, patterns, {"controle": "Grupo Controle"}
+        )
+
+        assert public == private
+        assert public["metadata"]["group_display_name"] == "Grupo Controle"
+        assert (public["group"], public["day"], public["subject"]) == (
+            "Controle",
+            "Day01",
+            "S02",
+        )
+        assert "metadata" not in videos[0]
+
+    def test_the_design_helper_defaults_its_optional_arguments(self):
+        (video,) = ProjectWorkflowService.enrich_videos_with_design_metadata(
+            [{"path": "C:/data/controle/day01/S01_video.mp4"}], self.DESIGN
+        )
+
+        assert video["subject"] == "S01"
+
+    def test_the_trial_helper_is_the_one_the_private_name_points_to(self):
+        assert (
+            ProjectWorkflowService._enrich_videos_with_trials
+            is ProjectWorkflowService.enrich_videos_with_trials
+        )
+
+    def test_the_trial_helper_stores_trials_and_returns_the_missed_paths(self):
+        videos = [{"path": "C:/v/GC1-2.mp4"}, {"path": "C:/v/GC1.mp4"}]
+
+        missed = ProjectWorkflowService.enrich_videos_with_trials(
+            videos, {"trial_pattern": r"-(\d+)\.\w+$"}
+        )
+
+        assert missed == ["C:/v/GC1.mp4"]
+        assert trial_policy.trial_of_entry(videos[0]) == 2
+        assert trial_policy.trial_of_entry(videos[1]) is None
 
 
 class TestEnrichVideos:

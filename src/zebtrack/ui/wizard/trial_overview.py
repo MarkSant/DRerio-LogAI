@@ -27,7 +27,7 @@ from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 import structlog
 
@@ -182,20 +182,14 @@ def _enriched_entries(
     # cycle.
     from zebtrack.core.project.project_workflow_service import ProjectWorkflowService
 
-    # The two enrichment methods read no collaborator (only each other), so none is given.
-    service = ProjectWorkflowService(
-        project_manager=cast(Any, None),
-        model_service=cast(Any, None),
-        state_manager=cast(Any, None),
-    )
     design = dict(detected_design) if detected_design else None
     custom_patterns = dict(patterns or {})
     entries = [copy.deepcopy(dict(video)) for video in scanned_videos]
     if entries and design:
-        entries = service._enrich_videos_with_design_metadata(
+        entries = ProjectWorkflowService.enrich_videos_with_design_metadata(
             entries, design, custom_patterns, design.get("group_display_names")
         )
-    missed = tuple(service._enrich_videos_with_trials(entries, custom_patterns))
+    missed = tuple(ProjectWorkflowService.enrich_videos_with_trials(entries, custom_patterns))
     return entries, missed
 
 

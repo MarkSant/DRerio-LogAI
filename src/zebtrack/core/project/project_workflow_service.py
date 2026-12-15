@@ -1704,7 +1704,7 @@ class ProjectWorkflowService:
         return subject_value
 
     @staticmethod
-    def _enrich_videos_with_trials(videos: list[dict], custom_patterns: dict | None) -> list[str]:
+    def enrich_videos_with_trials(videos: list[dict], custom_patterns: dict | None) -> list[str]:
         """Store the trial each video's path yields, only in a project with a trial pattern.
 
         The pattern is the wizard's (``custom_regex_patterns["trial_pattern"]``), read
@@ -1745,6 +1745,28 @@ class ProjectWorkflowService:
                 unmatched=unmatched,
             )
         return unmatched
+
+    #: The private name the creation path and the older tests use: the same function.
+    _enrich_videos_with_trials = enrich_videos_with_trials
+
+    @classmethod
+    def enrich_videos_with_design_metadata(
+        cls,
+        scanned_videos: list[dict],
+        detected_design: dict | None,
+        custom_patterns: dict | None = None,
+        group_display_names: dict[str, str] | None = None,
+    ) -> list[dict]:
+        """The design enrichment project creation runs, callable without a service.
+
+        Public so the wizard's trial preview runs the SAME enrichment on copies instead of
+        a hand-written partial copy of it (TASK-089 S2). The enrichment reads no
+        collaborator (project manager, model service, state): only its own helpers, so it
+        runs on a bare instance. See :meth:`_enrich_videos_with_design_metadata`.
+        """
+        return object.__new__(cls)._enrich_videos_with_design_metadata(
+            scanned_videos, detected_design, custom_patterns, group_display_names
+        )
 
     def _enrich_videos_with_design_metadata(
         self,
