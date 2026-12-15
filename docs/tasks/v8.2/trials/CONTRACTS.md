@@ -382,9 +382,37 @@ branch.
 | S6 (metrics: any time; aggregates, `data_transformer`, wizard: after S3 / S2) | `analysis/protocols/barnes/*` (except S8's visit rule), `analysis/reporters/barnes_section.py`, `analysis/reporters/barnes_aggregates.py`, Barnes parts of `excel_reporter.py` and `data_transformer.py`, `max_trial_s` in `ui/components/behavioral_config_widget.py` and the wizard, `docs/tasks/v8.1/barnes/CONTRACTS.md`, `tests/fixtures/characterization/barnes_project.json` |
 | S7 | `scripts/barnes_validation.py`, `docs/tasks/v8.1/barnes/VALIDATION.md` |
 | S8 (after S6, S7) | `analysis/protocols/barnes/visits.py` and a new head-point module, the `visit_rule` fields of `BarnesParams` |
+| S1b (after S1; added by the hub 2026-12-15) | `core/project/asset_manager.py` (`remove_video_entry`, `remove_aquarium_subject_data`), `coordinators/multi_aquarium_coordinator.py` (`_relocate_multi_aquarium_folders`), and a shared helper module for the "is this file this video's own?" rule now in `sequential_processing_coordinator._own_video_trajectory` / `_foreign_aquarium_results` (the coordinator then imports it) |
 
-Parallel windows: S2 / S3 / S4 after S1 (disjoint); S6 metrics alongside S1–S4; S7 right after
-S0. `models.py` is the one shared file: S2 first, then S5.
+Parallel windows: S2 / S3 / S4 / S1b after S1 (disjoint); S6 metrics alongside S1–S4; S7 right
+after S0. `models.py` is the one shared file: S2 first, then S5.
+
+### 7.1 Hand-offs recorded by the hub after S1 (binding on the named stage)
+
+- **S2** calls `trial_policy.duplicate_cells(entries, project_data)` in the detection and
+  confirmation steps and shows every cell holding more than one video (warn, never renumber);
+  shows the videos `ProjectWorkflowService._enrich_videos_with_trials(...)` returns (pattern
+  missed → default trial 1); validates the trial pattern as the user types with
+  `pattern_match.compile_user_pattern` (a stored invalid pattern reads as `None`); writes
+  `report_aggregation` with `aggregation_policy.set_report_aggregation`.
+- **S3** names each aquarium's report with the video stem, the aquarium number and the trial when
+  declared (`_build_aquarium_report_base` today writes `4_Relatorio_<group>_<subject>_Dia<N>`, so
+  two videos, two aquariums of one video sharing a design, or two trials overwrite each other).
+  A deliberate golden change (`multi_aquarium_project.json`), justified in the commit.
+- **S4** shows `duplicate_cells` and the defaulted-trial videos in the project views; the
+  progress grid reads `ProjectManager.get_completed_trials()` / `get_completed_sessions()`
+  (the latter already requires every declared trial).
+- **S5** must land the live `trial` argument on both start paths in the same merge that lets a
+  project set `trials_per_day`: until then a live cell with `trials_per_day > 1` never completes
+  (`live_camera_session_coordinator.py` passes no trial). `next_trial(done, trials_per_day)`
+  suggests the next one.
+- **S1b** deletes only the video's own files when a video or an aquarium's subject data is
+  removed (the folder only if it ends up empty), and refuses with a warning, instead of moving,
+  when `_relocate_multi_aquarium_folders` would move files into a folder that holds another
+  video's results or would overwrite a same-name file.
+- **Vocabulary (user decision pending):** `reporter.po` already maps `msgid "Trial"` to "Ensaio"
+  (Barnes) while §5.1 displays the trial column as "Tentativa"; S1 recommends "Tentativa"
+  everywhere. S3/S6 wait for the user's choice before touching those msgstrs.
 
 ## 8. Shared artefacts
 

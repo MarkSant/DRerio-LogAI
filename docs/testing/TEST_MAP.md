@@ -232,6 +232,10 @@ the `# --- Barnes v8.1 <front> ---` sections of `scripts/mutation_catalog.yaml`.
 | `ui/terminology.py` and the re-worded surfaces | `tests/ui/test_terminology.py`, `tests/ui/test_animal_terms_surfaces.py`, `tests/coordinators/test_dialog_coordinator.py`, `tests/coordinators/test_live_calibration_coordinator.py` |
 | `scripts/barnes_validation.py` | `tests/scripts/test_barnes_validation.py` |
 | Multi-aquarium output folders and design fill (`processing_worker._aquarium_output_folders`, `_video_completion_mixin._fill_aquarium_design`) | `tests/coordinators/test_multi_aquarium_output_layout.py`, `tests/coordinators/test_video_selection_and_completion_mixins.py` |
+| `core/services/trial_policy.py` (TASK-089 trial dimension) | `tests/core/services/test_trial_policy.py`, `tests/quality/test_single_source_rules.py`, the "with trials" tests of `tests/integration/test_flow_e2e_prerecorded_project.py` |
+| `analysis/aggregation_policy.py` | `tests/analysis/test_aggregation_policy.py` |
+| Trial folders and completed trials (`output_registration_manager.py`, `metadata_manager.py`, `project_workflow_service.py` enrichment) | `tests/core/project/test_output_registration_manager.py`, `tests/core/project/test_metadata_manager.py`, `tests/core/test_project_workflow_service.py` |
+| Sequential multi-aquarium refusal of another video's folder, batch-sequential trial folders | `tests/coordinators/test_sequential_processing_coordinator.py`, `tests/coordinators/test_multi_aquarium_output_layout.py`, `tests/coordinators/test_video_selection_and_completion_mixins.py` |
 | Unified report identity lead, day normalisation, pixel-unit summaries (`_unified_report_mixin.py`, `report_generation_coordinator._tank_size_cm`) | `tests/coordinators/test_unified_report.py`, `tests/coordinators/test_report_generation_coordinator.py` |
 
 ## Special markers

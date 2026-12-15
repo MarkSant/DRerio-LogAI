@@ -59,6 +59,20 @@ zebrafish-em-aquário. Plano e contratos em `docs/tasks/v8.1/barnes/`; decisão 
   vivo, ao vivo avulso, multi-aquário, Barnes, o projeto legado 7.2 e as regras de pasta e
   padrão. Regravar só de propósito, com `ZEBTRACK_UPDATE_CHARACTERIZATION=1`. Contratos da
   dimensão Tentativa em `docs/tasks/v8.2/trials/`; decisão no ADR-015.
+- **Fundação da dimensão Tentativa** (TASK-089, S1; ainda sem tela que a ligue):
+  `core/services/trial_policy.py` é a única leitura/escrita da tentativa (gravada > padrão no
+  caminho > 1, só com tentativas ligadas) e `analysis/aggregation_policy.py` guarda a escolha de
+  níveis estatísticos do relatório. Com tentativas, os resultados vão para
+  `Grupo_X/Dia_YY/Sujeito_ZZ/Tentativa_N/` (pré-gravado e multi-aquário, paralelo, sequencial e
+  lote) e uma célula só conta como concluída com todas as tentativas. Projeto sem tentativas:
+  nada muda.
+- `scripts/barnes_validation.py` (TASK-089, S7): `import-wide` lê a planilha larga do
+  laboratório (um animal por linha, blocos Dia × Treino) para o formato longo; `--censor-at`
+  aplica o mesmo teto às latências e à janela da análise; `calibrate --split-by subject
+  --test-subjects 1 --validation-subjects 1 --seed N` divide por animal e mantém o conjunto de
+  validação fora de todos os modos até `--reveal-validation`; o pareamento é por
+  (grupo, animal, dia, tentativa), nunca pela ordem das linhas; lê os nomes de métricas Barnes
+  v2 e 8.1. Passo a passo para processar e validar em `VALIDATION.md` §7.
 
 ### Changed
 
@@ -96,6 +110,12 @@ zebrafish-em-aquário. Plano e contratos em `docs/tasks/v8.1/barnes/`; decisão 
   `day` misturava número e texto e a exportação `.parquet`/`.docx` falhava).
 - **Sujeito com nome em texto conta como sessão concluída** na grade de Progresso
   (`Sujeito_S05` não casava com o padrão só numérico).
+- **Multi-aquário sequencial não grava mais por cima de outro vídeo.** A pasta de cada aquário
+  vem do desenho das zonas (grupo/dia/sujeito), não do vídeo; dois vídeos com o mesmo desenho
+  caíam na mesma pasta e o segundo registrava a trajetória do primeiro. Agora a trajetória é
+  casada pelo nome exato, e um aquário cuja pasta guarda resultados de outro vídeo é recusado
+  antes de gravar, com a explicação no resumo do processamento. Reprocessar o próprio vídeo (mesmo
+  trocando os sujeitos entre aquários) continua permitido.
 - **Iniciar com o Python errado diz qual é o problema, em vez de "A fatal error occurred".**
   A configuração "ZebTrack: Run App" do VS Code usava o interpretador selecionado — o Python
   3.14 do sistema, fora do `>=3.12,<3.14` do `pyproject.toml` e sem `shapely`/`punq` — e a

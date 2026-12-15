@@ -10,7 +10,7 @@ This document tracks all major agent interventions, technical debt resolutions, 
 
 __ID:__ TASK-089
 __Agent:__ Claude Code (Opus 5.5) — hub + sub-sessões em worktrees
-__Status:__ In Progress 🔄 (S0 mesclado em 2026-12-15; S1 e S7 a lançar)
+__Status:__ In Progress 🔄 (S0, S1, S7 mesclados em 2026-12-15; S2, S3, S4, S1b a lançar)
 __Branch:__ hub `claude/barnes-maze-protocol-audit-b66457` (a partir de `main`, 64f44211); cada
 sessão trabalha na sua própria branch, mesclada pelo hub com aprovação do usuário.
 __Description:__
@@ -33,6 +33,13 @@ __Progresso:__
   existentes B1–B6, B8, B10 e B12 e trocou o rótulo pt_BR para "Buracos até o alvo" (Q3). Duas
   rodadas de revisão do hub; a 1ª desfez a mudança de pastas do multi-aquário paralelo (B7 → S1,
   com a análise de colisão entre vídeos no INVENTORY). Ficam B7 (S1), B9 (S4), B11 (S6).
+- S7 ✅ (2026-12-15, merge `84a1be63`): `barnes_validation.py` com `import-wide`, teto comum,
+  divisão 13/1/1 por animal com o conjunto de validação retido, pareamento por tentativa.
+  Linha de base pendente: o usuário processa os 45 vídeos depois (receita em `VALIDATION.md` §7).
+- S1 ✅ (2026-12-15, merge `07cd8929`): `trial_policy`, `aggregation_policy`, pastas
+  `Tentativa_N`, tentativas concluídas; B7 não unificado (paralelo mantém `<stem>/`), mas o
+  sequencial recusa pasta de outro vídeo (decisão do usuário). Riscos restantes de pasta
+  compartilhada → nova etapa S1b; nome do relatório por aquário → S3 (CONTRACTS §7.1).
 
 ### [2026-12-02] Nightly "Flaky Tests Detected" with no test run (#749)
 
