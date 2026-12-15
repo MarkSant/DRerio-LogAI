@@ -1611,7 +1611,7 @@ class TestPixelUnitSummaries:
     """B2 made a project without a tank size produce pixel-unit summaries; the
     unified report must say so, never pool px and cm in silence."""
 
-    def _run(self, coordinator, tmp_path, units: dict[str, str | None]):
+    def _run(self, coordinator, tmp_path, units: dict[str, str | None], prepare=None):
         entries: dict[str, dict[str, Any]] = {}
         for name, unit in units.items():
             folder = tmp_path / f"{name}_results"
@@ -1628,6 +1628,8 @@ class TestPixelUnitSummaries:
             }
             if unit:
                 entries[video]["summary_distance_units"] = unit
+        if prepare is not None:
+            prepare(entries)
         coordinator.project_manager.find_video_entry = Mock(
             side_effect=lambda path, *a, **k: entries.get(str(path))
         )
@@ -1659,6 +1661,44 @@ class TestPixelUnitSummaries:
 
         assert warnings == []
         assert "PIXELS" not in text
+
+    @pytest.mark.parametrize("tank_now", [True, False])
+    def test_setting_the_tank_size_regenerates_the_pixel_summary(
+        self, coordinator, tmp_path, tank_now
+    ):
+        """The warning says "set the tank size and generate the report again"; that
+        must work. A pixel summary exists on disk, so it used to be reused forever
+        and the warning came back. Once a tank size resolves, it is regenerated."""
+        coordinator.project_manager.project_data = {
+            "calibration": {"aquarium_width_cm": 0, "aquarium_height_cm": 0}
+        }
+        regenerated: list[str] = []
+
+        def regenerate(entries):
+            # A regenerated summary is calibrated: ``record_summary_units`` clears
+            # the mark (pinned in test_report_generation_coordinator).
+            for entry in entries:
+                regenerated.append(entry["metadata"]["experiment_id"])
+                entry.pop("summary_distance_units", None)
+
+        coordinator.generate_parquet_summaries = Mock(side_effect=regenerate)
+
+        def with_tank(entries):
+            for entry in entries.values():
+                if tank_now and entry["metadata"]["experiment_id"] == "RAW":
+                    entry["metadata"]["aquarium_width_cm"] = 30.0
+                    entry["metadata"]["aquarium_height_cm"] = 20.0
+
+        warnings, text = self._run(
+            coordinator, tmp_path, {"CAL": None, "RAW": "px"}, prepare=with_tank
+        )
+
+        if tank_now:
+            assert regenerated == ["RAW"]
+            assert warnings == [] and "PIXELS" not in text
+        else:
+            assert regenerated == []
+            assert any("RAW" in w for w in warnings)
 
     def test_an_all_pixel_report_has_no_mixing_sentence(self, coordinator, tmp_path):
         _warnings, text = self._run(coordinator, tmp_path, {"A": "px", "B": "px"})

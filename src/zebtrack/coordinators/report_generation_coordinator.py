@@ -1378,6 +1378,24 @@ class ReportGenerationCoordinator(BaseCoordinator, UnifiedReportMixin):
         )
         return from_disk
 
+    @staticmethod
+    def _tank_size_cm(calib: dict | None, metadata: dict | None) -> tuple[float, float] | None:
+        """The tank's (width, height) in cm, or ``None`` when none is set.
+
+        The individual report's precedence (``_resolve_pixel_cm``): the video's own
+        metadata first, then the project calibration, one dimension at a time.
+        The summary geometry and the unified report's "is this pixel summary
+        stale?" check (``_ensure_unified_summaries``) both read it here.
+        """
+        meta, cal = metadata or {}, calib or {}
+        w_cm = _positive_float(meta.get("aquarium_width_cm")) or _positive_float(
+            cal.get("aquarium_width_cm")
+        )
+        h_cm = _positive_float(meta.get("aquarium_height_cm")) or _positive_float(
+            cal.get("aquarium_height_cm")
+        )
+        return None if w_cm is None or h_cm is None else (w_cm, h_cm)
+
     def _prepare_summary_geometry(
         self,
         poly: list,
@@ -1399,22 +1417,16 @@ class ReportGenerationCoordinator(BaseCoordinator, UnifiedReportMixin):
         """
         import numpy as _np  # lazy: only needed for Calibration constructor
 
-        meta = metadata or {}
-        w_cm = _positive_float(meta.get("aquarium_width_cm")) or _positive_float(
-            calib.get("aquarium_width_cm")
-        )
-        h_cm = _positive_float(meta.get("aquarium_height_cm")) or _positive_float(
-            calib.get("aquarium_height_cm")
-        )
+        tank = self._tank_size_cm(calib, metadata)
 
         cal: Calibration | None = None
         reason = None
-        if w_cm is None or h_cm is None:
+        if tank is None:
             reason = "tank size missing"
         elif len(poly) < 3:
             reason = "arena polygon has fewer than 3 points"
         else:
-            cal = Calibration(_np.array(poly), w_cm, h_cm)
+            cal = Calibration(_np.array(poly), *tank)
             if cal.homography_matrix is None:
                 reason = "arena corners not found"
         if cal is None or cal.homography_matrix is None:
