@@ -393,6 +393,58 @@ class SequentialProcessingCoordinator(BaseCoordinator):
         if vpc:
             vpc.processing_thread = thread
 
+    @staticmethod
+    def _own_aquarium_trajectory(
+        video_path: Path | str, aq_id: int, results_dir: Path
+    ) -> Path | None:
+        """This aquarium's trajectory in ``results_dir``, matched by its EXACT name.
+
+        The sequential path writes to the project's ``Grupo/Dia/Sujeito`` folder
+        of the aquarium's design, and that design comes from the zones, not from
+        the video: reused zones send two videos to one folder (INVENTORY B7).
+        Taking the first ``3_CoordMovimento*`` listed there registered another
+        video's trajectory. The worker names this one
+        ``3_CoordMovimento_<stem>_aq<N>.parquet`` (the task's ``experiment_id``);
+        any other trajectory in the folder belongs to another video and is
+        reported, never taken.
+        """
+        own_name = f"3_CoordMovimento_{Path(str(video_path)).stem}_aq{aq_id + 1}.parquet"
+        try:
+            listed = sorted(os.listdir(results_dir))
+        except OSError:
+            log.warning(
+                "processing_coordinator.sequential.results_dir_unreadable",
+                results_dir=str(results_dir),
+                exc_info=True,
+            )
+            return None
+        others = [
+            name
+            for name in listed
+            if name.startswith("3_CoordMovimento")
+            and name.endswith(".parquet")
+            and name != own_name
+        ]
+        if others:
+            log.warning(
+                "processing_coordinator.sequential.shared_aquarium_folder",
+                results_dir=str(results_dir),
+                aquarium_id=aq_id,
+                video=str(video_path),
+                other_trajectories=others,
+                hint="two videos share this aquarium design; reports named by the "
+                "design (4_Relatorio_<group>_<subject>_Dia<N>) overwrite each other here",
+            )
+        if own_name not in listed:
+            log.warning(
+                "processing_coordinator.sequential.trajectory_missing",
+                results_dir=str(results_dir),
+                aquarium_id=aq_id,
+                expected=own_name,
+            )
+            return None
+        return Path(results_dir) / own_name
+
     def _register_sequential_aquarium_output(
         self,
         aq_id: int,
@@ -416,15 +468,10 @@ class SequentialProcessingCoordinator(BaseCoordinator):
         multi_outputs.setdefault(aq_key, {})
         multi_outputs[aq_key]["results_dir"] = str(results_dir)
 
-        # Scan for generated files
-        traj_candidates = [
-            f
-            for f in os.listdir(results_dir)
-            if f.startswith("3_CoordMovimento") and f.endswith(".parquet")
-        ]
-        if traj_candidates:
+        trajectory = self._own_aquarium_trajectory(video_path, aq_id, results_dir)
+        if trajectory is not None:
             pf = multi_outputs[aq_key].setdefault("parquet_files", {})
-            pf["trajectory"] = os.path.join(results_dir, traj_candidates[0])
+            pf["trajectory"] = str(trajectory)
 
         # Update metadata
         multi_outputs[aq_key]["group"] = aq_metadata.get("group", "")

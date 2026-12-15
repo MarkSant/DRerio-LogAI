@@ -230,3 +230,130 @@ def test_a_broken_zone_object_is_not_swallowed():
 
     with pytest.raises(AttributeError):
         host._fill_aquarium_design("v.mp4", {0: {}})
+
+
+# --- the trial level, one rule for both modes (TASK-089 S1, CONTRACTS §3.4) -----
+
+
+def test_every_aquarium_folder_gets_the_videos_trial():
+    from zebtrack.core.video.processing_worker import _WorkerProcess
+
+    aquariums = [_aquarium(0, "CTRL", "1", 1), _aquarium(1, "CBD", "S02", 1)]
+    folders = _WorkerProcess._aquarium_output_folders("/p/GC1-2", aquariums, trial=2)
+
+    assert {k: Path(v).as_posix() for k, v in folders.items()} == {
+        0: "/p/GC1-2/Grupo_CTRL/Dia_01/Sujeito_1/Tentativa_2",
+        1: "/p/GC1-2/Grupo_CBD/Dia_01/Sujeito_S02/Tentativa_2",
+    }
+    assert _WorkerProcess._aquarium_output_folders("/p/GC1-2", aquariums) == (
+        _WorkerProcess._aquarium_output_folders("/p/GC1-2", aquariums, trial=None)
+    )
+    assert all(
+        "Tentativa" not in v
+        for v in _WorkerProcess._aquarium_output_folders("/p/GC1-2", aquariums).values()
+    )
+
+
+def test_the_task_trial_is_the_stored_one_and_never_repeated():
+    from zebtrack.core.video.processing_worker import _WorkerProcess
+
+    task = {"path": "/in/GC1-2.mp4", "metadata": {"trial": 2}}
+
+    assert _WorkerProcess._task_trial(task, "/p/GC1-2") == 2
+    assert _WorkerProcess._task_trial({"path": "/in/GC1-2.mp4", "trial": 3}, "/p/x") == 3
+    assert _WorkerProcess._task_trial({"path": "/in/GC1-2.mp4", "metadata": {}}, "/p/x") is None
+    assert _WorkerProcess._task_trial(task, "/p/Grupo_GC/Dia_01/Sujeito_01/Tentativa_2") is None
+
+
+def test_sequential_and_parallel_put_the_trial_under_each_aquariums_subject(tmp_path):
+    """Both modes end in ``Sujeito_*/Tentativa_N`` for the same video; only the
+    anchor differs (project folders vs the video's own folder)."""
+    from zebtrack.core.project.project_manager import ProjectManager
+    from zebtrack.core.video.processing_worker import _WorkerProcess
+
+    video = "/in/dual/GC1-2.mp4"
+    pm = ProjectManager(settings_obj=None)
+    pm.project_path = tmp_path
+    pm.project_data = {
+        "project_type": "pre-recorded",
+        "_wizard_metadata": {"custom_regex_patterns": {"trial_pattern": r"-(\d+)\.\w+$"}},
+        "batches": [{"videos": [{"path": video, "metadata": {"trial": 2}}]}],
+    }
+    aquarium = _aquarium(0, "CTRL", "1", 1)
+    aq_metadata = {"group": "CTRL", "group_display_name": "CTRL", "subject": "1", "day": 1}
+
+    sequential = pm.resolve_results_directory("GC1-2_aq1", video_path=video, metadata=aq_metadata)
+    anchor = pm.resolve_results_directory("GC1-2", video_path=video)
+    entry = pm.find_video_entry(path=video)
+    parallel = _WorkerProcess._aquarium_output_folders(
+        anchor, [aquarium], trial=_WorkerProcess._task_trial(entry, anchor)
+    )[0]
+
+    assert sequential == tmp_path / "Grupo_CTRL" / "Dia_01" / "Sujeito_01" / "Tentativa_2"
+    assert anchor == tmp_path / "GC1-2"
+    assert Path(parallel) == anchor / "Grupo_CTRL" / "Dia_01" / "Sujeito_1" / "Tentativa_2"
+
+
+def test_sequential_registers_only_its_own_trajectory(tmp_path, caplog):
+    """Reused zones send two videos to one design folder (INVENTORY B7): the
+    sequential path took the first ``3_CoordMovimento*`` it listed, another video's."""
+    import structlog.testing
+
+    from zebtrack.coordinators.sequential_processing_coordinator import (
+        SequentialProcessingCoordinator,
+    )
+
+    folder = tmp_path / "Grupo_CTRL" / "Dia_01" / "Sujeito_01"
+    _touch(folder / "3_CoordMovimento_A_day1_aq1.parquet")  # another video, sorts first
+    _touch(folder / "3_CoordMovimento_B_day2_aq1.parquet")
+
+    with structlog.testing.capture_logs() as logs:
+        found = SequentialProcessingCoordinator._own_aquarium_trajectory(
+            "/in/B_day2.mp4", 0, folder
+        )
+
+    assert found == folder / "3_CoordMovimento_B_day2_aq1.parquet"
+    (shared,) = [e for e in logs if e["event"].endswith("shared_aquarium_folder")]
+    assert shared["other_trajectories"] == ["3_CoordMovimento_A_day1_aq1.parquet"]
+    assert shared["log_level"] == "warning"
+
+
+def test_sequential_without_its_trajectory_registers_none(tmp_path):
+    import structlog.testing
+
+    from zebtrack.coordinators.sequential_processing_coordinator import (
+        SequentialProcessingCoordinator,
+    )
+
+    folder = tmp_path / "Sujeito_01"
+    _touch(folder / "3_CoordMovimento_A_aq1.parquet")
+    with structlog.testing.capture_logs() as logs:
+        assert (
+            SequentialProcessingCoordinator._own_aquarium_trajectory("/in/B.mp4", 0, folder) is None
+        )
+        assert (
+            SequentialProcessingCoordinator._own_aquarium_trajectory(
+                "/in/B.mp4", 0, tmp_path / "missing"
+            )
+            is None
+        )
+    events = [e["event"] for e in logs]
+    assert "processing_coordinator.sequential.trajectory_missing" in events
+    assert "processing_coordinator.sequential.results_dir_unreadable" in events
+
+
+def test_sequential_alone_in_its_folder_warns_nothing(tmp_path):
+    import structlog.testing
+
+    from zebtrack.coordinators.sequential_processing_coordinator import (
+        SequentialProcessingCoordinator,
+    )
+
+    folder = tmp_path / "Sujeito_01"
+    _touch(folder / "3_CoordMovimento_B_aq2.parquet")
+    _touch(folder / "1_ProcessingArea_B_aq2.parquet")
+    with structlog.testing.capture_logs() as logs:
+        found = SequentialProcessingCoordinator._own_aquarium_trajectory("/in/B.mp4", 1, folder)
+
+    assert found == folder / "3_CoordMovimento_B_aq2.parquet"
+    assert logs == []
