@@ -4,7 +4,15 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
+from zebtrack.analysis.aggregation_policy import (
+    AGGREGATION_KEY,
+    default_report_aggregation,
+    resolve_report_aggregation,
+)
 from zebtrack.ui.wizard.confirmation_step import ConfirmationStep
+from zebtrack.ui.wizard.detection_step import DetectionStep
 
 
 class TestConfirmationStepExtended:
@@ -209,3 +217,186 @@ class TestConfirmationStepExtended7:
     def test_confirmation_step_default_location(self):
         expected_path = str(Path.home() / "Documents")
         assert "Documents" in expected_path
+
+
+LAB_PATTERNS = {
+    "group_pattern": "GC",
+    "day_pattern": r"Dia(\d+)",
+    "subject_pattern": r"GC(\d+)-",
+    "trial_pattern": r"-(\d+)\.\w+$",
+}
+
+
+def _lab_folder(tmp_path: Path, extra: tuple[str, ...] = ()) -> Path:
+    """``VideosGC-Dia1/GC1-1.mp4`` ... ``GC2-3.mp4`` (2 animals x 3 trials) plus ``extra``."""
+    folder = tmp_path / "VideosGC-Dia1"
+    folder.mkdir()
+    for animal in (1, 2):
+        for trial in (1, 2, 3):
+            (folder / f"GC{animal}-{trial}.mp4").touch()
+    for name in extra:
+        (folder / name).touch()
+    return folder
+
+
+def _wizard_data_after_detection(root, folder: Path, patterns: dict | None) -> dict:
+    """What the confirmation step receives: the detection step's own output."""
+    detection = DetectionStep(
+        root,
+        {
+            "video_paths": [str(folder)],
+            "project_type": "experimental",
+            "custom_regex_patterns": patterns,
+            "auto_confirm_design": True,
+        },
+    )
+    detection.build_ui()
+    detection.on_show()
+    return {"project_type": "experimental", **detection.get_data()}
+
+
+def _confirmation(root, wizard_data: dict, tmp_path: Path) -> ConfirmationStep:
+    step = ConfirmationStep(root, wizard_data)
+    step.build_ui()
+    step.project_location_var.set(str(tmp_path))
+    step.on_show()
+    return step
+
+
+@pytest.mark.gui
+class TestConfirmationTrials:
+    def test_the_lab_project_summarises_trials_and_offers_the_aggregation(
+        self, tkinter_root, tmp_path
+    ):
+        folder = tmp_path / "v"
+        folder.mkdir()
+        data = _wizard_data_after_detection(tkinter_root, _lab_folder(folder), LAB_PATTERNS)
+        step = _confirmation(tkinter_root, data, tmp_path)
+
+        assert "\U0001f501 Trials:" in step.summary_text
+        assert "Videos by trial \u2014 trial 1: 2, trial 2: 2, trial 3: 2" in step.summary_text
+        assert "GC \u00b7 Day01: 2 subject(s), trials 1\u20133" in step.summary_text
+        assert "\u2022 Trials: -(\\d+)\\.\\w+$" in step.summary_text
+        assert "Report aggregation" in step.summary_text
+        assert step.aggregation_frame is not None
+        assert step.aggregation_frame.winfo_manager() == "pack"
+
+    def test_the_default_choices_are_everything_on_and_are_returned(self, tkinter_root, tmp_path):
+        folder = tmp_path / "v"
+        folder.mkdir()
+        data = _wizard_data_after_detection(tkinter_root, _lab_folder(folder), LAB_PATTERNS)
+        step = _confirmation(tkinter_root, data, tmp_path)
+
+        stored = step.get_data()[AGGREGATION_KEY]
+
+        assert resolve_report_aggregation({AGGREGATION_KEY: stored}) == default_report_aggregation()
+
+    def test_an_edit_reaches_the_returned_data_and_the_summary(self, tkinter_root, tmp_path):
+        folder = tmp_path / "v"
+        folder.mkdir()
+        data = _wizard_data_after_detection(tkinter_root, _lab_folder(folder), LAB_PATTERNS)
+        step = _confirmation(tkinter_root, data, tmp_path)
+        assert step.aggregation_frame is not None
+
+        step.aggregation_frame.level_vars["wide"].set(False)
+        step.aggregation_frame.animal_statistic_combo.set("Best trial")
+        step.aggregation_frame.animal_statistic_var.set("Best trial")
+
+        stored = step.get_data()[AGGREGATION_KEY]
+        assert stored["levels"]["wide"] is False
+        assert stored["per_animal_statistic"] == "best"
+        assert "Per-animal statistic: Best trial" in step.summary_text
+        assert "Wide table" not in step.summary_text
+
+    def test_the_choices_come_back_when_the_user_returns_to_the_step(self, tkinter_root, tmp_path):
+        folder = tmp_path / "v"
+        folder.mkdir()
+        data = _wizard_data_after_detection(tkinter_root, _lab_folder(folder), LAB_PATTERNS)
+        data[AGGREGATION_KEY] = {"version": 1, "per_animal_statistic": "last"}
+        step = _confirmation(tkinter_root, data, tmp_path)
+
+        assert step.aggregation_frame is not None
+        assert step.aggregation_frame.get_aggregation().per_animal_statistic == "last"
+
+    def test_a_project_without_a_trial_pattern_has_no_trial_ui_and_no_key(
+        self, tkinter_root, tmp_path
+    ):
+        folder = tmp_path / "v"
+        folder.mkdir()
+        patterns = {k: v for k, v in LAB_PATTERNS.items() if k != "trial_pattern"}
+        data = _wizard_data_after_detection(tkinter_root, _lab_folder(folder), patterns)
+        step = _confirmation(tkinter_root, data, tmp_path)
+
+        assert step.aggregation_frame is not None
+        assert step.aggregation_frame.winfo_manager() == ""
+        assert "Trials" not in step.summary_text
+        assert "aggregation" not in step.summary_text
+        assert AGGREGATION_KEY not in step.get_data()
+
+    def test_a_stale_value_does_not_travel_without_trials(self, tkinter_root, tmp_path):
+        folder = tmp_path / "v"
+        folder.mkdir()
+        patterns = {k: v for k, v in LAB_PATTERNS.items() if k != "trial_pattern"}
+        data = _wizard_data_after_detection(tkinter_root, _lab_folder(folder), patterns)
+        data[AGGREGATION_KEY] = {"version": 1}
+        step = _confirmation(tkinter_root, data, tmp_path)
+
+        assert AGGREGATION_KEY not in step.get_data()
+
+    def test_removing_the_pattern_hides_the_choices_again(self, tkinter_root, tmp_path):
+        folder = tmp_path / "v"
+        folder.mkdir()
+        data = _wizard_data_after_detection(tkinter_root, _lab_folder(folder), LAB_PATTERNS)
+        step = _confirmation(tkinter_root, data, tmp_path)
+        assert step.aggregation_frame is not None
+        assert step.aggregation_frame.winfo_manager() == "pack"
+
+        step.wizard_data["custom_regex_patterns"] = {
+            k: v for k, v in LAB_PATTERNS.items() if k != "trial_pattern"
+        }
+        step.on_show()
+
+        assert step.aggregation_frame.winfo_manager() == ""
+        assert AGGREGATION_KEY not in step.get_data()
+
+    def test_no_level_blocks_creation(self, tkinter_root, tmp_path):
+        folder = tmp_path / "v"
+        folder.mkdir()
+        data = _wizard_data_after_detection(tkinter_root, _lab_folder(folder), LAB_PATTERNS)
+        step = _confirmation(tkinter_root, data, tmp_path)
+        step.project_name_var.set("Lab_GC")
+        assert step.aggregation_frame is not None
+        assert step.validate() == (True, "")
+
+        for var in step.aggregation_frame.level_vars.values():
+            var.set(False)
+
+        assert step.validate() == (
+            False,
+            "Choose at least one aggregation level for the reports.",
+        )
+
+    def test_a_missed_video_and_a_duplicate_cell_are_warned_about(self, tkinter_root, tmp_path):
+        folder = tmp_path / "v"
+        folder.mkdir()
+        lab = _lab_folder(folder, extra=("GC3.mp4", "GC1-1_copy-1.mp4"))
+        data = _wizard_data_after_detection(tkinter_root, lab, LAB_PATTERNS)
+        step = _confirmation(tkinter_root, data, tmp_path)
+
+        assert "count as trial 1" in step.summary_text
+        assert "GC3.mp4" in step.summary_text
+        assert "1 cell(s) hold more than one video" in step.summary_text
+        assert "GC1-1_copy-1.mp4" in step.summary_text
+
+    def test_the_template_carries_the_choices_as_they_are_now(self, tkinter_root, tmp_path):
+        folder = tmp_path / "v"
+        folder.mkdir()
+        data = _wizard_data_after_detection(tkinter_root, _lab_folder(folder), LAB_PATTERNS)
+        step = _confirmation(tkinter_root, data, tmp_path)
+        assert step.aggregation_frame is not None
+        step.aggregation_frame.delta_var.set(False)
+
+        template_data = step._template_data()
+
+        assert template_data[AGGREGATION_KEY]["delta_last_first"] is False
+        assert AGGREGATION_KEY not in step.wizard_data
