@@ -1885,3 +1885,109 @@ class TestRelocationThatFailsHalfway:
         assert entry["multi_aquarium_outputs"]["0"]["results_dir"] == str(old_dir)
         (message,) = self._warnings(publish)
         assert "could not be moved" in message and "read-only drive" in message
+
+
+class TestAquariumsOfOneVideoInOneFolder:
+    """TASK-089 S1b review: an aquarium takes only ITS files out of a folder it shares.
+
+    Until a subject is assigned every aquarium of a video sits in the same default
+    folder; moving the first one used to take the others' files with it.
+    """
+
+    _folder = staticmethod(TestRelocationIntoSharedFolders._folder)
+    _setup = staticmethod(TestRelocationIntoSharedFolders._setup)
+    _warnings = staticmethod(TestRelocationIntoSharedFolders._warnings)
+
+    @staticmethod
+    def _config(aquarium_id, subject):
+        return {"aquarium_id": aquarium_id, "group": "G", "subject_id": subject, "day": "1"}
+
+    def _video(self, coordinator, tmp_path, targets):
+        old_dir = self._folder(tmp_path, "Grupo_Sem_Grupo", "Dia_01", "Sujeito_Indefinido")
+        trajectories = []
+        for number in (1, 2):
+            path = old_dir / f"3_CoordMovimento_A_aq{number}.parquet"
+            path.write_text(f"aquarium {number}")
+            (old_dir / f"1_ProcessingArea_A_aq{number}.parquet").write_text("arena")
+            trajectories.append(path)
+        entry = {
+            "path": str(tmp_path / "A.mp4"),
+            "multi_aquarium_outputs": {
+                str(index): {
+                    "results_dir": str(old_dir),
+                    "parquet_files": {"trajectory": str(trajectories[index])},
+                }
+                for index in (0, 1)
+            },
+        }
+        coordinator.project_manager.project_path = str(tmp_path)
+        coordinator.project_manager.get_all_videos.return_value = [entry]
+        coordinator.project_manager.resolve_results_directory.side_effect = lambda **kw: targets[
+            kw["experiment_id"]
+        ]
+        return old_dir, entry
+
+    def _relocate(self, coordinator, entry, tmp_path, configs):
+        with patch.object(coordinator, "_publish_event") as publish:
+            stayed = coordinator._relocate_multi_aquarium_folders(
+                str(tmp_path / "A.mp4"), entry, configs
+            )
+        return stayed, publish
+
+    def test_two_aquariums_assigned_to_different_designs_each_take_their_own_files(
+        self, coordinator, tmp_path
+    ):
+        new0 = tmp_path / "Grupo_G" / "Dia_01" / "Sujeito_1"
+        new1 = tmp_path / "Grupo_G" / "Dia_01" / "Sujeito_2"
+        old_dir, entry = self._video(coordinator, tmp_path, {"A_aq1": new0, "A_aq2": new1})
+
+        stayed, publish = self._relocate(
+            coordinator, entry, tmp_path, [self._config(0, "1"), self._config(1, "2")]
+        )
+
+        assert stayed == [] and self._warnings(publish) == []
+        assert sorted(p.name for p in new0.iterdir()) == [
+            "1_ProcessingArea_A_aq1.parquet",
+            "3_CoordMovimento_A_aq1.parquet",
+        ]
+        assert sorted(p.name for p in new1.iterdir()) == [
+            "1_ProcessingArea_A_aq2.parquet",
+            "3_CoordMovimento_A_aq2.parquet",
+        ]
+        assert not old_dir.exists()
+        outputs = entry["multi_aquarium_outputs"]
+        assert outputs["0"]["results_dir"] == str(new0)
+        assert outputs["1"]["results_dir"] == str(new1)
+        assert Path(outputs["1"]["parquet_files"]["trajectory"]).read_text() == "aquarium 2"
+
+    def test_an_aquarium_left_unassigned_keeps_its_files_and_its_folder(
+        self, coordinator, tmp_path
+    ):
+        new0 = tmp_path / "Grupo_G" / "Dia_01" / "Sujeito_1"
+        old_dir, entry = self._video(coordinator, tmp_path, {"A_aq1": new0})
+
+        stayed, _publish = self._relocate(coordinator, entry, tmp_path, [self._config(0, "1")])
+
+        assert stayed == []
+        assert sorted(p.name for p in old_dir.iterdir()) == [
+            "1_ProcessingArea_A_aq2.parquet",
+            "3_CoordMovimento_A_aq2.parquet",
+        ]
+        outputs = entry["multi_aquarium_outputs"]
+        assert outputs["1"]["results_dir"] == str(old_dir)
+        assert Path(outputs["1"]["parquet_files"]["trajectory"]).exists()
+        assert [p.name for p in new0.iterdir()].count("3_CoordMovimento_A_aq2.parquet") == 0
+
+    def test_two_aquariums_assigned_to_the_same_design_share_the_new_folder(
+        self, coordinator, tmp_path
+    ):
+        new_dir = tmp_path / "Grupo_G" / "Dia_01" / "Sujeito_S"
+        old_dir, entry = self._video(coordinator, tmp_path, {"A_aq1": new_dir, "A_aq2": new_dir})
+
+        stayed, publish = self._relocate(
+            coordinator, entry, tmp_path, [self._config(0, "S"), self._config(1, "S")]
+        )
+
+        assert stayed == [] and self._warnings(publish) == []
+        assert len(list(new_dir.iterdir())) == 4
+        assert not old_dir.exists()

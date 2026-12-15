@@ -774,7 +774,15 @@ class MultiAquariumCoordinator(BaseCoordinator):
             # Move files
             try:
                 to_move, blocked = self._plan_folder_move(
-                    video_path, old_results_dir, new_results_dir, entry_stems(entry)
+                    video_path,
+                    old_results_dir,
+                    new_results_dir,
+                    entry_stems(entry),
+                    aquarium_id=(
+                        aq_id
+                        if self._sibling_aquarium_shares(multi_outputs, aq_id_str, old_results_dir)
+                        else None
+                    ),
                 )
                 if blocked is not None:
                     stayed.append(aq_id)
@@ -868,6 +876,7 @@ class MultiAquariumCoordinator(BaseCoordinator):
         old_dir: Path | str,
         new_dir: Path | str,
         extra_stems: Iterable[str] = (),
+        aquarium_id: int | None = None,
     ) -> tuple[list[str], tuple[str, list[str]] | None]:
         """What an aquarium's relocation moves, or why it must not happen.
 
@@ -877,9 +886,12 @@ class MultiAquariumCoordinator(BaseCoordinator):
         folder: the same stem on another day) or ``"same_name"`` (a file there has the
         name of one to move). A source folder that holds another video's results gives
         up only this video's own files; otherwise every file goes, as it always did.
-        Raises ``OSError`` for a folder that cannot be read.
+        With ``aquarium_id`` (another aquarium of this video sits in the same source
+        folder) only that aquarium's files leave it. Raises ``OSError`` for a folder
+        that cannot be read.
         """
         own = own_video_output(video_path, extra_stems=extra_stems)
+        source_own = own_video_output(video_path, aquarium_id=aquarium_id, extra_stems=extra_stems)
         registered = self.project_manager.get_all_videos() or []
 
         foreign = foreign_results(new_dir, video_path, registered, own=own)
@@ -889,14 +901,17 @@ class MultiAquariumCoordinator(BaseCoordinator):
         names = sorted(
             name for name in os.listdir(old_dir) if os.path.isfile(os.path.join(old_dir, name))
         )
-        if foreign_results(old_dir, video_path, registered, own=own):
+        if foreign_results(old_dir, video_path, registered, own=source_own):
             exclusive = unambiguous_video_output(
                 video_path,
                 videos_in_folder(old_dir, video_path, registered),
+                aquarium_id=aquarium_id,
                 extra_stems=extra_stems,
             )
             ambiguous = [
-                name for name in names if own.fullmatch(name) and not exclusive.fullmatch(name)
+                name
+                for name in names
+                if source_own.fullmatch(name) and not exclusive.fullmatch(name)
             ]
             if ambiguous:
                 return [], ("ambiguous", ambiguous)
@@ -942,6 +957,18 @@ class MultiAquariumCoordinator(BaseCoordinator):
             "files with the same names ({files}). Nothing was moved or overwritten. "
             "The group, subject and day you chose for it were not applied."
         ).format(**fields)
+
+    @staticmethod
+    def _sibling_aquarium_shares(outputs: dict[str, Any], aq_key: str, folder: Path | str) -> bool:
+        """Whether another aquarium of the same video records its results in ``folder``."""
+        here = os.path.normcase(os.path.abspath(str(folder)))
+        return any(
+            key != aq_key
+            and isinstance(other, dict)
+            and other.get("results_dir")
+            and os.path.normcase(os.path.abspath(str(other["results_dir"]))) == here
+            for key, other in outputs.items()
+        )
 
     @staticmethod
     def _missing_ancestors(folder: Path | str) -> list[str]:

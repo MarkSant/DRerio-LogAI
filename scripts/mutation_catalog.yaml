@@ -9648,6 +9648,18 @@ _load_registry()"
         description: "um aquario cujo move falhou deixa de entrar em stayed"
         find: "                    error, stranded = failure\n                    stayed.append(aq_id)"
         replace: "                    error, stranded = failure"
+      - id: sibling-aquarium-never-shares
+        description: "outro aquario do mesmo video na pasta deixa de limitar o que sai"
+        find: "            key != aq_key\n"
+        replace: "            False\n"
+      - id: source-rule-not-scoped
+        description: "a origem compartilhada deixa de ser escopada ao aquario"
+        find: "source_own = own_video_output(video_path, aquarium_id=aquarium_id, extra_stems=extra_stems)"
+        replace: "source_own = own_video_output(video_path, extra_stems=extra_stems)"
+      - id: exclusive-rule-not-scoped
+        description: "a regra exclusiva da origem leva os arquivos dos outros aquarios"
+        find: "videos_in_folder(old_dir, video_path, registered),\n                aquarium_id=aquarium_id,"
+        replace: "videos_in_folder(old_dir, video_path, registered),"
       - id: foreign-target-allowed
         description: "mover para uma pasta com resultados de outro video deixa de ser recusado"
         find: 'return [], ("foreign", foreign)'
@@ -9662,7 +9674,7 @@ _load_registry()"
         replace: "pass"
       - id: shared-source-undetected
         description: "a origem so e vista como compartilhada se nao houver outro video"
-        find: "if foreign_results(old_dir, video_path, registered, own=own):"
+        find: "if foreign_results(old_dir, video_path, registered, own=source_own):"
         replace: "if False:"
       - id: respelled-folder-is-a-move
         description: "a mesma pasta escrita de outro jeito deixa de ser a mesma"
@@ -9682,8 +9694,8 @@ _load_registry()"
         replace: 'shown = ", ".join(files)'
       - id: relocation-ignores-experiment-id
         description: "a mudanca de pasta deixa de usar o experiment_id da entry"
-        find: "video_path, old_results_dir, new_results_dir, entry_stems(entry)"
-        replace: "video_path, old_results_dir, new_results_dir"
+        find: "                    entry_stems(entry),\n"
+        replace: ""
       - id: refusal-not-returned
         description: "uma mudanca recusada deixa de ser devolvida ao chamador"
         find: "                    stayed.append(aq_id)\n                    refusals.append("
