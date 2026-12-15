@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import warnings
 from datetime import datetime
 from pathlib import Path
@@ -62,8 +63,16 @@ _NON_METRIC_COLUMNS = frozenset(
 )
 
 
+# ``Day01`` / ``Day_1`` / ``day 1``: the English spellings ``normalize_day`` does
+# not peel (``ProjectWorkflowService._extract_day`` stores ``Day01``).
+_ENGLISH_DAY = re.compile(r"^\s*day[\s_-]*(\d+)\s*$", re.IGNORECASE)
+
+# What the enrichment writes for a video without a day.
+_MISSING_DAY = "N/A"
+
+
 def unified_day(value: Any) -> Any:
-    """One day, one value: ``1``, ``"1"``, ``"Dia_01"`` and ``"D1"`` are day 1.
+    """One day, one value: ``1``, ``"1"``, ``"Dia_01"``, ``"D1"`` and ``"Day01"`` are day 1.
 
     Live sessions store ``"Dia_1"`` and pre-recorded videos ``1``; the unified
     table carried both, and ``Descriptive Stats`` split one day into two rows
@@ -73,10 +82,41 @@ def unified_day(value: Any) -> Any:
 
     if value is None or (isinstance(value, float) and value != value):
         return value
+    english = _ENGLISH_DAY.match(str(value))
+    if english:
+        return int(english.group(1))
     normalized = normalize_day(value)
     if normalized.startswith("Dia_") and normalized[4:].isdigit():
         return int(normalized[4:])
     return value
+
+
+def _homogeneous_day(df: pd.DataFrame) -> pd.DataFrame:
+    """Give the ``day`` column ONE type, so every exporter accepts it.
+
+    The enrichment writes a day number, a text label or ``"N/A"``. A column
+    holding ``1`` and ``"N/A"`` is refused by parquet, as ArrowInvalid or, in the
+    other order, ArrowTypeError, a ``TypeError`` that took the whole unified
+    report down. When every present day is a number the column is a nullable
+    integer (``<NA>`` for a missing day); otherwise every day is text, a missing
+    one ``"N/A"``.
+    """
+    if "day" not in df.columns or df.empty:
+        return df
+    days = [unified_day(v) for v in df["day"]]
+    missing = [v is None or v == _MISSING_DAY or v == "" or pd.isna(v) for v in days]
+    present = [d for d, gone in zip(days, missing, strict=True) if not gone]
+    df = df.copy()
+    if all(isinstance(d, int) and not isinstance(d, bool) for d in present):
+        df["day"] = pd.array(
+            [pd.NA if gone else d for d, gone in zip(days, missing, strict=True)],
+            dtype="Int64",
+        )
+    else:
+        df["day"] = [
+            _MISSING_DAY if gone else str(d) for d, gone in zip(days, missing, strict=True)
+        ]
+    return df
 
 
 def _lead_with_identity(columns: list[str]) -> list[str]:
@@ -527,7 +567,7 @@ class UnifiedReportMixin:
         # it used to skip: an older summary's empty Portuguese duplicates then
         # reached the report, one as ``Latency to latencia_para_X (s)`` (B6).
         if len(dfs) == 1:
-            single = dfs[0][_lead_with_identity(list(dfs[0].columns))]
+            single = _homogeneous_day(dfs[0][_lead_with_identity(list(dfs[0].columns))])
             return single, False, list(single.columns)
 
         all_columns_set: set[str] = set()
@@ -576,7 +616,7 @@ class UnifiedReportMixin:
                     total=len(final_df),
                 )
 
-        return final_df, schema_mismatch, all_columns
+        return _homogeneous_day(final_df), schema_mismatch, all_columns
 
     # ------------------------------------------------------------------
     # Cleanup
@@ -672,7 +712,9 @@ class UnifiedReportMixin:
                 "workflow.unified_report.parquet_exported",
                 path=str(parquet_path),
             )
-        except (OSError, ValueError) as e:
+        # TypeError: pyarrow's ArrowTypeError for a column of mixed types. One
+        # bad column loses the parquet, never the .xlsx/.csv of the same report.
+        except (OSError, ValueError, TypeError) as e:
             export_failures.append(f"Parquet: {e}")
             log.error(
                 "workflow.unified_report.parquet_failed",

@@ -8,8 +8,10 @@ Tests cover:
 - ROI column standardization for future parquets
 """
 
+import io
 import tempfile
 from pathlib import Path
+from typing import Any
 from unittest.mock import MagicMock, Mock, patch
 
 import pandas as pd
@@ -1025,6 +1027,79 @@ class TestUnifiedIdentityColumns:
         assert single_cols == ["group_id", "day", "experiment_id", "total_distance_cm"]
         assert list(single.columns) == single_cols
 
+    @pytest.mark.parametrize("raw", ["Day01", "Day_1", "day 1", "DIA_001"])
+    def test_every_spelling_of_a_day_number_is_that_number(self, raw):
+        """``ProjectWorkflowService._extract_day`` stores ``Day01``; the normaliser
+        only knew ``Dia``/``D``, so that day stayed text next to integer days."""
+        from zebtrack.coordinators._unified_report_mixin import unified_day
+
+        assert unified_day(raw) == 1
+
+    @pytest.mark.parametrize("days", [[1, "N/A"], ["N/A", 1], ["2", None]])
+    def test_numeric_days_with_a_gap_become_one_nullable_integer_column(self, coordinator, days):
+        """One undated video next to dated ones put ``int`` and ``"N/A"`` in one
+        column. Parquet refused it (ArrowInvalid one way, ArrowTypeError, a
+        TypeError, the other), and the TypeError took the whole report down."""
+        frames = [
+            pd.DataFrame({"group_id": ["G"], "day": [d], "total_distance_cm": [1.0]}) for d in days
+        ]
+
+        final, _mismatch, _cols = coordinator._align_and_concatenate_unified_dfs(frames)
+
+        assert str(final["day"].dtype) == "Int64"
+        present = [d for d in final["day"] if pd.notna(d)]
+        assert present == [1 if "N/A" in days else 2]
+        assert int(final["day"].isna().sum()) == 1
+        final.to_parquet(io.BytesIO(), index=False)
+
+    def test_a_text_day_makes_the_whole_column_text(self, coordinator):
+        """A label that is not a day number cannot share an integer column: every
+        day is then written as text, a missing one as ``N/A``."""
+        frames = [
+            pd.DataFrame({"group_id": ["G"], "day": [d], "total_distance_cm": [1.0]})
+            for d in (1, "baseline", None)
+        ]
+
+        final, _mismatch, _cols = coordinator._align_and_concatenate_unified_dfs(frames)
+
+        assert final["day"].tolist() == ["1", "baseline", "N/A"]
+        final.to_parquet(io.BytesIO(), index=False)
+
+    @pytest.mark.parametrize("first_day", ["1", None])
+    def test_an_undated_video_does_not_lose_the_report(self, coordinator, tmp_path, first_day):
+        """End to end: string days plus one undated video worked before B5 and
+        must still produce the parquet, in either order."""
+        days = [first_day, None if first_day else "2"]
+        entries: dict[str, dict[str, Any]] = {}
+        for i, day in enumerate(days):
+            folder = tmp_path / f"v{i}_results"
+            folder.mkdir()
+            summary = folder / f"v{i}_summary.parquet"
+            pd.DataFrame(
+                {"experiment_id": [f"v{i}"], "total_distance_cm": [float(i + 1)]}
+            ).to_parquet(summary, index=False)
+            meta = {"group": "CTRL", "subject": str(i + 1), "experiment_id": f"v{i}"}
+            if day is not None:
+                meta["day"] = day
+            entries[str(tmp_path / f"v{i}.mp4")] = {
+                "path": str(tmp_path / f"v{i}.mp4"),
+                "parquet_files": {"summary": str(summary)},
+                "metadata": meta,
+            }
+        coordinator.project_manager.find_video_entry = Mock(
+            side_effect=lambda path, *a, **k: entries.get(str(path))
+        )
+        coordinator.project_manager.get_metadata_for_experiment = Mock(
+            side_effect=lambda exp, video_path=None: dict(entries[str(video_path)]["metadata"])
+        )
+
+        with patch.object(coordinator.project_manager, "project_path", tmp_path):
+            coordinator.generate_unified_report(list(entries))
+
+        parquets = list(tmp_path.rglob("*_summary_*.parquet"))
+        assert len(parquets) == 1
+        assert pd.read_parquet(parquets[0])["day"].isna().sum() == 1
+
 
 # =============================================================================
 # TESTS: CSV Export
@@ -1138,7 +1213,8 @@ class TestLongitudinalSubjectCollisions:
         assert out, "Deveria exportar o parquet unificado"
         final = pd.read_parquet(out[0])
         assert len(final) == 2, f"Os dois dias devem aparecer, veio {len(final)}"
-        assert set(final["day"]) == {"Day01", "Day02"}
+        # ``Day01`` / ``Day02`` are day numbers in the unified table (B5).
+        assert set(final["day"]) == {1, 2}
 
     def test_shared_summary_file_warns_instead_of_silently_halving(self, coordinator, tmp_path):
         """Dois vídeos apontando para o MESMO sumário: avisa e não duplica a linha."""

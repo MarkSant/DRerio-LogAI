@@ -1072,6 +1072,7 @@ class ReportGenerationCoordinator(BaseCoordinator, UnifiedReportMixin):
 
         df["subject"] = entry_meta.get("subject") or "N/A"
         # One value per day in every flow: live stores "Dia_1", pre-recorded 1 (B5).
+        # The column gets ONE type after alignment (``_homogeneous_day``).
         df["day"] = unified_day(entry_meta.get("day")) or "N/A"
 
         auth_exp_id = entry_meta.get("experiment_id") or process_entry.get("experiment_id")
