@@ -1127,3 +1127,61 @@ def test_view_results_without_trials_opens_the_session_folder(tmp_path):
         dialog.view_results("1")
 
     opener.assert_called_once_with(tmp_path / "Grupo_Controle" / "Dia_01" / "Sujeito_01")
+
+
+def _word_text(path) -> str:
+    return "\n".join(p.text for p in Document(path).paragraphs)
+
+
+def _barnes_block_with_a_repeated_animal(tmp_path):
+    dialog = _build_partial_report_dialog(tmp_path)
+    files = [
+        ("R1", _barnes_summary(tmp_path, "s1/4_Relatorio_a.xlsx", encounter=20.0)),
+        ("R1", _barnes_summary(tmp_path, "s1b/4_Relatorio_a2.xlsx", encounter=40.0)),
+        ("R2", _barnes_summary(tmp_path, "s2/4_Relatorio_b.xlsx", encounter=60.0)),
+    ]
+    all_data, unified_df, parsed = dialog._build_partial_report_dataset(files)
+    out = tmp_path / "partial.docx"
+    dialog._write_partial_report_word(out, "partial.xlsx", parsed, all_data, unified_df)
+    return unified_df, out
+
+
+def test_a_barnes_block_counts_a_repeated_animal_once_per_session_and_says_so(tmp_path):
+    from zebtrack.analysis.reporters.barnes_aggregates import learning_curves
+
+    unified_df, out = _barnes_block_with_a_repeated_animal(tmp_path)
+
+    # What the Barnes sections really do: one observation per session, not per animal.
+    from zebtrack.analysis.reporters.barnes_aggregates import to_internal_columns
+
+    curves = learning_curves(to_internal_columns(unified_df), group_col="grupo", day_col="dia")
+    assert curves[curves["metric"] == "encounter_latency_s"]["n"].tolist() == [3]
+
+    text = _word_text(out)
+    assert "R1" in text and "more than one session in the same trial" in text
+    assert "count every session as a separate observation" in text
+    assert "summary table averages them per animal" in text
+
+
+def test_a_generic_block_note_does_not_talk_about_barnes(tmp_path):
+    dialog = _lab_block(tmp_path, trials=False)
+    second = tmp_path / "again"
+    second.mkdir()
+    pd.DataFrame({"total_distance_cm": [5.0]}).to_excel(second / "4_Relatorio_x.xlsx", index=False)
+    dialog.project_manager.project_data["batches"][0]["videos"].append(
+        {
+            "path": "C:/rec/again.mp4",
+            "results_dir": str(second),
+            "metadata": {"group": "Controle", "day": "Dia_1", "subject": "1"},
+        }
+    )
+    files = dialog._collect_partial_report_summary_files(["1", "2"])
+    all_data, unified, parsed = dialog._build_partial_report_dataset(files)
+    out = tmp_path / "partial.docx"
+
+    dialog._write_partial_report_word(out, "partial.xlsx", parsed, all_data, unified)
+
+    text = _word_text(out)
+    assert "more than one session in the same trial" in text
+    assert "summary table averages them per animal" in text
+    assert "Barnes" not in text

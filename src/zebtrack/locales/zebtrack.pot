@@ -14575,5 +14575,9 @@ msgstr ""
 
 #: src/zebtrack/ui/dialogs/block_detail_dialog.py
 #, python-brace-format
-msgid "NOTE — these animals have more than one session in the same trial (or with no trial declared): {animals}. Every session is included and their metrics are averaged per animal; check the 'Sessions included' table."
+msgid "NOTE — these animals have more than one session in the same trial (or with no trial declared): {animals}. Every session is included; the summary table averages them per animal. Check the 'Sessions included' table."
+msgstr ""
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+msgid "In the Barnes Maze tables each of these sessions is listed on its own line, and the block means, standard errors and sheets count every session as a separate observation, so these animals weigh more than the others."
 msgstr ""

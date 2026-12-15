@@ -9586,6 +9586,10 @@ _load_registry()"
         description: "sessoes de tentativas diferentes passam a contar como repeticao"
         find: "key = (str(item[0]), item[2] if len(item) > 2 else None)"
         replace: "key = (str(item[0]), None)"
+      - id: barnes-weight-note-in-a-generic-block
+        description: "um bloco generico passa a receber a nota sobre as tabelas do Barnes"
+        find: "if is_barnes_frame(unified_df):"
+        replace: "if True:"
       - id: view-results-opens-the-trial-folder
         description: "Ver resultados abre a pasta de uma tentativa em vez da do sujeito"
         find: "parent.parent\n"

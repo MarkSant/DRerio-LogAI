@@ -17102,8 +17102,12 @@ msgstr "Tentativa"
 
 #: src/zebtrack/ui/dialogs/block_detail_dialog.py
 #, python-brace-format
-msgid "NOTE — these animals have more than one session in the same trial (or with no trial declared): {animals}. Every session is included and their metrics are averaged per animal; check the 'Sessions included' table."
-msgstr "NOTA — estes animais têm mais de uma sessão na mesma tentativa (ou sem tentativa declarada): {animals}. Todas as sessões estão incluídas e as métricas são calculadas pela média por animal; confira a tabela 'Sessões incluídas'."
+msgid "NOTE — these animals have more than one session in the same trial (or with no trial declared): {animals}. Every session is included; the summary table averages them per animal. Check the 'Sessions included' table."
+msgstr "NOTA — estes animais têm mais de uma sessão na mesma tentativa (ou sem tentativa declarada): {animals}. Todas as sessões estão incluídas; a tabela-resumo calcula a média delas por animal. Confira a tabela 'Sessões incluídas'."
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+msgid "In the Barnes Maze tables each of these sessions is listed on its own line, and the block means, standard errors and sheets count every session as a separate observation, so these animals weigh more than the others."
+msgstr "Nas tabelas do Labirinto de Barnes cada uma destas sessões aparece em sua própria linha, e as médias, os erros-padrão e as planilhas do bloco contam cada sessão como uma observação separada; por isso estes animais pesam mais que os demais."
 
 #~ msgid "Detector parameters updated."
 #~ msgstr "Parâmetros do detector atualizados."

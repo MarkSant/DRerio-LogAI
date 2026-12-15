@@ -1637,6 +1637,8 @@ class BlockDetailDialog(Toplevel):
     ) -> None:
         from docx import Document
 
+        from zebtrack.analysis.reporters.barnes_aggregates import is_barnes_frame
+
         document = Document()
         document.add_heading(
             _("Partial Report - {block}").format(block=_block_label(self.day_num, self.group_name)),
@@ -1688,11 +1690,22 @@ class BlockDetailDialog(Toplevel):
             document.add_paragraph(
                 _(
                     "NOTE — these animals have more than one session in the same trial "
-                    "(or with no trial declared): {animals}. Every session is included "
-                    "and their metrics are averaged per animal; check the 'Sessions "
+                    "(or with no trial declared): {animals}. Every session is included; "
+                    "the summary table averages them per animal. Check the 'Sessions "
                     "included' table."
                 ).format(animals=", ".join(repeated))
             )
+            if is_barnes_frame(unified_df):
+                # Said as it is: the Barnes sections do not collapse repeats (averaging
+                # a censored latency or a strategy is not defined), they count sessions.
+                document.add_paragraph(
+                    _(
+                        "In the Barnes Maze tables each of these sessions is listed on "
+                        "its own line, and the block means, standard errors and sheets "
+                        "count every session as a separate observation, so these "
+                        "animals weigh more than the others."
+                    )
+                )
 
         document.add_heading(_("Sessions included"), level=2)
         with_trial = any(len(item) > 2 for item in parsed_summary_files)
