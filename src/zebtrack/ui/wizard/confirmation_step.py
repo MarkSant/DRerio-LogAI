@@ -24,6 +24,7 @@ from tkinter import (
 from tkinter import (
     font as tkfont,
 )
+from typing import Any
 
 import structlog
 
@@ -55,6 +56,9 @@ from zebtrack.ui.wizard.trial_overview import (
 )
 
 log = structlog.get_logger()
+
+#: Nothing was loaded into the aggregation frame yet (``None`` is a real value: "no choices").
+_NOT_LOADED: Any = object()
 
 
 class ConfirmationStep(WizardStep):
@@ -94,6 +98,10 @@ class ConfirmationStep(WizardStep):
         self.aggregation_frame: AggregationChoicesFrame | None = None
         self._template_btn_frame: Frame | None = None
         self._loading_aggregation = False
+        # What the wizard's data held the last time the frame was loaded from it. Steps are
+        # reused, so a template loaded after this step was first shown changes the data
+        # under the frame: the frame follows the data whenever the two differ.
+        self._loaded_aggregation: Any = _NOT_LOADED
 
     def build_ui(self):
         """Build confirmation step UI with scrollable summary text."""
@@ -269,25 +277,30 @@ class ConfirmationStep(WizardStep):
     def _sync_aggregation_frame(self) -> None:
         """Show the choices when the project declares trials, hide them when it does not.
 
-        The first time they appear they start from what the wizard already holds (a loaded
-        template, or an earlier visit to this step); after that the user's edits stay.
+        They start from what the wizard holds (a loaded template, or an earlier visit to this
+        step) and are loaded again whenever that value changes: a template loaded after this
+        step was first shown (or a v5 template, which has none) must not be overwritten by
+        the choices of the previous visit. While the value stays the same the user's edits stay.
         """
         frame = self.aggregation_frame
         if frame is None:
             return
         declared = trials_declared(self.wizard_data)
-        if declared and not self._aggregation_visible():
+        held = self.wizard_data.get(AGGREGATION_KEY)
+        if declared and (not self._aggregation_visible() or held != self._loaded_aggregation):
             self._loading_aggregation = True
             try:
                 frame.set_aggregation(choices_from_wizard_data(self.wizard_data))
             finally:
                 self._loading_aggregation = False
+            self._loaded_aggregation = copy.deepcopy(held)
             if self._template_btn_frame is not None:
                 frame.pack(fill="x", pady=(10, 0), before=self._template_btn_frame)
             else:
                 frame.pack(fill="x", pady=(10, 0))
         elif not declared and self._aggregation_visible():
             frame.pack_forget()
+            self._loaded_aggregation = _NOT_LOADED
 
     def _initial_wrap_refresh(self) -> None:
         """Refresh wraplengths based on current widget width."""

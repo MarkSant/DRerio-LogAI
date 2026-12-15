@@ -372,6 +372,75 @@ class TestConfirmationTrials:
         assert step.aggregation_frame.level_vars["raw"].get() is False
         assert step.get_data()[AGGREGATION_KEY]["levels"]["raw"] is False
 
+    def test_a_template_loaded_after_the_step_was_shown_replaces_the_choices(
+        self, tkinter_root, tmp_path
+    ):
+        folder = tmp_path / "v"
+        folder.mkdir()
+        data = _wizard_data_after_detection(tkinter_root, _lab_folder(folder), LAB_PATTERNS)
+        step = _confirmation(tkinter_root, data, tmp_path)
+        assert step.aggregation_frame is not None
+        step.aggregation_frame.level_vars["wide"].set(False)
+        step.get_data()
+
+        # The user goes back and loads a template: its choices land in the shared data.
+        step.wizard_data[AGGREGATION_KEY] = {
+            "version": 1,
+            "levels": {"raw": False},
+            "per_animal_statistic": "best",
+        }
+        step.on_show()
+
+        stored = step.get_data()[AGGREGATION_KEY]
+        assert stored["levels"]["raw"] is False
+        assert stored["levels"]["wide"] is True
+        assert stored["per_animal_statistic"] == "best"
+
+    def test_a_template_without_choices_resets_them_to_everything_on(self, tkinter_root, tmp_path):
+        folder = tmp_path / "v"
+        folder.mkdir()
+        data = _wizard_data_after_detection(tkinter_root, _lab_folder(folder), LAB_PATTERNS)
+        data[AGGREGATION_KEY] = {"version": 1, "per_animal_statistic": "last"}
+        step = _confirmation(tkinter_root, data, tmp_path)
+
+        # A v5 template carries no choices: discovery pops the key.
+        step.wizard_data.pop(AGGREGATION_KEY)
+        step.on_show()
+
+        assert step.get_data()[AGGREGATION_KEY]["per_animal_statistic"] == "mean"
+
+    def test_a_template_applied_by_the_discovery_step_reaches_get_data(
+        self, tkinter_root, tmp_path
+    ):
+        from zebtrack.ui.wizard.discovery_step import DiscoveryStep
+
+        folder = tmp_path / "v"
+        folder.mkdir()
+        data = _wizard_data_after_detection(tkinter_root, _lab_folder(folder), LAB_PATTERNS)
+        step = _confirmation(tkinter_root, data, tmp_path)
+        step.get_data()
+        discovery = DiscoveryStep(tkinter_root, step.wizard_data)
+        discovery.build_ui()
+
+        discovery._apply_template_data(
+            {
+                "schema_version": 6,
+                "project_type": "experimental",
+                "custom_regex_patterns": dict(LAB_PATTERNS),
+                AGGREGATION_KEY: {
+                    "version": 1,
+                    "levels": {"raw": False},
+                    "per_animal_statistic": "best",
+                },
+            },
+            "t.json",
+        )
+        step.on_show()
+
+        stored = step.get_data()[AGGREGATION_KEY]
+        assert stored["levels"]["raw"] is False
+        assert stored["per_animal_statistic"] == "best"
+
     def test_no_level_blocks_creation(self, tkinter_root, tmp_path):
         folder = tmp_path / "v"
         folder.mkdir()
