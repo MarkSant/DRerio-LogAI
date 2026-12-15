@@ -245,8 +245,10 @@ _FOLDER_RE: Final[dict[str, re.Pattern[str]]] = {
     "group": re.compile(r"^(?:grupo|group)[\s_\-]*(.+)$", re.IGNORECASE),
     "day": re.compile(r"^(?:dia|day)[\s_\-]*(.+)$", re.IGNORECASE),
     "subject": re.compile(r"^(?:sujeito|subject)[\s_\-]*(.+)$", re.IGNORECASE),
-    "trial": re.compile(r"^(?:tentativa|trial)[\s_\-]*(.+)$", re.IGNORECASE),
 }
+#: The trial folder the app writes (CONTRACTS section 3): ``Tentativa_N``, unpadded - a padded
+#: ``Tentativa_01`` is read too. Anything else (``Trials_pilot``, ``Tentativa_x``) is not one.
+_TRIAL_FOLDER_RE: Final = re.compile(r"^(?:tentativa|trial)_(\d+)$", re.IGNORECASE)
 #: A trial number written into an experiment id or a video path (``..._Trial_2``, ``Tentativa 3``).
 _TRIAL_NAME_RE: Final = re.compile(r"(?:trial|tentativa)[\s_\-]*(\d+)", re.IGNORECASE)
 #: ``..._t2``: how a live session of a project with trials is named (``day1_g_s_t2``).
@@ -2448,11 +2450,17 @@ def discover_cases(root: str | Path) -> tuple[list[CaseFiles], list[str]]:
         arena = trajectory.with_name(f"{_ARENA_PREFIX}{base}.parquet")
         rois = trajectory.with_name(f"{_ROIS_PREFIX}{base}.parquet")
         identity: dict[str, str | None] = dict.fromkeys(("group", "day", "subject", "trial"))
-        for part in trajectory.parent.relative_to(base_dir).parts:
+        folders = trajectory.parent.relative_to(base_dir).parts
+        for part in folders:
             for field_name, pattern in _FOLDER_RE.items():
                 match = pattern.match(part)
                 if match and identity[field_name] is None:
                     identity[field_name] = normalize_token(match.group(1))
+        for part in reversed(folders):  # the INNERMOST trial folder: an outer one never wins
+            trial = _TRIAL_FOLDER_RE.match(part)
+            if trial:
+                identity["trial"] = str(int(trial.group(1)))
+                break
         cases.append(
             CaseFiles(
                 base=base,

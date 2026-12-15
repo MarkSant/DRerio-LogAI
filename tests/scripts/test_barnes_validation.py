@@ -3642,3 +3642,33 @@ def test_the_latency_headers_are_read_by_their_words_not_their_order(
 
     assert {k: v[0] for k, v in wide.mapped.items()} == mapped
     assert len(wide.unmapped_headers) == unmapped
+
+
+# --- the trial folder: only Tentativa_N / Trial_N, the innermost one -----------------------------
+
+
+@pytest.mark.parametrize(
+    ("folders", "expected"),
+    [
+        (["Tentativa_2"], "2"),
+        (["Trial_3"], "3"),
+        (["Tentativa_01"], "1"),  # CONTRACTS section 3: accepted, unpadded
+        (["tentativa_12"], "12"),
+        (["Trials_pilot"], None),  # not a trial folder
+        (["Trials_pilot", "Tentativa_2"], "2"),  # an outer look-alike never overrides
+        (["Tentativa_1", "Sujeito_5", "Tentativa_3"], "3"),  # the innermost wins
+        (["Tentativa_3", "Trials_pilot"], "3"),
+        (["Tentativa_x"], None),
+        (["Tentativa 2"], None),  # the app writes an underscore
+    ],
+)
+def test_the_trial_comes_from_the_innermost_tentativa_or_trial_folder(tmp_path, folders, expected):
+    root = tmp_path / "r"
+    target = root
+    for folder in folders:
+        target = target / folder
+    _write_case(target, base="x1")
+
+    cases, _ = bv.discover_cases(root)
+
+    assert cases[0].trial == expected
