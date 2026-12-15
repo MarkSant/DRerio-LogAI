@@ -246,6 +246,13 @@ class TestFormatting:
             "  • GC · Day01: 2 subject(s), trials 1\u20133",
         ]
 
+    def test_a_single_trial_is_not_shown_as_a_range(self):
+        names = ["GC1-1.mp4", "GC2-1.mp4"]
+        overview = build_trial_overview([_video(n) for n in names], _design(*names), PATTERNS)
+        assert overview is not None
+
+        assert format_trials_summary(overview)[-1] == "  • GC · Day01: 2 subject(s), trials 1"
+
     def test_a_subject_lacking_a_trial_the_others_have_is_named(self):
         names = [n for n in LAB if n != "GC2-2.mp4"]
         overview = build_trial_overview([_video(n) for n in names], _design(*names), PATTERNS)

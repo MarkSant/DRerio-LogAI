@@ -359,6 +359,19 @@ class TestConfirmationTrials:
         assert step.aggregation_frame.winfo_manager() == ""
         assert AGGREGATION_KEY not in step.get_data()
 
+    def test_the_users_edits_survive_the_step_being_shown_again(self, tkinter_root, tmp_path):
+        folder = tmp_path / "v"
+        folder.mkdir()
+        data = _wizard_data_after_detection(tkinter_root, _lab_folder(folder), LAB_PATTERNS)
+        step = _confirmation(tkinter_root, data, tmp_path)
+        assert step.aggregation_frame is not None
+        step.aggregation_frame.level_vars["raw"].set(False)
+
+        step.on_show()
+
+        assert step.aggregation_frame.level_vars["raw"].get() is False
+        assert step.get_data()[AGGREGATION_KEY]["levels"]["raw"] is False
+
     def test_no_level_blocks_creation(self, tkinter_root, tmp_path):
         folder = tmp_path / "v"
         folder.mkdir()
