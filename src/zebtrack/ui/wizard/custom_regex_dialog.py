@@ -7,7 +7,7 @@ from folder structure or filenames.
 
 import functools
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from tkinter import (
     Button,
@@ -28,7 +28,9 @@ from zebtrack.core.services.pattern_match import (
     finditer_values,
     search_value,
 )
+from zebtrack.core.services.trial_policy import extract_trial
 from zebtrack.i18n import _
+from zebtrack.ui.wizard.trial_overview import trial_pattern_of, with_trial_pattern
 
 log = structlog.get_logger()
 
@@ -42,10 +44,14 @@ def _field_labels() -> dict[str, str]:
     have to agree with each other on screen, and a function is also the only way
     to translate them without resolving the catalogue at import time.
     """
-    return {"group": _("Group"), "day": _("Day"), "subject": _("Subject")}
+    return {"group": _("Group"), "day": _("Day"), "subject": _("Subject"), "trial": _("Trial")}
 
 
-PATTERN_KEYS = ("group", "day", "subject")
+PATTERN_KEYS = ("group", "day", "subject", "trial")
+
+#: Placeholder and example of the trial pattern. It is searched on the WHOLE path, so it
+#: must anchor on the extension: ``-(\d+)$`` never matches ``GC1-1.mp4``.
+TRIAL_PATTERN_EXAMPLE = r"-(\d+)\.\w+$"
 
 
 def compile_patterns(
@@ -182,6 +188,35 @@ def evaluate_path(
     return results
 
 
+def trial_pattern_hint(text: str, error: str | None, sample_paths: Sequence[str]) -> str:
+    """The line under the trial entry: what the pattern does to the user's videos.
+
+    Empty for a blank pattern (no trials). An invalid regex shows its error as the user types.
+    A valid one reports how many of the sample videos it finds a trial in; when it finds none
+    it says why that usually happens (the pattern is searched on the whole path, so
+    ``-(\\d+)$`` never matches a path that ends in ``.mp4``).
+    """
+    pattern = text.strip()
+    if not pattern:
+        return ""
+    if error:
+        return _("✗ Invalid regex - {error}").format(error=error)
+    if not sample_paths:
+        return ""
+    matched = sum(1 for path in sample_paths if extract_trial(path, pattern) is not None)
+    total = len(sample_paths)
+    if matched == total:
+        return _("✓ Found a trial in all {total} video(s).").format(total=total)
+    if matched == 0:
+        return _(
+            "✗ No video matches. The pattern is searched on the whole path: anchor it on the "
+            "extension, e.g. {example}"
+        ).format(example=TRIAL_PATTERN_EXAMPLE)
+    return _(
+        "⚠ Found a trial in {matched} of {total} video(s); the others count as trial 1."
+    ).format(matched=matched, total=total)
+
+
 class CustomRegexDialog(Dialog):
     r"""
     Dialog for defining custom regex patterns for design detection.
@@ -190,6 +225,7 @@ class CustomRegexDialog(Dialog):
     - Groups: e.g., (Control|Treatment|Group\d+)
     - Days: e.g., Day(\d+) or D(\d+)
     - Subjects: e.g., S(\d+) or Subject(\d+)
+    - Trials (optional): e.g., -(\d+)\.\w+$ — blank means the project has no trials
 
     Args:
         parent: Parent window
@@ -214,6 +250,7 @@ class CustomRegexDialog(Dialog):
                 - group_pattern: str (regex for groups)
                 - day_pattern: str (regex for days)
                 - subject_pattern: str (regex for subjects)
+                - trial_pattern: str (regex for trials; absent = no trials)
         """
         self.current_patterns = current_patterns or {}
         self.result_patterns: dict[str, str | None] | None = None
@@ -230,6 +267,8 @@ class CustomRegexDialog(Dialog):
         self.subject_pattern_var = StringVar(
             value=self.current_patterns.get("subject_pattern", "") or ""
         )
+        # Read through trial_policy (the single reader); an invalid stored one reads blank.
+        self.trial_pattern_var = StringVar(value=trial_pattern_of(self.current_patterns) or "")
 
         # Use real path from sample_paths if available
         if self.sample_paths:
@@ -337,6 +376,12 @@ class CustomRegexDialog(Dialog):
                 "pattern": r"(\w+)",
                 "example": "/Control/Day1/Video.mp4",
                 "field": "group",
+            },
+            {
+                "desc": _("Trial after a dash"),
+                "pattern": TRIAL_PATTERN_EXAMPLE,
+                "example": "GC1-2.mp4",
+                "field": "trial",
             },
         ]
 
@@ -454,6 +499,45 @@ class CustomRegexDialog(Dialog):
         )
         self.subject_pattern_entry.pack(fill="x", pady=2)
 
+        # Trial pattern (optional fourth dimension; blank = the project has no trials)
+        trial_frame = Frame(left_panel)
+        trial_frame.pack(fill="x", pady=(4, 0))
+
+        Label(
+            trial_frame,
+            text=_("Trial pattern (optional):"),
+            font=("TkDefaultFont", 10, "bold"),
+        ).pack(anchor="w")
+        Label(
+            trial_frame,
+            text=_(
+                "E.g. {example} - searched on the whole path, so anchor it on the "
+                "extension. Leave empty if the animals are recorded once a day."
+            ).format(example=TRIAL_PATTERN_EXAMPLE),
+            fg="gray",
+            font=("TkDefaultFont", 8),
+            wraplength=420,
+            justify="left",
+        ).pack(anchor="w")
+
+        self.trial_pattern_entry = Entry(
+            trial_frame,
+            width=42,
+            textvariable=self.trial_pattern_var,
+        )
+        self.trial_pattern_entry.pack(fill="x", pady=2)
+
+        self._trial_hint_var = StringVar(value="")
+        self._trial_hint_label = Label(
+            trial_frame,
+            textvariable=self._trial_hint_var,
+            fg="#666666",
+            font=("TkDefaultFont", 8),
+            wraplength=420,
+            justify="left",
+        )
+        self._trial_hint_label.pack(anchor="w")
+
         # RIGHT COLUMN: Test + Results + Preview
         right_panel = Frame(content_frame)
         right_panel.grid(row=0, column=1, sticky="nsew")
@@ -490,6 +574,7 @@ class CustomRegexDialog(Dialog):
         results_container.columnconfigure(0, weight=1)
         results_container.columnconfigure(1, weight=1)
         results_container.columnconfigure(2, weight=1)
+        results_container.columnconfigure(3, weight=1)
 
         self._test_result_vars: dict[str, StringVar] = {}
         for idx, (key, label_text) in enumerate(_field_labels().items()):
@@ -501,7 +586,7 @@ class CustomRegexDialog(Dialog):
                 slot,
                 textvariable=value_var,
                 justify="left",
-                wraplength=160,
+                wraplength=120,
                 fg="#333333",
                 font=("TkDefaultFont", 8),
             ).pack(anchor="w")
@@ -538,7 +623,7 @@ class CustomRegexDialog(Dialog):
 
         self.preview_tree = ttk.Treeview(
             tree_outer,
-            columns=("path", "group", "day", "subject"),
+            columns=("path", "group", "day", "subject", "trial"),
             show="headings",
             height=7,
         )
@@ -547,10 +632,12 @@ class CustomRegexDialog(Dialog):
         self.preview_tree.heading("group", text=field_labels["group"])
         self.preview_tree.heading("day", text=field_labels["day"])
         self.preview_tree.heading("subject", text=field_labels["subject"])
-        self.preview_tree.column("path", width=160, anchor="w")
-        self.preview_tree.column("group", width=70, anchor="center")
-        self.preview_tree.column("day", width=60, anchor="center")
-        self.preview_tree.column("subject", width=60, anchor="center")
+        self.preview_tree.heading("trial", text=field_labels["trial"])
+        self.preview_tree.column("path", width=140, anchor="w")
+        self.preview_tree.column("group", width=60, anchor="center")
+        self.preview_tree.column("day", width=50, anchor="center")
+        self.preview_tree.column("subject", width=55, anchor="center")
+        self.preview_tree.column("trial", width=50, anchor="center")
         self.preview_tree.pack(side="left", fill="both", expand=True)
 
         preview_scroll = ttk.Scrollbar(
@@ -566,6 +653,7 @@ class CustomRegexDialog(Dialog):
         self.group_pattern_var.trace_add("write", self._on_pattern_change)
         self.day_pattern_var.trace_add("write", self._on_pattern_change)
         self.subject_pattern_var.trace_add("write", self._on_pattern_change)
+        self.trial_pattern_var.trace_add("write", self._on_pattern_change)
         self.test_path_var.trace_add("write", self._on_pattern_change)
 
         # Initialize geometry after widgets are realized
@@ -578,7 +666,7 @@ class CustomRegexDialog(Dialog):
         Apply an example pattern to the corresponding field.
 
         Args:
-            field: Field name ('group', 'day', or 'subject')
+            field: Field name ('group', 'day', 'subject' or 'trial')
             pattern: Regex pattern to apply
         """
         if field == "group":
@@ -590,6 +678,9 @@ class CustomRegexDialog(Dialog):
         elif field == "subject":
             self.subject_pattern_var.set(pattern)
             self.subject_pattern_entry.focus_set()
+        elif field == "trial":
+            self.trial_pattern_var.set(pattern)
+            self.trial_pattern_entry.focus_set()
 
         # Trigger live update
         self._schedule_live_update()
@@ -646,6 +737,7 @@ class CustomRegexDialog(Dialog):
         self.group_pattern_entry.delete(0, "end")
         self.day_pattern_entry.delete(0, "end")
         self.subject_pattern_entry.delete(0, "end")
+        self.trial_pattern_entry.delete(0, "end")
         self.test_path_entry.delete(0, "end")
         default_preview_path = (
             self.sample_paths[0] if self.sample_paths else "/Control/Day01/Subject_S01.mp4"
@@ -662,6 +754,7 @@ class CustomRegexDialog(Dialog):
         group_pattern = self.group_pattern_var.get().strip()
         day_pattern = self.day_pattern_var.get().strip()
         subject_pattern = self.subject_pattern_var.get().strip()
+        trial_pattern = self.trial_pattern_var.get().strip()
 
         # Test each pattern for validity
         field_labels = _field_labels()
@@ -669,6 +762,7 @@ class CustomRegexDialog(Dialog):
             (field_labels["group"], group_pattern),
             (field_labels["day"], day_pattern),
             (field_labels["subject"], subject_pattern),
+            (field_labels["trial"], trial_pattern),
         ]:
             if pattern:
                 try:
@@ -687,11 +781,16 @@ class CustomRegexDialog(Dialog):
 
     def apply(self):
         """Apply changes (called when OK is clicked)."""
-        self.result_patterns = {
-            "group_pattern": self.group_pattern_var.get().strip() or None,
-            "day_pattern": self.day_pattern_var.get().strip() or None,
-            "subject_pattern": self.subject_pattern_var.get().strip() or None,
-        }
+        # The trial key is present only when there is a trial pattern: a project with no
+        # trials never gets it, not even as None.
+        self.result_patterns = with_trial_pattern(
+            {
+                "group_pattern": self.group_pattern_var.get().strip() or None,
+                "day_pattern": self.day_pattern_var.get().strip() or None,
+                "subject_pattern": self.subject_pattern_var.get().strip() or None,
+            },
+            self.trial_pattern_var.get(),
+        )
 
         # Log if any custom patterns were set
         active_patterns = [k for k, v in self.result_patterns.items() if v]
@@ -789,12 +888,14 @@ class CustomRegexDialog(Dialog):
 
         self._render_test_feedback()
         self._update_live_preview()
+        self._update_trial_hint()
 
     def _pattern_texts(self) -> dict[str, str]:
         return {
             "group": self.group_pattern_var.get(),
             "day": self.day_pattern_var.get(),
             "subject": self.subject_pattern_var.get(),
+            "trial": self.trial_pattern_var.get(),
         }
 
     def _compile_patterns(self) -> tuple[dict[str, re.Pattern], dict[str, str]]:
@@ -835,6 +936,7 @@ class CustomRegexDialog(Dialog):
                     "-",
                     "-",
                     "-",
+                    "-",
                 ),
             )
             return
@@ -851,6 +953,7 @@ class CustomRegexDialog(Dialog):
                         result["group"],
                         result["day"],
                         result["subject"],
+                        result["trial"],
                     ),
                 )
 
@@ -866,8 +969,19 @@ class CustomRegexDialog(Dialog):
                     "",
                     "",
                     "",
+                    "",
                 ),
             )
+
+    def _update_trial_hint(self):
+        """Tell the user, as they type, whether the trial pattern finds a trial in their videos."""
+        self._trial_hint_var.set(
+            trial_pattern_hint(
+                self.trial_pattern_var.get(),
+                self._pattern_errors.get("trial"),
+                self.sample_paths,
+            )
+        )
 
     def _match_path_all(self, path: Path | str) -> list[dict[str, str]]:
         """Match all occurrences of the patterns in the path.
