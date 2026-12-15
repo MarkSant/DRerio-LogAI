@@ -578,6 +578,19 @@ publish `REPORT_GENERATE` with `report_type="unified"` and a `report_scope`
   exists, it regenerates the summary through `generate_parquet_summaries` (same
   on-disk-trajectory fallback used by `generate_project_reports`). Only videos
   with neither summary nor trajectory are reported as missing, by name.
+- **Pixel-unit summaries (TASK-089 S0, INVENTORY B2):** with no tank size
+  (`ReportGenerationCoordinator._tank_size_cm`: video metadata first, then the
+  project calibration, the individual report's order) a summary is written in
+  pixel units and its video entry, or the aquarium's entry in
+  `multi_aquarium_outputs`, carries `summary_distance_units: "px"`; a calibrated
+  summary removes the key. The unified/partial report warns ("Distances in
+  pixels") and stamps a caveat in the `.docx`, also when px and cm summaries mix.
+  `_ensure_unified_summaries` regenerates a `px` summary once a tank size
+  resolves for it. Not a summary column: the parquet schema is unchanged.
+- **Unified identity columns (TASK-089 S0, B5/B12):** the table leads with
+  `group_id, subject, day, experiment_id, aquarium_id`; `day` has one type per
+  report (`Int64` with NA when every day is a number, else text with `N/A`);
+  `Descriptive Stats` never aggregates identity columns (`_NON_METRIC_COLUMNS`).
 - **UI access buttons:** `ProcessingReportsWidget._open_latest_unified_file` and
   `_update_button_states` scan `unified_reports/` recursively (both subfolders +
   legacy root); open-latest prefers the newest `latest_unified_run.json` artifact,

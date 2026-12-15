@@ -66,6 +66,7 @@ failure mode that produced four repair PRs (#522, #523, #524, #527) last time.
 | `tests/integration/test_prerecorded_golden.py` | The pre-recorded pipeline still computes the numbers signed off in v6.1.0. Compares the full trajectory and the whole analysis report against `tests/fixtures/golden/`. Re-record deliberately with `ZEBTRACK_UPDATE_GOLDEN=1`. |
 | `tests/integration/test_flow_isolation.py` | A live-dialog run does not change what the pre-recorded pipeline computes — flow A then flow B **in the same process**, which is where this defect class lives and where nothing else in the suite looks. Includes a negative control that fails if the guard stops being load-bearing. |
 | `tests/quality/test_shared_settings_mutations.py` | No NEW assignment into the shared `Settings` object appears without a decision. Allowlist: `tests/quality/shared_settings_allowlist.txt`. |
+| `tests/integration/test_characterization_outputs.py` (+ `tests/helpers/characterization.py`) | TASK-089 characterisation net: the folder tree, file names, summary/unified columns and values, `.xlsx` sheets and `.docx` headings of nine scenarios (pre-recorded project, single video, live project, live ad-hoc, multi-aquarium, Barnes, legacy 7.2, design rules), against `tests/fixtures/characterization/`. A project without trials must keep every no-trial golden identical; only `barnes_project.json` changes on purpose (S6). Re-record deliberately with `ZEBTRACK_UPDATE_CHARACTERIZATION=1 … -n0` and justify the diff in the commit. |
 
 ## High-traffic files → quick lookup
 
@@ -230,6 +231,8 @@ the `# --- Barnes v8.1 <front> ---` sections of `scripts/mutation_catalog.yaml`.
 | Manual strategy correction (`report_tree_builder.py`, `reports_tree_manager.py`, `menu_manager.py`) | `tests/ui/components/test_report_tree_builder_status_counts.py`, `test_reports_tree_manager_extended.py`, `test_menu_manager.py` |
 | `ui/terminology.py` and the re-worded surfaces | `tests/ui/test_terminology.py`, `tests/ui/test_animal_terms_surfaces.py`, `tests/coordinators/test_dialog_coordinator.py`, `tests/coordinators/test_live_calibration_coordinator.py` |
 | `scripts/barnes_validation.py` | `tests/scripts/test_barnes_validation.py` |
+| Multi-aquarium output folders and design fill (`processing_worker._aquarium_output_folders`, `_video_completion_mixin._fill_aquarium_design`) | `tests/coordinators/test_multi_aquarium_output_layout.py`, `tests/coordinators/test_video_selection_and_completion_mixins.py` |
+| Unified report identity lead, day normalisation, pixel-unit summaries (`_unified_report_mixin.py`, `report_generation_coordinator._tank_size_cm`) | `tests/coordinators/test_unified_report.py`, `tests/coordinators/test_report_generation_coordinator.py` |
 
 ## Special markers
 

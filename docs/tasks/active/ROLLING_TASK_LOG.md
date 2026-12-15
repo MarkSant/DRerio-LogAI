@@ -10,7 +10,7 @@ This document tracks all major agent interventions, technical debt resolutions, 
 
 __ID:__ TASK-089
 __Agent:__ Claude Code (Opus 5.5) — hub + sub-sessões em worktrees
-__Status:__ In Progress 🔄 (plano aprovado; estágio S0 a lançar)
+__Status:__ In Progress 🔄 (S0 mesclado em 2026-12-15; S1 e S7 a lançar)
 __Branch:__ hub `claude/barnes-maze-protocol-audit-b66457` (a partir de `main`, 64f44211); cada
 sessão trabalha na sua própria branch, mesclada pelo hub com aprovação do usuário.
 __Description:__
@@ -26,6 +26,13 @@ Frentes (uma sessão cada): S0 contratos + inventário + rede de caracterizaçã
 S2 wizard; S3 relatórios/estatística; S4 visões do projeto; S5 ao vivo; S6 métricas Barnes v2;
 S7 validação Barnes; S8 nose poke `head_point`; S9 integração. Marcos para `main`: M1
 (pré-gravado), M2 (relatórios), M3 (ao vivo), M4 (Barnes).
+__Progresso:__
+
+- S0 ✅ (2026-12-15, fast-forward do hub até `0978f54e`): `CONTRACTS.md`, `INVENTORY.md`,
+  ADR-015 e a rede de caracterização (9 goldens). Por decisão do usuário (Q1) corrigiu os bugs
+  existentes B1–B6, B8, B10 e B12 e trocou o rótulo pt_BR para "Buracos até o alvo" (Q3). Duas
+  rodadas de revisão do hub; a 1ª desfez a mudança de pastas do multi-aquário paralelo (B7 → S1,
+  com a análise de colisão entre vídeos no INVENTORY). Ficam B7 (S1), B9 (S4), B11 (S6).
 
 ### [2026-12-02] Nightly "Flaky Tests Detected" with no test run (#749)
 

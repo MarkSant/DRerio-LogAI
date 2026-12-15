@@ -53,9 +53,49 @@ zebrafish-em-aquário. Plano e contratos em `docs/tasks/v8.1/barnes/`; decisão 
   do laboratório (Bland–Altman, ICC(2,1), kappa, latências com censura, desvio do início; modo
   só-reanálise e calibração com conjunto separado por animal). Guia:
   `docs/tasks/v8.1/barnes/VALIDATION.md`.
+- **Rede de caracterização** (TASK-089, estágio S0): `tests/integration/test_characterization_outputs.py`
+  fixa a saída de hoje (árvore de pastas, nomes, colunas e valores dos sumários e do unificado,
+  abas do `.xlsx`, seções do `.docx`) de nove cenários — pré-gravado, vídeo único, projeto ao
+  vivo, ao vivo avulso, multi-aquário, Barnes, o projeto legado 7.2 e as regras de pasta e
+  padrão. Regravar só de propósito, com `ZEBTRACK_UPDATE_CHARACTERIZATION=1`. Contratos da
+  dimensão Tentativa em `docs/tasks/v8.2/trials/`; decisão no ADR-015.
+
+### Changed
+
+- **O relatório unificado começa pela identidade**: `Group, Subject, Day, Experiment ID,
+  Aquarium` vêm primeiro (o grupo caía no meio das métricas, em ordem alfabética). Mesmo
+  conjunto de colunas e mesmos valores; scripts que leem a coluna pela POSIÇÃO precisam de
+  ajuste, os que leem pelo nome não.
+- **Um dia, um valor no unificado**: `Dia_1` (ao vivo), `1` (pré-gravado), `Day01` e `D1` viram
+  o número do dia; um rótulo que não é número fica como foi escrito. Um dia ausente sai como
+  célula vazia no `.xlsx`/`.csv` (antes, "N/A").
+- pt_BR: a métrica Barnes "Attempts to target" passa a se chamar "Buracos até o alvo" (era
+  "Tentativas até o alvo", que colidiria com a dimensão Tentativa).
 
 ### Fixed
 
+- **Projeto sem tamanho de tanque volta a ter sumários e relatório unificado.** O sumário
+  montava `Calibration(poly, 0, 0)` e dividia por zero; cada vídeo só deixava um aviso no log e
+  a pasta do unificado saía vazia. Agora o sumário usa a mesma ordem do relatório individual
+  (metadados do vídeo, depois calibração do projeto) e, sem nenhum dos dois, fica em pixels com
+  aviso traduzido ("Distâncias em pixels") e ressalva no `.docx`, inclusive quando pixels e cm se
+  misturam. Informado o tamanho, o próximo relatório refaz o sumário em cm.
+- **Multi-aquário: o unificado deixa de mostrar grupo e sujeito como N/A.** O caminho paralelo
+  registrava cada aquário sem o desenho experimental, e `Descriptive Stats` juntava todos os
+  grupos. Um aquário que continua sem grupo sai N/A com aviso ("Aquários sem grupo"), em vez de
+  herdar o grupo do aquário 1.
+- **O intervalo de análise do projeto vale em todos os caminhos.** Um `analysis_interval_frames`
+  de 1 era recusado em silêncio pelo snapshot de settings (offset global ≥ intervalo) e o
+  processamento seguia com 10.
+- **Sumários com o `experiment_id` certo e sem colunas duplicadas.** O sumário gravava
+  `experiment_id = "unknown"` (o unificado ao vivo mostrava `live_<ts>` em vez de
+  `day1_CTRL_1`) e carregava, ao lado de cada coluna de ROI em inglês, uma cópia vazia em
+  português (`tempo_no_X_s`…), uma delas exibida como "Latency to latencia_para_X (s)".
+- **`Descriptive Stats` não calcula média de rótulos** (`subject_mean`, `day_mean`,
+  `aquarium_id_mean` saem), e um vídeo sem dia não derruba mais o relatório unificado (a coluna
+  `day` misturava número e texto e a exportação `.parquet`/`.docx` falhava).
+- **Sujeito com nome em texto conta como sessão concluída** na grade de Progresso
+  (`Sujeito_S05` não casava com o padrão só numérico).
 - **Iniciar com o Python errado diz qual é o problema, em vez de "A fatal error occurred".**
   A configuração "ZebTrack: Run App" do VS Code usava o interpretador selecionado — o Python
   3.14 do sistema, fora do `>=3.12,<3.14` do `pyproject.toml` e sem `shapely`/`punq` — e a
