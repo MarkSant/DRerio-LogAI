@@ -65,6 +65,7 @@ __all__ = [
     "parse_trial_dirname",
     "resolve_entry_trial",
     "set_trial",
+    "subject_key",
     "trial_dirname",
     "trial_of_entry",
     "trial_pattern",
@@ -365,8 +366,12 @@ def _design_value(entry: Mapping[str, Any], keys: tuple[str, ...]) -> object:
     return None
 
 
-def _subject_key(value: object) -> str:
-    """``1``, ``1.0``, ``"1"`` and ``"01"`` are one subject, as their folder is."""
+def subject_key(value: object) -> str:
+    """``1``, ``1.0``, ``"1"`` and ``"01"`` are one subject, as their folder is.
+
+    The one comparison key of a subject (and, in the trial report, of a group):
+    the duplicate-cell warning and the aggregation levels count the same animals.
+    """
     number = _positive_int(value)
     if number is not None:
         return str(number)
@@ -402,7 +407,7 @@ def duplicate_cells(
         key = (
             "" if group is None else str(group).strip(),
             "" if day is None else normalize_day(day),
-            "" if subject is None else _subject_key(subject),
+            "" if subject is None else subject_key(subject),
             trial,
         )
         cells.setdefault(key, []).append(str(entry.get("path") or ""))

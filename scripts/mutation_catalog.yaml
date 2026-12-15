@@ -9483,8 +9483,24 @@ _load_registry()"
         replace: "            \"_trial\": pd.Series([parse_trial(v) for v in trials], index=df.index),"
       - id: subjects-of-a-group-merged
         description: "os animais de um grupo viram UM animal (n = 1, o bug do separador NUL)"
-        find: "animals.append(repr((group_text, subject_text)))"
+        find: "animals.append(repr((group_text, subject_key(subject))))"
         replace: "animals.append(repr((group_text,)))"
+      - id: subject-key-is-raw-text
+        description: "o sujeito \"01\", 1 e 1.0 viram tres animais (chave pelo texto cru)"
+        find: "animals.append(repr((group_text, subject_key(subject))))"
+        replace: "animals.append(repr((group_text, str(subject).strip())))"
+      - id: group-key-is-raw-text
+        description: "o grupo \"A\" e \" A \" viram dois grupos na chave do animal"
+        find: "        group_text = None if _missing(group) else subject_key(group)"
+        replace: "        group_text = None if _missing(group) else str(group)"
+      - id: group-label-per-row
+        description: "as abas agrupam pelo grupo como escrito em cada linha, nao pelo rotulo da chave"
+        find: "\"N/A\" if group_text is None else group_label_of.setdefault(group_text, group)"
+        replace: "\"N/A\" if group_text is None else group"
+      - id: collapse-keeps-raw-group
+        description: "o colapso grava o grupo como escrito na linha: \"A\" e \" A \" viram dois grupos na Descriptive Stats"
+        find: "            row[group_col] = cell.iloc[0][\"_group\"]"
+        replace: "            row[group_col] = original[group_col]"
       - id: anonymous-rows-merged
         description: "linhas sem grupo/sujeito sao fundidas num animal so"
         find: "animals.append(repr((\"#row\", position)))"

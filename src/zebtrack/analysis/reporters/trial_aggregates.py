@@ -66,7 +66,7 @@ from zebtrack.analysis.aggregation_policy import (
 )
 from zebtrack.analysis.reporters.reporter_context import _
 from zebtrack.core.services.session_duration_resolver import normalize_day
-from zebtrack.core.services.trial_policy import TRIAL_COLUMN, parse_trial
+from zebtrack.core.services.trial_policy import TRIAL_COLUMN, parse_trial, subject_key
 
 log = structlog.get_logger(__name__)
 
@@ -303,24 +303,29 @@ def _prepare(df: pd.DataFrame, columns: FrameColumns) -> _Prepared:
     trials = df[columns.trial] if columns.trial in df.columns else pd.Series(None, index=df.index)
 
     animals: list[str] = []
-    # The values as written (an int subject stays an int in the sheets); the
-    # animal key compares their text, so 1 and "1" are one animal.
+    # One key per animal: ``trial_policy.subject_key`` for the subject AND the
+    # group, so "01", 1 and 1.0 are one animal (their folder is Sujeito_01) and
+    # "A" and " A " one group. The levels group by the group's LABEL, so it is the
+    # label of its key: the value as first written. A subject's label is its
+    # animal's first row (an int subject stays an int in the sheets).
     group_labels: list[object] = []
     subject_labels: list[object] = []
+    group_label_of: dict[str, object] = {}
     anonymous = 0
     for position, (group, subject) in enumerate(zip(groups, subjects, strict=True)):
-        group_text = "N/A" if _missing(group) else str(group).strip()
-        subject_text = "N/A" if _missing(subject) else str(subject).strip()
-        group_labels.append("N/A" if _missing(group) else group)
+        group_text = None if _missing(group) else subject_key(group)
+        group_labels.append(
+            "N/A" if group_text is None else group_label_of.setdefault(group_text, group)
+        )
         subject_labels.append("N/A" if _missing(subject) else subject)
-        if _missing(group) or _missing(subject):
+        if group_text is None or _missing(subject):
             # Never merge two rows of unknown identity into one animal.
             animals.append(repr(("#row", position)))
             anonymous += 1
         else:
             # A repr, not a NUL-joined string: pandas hashes object strings as C
             # strings, so "A\x00 1" and "A\x00 2" were ONE animal.
-            animals.append(repr((group_text, subject_text)))
+            animals.append(repr((group_text, subject_key(subject))))
 
     frame = pd.DataFrame(
         {
@@ -745,6 +750,9 @@ def collapse_trials(
         for column in (group_col, subject_col, day_col):
             if column in df.columns:
                 row[column] = original[column]
+        if group_col in df.columns and not _missing(original[group_col]):
+            # The group's label, so "A" and " A " are one group in the by-group tables.
+            row[group_col] = cell.iloc[0]["_group"]
         for metric in prepared.metrics:
             row[metric] = animal_value(_trial_pairs(cell, metric), "mean", None)
         rows.append(row)

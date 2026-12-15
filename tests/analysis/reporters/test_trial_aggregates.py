@@ -333,6 +333,71 @@ def test_rows_without_a_trial_number_are_never_merged_into_one_trial() -> None:
     assert ta.collapse_trials(df).iloc[0]["barnes_entry_latency_s"] == pytest.approx(30.0)
 
 
+def _one_animal_written_three_ways() -> pd.DataFrame:
+    """Group A, day 1: subject ``"01"``, ``1`` and ``1.0`` are ONE animal, its folder
+    ``Sujeito_01``; the group is written ``"A"`` and ``" A "``. Trials 1, 2, 3 = 10, 20, 60.
+    """
+    return pd.DataFrame(
+        {
+            "group_id": ["A", " A ", "A"],
+            "subject": pd.Series(["01", 1, 1.0], dtype=object),
+            "day": 1,
+            "trial": [1, 2, 3],
+            "barnes_entry_latency_s": [10.0, 20.0, 60.0],
+        }
+    )
+
+
+def test_a_subject_written_three_ways_is_one_animal() -> None:
+    sheets = _aggregate(_one_animal_written_three_ways()).sheets
+    animal_day = sheets["animal_day"]
+    assert len(animal_day) == 1
+    animal = animal_day.iloc[0]
+    assert animal["n_trials"] == 3
+    assert animal["subject"] == "01"  # the label as first written
+    assert animal["barnes_entry_latency_s"] == pytest.approx(30.0)
+    group_day = sheets["group_day"]
+    assert len(group_day) == 1
+    assert group_day.iloc[0]["n_animals"] == 1
+    trial_cells = sheets["group_day_trial"]
+    assert list(trial_cells["group_id"]) == ["A", "A", "A"]
+    assert list(trial_cells["n_animals"]) == [1, 1, 1]
+    assert list(sheets["learning_curve"]["n_animals"]) == [1, 1, 1]
+    assert len(sheets["wide_by_animal"]) == 1
+    collapsed = ta.collapse_trials(_one_animal_written_three_ways())
+    assert len(collapsed) == 1
+    assert collapsed.iloc[0]["barnes_entry_latency_s"] == pytest.approx(30.0)
+
+
+def test_collapse_writes_one_label_per_group() -> None:
+    """Animal 2 is written " A " first: the by-group tables still see ONE group A."""
+    df = pd.concat(
+        [
+            _one_animal_written_three_ways(),
+            pd.DataFrame(
+                {
+                    "group_id": [" A ", "A"],
+                    "subject": [2, 2],
+                    "day": 1,
+                    "trial": [1, 2],
+                    "barnes_entry_latency_s": [5.0, 7.0],
+                }
+            ),
+        ],
+        ignore_index=True,
+    )
+    collapsed = ta.collapse_trials(df)
+    assert list(collapsed["group_id"]) == ["A", "A"]
+    assert sorted(collapsed["barnes_entry_latency_s"]) == pytest.approx([6.0, 30.0])
+
+
+def test_two_subjects_stay_two_animals_whatever_their_spelling() -> None:
+    df = _one_animal_written_three_ways().assign(subject=pd.Series(["01", 2, "1"], dtype=object))
+    animal_day = _aggregate(df).sheets["animal_day"]
+    assert sorted(animal_day["n_trials"]) == [1, 2]
+    assert _row(_aggregate(df).sheets["group_day"], group_id="A")["n_animals"] == 2
+
+
 # --- learning curve and wide -------------------------------------------------------
 
 
