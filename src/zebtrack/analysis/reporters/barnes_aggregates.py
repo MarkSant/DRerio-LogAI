@@ -345,19 +345,24 @@ def learning_curve_figure(curves: pd.DataFrame) -> Figure | None:
     A point with censored trials is drawn hollow and labelled ``k/n`` (censored of
     trials): its mean counts those trials at the ceiling and is a lower bound.
     ``None`` when there is nothing to draw.
+
+    A block without a day (an undated video: ``<NA>`` in the unified report's
+    nullable-integer ``day``) has no place on a day axis. It stays in the tables
+    and is left off the figure; drawn, it would sit at day index 0.
     """
+    curves = curves[curves["day"].notna()] if "day" in curves.columns else curves
     if curves.empty:
         return None
     figure = Figure(figsize=(9.0, 6.5), layout="constrained")
     axes = figure.subplots(2, 2).ravel()
     groups = list(dict.fromkeys(curves["group"]))
-    days = sorted({d for d in curves["day"] if d is not None}, key=_day_key)
+    days = sorted(set(curves["day"]), key=_day_key)
     for ax, (key, _column, _censored) in zip(axes, LEARNING_METRICS, strict=True):
         ax.set_title(_metric_title(key), fontsize=10)
         for index, group in enumerate(groups):
             rows = curves[(curves["metric"] == key) & (curves["group"] == group)]
             rows = rows.sort_values("day", key=lambda s: s.map(_day_key))
-            x = [days.index(d) if d in days else 0 for d in rows["day"]]
+            x = [days.index(d) for d in rows["day"]]
             colour = f"C{index % 10}"
             ax.plot(x, rows["mean"], color=colour, marker="o", label=str(group))
             # An error bar only where the SEM is defined: with one trial it is not
@@ -518,6 +523,14 @@ def _add_figure(document: DocxDocument, figure: Figure | None, width: float = 6.
     document.add_picture(buffer, width=Inches(width))
 
 
+def _same_day(a: Any, b: Any) -> bool:
+    """``a`` and ``b`` are the same day, two missing days included. Never ``a == b``
+    alone: with ``<NA>`` on either side that is NA, not a boolean."""
+    if pd.isna(a) or pd.isna(b):
+        return bool(pd.isna(a) and pd.isna(b))
+    return bool(a == b)
+
+
 def _day_text(day: Any) -> str:
     return "" if day is None or pd.isna(day) else str(day)
 
@@ -539,7 +552,7 @@ def _render_curve_table(document: DocxDocument, curves: pd.DataFrame) -> None:
             match = curves[
                 (curves["group"] == block["group"])
                 & (curves["metric"] == key)
-                & ((curves["day"] == block["day"]) | (curves["day"].isna() & pd.isna(block["day"])))
+                & curves["day"].map(lambda d, day=block["day"]: _same_day(d, day)).astype(bool)
             ]
             cells[position].text = (
                 _curve_cell(match.iloc[0], latency=censored_column is not None)

@@ -904,7 +904,9 @@ class UnifiedReportMixin:
                 "workflow.unified_report.word_exported",
                 path=str(word_path) + ".docx",
             )
-        except (OSError, PermissionError, ImportError, ValueError) as e:
+        # TypeError: a reader of an unexpected value (an NA among the days broke
+        # the Barnes figure once). It loses the .docx, never the whole report.
+        except (OSError, PermissionError, ImportError, ValueError, TypeError) as e:
             export_failures.append(f"Word: {e}")
             log.error(
                 "workflow.unified_report.word_failed",

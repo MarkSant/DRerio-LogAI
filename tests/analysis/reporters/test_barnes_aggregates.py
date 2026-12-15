@@ -457,3 +457,33 @@ def test_the_probe_figure_has_no_error_bar_for_a_single_probe_and_no_bar_for_no_
     assert figure is not None
     heights = [p.get_height() for p in figure.axes[0].patches if isinstance(p, Rectangle)]
     assert all(np.isnan(h) for h in heights)
+
+
+def test_an_undated_trial_never_breaks_the_word_section():
+    """The unified ``day`` is a nullable integer since the S0 hub review (item 1):
+    one undated video puts ``<NA>`` among the days. ``d in days`` on it raised
+    ``TypeError: boolean value of NA is ambiguous`` and the whole Word report was
+    lost. The undated trials stay in the tables and are left off the day axis."""
+    from zebtrack.coordinators._unified_report_mixin import _homogeneous_day
+
+    df = _homogeneous_day(
+        _frame(
+            tidy_row("CTL", "Dia_1", "1"),
+            tidy_row("CTL", "Dia_2", "1"),
+            tidy_row("CTL", None, "2"),  # type: ignore[arg-type]
+            tidy_row("CBD", "Dia_1", "3"),
+        )
+    )
+    assert str(df["day"].dtype) == "Int64"
+    document = Document()
+
+    assert render_barnes_aggregates(document, df) is True
+
+    assert len(document.inline_shapes) == 2  # the curve figure is still drawn
+    curves = learning_curves(df)
+    figure = learning_curve_figure(curves)
+    assert figure is not None
+    for ax in figure.axes:
+        for line in ax.get_lines():
+            xs = np.asarray(line.get_xdata(), dtype=float)
+            assert ((xs >= 0) & (xs <= 1)).all()  # days 1 and 2 only
