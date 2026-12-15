@@ -9509,6 +9509,10 @@ _load_registry()"
         description: "o delta ultima - primeira sai mesmo desligado pelo usuario"
         find: "            if aggregation.delta_last_first:"
         replace: "            if True:"
+      - id: display-day-is-a-metric
+        description: "a coluna Day do Sheet1 (relatorio parcial) vira uma metrica agregada"
+        find: "        \"Day\",\n        \"Trial\","
+        replace: "        \"Trial\","
       - id: wide-ignores-choice
         description: "a aba wide_by_animal sai mesmo desligada pelo usuario"
         find: "    if \"wide\" in levels:"
@@ -9556,6 +9560,10 @@ _load_registry()"
         description: "dois videos com o mesmo desenho voltam a gravar o MESMO relatorio"
         find: "        parts = [stem] if stem else []"
         replace: "        parts = []"
+      - id: report-name-stem-respelled
+        description: "o stem com espacos e re-escrito e S1b deixa de reconhecer o relatorio do video"
+        find: "        stem = str(raw_stem) if raw_stem not in (None, \"\") else \"\""
+        replace: "        stem = _clean(raw_stem, \"\")"
       - id: report-name-without-aquarium
         description: "os dois aquarios de um video voltam a gravar o MESMO relatorio"
         find: "parts += [f\"aq{aq_id + 1}\", group, subject, f\"Dia{day}\"]  # i18n: not-ui"

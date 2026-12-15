@@ -118,6 +118,13 @@ _NON_METRIC: Final = frozenset(
         "animals_per_aquarium",
         "is_multi_aquarium",
         "track_id",
+        # Display names (an individual report's Sheet1, read by the block report).
+        "Group",
+        "Subject",
+        "Day",
+        "Trial",
+        "Experiment ID",
+        "Aquarium",
     }
 )
 _NON_METRIC_PREFIXES: Final = (
@@ -126,6 +133,9 @@ _NON_METRIC_PREFIXES: Final = (
     "window_",
     "latency_censored_",
     "latency_present_at_start_",
+    # Display forms of the run/quality columns above.
+    "Val: ",
+    "Analysis Window",
 )
 
 #: Learning-curve statistics: fixed, a curve is drawn as mean ± SEM.

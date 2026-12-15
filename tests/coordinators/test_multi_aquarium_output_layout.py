@@ -112,6 +112,14 @@ def test_report_base_keeps_two_videos_two_aquariums_and_two_trials_apart():
     )
 
 
+def test_report_base_keeps_the_stem_as_written():
+    """S1b attributes a report to its video by ``4_Relatorio_<stem>_aq<N>``: a stem
+    with spaces or dots must not be re-spelled, or the report is never claimed."""
+    build = ReportGenerationCoordinator._build_aquarium_report_base
+    design = {"group": "CTRL", "subject": "1", "day": 1, "experiment_id": "tank video.v2"}
+    assert build(design, 1) == "tank video.v2_aq2_CTRL_1_Dia1"
+
+
 def test_report_base_ignores_a_trial_that_is_not_one():
     """An undeclared or unparseable trial adds nothing (no ``_TentativaNone``)."""
     build = ReportGenerationCoordinator._build_aquarium_report_base

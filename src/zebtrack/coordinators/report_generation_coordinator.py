@@ -522,7 +522,8 @@ class ReportGenerationCoordinator(BaseCoordinator, UnifiedReportMixin):
     def _build_aquarium_report_base(aq_metadata: dict, aq_id: int, *, trial: object = None) -> str:
         """Base name of an aquarium's report: ``<stem>_aq<N>_<group>_<subject>_Dia<d>``.
 
-        Ex.: ``tank_video_aq1_Controle_S01_Dia1``, plus ``_Tentativa<t>`` when the
+        Ex.: ``tank video_aq1_Controle_S01_Dia1`` (the stem kept as written), plus
+        ``_Tentativa<t>`` when the
         project declares trials (``trial``). The stem (``experiment_id``) and the
         aquarium number keep apart what the design alone did not: two videos, or
         two aquariums of one video, sharing a group/subject/day wrote the same
@@ -544,7 +545,11 @@ class ReportGenerationCoordinator(BaseCoordinator, UnifiedReportMixin):
         subject = _clean(aq_metadata.get("subject"), f"S{aq_id + 1:02d}")
         day_match = re.search(r"\d+", str(aq_metadata.get("day", "1")))
         day = day_match.group() if day_match else "1"
-        stem = _clean(aq_metadata.get("experiment_id"), "")
+        # The stem exactly as on disk (it already names a file): the removal and
+        # relocation rules attribute a report to its video by the shape
+        # ``4_Relatorio_<stem>_aq<N>`` (S1b), so it must not be re-spelled.
+        raw_stem = aq_metadata.get("experiment_id")
+        stem = str(raw_stem) if raw_stem not in (None, "") else ""
         parts = [stem] if stem else []
         # File-name tokens, never translated (like the Grupo_/Dia_/Sujeito_ folders).
         parts += [f"aq{aq_id + 1}", group, subject, f"Dia{day}"]  # i18n: not-ui

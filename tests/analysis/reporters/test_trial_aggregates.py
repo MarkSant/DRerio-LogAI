@@ -118,6 +118,27 @@ def test_metric_columns_are_measurements_only() -> None:
     assert ta.trial_metric_columns(_lab()) == ["total_distance_cm", "barnes_entry_latency_s"]
 
 
+def test_display_named_identity_and_run_columns_are_not_metrics() -> None:
+    """The block report feeds an individual report's Sheet1 (display names)."""
+    sheet1 = pd.DataFrame(
+        {
+            "Day": [1],
+            "Subject": [2],
+            "Trial": [1],
+            "Aquarium": [1],
+            "Val: Coverage (%)": [100.0],
+            "Analysis Window Start (s)": [0.0],
+            "Speed Burst Threshold (cm/s)": [5.0],
+            "Total Distance (cm)": [12.0],
+            "grupo": ["CTRL"],
+            "dia": [1],
+            "animal": ["2"],
+        }
+    )
+    cols = ta.FrameColumns(group="grupo", subject="animal", day="dia", trial="Trial")
+    assert ta.trial_metric_columns(sheet1, cols) == ["Total Distance (cm)"]
+
+
 def test_censored_companions_in_both_naming_schemes() -> None:
     internal = ["latency_to_Meio_s", "latency_censored_Meio", "x_s", "x_s_censored"]
     assert ta.censored_companion("latency_to_Meio_s", internal) == "latency_censored_Meio"
