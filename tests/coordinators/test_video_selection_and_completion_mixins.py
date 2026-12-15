@@ -164,6 +164,83 @@ class TestLoadZonesForEligibleVideos:
         assert len(zd["aquariums"]) == 1
         assert zd["aquariums"][0]["id"] == 0
 
+    @staticmethod
+    def _multi(coordinator) -> None:
+        aquariums = [AquariumData(id=0, polygon=[[0, 0], [10, 0], [10, 10], [0, 10]])]
+        coordinator.project_manager.get_multi_aquarium_zone_data.return_value = (
+            MultiAquariumZoneData(aquariums=aquariums, video_width=640, video_height=480)
+        )
+        coordinator.project_manager.resolve_results_directory.return_value = Path("/results")
+
+    @pytest.mark.parametrize(
+        ("path", "metadata", "expected"),
+        [
+            ("C:/in/GC1-2.mp4", {"group": "GC"}, 2),  # the pattern
+            ("C:/in/GC1-2.mp4", {"trial": 3}, 3),  # the stored trial wins
+            ("C:/in/GC1.mp4", {}, 1),  # a miss falls to the default, as in sequential
+        ],
+    )
+    def test_a_multi_aquarium_task_carries_the_resolved_trial(
+        self, coordinator, path, metadata, expected
+    ):
+        """TASK-089: the parallel worker has no project_data; the task must carry the
+        trial the sequential path gets from the resolver, the default 1 included."""
+        from zebtrack.core.video.processing_worker import AQUARIUM_TRIAL_TASK_KEY
+
+        self._multi(coordinator)
+        coordinator.project_manager.project_data = {
+            "_wizard_metadata": {"custom_regex_patterns": {"trial_pattern": r"-(\d+)\.\w+$"}}
+        }
+        coordinator.project_manager.find_video_entry.return_value = None
+        entry_metadata = dict(metadata)
+        entry = {"path": path, "metadata": entry_metadata}
+        task = dict(entry)  # the classification's shallow copy
+
+        coordinator._load_zones_for_eligible_videos([task])
+
+        assert task[AQUARIUM_TRIAL_TASK_KEY] == expected
+        assert task["metadata"] is entry_metadata and entry_metadata == metadata
+        assert entry == {"path": path, "metadata": metadata}, "the project entry was written"
+
+    def test_trials_off_removes_any_trial_the_task_carries(self, coordinator):
+        """Hub review #7 (CONTRACTS 2.2): no trial whenever trials are off, whatever
+        is stored, and a stamp left from an earlier run is removed."""
+        from zebtrack.core.video.processing_worker import AQUARIUM_TRIAL_TASK_KEY, _WorkerProcess
+
+        self._multi(coordinator)
+        coordinator.project_manager.project_data = {"project_type": "pre-recorded"}
+        task: dict[str, Any] = {
+            "path": "C:/in/GC1-2.mp4",
+            "metadata": {"group": "GC", "trial": 2},
+            "trial": 2,
+            AQUARIUM_TRIAL_TASK_KEY: 2,
+        }
+
+        coordinator._load_zones_for_eligible_videos([task])
+
+        assert AQUARIUM_TRIAL_TASK_KEY not in task
+        assert _WorkerProcess._task_trial(task, "C:/p/GC1-2") is None
+        assert task["metadata"] == {"group": "GC", "trial": 2}  # the entry's data is untouched
+
+    def test_the_stamp_reads_the_projects_entry_by_path(self, coordinator):
+        """A bare descriptor (single selection) still gets the STORED trial."""
+        from zebtrack.core.video.processing_worker import AQUARIUM_TRIAL_TASK_KEY
+
+        self._multi(coordinator)
+        coordinator.project_manager.project_data = {
+            "_wizard_metadata": {"custom_regex_patterns": {"trial_pattern": r"-(\d+)\.\w+$"}}
+        }
+        coordinator.project_manager.find_video_entry.return_value = {
+            "path": "C:/in/GC1-2.mp4",
+            "metadata": {"trial": 3},
+        }
+        task: dict[str, Any] = {"path": "C:/in/GC1-2.mp4"}
+
+        coordinator._stamp_resolved_trial(task)
+
+        assert task[AQUARIUM_TRIAL_TASK_KEY] == 3
+        coordinator.project_manager.find_video_entry.assert_called_once_with(path="C:/in/GC1-2.mp4")
+
     def test_load_zones_standard_video_from_parquet(self, coordinator):
         coordinator.project_manager.get_multi_aquarium_zone_data.return_value = None
         coordinator.project_manager.resolve_results_directory.return_value = Path("/results")
@@ -247,6 +324,13 @@ class TestExplodeSequentialTasks:
         assert len(tasks) == 2
         assert tasks[0]["aquarium_id"] == 0
         assert tasks[1]["aquarium_id"] == 1
+        # TASK-089: the resolver finds the video's trial by its path.
+        resolver = coordinator.project_manager.resolve_multi_aquarium_results_directories
+        assert resolver.call_args.kwargs["video_path"] == "v_multi.mp4"
+        assert [task["results_dir"] for task in tasks] == [
+            str(Path("/results/aq1")),
+            str(Path("/results/aq2")),
+        ]
 
     def test_a_parallel_multi_aquarium_task_keeps_its_per_video_folder(self, coordinator):
         """The parallel worker writes under the video's own results folder.

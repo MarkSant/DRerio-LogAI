@@ -26,6 +26,8 @@
 Grupo_
 Dia_
 Sujeito_
+# Trial folder (TASK-089): core/services/trial_policy.py TRIAL_DIR_PREFIX
+Tentativa_
 Sem_Grupo
 Indefinido
 

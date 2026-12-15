@@ -28,6 +28,7 @@ from zebtrack.core.project.types import AssetType
 from zebtrack.core.project.video_manager import VideoManager
 from zebtrack.core.project.zone_manager import ZoneManager
 from zebtrack.core.project.zone_orchestration_manager import ZoneOrchestrationManager
+from zebtrack.core.services import trial_policy
 from zebtrack.core.state_manager import StateManager
 from zebtrack.i18n import _
 
@@ -1198,6 +1199,8 @@ class ProjectManager:
             derive_processing_metadata_fn=self.derive_processing_metadata,
             per_video_fallback=should_use_per_video_results_dir(self.project_data),
             sibling_video_paths_fn=self._registered_video_paths,
+            project_data=self.project_data,
+            find_video_entry_fn=self.find_video_entry,
         )
 
     def _registered_video_paths(self) -> list[str]:
@@ -1247,12 +1250,24 @@ class ProjectManager:
         self,
         experiment_id: str,
         aquarium_configs: list[dict],
+        *,
+        video_path: str | None = None,
     ) -> dict[int, Path]:
-        """Resolve results directories for multiple aquariums."""
+        """Resolve results directories for multiple aquariums.
+
+        With ``video_path``, a project with trials puts each aquarium under the
+        video's ``Tentativa_N`` (CONTRACTS 3.4): the entry is found by PATH, and
+        ``trial_policy.resolve_entry_trial`` applies stored > pattern > ``1``.
+        """
+        trial = None
+        if video_path:
+            entry = self.find_video_entry(path=video_path) or {"path": video_path}
+            trial = trial_policy.resolve_entry_trial(entry, self.project_data)
         return self.output_registration_manager.resolve_multi_aquarium_results_directories(
             experiment_id,
             aquarium_configs,
             project_path=self.project_path,
+            trial=trial,
         )
 
     def register_multi_aquarium_outputs(
@@ -1482,19 +1497,38 @@ class ProjectManager:
         que comparam contra os nomes de grupo do projeto — nunca reconhecem
         como concluídas as sessões de grupos com espaço/caractere especial.
         """
-        raw = MetadataManager.get_completed_sessions(self.project_path)
+        raw = MetadataManager.get_completed_sessions(
+            self.project_path, project_data=self.project_data
+        )
+        canonical = self._canonical_group_names()
+        if not canonical:
+            return raw
+        return {(d, canonical.get(g, g), s) for (d, g, s) in raw}
+
+    def get_completed_trials(self) -> set[tuple[int, str, str, int]]:
+        """Every trial with a session, ``(day, group, subject, trial)`` (TASK-089, C§3.6).
+
+        Delegates to MetadataManager; the group is canonicalised back to the
+        project's name like ``get_completed_sessions`` does.
+        """
+        raw = MetadataManager.get_completed_trials(self.project_path)
+        canonical = self._canonical_group_names()
+        if not canonical:
+            return raw
+        return {(d, canonical.get(g, g), s, t) for (d, g, s, t) in raw}
+
+    def _canonical_group_names(self) -> dict[str, str]:
+        """Sanitised folder name -> the project's group name (empty without groups)."""
         groups = (self.project_data or {}).get("groups") or []
         if not groups:
-            return raw
+            return {}
 
         from zebtrack.core.project.output_registration_manager import (
             OutputRegistrationManager,
         )
 
         sanitize = OutputRegistrationManager._sanitize_path_component
-        # Mapa: nome-de-pasta-sanitizado -> nome canônico do projeto.
-        canonical = {sanitize(g, fallback=str(g)): g for g in groups}
-        return {(d, canonical.get(g, g), s) for (d, g, s) in raw}
+        return {sanitize(g, fallback=str(g)): g for g in groups}
 
     def save_last_session_details(self, day: int, group: str) -> None:
         """Save last selected day and group. Delegates to MetadataManager."""

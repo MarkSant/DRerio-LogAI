@@ -46,6 +46,7 @@ from tests.helpers.flow_e2e import flow_settings, make_zone
 from tests.helpers.live_flow import build_live_rig, drive_live_session
 from tests.helpers.prerecorded_pipeline import ARENA_POLYGON, ROI_LEFT, TRAJECTORY_COLUMNS, WIDTH
 from zebtrack.core.project.project_manager import ProjectManager
+from zebtrack.core.services import trial_policy
 
 pytestmark = pytest.mark.integration
 
@@ -174,3 +175,12 @@ def test_the_session_is_registered_in_memory_for_the_reports_tab(adhoc_run: dict
     assert len(entries) == 1, pm.get_all_videos()
     files = entries[0].get("parquet_files") or {}
     assert Path(files["report_docx"]).name == f"4_Relatorio_{EXPERIMENT_ID}.docx"
+
+
+def test_this_flow_never_has_trials(adhoc_run: dict) -> None:
+    """No project means no trials (TASK-089, CONTRACTS §3.3): nothing in the output
+    or in the in-memory entries carries a trial."""
+    pm: ProjectManager = adhoc_run["pm"]
+    assert not trial_policy.trials_enabled(pm.project_data)
+    assert all(trial_policy.trial_of_entry(e) is None for e in pm.get_all_videos())
+    assert not list(adhoc_run["root"].rglob(f"{trial_policy.TRIAL_DIR_PREFIX}*"))

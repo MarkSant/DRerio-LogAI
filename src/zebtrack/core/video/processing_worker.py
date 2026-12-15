@@ -23,7 +23,7 @@ import traceback
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
 import cv2
 import numpy as np
@@ -39,6 +39,7 @@ from zebtrack.core.detection.class_roles import (
 from zebtrack.core.detection.detection_post_processor import DetectionPostProcessor
 from zebtrack.core.detection.multi_aquarium_detector import MultiAquariumDetector
 from zebtrack.core.detection.zone_scaler import ZoneScaler, arena_membership_rule_from_settings
+from zebtrack.core.services import trial_policy
 from zebtrack.core.services.processing_interval_resolver import (
     is_analysis_frame,
     resolve_processing_offset,
@@ -53,6 +54,12 @@ if TYPE_CHECKING:
     from zebtrack.core.services.worker_model_resolution import WorkerModelSpec
 
 log = structlog.get_logger()
+
+#: Task key the main process stamps with the trial a multi-aquarium video's
+#: aquarium folders get (TASK-089). The worker has no project data, so it cannot
+#: tell whether the project has trials: it applies ONLY this stamp, never a trial
+#: the entry merely stores. Written by ``_VideoSelectionMixin._stamp_resolved_trial``.
+AQUARIUM_TRIAL_TASK_KEY: Final = "aquarium_trial"
 
 #: Key of the ``info`` mapping handed to ``on_frame_processed`` that carries the
 #: worker's ``{class id: role token}`` (see :func:`frame_info_with_roles`).
@@ -522,7 +529,7 @@ class _WorkerProcess(multiprocessing.Process):
 
     @classmethod
     def _aquarium_output_folders(
-        cls, results_dir: Path | str, aquariums: Iterable[Any]
+        cls, results_dir: Path | str, aquariums: Iterable[Any], *, trial: int | None = None
     ) -> dict[int, str]:
         """The folder each aquarium of a parallel multi-aquarium run writes to.
 
@@ -531,21 +538,45 @@ class _WorkerProcess(multiprocessing.Process):
         in a project): ``<results_dir>/Grupo_X/Dia_YY/Sujeito_Z/``. The anchor is what
         keeps two videos apart: the aquarium design (group, subject, day from the
         zones) does not follow the video, so reused zones give two videos the same
-        ``Grupo/Dia/Sujeito`` (INVENTORY B7). The sequential path uses the project's
-        folders instead; one rule for both is S1's, with collision handling.
+        ``Grupo/Dia/Sujeito`` (INVENTORY B7). The sequential path writes to the
+        project's own ``Grupo/Dia/Sujeito`` folders instead; the two layouts stay
+        apart because only the anchor makes a collision impossible (TASK-089 S1).
+
+        A trial is the VIDEO's, so every aquarium's ``Sujeito_*`` folder gets the
+        same ``Tentativa_N/`` (``trial_policy.trial_dirname``, the rule the
+        sequential path gets from the resolver). ``trial=None`` = no trial level.
 
         ``_sanitize_component`` keeps group and subject as written ("Controle",
         "S01", like ``OutputRegistrationManager``); ``_format_day`` pads the day.
         """
+        trial_component = trial_policy.trial_dirname(trial) if trial is not None else None
         folders: dict[int, str] = {}
         for aq in aquariums:
             grupo = cls._sanitize_component(getattr(aq, "group", "") or "")
             dia = cls._format_day(getattr(aq, "day", None))
             sujeito = cls._sanitize_component(getattr(aq, "subject_id", "") or "")
-            folders[aq.id] = str(
-                Path(results_dir) / f"Grupo_{grupo}" / f"Dia_{dia}" / f"Sujeito_{sujeito}"
-            )
+            folder = Path(results_dir) / f"Grupo_{grupo}" / f"Dia_{dia}" / f"Sujeito_{sujeito}"
+            if trial_component is not None:
+                folder = folder / trial_component
+            folders[aq.id] = str(folder)
         return folders
+
+    @staticmethod
+    def _task_trial(task: dict[str, Any], results_dir: Path | str) -> int | None:
+        """The trial a multi-aquarium task's aquarium folders get, or ``None``.
+
+        The worker has no ``project_data``: the task builder
+        (``_VideoSelectionMixin._stamp_resolved_trial``) resolved the trial in the
+        main process (stored > pattern > ``1``, ``None`` without trials) and stamped
+        it under ``AQUARIUM_TRIAL_TASK_KEY``. Only that stamp is applied: a trial the
+        entry merely stores is not, since in a project without trials it must be
+        ignored (CONTRACTS 2.2). When the video's own folder already ends in
+        ``Tentativa_N`` (a video whose entry has a design), the trial is in the
+        anchor and is not repeated under each aquarium.
+        """
+        if trial_policy.parse_trial_dirname(Path(results_dir).name) is not None:
+            return None
+        return trial_policy.parse_trial(task.get(AQUARIUM_TRIAL_TASK_KEY))
 
     @staticmethod
     def _format_day(value) -> str:
@@ -1320,7 +1351,9 @@ class _WorkerProcess(multiprocessing.Process):
             zones_by_aq = {aq.id: aq.to_zone_data() for aq in video_zone_data.aquariums}
 
             output_folders_by_aquarium = self._aquarium_output_folders(
-                results_dir, video_zone_data.aquariums
+                results_dir,
+                video_zone_data.aquariums,
+                trial=self._task_trial(video_metadata, results_dir),
             )
             for aq_id, aq_folder in output_folders_by_aquarium.items():
                 log.info(

@@ -15,6 +15,10 @@ mechanical enough for an AST scan, and both were broken in production before:
   flags a READ of those keys anywhere else: a subscript load or a
   ``.get``/``.pop``/``.setdefault`` with the key as a string constant. Building a
   dict literal that contains the key (what a UI hands the wizard) is not a read.
+* **The trial dimension** (TASK-089, ADR-015) is read only by
+  ``core/services/trial_policy.py`` and the report aggregation choices only by
+  ``analysis/aggregation_policy.py``, with the same read detector and empty
+  allowlists. A DataFrame column is named through ``trial_policy.TRIAL_COLUMN``.
 * **Zones in report contexts** come from ``get_multi_aquarium_zone_data()``;
   ``get_zone_data()`` is the aquarium-0 shim. Reading ROI names through it
   dropped every ROI of aquarium 1 from the unified report (A4-01). The scan
@@ -120,6 +124,17 @@ PROTOCOL_INPUTS_KEYS = frozenset({"protocol_inputs"})
 
 ALLOWED_PROFILE_READS: dict[str, tuple[int, str]] = {}
 ALLOWED_PROTOCOL_INPUT_READS: dict[str, tuple[int, str]] = {}
+
+
+# --- rule (d): the trial dimension and the report aggregation (TASK-089) ---
+
+TRIAL_HOME = "src/zebtrack/core/services/trial_policy.py"
+TRIAL_KEYS = frozenset({"trial", "trials_per_day", "trial_pattern"})
+ALLOWED_TRIAL_READS: dict[str, tuple[int, str]] = {}
+
+AGGREGATION_HOME = "src/zebtrack/analysis/aggregation_policy.py"
+AGGREGATION_KEYS = frozenset({"report_aggregation"})
+ALLOWED_AGGREGATION_READS: dict[str, tuple[int, str]] = {}
 
 
 # --- scanner -----------------------------------------------------------------
@@ -267,6 +282,14 @@ def _protocol_input_read_hits() -> Counter[str]:
     return find_calls(_package_files_except(PROTOCOL_INPUTS_HOME), reads_key(PROTOCOL_INPUTS_KEYS))
 
 
+def _trial_read_hits() -> Counter[str]:
+    return find_calls(_package_files_except(TRIAL_HOME), reads_key(TRIAL_KEYS))
+
+
+def _aggregation_read_hits() -> Counter[str]:
+    return find_calls(_package_files_except(AGGREGATION_HOME), reads_key(AGGREGATION_KEYS))
+
+
 def _format(entries: dict[str, int]) -> str:
     return "\n".join(f"  {key} ({n})" for key, n in sorted(entries.items()))
 
@@ -307,6 +330,24 @@ def test_protocol_inputs_are_read_only_through_the_protocol_layer() -> None:
     )
 
 
+def test_the_trial_is_read_only_by_trial_policy() -> None:
+    extra, _ = violations(_trial_read_hits(), ALLOWED_TRIAL_READS)
+    assert not extra, (
+        "trial/trials_per_day/trial_pattern read outside core/services/trial_policy.py; "
+        "use trial_of_entry() / resolve_entry_trial() / trials_enabled(), and "
+        "trial_policy.TRIAL_COLUMN for a DataFrame column (CONTRACTS §2.6):\n" + _format(extra)
+    )
+
+
+def test_the_report_aggregation_is_read_only_by_its_resolver() -> None:
+    extra, _ = violations(_aggregation_read_hits(), ALLOWED_AGGREGATION_READS)
+    assert not extra, (
+        "report_aggregation read outside analysis/aggregation_policy.py; use "
+        "resolve_report_aggregation() (a corrupt field must degrade the same way "
+        "everywhere):\n" + _format(extra)
+    )
+
+
 @pytest.mark.parametrize(
     ("hits", "allowed"),
     [
@@ -314,6 +355,8 @@ def test_protocol_inputs_are_read_only_through_the_protocol_layer() -> None:
         pytest.param(_zone_shim_hits, ALLOWED_ZONE_SHIM_CALLS, id="zone-shim"),
         pytest.param(_profile_read_hits, ALLOWED_PROFILE_READS, id="profile-reads"),
         pytest.param(_protocol_input_read_hits, ALLOWED_PROTOCOL_INPUT_READS, id="protocol-inputs"),
+        pytest.param(_trial_read_hits, ALLOWED_TRIAL_READS, id="trial-reads"),
+        pytest.param(_aggregation_read_hits, ALLOWED_AGGREGATION_READS, id="aggregation-reads"),
     ],
 )
 def test_allowlists_have_no_stale_entries(
@@ -330,8 +373,17 @@ def test_allowlists_have_no_stale_entries(
         ALLOWED_ZONE_SHIM_CALLS,
         ALLOWED_PROFILE_READS,
         ALLOWED_PROTOCOL_INPUT_READS,
+        ALLOWED_TRIAL_READS,
+        ALLOWED_AGGREGATION_READS,
     ],
-    ids=["subject-counts", "zone-shim", "profile-reads", "protocol-inputs"],
+    ids=[
+        "subject-counts",
+        "zone-shim",
+        "profile-reads",
+        "protocol-inputs",
+        "trial-reads",
+        "aggregation-reads",
+    ],
 )
 def test_every_allowance_states_its_reason(allowed: dict[str, tuple[int, str]]) -> None:
     assert all(count >= 1 and len(reason) >= 30 for count, reason in allowed.values())
@@ -415,6 +467,31 @@ def test_violations_counts_extra_calls_and_stale_allowances() -> None:
 def test_reads_key_flags_every_read(expression: str, tmp_path: Path) -> None:
     source = f"def f(cfg, project):\n    return {expression}\n"
     assert _hits(source, reads_key(PROFILE_KEYS), tmp_path) == Counter({"mod.py::f": 1})
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        'entry["trial"]',
+        'entry["metadata"].get("trial")',
+        'project.get("trials_per_day", 1)',
+        'patterns.get("trial_pattern")',
+        'df["trial"]',
+        'entry.pop("trial", None)',
+    ],
+)
+def test_reads_key_flags_every_trial_read(expression: str, tmp_path: Path) -> None:
+    source = f"def f(entry, project, patterns, df):\n    return {expression}\n"
+    assert _hits(source, reads_key(TRIAL_KEYS), tmp_path) == Counter({"mod.py::f": 1})
+
+
+def test_reads_key_ignores_neighbouring_trial_keys(tmp_path: Path) -> None:
+    source = (
+        "def f(inputs, entry):\n"
+        '    entry["trial"] = 2\n'
+        '    return inputs.get("trial_type"), {"trial": 1}, entry.get("max_trial_s")\n'
+    )
+    assert _hits(source, reads_key(TRIAL_KEYS), tmp_path) == Counter()
 
 
 @pytest.mark.parametrize(

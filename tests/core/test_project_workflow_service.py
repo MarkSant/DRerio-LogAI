@@ -15,6 +15,7 @@ from typing import Any, ClassVar, cast
 from unittest.mock import MagicMock, Mock, patch
 
 import pytest
+import structlog.testing
 
 from zebtrack.core.exceptions import ProjectInvalidError
 from zebtrack.core.project.project_workflow_service import (
@@ -2320,6 +2321,111 @@ class TestPrepareProjectInput:
             False,
             False,
         )
+
+
+class TestEnrichTrials:
+    """The trial enrichment (TASK-089 S1): only a project with a trial pattern stores one."""
+
+    LAB_PATTERNS: ClassVar[dict[str, str]] = {
+        "group_pattern": "(GC)",
+        "subject_pattern": r"GC(\d+)-",
+        "trial_pattern": r"-(\d+)\.\w+$",
+    }
+
+    def test_each_lab_video_gets_the_trial_of_its_name_in_both_places(self):
+        videos: list[dict[str, Any]] = [
+            {"path": f"C:/VideosGC-Dia1/GC{a}-{t}.mp4"} for a in (1, 15) for t in (1, 3)
+        ]
+
+        unmatched = ProjectWorkflowService._enrich_videos_with_trials(videos, self.LAB_PATTERNS)
+
+        assert unmatched == []
+        assert [(v["metadata"]["trial"], v["trial"]) for v in videos] == [
+            (1, 1),
+            (3, 3),
+            (1, 1),
+            (3, 3),
+        ]
+
+    def test_a_video_the_pattern_misses_gets_no_trial_and_is_returned(self):
+        """Hub review #3: the misses (they default to 1) go back to the caller, so
+        the wizard can list them, and are logged as a warning."""
+        videos: list[dict[str, Any]] = [
+            {"path": "C:/VideosGC-Dia1/GC1.mp4", "metadata": {"group": "GC"}},
+            {"path": "C:/VideosGC-Dia1/GC1-2.mp4"},
+            {"path": "C:/VideosGC-Dia1/GC2.mp4"},
+        ]
+
+        with structlog.testing.capture_logs() as logs:
+            unmatched = ProjectWorkflowService._enrich_videos_with_trials(videos, self.LAB_PATTERNS)
+
+        assert unmatched == ["C:/VideosGC-Dia1/GC1.mp4", "C:/VideosGC-Dia1/GC2.mp4"]
+        assert videos[0] == {"path": "C:/VideosGC-Dia1/GC1.mp4", "metadata": {"group": "GC"}}
+        assert videos[1]["trial"] == 2
+        (warning,) = [e for e in logs if e["log_level"] == "warning"]
+        assert warning["event"] == "project_workflow_service.trials_defaulted"
+        assert warning["unmatched"] == unmatched
+
+    @pytest.mark.parametrize(
+        "patterns",
+        [None, {}, {"group_pattern": "(GC)"}, {"trial_pattern": ""}, {"trial_pattern": None}],
+    )
+    def test_a_project_without_a_trial_pattern_never_gets_the_key(self, patterns):
+        videos = [{"path": "C:/VideosGC-Dia1/GC1-2.mp4", "metadata": {"group": "GC"}}]
+
+        assert ProjectWorkflowService._enrich_videos_with_trials(videos, patterns) == []
+        assert videos == [{"path": "C:/VideosGC-Dia1/GC1-2.mp4", "metadata": {"group": "GC"}}]
+
+    def test_prepare_project_input_enriches_trials_with_and_without_a_design(self):
+        scans = [{"path": "C:/VideosGC-Dia1/GC1-2.mp4"}, {"path": "C:/VideosGC-Dia1/GC1-3.mp4"}]
+        for design in (None, {"groups": ["GC"], "days": [], "subjects_per_group": {}}):
+            kwargs, _context = _service()._prepare_project_input(
+                scanned_videos=scans,
+                detected_design=design,
+                custom_regex_patterns=self.LAB_PATTERNS,
+                parquet_import_scope="all",
+            )
+
+            assert [v["metadata"]["trial"] for v in kwargs["video_files"]] == [2, 3]
+            assert kwargs["_wizard_metadata"]["custom_regex_patterns"]["trial_pattern"] == (
+                r"-(\d+)\.\w+$"
+            )
+        assert scans == [
+            {"path": "C:/VideosGC-Dia1/GC1-2.mp4"},
+            {"path": "C:/VideosGC-Dia1/GC1-3.mp4"},
+        ]
+
+    def test_prepare_project_input_without_a_pattern_is_unchanged(self):
+        scans = [{"path": "C:/VideosGC-Dia1/GC1-2.mp4", "metadata": {"group": "GC"}}]
+        kwargs, _context = _service()._prepare_project_input(
+            scanned_videos=scans,
+            custom_regex_patterns={"group_pattern": "(GC)"},
+            parquet_import_scope="all",
+        )
+
+        (video,) = kwargs["video_files"]
+        assert "trial" not in video and "trial" not in video["metadata"]
+
+    def test_the_trial_reaches_the_persisted_entry(self, tmp_path):
+        from zebtrack.core.project.project_manager import ProjectManager
+        from zebtrack.core.services.trial_policy import resolve_entry_trial, trial_of_entry
+
+        kwargs, _context = _service()._prepare_project_input(
+            scanned_videos=[{"path": str(tmp_path / f"GC1-{t}.mp4")} for t in (1, 2)],
+            custom_regex_patterns=self.LAB_PATTERNS,
+            parquet_import_scope="all",
+        )
+        pm = ProjectManager(settings_obj=None)
+        pm.create_new_project(
+            tmp_path / "project",
+            "pre-recorded",
+            video_files=kwargs["video_files"],
+            _wizard_metadata=kwargs["_wizard_metadata"],
+        )
+
+        entries = pm.get_all_videos()
+        assert [trial_of_entry(e) for e in entries] == [1, 2]
+        assert [resolve_entry_trial(e, pm.project_data) for e in entries] == [1, 2]
 
 
 class TestModelResolution:

@@ -94,6 +94,39 @@ class TestResolveMultiAquariumResultsDirectories:
         assert "Sujeito_S01" in str(result[0])
         assert "Sujeito_S02" in str(result[1])
 
+    @pytest.mark.parametrize(
+        ("video_name", "pattern", "stored", "expected"),
+        [
+            ("GC1-2.mp4", r"-(\d+)\.\w+$", None, "Tentativa_2"),  # the pattern
+            ("GC1-2.mp4", r"-(\d+)\.\w+$", 3, "Tentativa_3"),  # stored beats pattern
+            ("GC1.mp4", r"-(\d+)\.\w+$", None, "Tentativa_1"),  # a miss defaults to 1
+            ("GC1-2.mp4", None, 3, None),  # no trials: the folder is unchanged
+        ],
+    )
+    def test_the_batch_sequential_folders_carry_the_videos_trial(
+        self, project_manager, tmp_path, video_name, pattern, stored, expected
+    ):
+        """TASK-089 (CONTRACTS 3.4): "Process pending videos" in sequential mode
+        resolves its aquarium folders here, so two trials of one animal must not
+        share ``Grupo/Dia/Sujeito``."""
+        video = tmp_path / video_name
+        video.touch()
+        entry = {"path": str(video), "metadata": {} if stored is None else {"trial": stored}}
+        project_manager.project_data["batches"][0]["videos"].append(entry)
+        if pattern:
+            project_manager.project_data["_wizard_metadata"] = {
+                "custom_regex_patterns": {"trial_pattern": pattern}
+            }
+
+        result = project_manager.resolve_multi_aquarium_results_directories(
+            experiment_id=video.stem,
+            aquarium_configs=[{"aquarium_id": 0, "group": "GC", "subject_id": "1", "day": 1}],
+            video_path=str(video),
+        )
+
+        subject = project_manager.project_path / "Grupo_GC" / "Dia_01" / "Sujeito_01"
+        assert result == {0: subject / expected if expected else subject}
+
     def test_different_groups_different_paths(self, project_manager):
         """Test that different groups generate different paths."""
         configs = [
