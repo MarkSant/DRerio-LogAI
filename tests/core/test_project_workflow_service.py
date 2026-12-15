@@ -17,6 +17,7 @@ from unittest.mock import MagicMock, Mock, patch
 import pytest
 import structlog.testing
 
+from zebtrack.analysis.aggregation_policy import AGGREGATION_KEY, resolve_report_aggregation
 from zebtrack.core.exceptions import ProjectInvalidError
 from zebtrack.core.project.project_workflow_service import (
     _VALID_OPENVINO_DEVICES,
@@ -2708,3 +2709,70 @@ class TestImportPatternRule(unittest.TestCase):
         assert day == "Day03"
         assert subject == self.service._normalise_subject_id("4")
         assert (metadata["group"], metadata["day"]) == ("7", "Day03")
+
+
+class TestPersistReportAggregation(unittest.TestCase):
+    """The wizard's aggregation choices are stored only for a project with trials."""
+
+    TRIAL_PROJECT: ClassVar[dict] = {
+        "_wizard_metadata": {"custom_regex_patterns": {"trial_pattern": r"-(\d+)\.\w+$"}}
+    }
+
+    def _service(self, project_data: dict) -> ProjectWorkflowService:
+        pm = Mock()
+        pm.project_data = project_data
+        return ProjectWorkflowService(
+            project_manager=pm, model_service=Mock(), state_manager=Mock()
+        )
+
+    def test_a_project_with_trials_stores_the_choices_in_the_policys_json(self):
+        project_data = {**self.TRIAL_PROJECT}
+        service = self._service(project_data)
+
+        wrote = service._persist_report_aggregation(
+            {AGGREGATION_KEY: {"per_animal_statistic": "best", "delta_last_first": False}}
+        )
+
+        assert wrote is True
+        assert project_data[AGGREGATION_KEY]["per_animal_statistic"] == "best"
+        assert project_data[AGGREGATION_KEY]["delta_last_first"] is False
+        assert "enabled" not in project_data[AGGREGATION_KEY]
+        assert resolve_report_aggregation(project_data).per_animal_statistic == "best"
+
+    def test_a_project_without_trials_gets_no_key(self):
+        project_data: dict = {"_wizard_metadata": {"custom_regex_patterns": {"group_pattern": "G"}}}
+        service = self._service(project_data)
+
+        wrote = service._persist_report_aggregation(
+            {AGGREGATION_KEY: {"per_animal_statistic": "last"}}
+        )
+
+        assert wrote is False
+        assert AGGREGATION_KEY not in project_data
+
+    def test_nothing_collected_writes_nothing(self):
+        project_data = {**self.TRIAL_PROJECT}
+
+        assert self._service(project_data)._persist_report_aggregation({}) is False
+        assert AGGREGATION_KEY not in project_data
+
+    def test_storing_the_same_choices_again_is_not_a_change(self):
+        project_data = {**self.TRIAL_PROJECT}
+        service = self._service(project_data)
+        service._persist_report_aggregation({AGGREGATION_KEY: {"ci_level": 0.99}})
+
+        assert service._persist_report_aggregation({AGGREGATION_KEY: {"ci_level": 0.99}}) is False
+
+    def test_a_corrupt_value_is_stored_as_the_defaults_not_as_found(self):
+        project_data = {**self.TRIAL_PROJECT}
+        service = self._service(project_data)
+
+        service._persist_report_aggregation({AGGREGATION_KEY: {"per_animal_statistic": "bogus"}})
+
+        assert project_data[AGGREGATION_KEY]["per_animal_statistic"] == "mean"
+
+    def test_a_project_manager_without_a_data_dict_is_left_alone(self):
+        service = self._service({})
+        cast(Mock, service.project_manager).project_data = None
+
+        assert service._persist_report_aggregation({AGGREGATION_KEY: {}}) is False

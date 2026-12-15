@@ -23,6 +23,11 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 
 import structlog
 
+from zebtrack.analysis.aggregation_policy import (
+    AGGREGATION_KEY,
+    resolve_report_aggregation,
+    set_report_aggregation,
+)
 from zebtrack.core.exceptions import ProjectInvalidError
 from zebtrack.core.services import trial_policy
 from zebtrack.core.services.pattern_match import search_value
@@ -1088,6 +1093,24 @@ class ProjectWorkflowService:
                 resolved[key] = value
         return resolved
 
+    def _persist_report_aggregation(self, kwargs: dict[str, Any]) -> bool:
+        """Store the report aggregation choices the wizard collected; True when it wrote.
+
+        Only a project that declares trials has choices to keep: without them no
+        ``report_aggregation`` key is ever written, so a project without trials stays
+        byte-identical (TASK-089, CONTRACTS §5). The value goes through the policy: what
+        reaches the project is its contract JSON, never the raw wizard value.
+        """
+        raw = kwargs.get(AGGREGATION_KEY)
+        project_data = self.project_manager.project_data
+        if raw is None or not isinstance(project_data, dict):
+            return False
+        if not trial_policy.trials_enabled(project_data):
+            return False
+        before = copy.deepcopy(project_data.get(AGGREGATION_KEY))
+        set_report_aggregation(project_data, resolve_report_aggregation({AGGREGATION_KEY: raw}))
+        return project_data.get(AGGREGATION_KEY) != before
+
     def _persist_project_data(self, kwargs: dict[str, Any]) -> None:
         project_updated = False
         # Until 8.0 the det/seg choice went only to _wizard_metadata and a
@@ -1102,6 +1125,9 @@ class ProjectWorkflowService:
             if self.project_manager.project_data.get("behavioral_config") != behavioral_analysis:
                 self.project_manager.project_data["behavioral_config"] = behavioral_analysis
                 project_updated = True
+
+        if self._persist_report_aggregation(kwargs):
+            project_updated = True
 
         live_defaults = {
             "selected_live_mode": kwargs.get("selected_live_mode"),
