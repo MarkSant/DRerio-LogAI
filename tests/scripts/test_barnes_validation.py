@@ -3580,3 +3580,65 @@ def test_a_v2_value_is_never_replaced_by_the_8_1_one(tmp_path):
 
     assert app["first_hole_score"].tolist() == [4.0, 6.0]
     assert not any("first_hole_score:" in n and "filled from" in n for n in notes)
+
+
+# --- the header rules do not depend on the word order --------------------------------------------
+
+
+def _one_block_sheet(tmp_path: Path, titles: list[str]) -> Path:
+    openpyxl = importlib.import_module("openpyxl")
+    book = openpyxl.Workbook()
+    sheet = book.active
+    sheet["B2"] = "Treino-Dia"
+    sheet["C2"] = "Dia 1 -Treino 1"
+    sheet.merge_cells(start_row=2, start_column=3, end_row=2, end_column=2 + len(titles))
+    sheet["B3"] = "Animal"
+    for offset, title in enumerate(titles):
+        sheet.cell(3, 3 + offset, title)
+        sheet.cell(4, 3 + offset, 10.0 * (offset + 1))
+    sheet["B4"] = "TG-1"
+    target = tmp_path / "one.xlsx"
+    book.save(target)
+    return target
+
+
+@pytest.mark.parametrize(
+    ("titles", "mapped", "unmapped"),
+    [
+        # "Entrada (Latencia)" holds both words and sits LEFT of the nose-poke column
+        (
+            ["Entrada (Lat\u00eancia)", "Lat\u00eancia (nose poke - s)"],
+            {"entry_latency_s": "C", "encounter_latency_s": "D"},
+            0,
+        ),
+        (
+            ["Tempo at\u00e9 entrada", "Encontro (s)"],
+            {"entry_latency_s": "C", "encounter_latency_s": "D"},
+            0,
+        ),
+        # a bare "Latencia" is the encounter only when nothing else in the block can be
+        (
+            ["Lat\u00eancia", "Lat\u00eancia (Entrada)"],
+            {"encounter_latency_s": "C", "entry_latency_s": "D"},
+            0,
+        ),
+        (["Lat\u00eancia"], {"encounter_latency_s": "C"}, 0),
+        (
+            ["Lat\u00eancia (nose poke - s)", "Lat\u00eancia "],
+            {"encounter_latency_s": "C"},
+            1,
+        ),
+        (
+            ["Lat\u00eancia ", "Lat\u00eancia (nose poke - s)"],
+            {"encounter_latency_s": "D"},
+            1,
+        ),
+    ],
+)
+def test_the_latency_headers_are_read_by_their_words_not_their_order(
+    tmp_path, titles, mapped, unmapped
+):
+    wide = bv.read_wide_sheet(bv.WideSpec(file=_one_block_sheet(tmp_path, titles), group="TG"))
+
+    assert {k: v[0] for k, v in wide.mapped.items()} == mapped
+    assert len(wide.unmapped_headers) == unmapped

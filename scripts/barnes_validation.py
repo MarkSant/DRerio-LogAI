@@ -1110,8 +1110,9 @@ def _strategy_label(value: Any, label_map: Mapping[str, str]) -> str | None:
 #: The FIRST rule that matches a header wins, so "Latência (Entrada)" is the entry latency before
 #: the bare "Latência" rule can take it. Override per field with ``--column-map``.
 WIDE_COLUMN_RULES: Final[tuple[tuple[str, str], ...]] = (
-    ("entry_latency_s", r"\b(?:latencia|latency)\b.*\b(?:entrada|entry)\b|^entrada$|^entry$"),
-    ("encounter_latency_s", r"\b(?:latencia|latency)\b"),
+    # Words, not order: any title that says "entrada" is the entry, whatever else it says.
+    ("entry_latency_s", r"\b(?:entrada|entry)\b"),
+    ("encounter_latency_s", r"\b(?:nose|poke|encontro|encounter)\b"),
     ("strategy", r"\b(?:estrategia|strategy)\b"),
     ("target_quadrant_time_s", r"\b(?:quadrante|quadrant)\b.*\b(?:toca|target|alvo)\b"),
     ("outside_quadrant_time_s", r"\b(?:quadrante|quadrant)\b.*\b(?:fora|outside)\b"),
@@ -1119,6 +1120,9 @@ WIDE_COLUMN_RULES: Final[tuple[tuple[str, str], ...]] = (
     ("path_length_cm", r"\b(?:distancia|distance)\b"),
 )
 WIDE_FIELDS: Final = tuple(name for name, _ in WIDE_COLUMN_RULES)
+#: A bare "Latencia" says nothing about WHICH latency: it is the encounter only when the block
+#: has no other candidate for it (the lab's later blocks title the encounter just "Latencia").
+_BARE_LATENCY_RE: Final = re.compile(r"\b(?:latencia|latency)\b")
 #: A block label: ``Dia 1 -Treino 2``, ``Day 1 - Trial 2``, ``Dia 3 Tentativa 1``.
 _BLOCK_LABEL_RE: Final = re.compile(
     r"\b(?:dia|day)\s*(\d+)\b.*?\b(?:treino|tentativa|trial|training)\s*(\d+)\b"
@@ -1301,6 +1305,57 @@ def video_name(template: str, **parts: Any) -> str:
         ) from exc
 
 
+def _map_wide_columns(
+    grid: pd.DataFrame,
+    header_row: int,
+    column_block: Mapping[int, tuple[int, int]],
+    rules: Sequence[tuple[str, re.Pattern[str]]],
+    result: WideImport,
+) -> dict[tuple[int, int], dict[str, int]]:
+    """The field of every titled column, per block: first rule wins, a bare latency last.
+
+    What no rule takes, and a second column for a field already taken in the block, is listed
+    in ``result.unmapped_headers`` by cell address.
+    """
+    fields_of: dict[tuple[int, int], dict[str, int]] = {}
+    bare: list[tuple[int, tuple[int, int], str]] = []
+    for col, block in column_block.items():
+        title = grid.iat[header_row, col]
+        if _is_missing(title) or not str(title).strip():
+            continue
+        plain = _plain_header(title)
+        matched = next((name for name, regex in rules if regex.search(plain)), None)
+        where = f"{_column_letter(col)}{header_row + 1} (day {block[0]}, trial {block[1]})"
+        if matched is None and _BARE_LATENCY_RE.search(plain):
+            bare.append((col, block, where))
+            continue
+        if matched is None:
+            result.unmapped_headers.append(f"{where}: '{str(title).strip()}'")
+            continue
+        slot = fields_of.setdefault(block, {})
+        if matched in slot:
+            result.unmapped_headers.append(
+                f"{where}: '{str(title).strip()}' is a second '{matched}' in the block (ignored)"
+            )
+            continue
+        slot[matched] = col
+        result.mapped.setdefault(matched, []).append(_column_letter(col))
+    for col, block, where in bare:
+        slot = fields_of.setdefault(block, {})
+        title_text = str(grid.iat[header_row, col]).strip()
+        if "encounter_latency_s" in slot:
+            result.unmapped_headers.append(
+                f"{where}: '{title_text}' is a bare latency and the block already has an "
+                "encounter latency (ignored)"
+            )
+            continue
+        slot["encounter_latency_s"] = col
+        result.mapped.setdefault("encounter_latency_s", []).append(_column_letter(col))
+    for letters in result.mapped.values():
+        letters.sort(key=_column_index)
+    return fields_of
+
+
 def read_wide_sheet(spec: WideSpec) -> WideImport:
     """Read the lab's wide sheet into a long table: one row per (group, animal, day, trial).
 
@@ -1343,25 +1398,7 @@ def read_wide_sheet(spec: WideSpec) -> WideImport:
             current = None
         if current is not None:
             column_block[col] = current
-    fields_of: dict[tuple[int, int], dict[str, int]] = {}
-    for col, block in column_block.items():
-        title = grid.iat[header_row, col]
-        if _is_missing(title) or not str(title).strip():
-            continue
-        plain = _plain_header(title)
-        matched = next((name for name, regex in rules if regex.search(plain)), None)
-        where = f"{_column_letter(col)}{header_row + 1} (day {block[0]}, trial {block[1]})"
-        if matched is None:
-            result.unmapped_headers.append(f"{where}: '{str(title).strip()}'")
-            continue
-        slot = fields_of.setdefault(block, {})
-        if matched in slot:
-            result.unmapped_headers.append(
-                f"{where}: '{str(title).strip()}' is a second '{matched}' in the block (ignored)"
-            )
-            continue
-        slot[matched] = col
-        result.mapped.setdefault(matched, []).append(_column_letter(col))
+    fields_of = _map_wide_columns(grid, header_row, column_block, rules, result)
     blocks = sorted(b for b in fields_of if spec.days is None or b[0] in spec.days)
     result.blocks = blocks
     if not blocks:
