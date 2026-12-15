@@ -740,5 +740,9 @@ msgstr "{count} linha(s) sem grupo ou sujeito: cada uma é contada como um anima
 msgid "(no group)"
 msgstr "(sem grupo)"
 
+#: src/zebtrack/analysis/reporters/trial_aggregates.py
+msgid "Caution: this project has trials, but they could not be collapsed into one value per animal and day. n in these statistics counts recordings (videos), not animals."
+msgstr "Atenção: este projeto tem tentativas, mas elas não puderam ser reduzidas a um valor por animal e dia. O n destas estatísticas conta gravações (vídeos), não animais."
+
 #~ msgid "Cumulative Distance (cm)"
 #~ msgstr "Distância acumulada (cm)"

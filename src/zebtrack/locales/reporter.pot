@@ -712,3 +712,7 @@ msgstr ""
 #: src/zebtrack/analysis/reporters/trial_aggregates.py
 msgid "{count} row(s) have no group or subject: each one is counted as a separate animal. Assign their group and subject to aggregate them correctly."
 msgstr ""
+
+#: src/zebtrack/analysis/reporters/trial_aggregates.py
+msgid "Caution: this project has trials, but they could not be collapsed into one value per animal and day. n in these statistics counts recordings (videos), not animals."
+msgstr ""

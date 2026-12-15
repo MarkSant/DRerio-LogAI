@@ -1909,3 +1909,66 @@ def test_a_failing_aggregation_loses_the_levels_never_the_report(
         if call[0][0] == UIEvents.UI_SHOW_WARNING
     ]
     assert any("synthetic" in message for message in warnings)
+
+
+def _by_group_counts(docx_path: Path) -> set[str]:
+    """Every "Count" cell of the Word "Descriptive Statistics by Group" tables."""
+    from docx import Document
+
+    counts: set[str] = set()
+    for table in Document(str(docx_path)).tables:
+        header = [cell.text for cell in table.rows[0].cells]
+        if header == ["Group", "Mean", "Std", "Count"]:
+            counts |= {row.cells[3].text for row in table.rows[1:]}
+    return counts
+
+
+def _fail_the_levels(monkeypatch) -> None:
+    from zebtrack.analysis.reporters import trial_aggregates
+
+    def _boom(*_args, **_kwargs):
+        raise ValueError("synthetic")
+
+    monkeypatch.setattr(trial_aggregates, "compute_trial_aggregates", _boom)
+
+
+def test_failing_levels_still_count_animals_in_the_old_tables(
+    coordinator, tmp_path, monkeypatch
+) -> None:
+    """The levels are lost, the per-animal collapse is not: n = 3 animals, never 9."""
+    _fail_the_levels(monkeypatch)
+    paths = _trial_project(coordinator, tmp_path, trials=True)
+    coordinator.generate_unified_report(paths)
+    files = _report_files(coordinator)
+    stats = pd.read_excel(files[".xlsx"], sheet_name="Descriptive Stats")
+    assert list(stats["total_distance_cm_count"]) == [3, 3]
+    assert list(stats["total_distance_cm_mean"]) == pytest.approx([22.0, 22.0])
+    assert _by_group_counts(files[".docx"]) == {"3.00"}
+
+
+def test_when_the_collapse_fails_too_both_files_say_n_counts_recordings(
+    coordinator, tmp_path, monkeypatch
+) -> None:
+    from zebtrack.analysis.reporters import trial_aggregates
+
+    _fail_the_levels(monkeypatch)
+
+    def _boom(*_args, **_kwargs):
+        raise ValueError("synthetic collapse")
+
+    monkeypatch.setattr(trial_aggregates, "collapse_trials", _boom)
+    paths = _trial_project(coordinator, tmp_path, trials=True)
+    coordinator.generate_unified_report(paths)
+    files = _report_files(coordinator)
+
+    top = pd.read_excel(files[".xlsx"], sheet_name="Descriptive Stats", header=None, nrows=1)
+    caveat = top.iloc[0, 0]
+    assert "counts recordings (videos), not animals" in str(caveat)
+    stats = pd.read_excel(files[".xlsx"], sheet_name="Descriptive Stats", header=2)
+    assert list(stats["total_distance_cm_count"]) == [9, 9]
+
+    assert _by_group_counts(files[".docx"]) == {"9.00"}
+    from docx import Document
+
+    text = "\n".join(p.text for p in Document(str(files[".docx"])).paragraphs)
+    assert "counts recordings (videos), not animals" in text

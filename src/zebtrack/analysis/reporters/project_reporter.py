@@ -57,11 +57,13 @@ def export_project_report(
             later never saw the dialog that announced them.
         trial_aggregates: The aggregation levels of a project with trials
             (``trial_aggregates.compute_trial_aggregates``), rendered as their own
-            section; ``None`` (every project without trials) changes nothing. With
-            them, the "by group" statistics and the boxplots read one row per
-            animal and day (the mean of its trials), so their n is animals.
+            section; ``None`` (a project without trials, or levels that failed)
+            renders no section.
         aggregation: The project's aggregation choices; required with
-            ``trial_aggregates``.
+            ``trial_aggregates``. When it says the project has trials, the "by
+            group" statistics and the boxplots read one row per animal and day (the
+            mean of its trials), so their n is animals, with or without the levels;
+            if even that collapse fails they say n counts recordings.
     """
     from zebtrack import __version__
 
@@ -129,18 +131,20 @@ def export_project_report(
     # A trial is not an animal: with trials, the per-group tables and plots read
     # one row per animal and day, as they do in a project without trials.
     group_df = aggregated_df
-    if trial_aggregates is not None:
-        from zebtrack.analysis.reporters.trial_aggregates import collapse_trials
-
-        cols = trial_aggregates.columns
-        group_df = collapse_trials(
-            aggregated_df,
-            group_col=cols.group,
-            subject_col=cols.subject,
-            day_col=cols.day,
-            trial_col=cols.trial,
+    if trial_aggregates is not None or (aggregation is not None and aggregation.enabled):
+        from zebtrack.analysis.reporters.trial_aggregates import (
+            per_animal_rows,
+            recordings_caveat,
         )
-        document.add_paragraph(_per_animal_caption())
+
+        collapsed = per_animal_rows(
+            aggregated_df, trial_aggregates.columns if trial_aggregates is not None else None
+        )
+        if collapsed is None:
+            document.add_paragraph(recordings_caveat())
+        else:
+            group_df = collapsed
+            document.add_paragraph(_per_animal_caption())
 
     # The protocol is read off the raw rows: the per-animal frame keeps numbers only.
     available_metrics = _descriptive_metric_names(group_df, protocol_frame=aggregated_df)

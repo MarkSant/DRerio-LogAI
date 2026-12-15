@@ -525,6 +525,18 @@ def test_collapse_trials_gives_one_row_per_animal_and_day() -> None:
     assert ctrl_1["barnes_entry_latency_s"] == pytest.approx(40.0)
 
 
+def test_per_animal_rows_is_the_collapse_or_none_never_the_rows(monkeypatch) -> None:
+    collapsed = ta.per_animal_rows(_lab())
+    assert collapsed is not None
+    assert len(collapsed) == 6  # 18 videos, 6 animals
+
+    def _boom(*_args: Any, **_kwargs: Any) -> pd.DataFrame:
+        raise ValueError("synthetic")
+
+    monkeypatch.setattr(ta, "collapse_trials", _boom)
+    assert ta.per_animal_rows(_lab()) is None
+
+
 def test_the_word_section_has_one_heading_per_enabled_level() -> None:
     document = Document()
     aggregation = resolve_report_aggregation(TRIALS_ON)

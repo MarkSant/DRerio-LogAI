@@ -759,6 +759,37 @@ def collapse_trials(
     return pd.DataFrame(rows)
 
 
+def per_animal_rows(df: pd.DataFrame, columns: FrameColumns | None = None) -> pd.DataFrame | None:
+    """:func:`collapse_trials` of ``df``, or ``None`` when it cannot be computed.
+
+    What the pre-existing tables of a trials project read. It needs no aggregation
+    level, so losing the levels never makes those tables count trials as animals;
+    on ``None`` the caller keeps the rows and prints :func:`recordings_caveat`
+    next to them. The failure is logged with its traceback.
+    """
+    cols = columns or FrameColumns()
+    try:
+        return collapse_trials(
+            df,
+            group_col=cols.group,
+            subject_col=cols.subject,
+            day_col=cols.day,
+            trial_col=cols.trial,
+        )
+    except (ValueError, TypeError, KeyError):
+        log.error("trial_aggregates.collapse_failed", exc_info=True)
+        return None
+
+
+def recordings_caveat() -> str:
+    """The caveat of statistics that, in a trials project, count recordings."""
+    return _(
+        "Caution: this project has trials, but they could not be collapsed into one "
+        "value per animal and day. n in these statistics counts recordings (videos), "
+        "not animals."
+    )
+
+
 # ---------------------------------------------------------------------------
 # Word
 # ---------------------------------------------------------------------------

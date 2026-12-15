@@ -9469,6 +9469,10 @@ _load_registry()"
     tests:
       - tests/analysis/reporters/test_trial_aggregates.py
     mutations:
+      - id: per-animal-rows-falls-back-to-rows
+        description: "uma falha do colapso devolve as linhas como se fossem animais, sem aviso"
+        find: "        log.error(\"trial_aggregates.collapse_failed\", exc_info=True)\n        return None"
+        replace: "        log.error(\"trial_aggregates.collapse_failed\", exc_info=True)\n        return df"
       - id: collapse-averages-rows
         description: "o colapso por animal e dia faz a media das LINHAS (tentativa duplicada pesa dobrado)"
         find: "            row[metric] = animal_value(_trial_pairs(cell, metric), \"mean\", None)"
@@ -9572,8 +9576,20 @@ _load_registry()"
         replace: "    \"day\",\n    \"experiment_id\","
       - id: descriptive-stats-pseudo-replicated
         description: "Descriptive Stats volta a contar tentativas como animais"
-        find: "            stats_source = collapse_trials(final_df)"
-        replace: "            stats_source = final_df"
+        find: "                stats_source = collapsed"
+        replace: "                stats_source = final_df"
+      - id: descriptive-stats-collapse-needs-levels
+        description: "sem os niveis (falha), Descriptive Stats volta a contar tentativas"
+        find: "        if aggregation.enabled:\n            from zebtrack.analysis.reporters.trial_aggregates import (\n                per_animal_rows,"
+        replace: "        if aggregates is not None:\n            from zebtrack.analysis.reporters.trial_aggregates import (\n                per_animal_rows,"
+      - id: descriptive-stats-caveat-dropped
+        description: "Descriptive Stats conta gravacoes sem dizer"
+        find: "                    writer.sheets[\"Descriptive Stats\"][\"A1\"] = stats_caveat"
+        replace: "                    pass"
+      - id: descriptive-stats-caveat-over-table
+        description: "o aviso sobrescreve o cabecalho da tabela"
+        find: "                    startrow=0 if stats_caveat is None else 2,"
+        replace: "                    startrow=0,"
       - id: level-sheets-dropped
         description: "as abas dos niveis deixam de ser escritas"
         find: "for sheet_name, sheet in (aggregates.sheets if aggregates else {}).items():"
@@ -9634,6 +9650,14 @@ _load_registry()"
         description: "as estatisticas por grupo do Word voltam a contar tentativas"
         find: "    available_metrics = _descriptive_metric_names(group_df, protocol_frame=aggregated_df)"
         replace: "    group_df = aggregated_df\n    available_metrics = _descriptive_metric_names(group_df, protocol_frame=aggregated_df)"
+      - id: by-group-collapse-needs-levels
+        description: "sem os niveis (falha), as estatisticas por grupo do Word voltam a contar tentativas"
+        find: "    if trial_aggregates is not None or (aggregation is not None and aggregation.enabled):"
+        replace: "    if trial_aggregates is not None:"
+      - id: by-group-recordings-caveat-dropped
+        description: "o Word conta gravacoes por grupo sem dizer"
+        find: "            document.add_paragraph(recordings_caveat())"
+        replace: "            pass"
       - id: trial-section-dropped
         description: "o Word perde a secao dos niveis de agregacao"
         find: "        render_trial_aggregates(document, trial_aggregates, aggregation)"

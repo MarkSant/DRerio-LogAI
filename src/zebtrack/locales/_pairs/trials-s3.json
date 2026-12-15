@@ -37,5 +37,6 @@
   "the mean of its trials": "a média das suas tentativas",
   "the median of its trials": "a mediana das suas tentativas",
   "wide_by_animal: one row per animal; one column per metric, day and trial (<metric>_D<day>_T<trial>), the layout of a lab spreadsheet.": "wide_by_animal: uma linha por animal; uma coluna por métrica, dia e tentativa (<metric>_D<day>_T<trial>), o formato de uma planilha de laboratório.",
-  "{count} row(s) have no group or subject: each one is counted as a separate animal. Assign their group and subject to aggregate them correctly.": "{count} linha(s) sem grupo ou sujeito: cada uma é contada como um animal separado. Atribua o grupo e o sujeito delas para agregá-las corretamente."
+  "{count} row(s) have no group or subject: each one is counted as a separate animal. Assign their group and subject to aggregate them correctly.": "{count} linha(s) sem grupo ou sujeito: cada uma é contada como um animal separado. Atribua o grupo e o sujeito delas para agregá-las corretamente.",
+  "Caution: this project has trials, but they could not be collapsed into one value per animal and day. n in these statistics counts recordings (videos), not animals.": "Atenção: este projeto tem tentativas, mas elas não puderam ser reduzidas a um valor por animal e dia. O n destas estatísticas conta gravações (vídeos), não animais."
 }

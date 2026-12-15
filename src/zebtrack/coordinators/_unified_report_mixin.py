@@ -857,15 +857,25 @@ class UnifiedReportMixin:
         desc_stats_df: pd.DataFrame | None = None
         notes_df = self._collect_unified_notes(final_df)
 
-        # Trials projects only (None otherwise, and nothing below changes): the
-        # aggregation levels, and the existing tables read one row per animal x
-        # day so their counts are animals, never trials (CONTRACTS §5.4).
+        # Trials projects only (nothing below changes otherwise): the aggregation
+        # levels, and the existing tables read one row per animal x day so their
+        # counts are animals, never trials (CONTRACTS §5.4). The collapse needs no
+        # level: losing the levels never makes them count trials. If the collapse
+        # fails too, the sheet says its n counts recordings.
         aggregation, aggregates = self._trial_aggregates(final_df, export_failures)
         stats_source = final_df
-        if aggregates is not None:
-            from zebtrack.analysis.reporters.trial_aggregates import collapse_trials
+        stats_caveat: str | None = None
+        if aggregation.enabled:
+            from zebtrack.analysis.reporters.trial_aggregates import (
+                per_animal_rows,
+                recordings_caveat,
+            )
 
-            stats_source = collapse_trials(final_df)
+            collapsed = per_animal_rows(final_df)
+            if collapsed is None:
+                stats_caveat = recordings_caveat()
+            else:
+                stats_source = collapsed
         sheet_notes_df = self._with_aggregation_notes(notes_df, aggregates)
 
         # 1. Export Parquet
@@ -902,7 +912,13 @@ class UnifiedReportMixin:
             writer = pd.ExcelWriter(excel_path, engine="openpyxl")
             display_df.to_excel(writer, sheet_name="Data", index=False)
             if desc_stats_df is not None and not desc_stats_df.empty:
-                desc_stats_df.to_excel(writer, sheet_name="Descriptive Stats")
+                desc_stats_df.to_excel(
+                    writer,
+                    sheet_name="Descriptive Stats",
+                    startrow=0 if stats_caveat is None else 2,
+                )
+                if stats_caveat is not None:
+                    writer.sheets["Descriptive Stats"]["A1"] = stats_caveat
             if not sheet_notes_df.empty:
                 sheet_notes_df.to_excel(writer, sheet_name="Notes", index=False)
             # Barnes projects only: the aggregates behind the Word figures, for
