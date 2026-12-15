@@ -294,6 +294,13 @@ class TestExplodeSequentialTasks:
         assert len(tasks) == 2
         assert tasks[0]["aquarium_id"] == 0
         assert tasks[1]["aquarium_id"] == 1
+        # TASK-089: the resolver finds the video's trial by its path.
+        resolver = coordinator.project_manager.resolve_multi_aquarium_results_directories
+        assert resolver.call_args.kwargs["video_path"] == "v_multi.mp4"
+        assert [task["results_dir"] for task in tasks] == [
+            str(Path("/results/aq1")),
+            str(Path("/results/aq2")),
+        ]
 
     def test_a_parallel_multi_aquarium_task_keeps_its_per_video_folder(self, coordinator):
         """The parallel worker writes under the video's own results folder.

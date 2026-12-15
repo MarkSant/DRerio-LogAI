@@ -457,6 +457,27 @@ class TestMultiAquariumRegistration:
             == {}
         )
 
+    def test_a_declared_trial_goes_under_every_aquarium_subject_folder(self, tmp_path):
+        """TASK-089 (CONTRACTS 3.4): the batch sequential path gets Tentativa_N too."""
+        configs = [
+            {"aquarium_id": 0, "group": "A", "subject_id": "1", "day": 2},
+            {"aquarium_id": 1},
+        ]
+        manager = OutputRegistrationManager()
+
+        dirs = manager.resolve_multi_aquarium_results_directories(
+            "v", configs, project_path=tmp_path, trial=3
+        )
+
+        assert dirs == {
+            0: tmp_path / "Grupo_A" / "Dia_02" / "Sujeito_01" / "Tentativa_3",
+            1: tmp_path / "Grupo_Sem_Grupo" / "Dia_01" / "Sujeito_Indefinido" / "Tentativa_3",
+        }
+        assert dirs[0].is_dir()
+        assert manager.resolve_multi_aquarium_results_directories(
+            "v", configs[:1], project_path=tmp_path, trial=None
+        ) == {0: tmp_path / "Grupo_A" / "Dia_02" / "Sujeito_01"}
+
     def test_outputs_complete_only_when_every_aquarium_has_a_trajectory(self, tmp_path):
         entry: dict = {"num_aquariums": 2}
         saves: list[int] = []

@@ -8974,6 +8974,14 @@ _load_registry()"
     tests:
       - tests/core/project/test_output_registration_manager.py
     mutations:
+      - id: batch-sequential-without-trial
+        description: "as pastas do lote sequencial multi-aquario perdem a Tentativa_N"
+        find: |-
+          if trial is not None:
+                          results_dir = results_dir / trial_policy.trial_dirname(trial)
+        replace: |-
+          if False:
+                          results_dir = results_dir / trial_policy.trial_dirname(trial)
       - id: trial-without-design
         description: "um video sem desenho ganha Tentativa_N dentro de Grupo_Sem_Grupo"
         find: |-
@@ -9032,7 +9040,16 @@ _load_registry()"
     tests:
       - tests/core/project/test_metadata_manager.py
       - tests/core/project/test_output_registration_manager.py
+      - tests/core/test_project_manager_multi_aquarium.py
     mutations:
+      - id: batch-trial-not-resolved
+        description: "o delegador do lote sequencial deixa de resolver a tentativa do video"
+        find: "trial = trial_policy.resolve_entry_trial(entry, self.project_data)"
+        replace: "trial = None"
+      - id: batch-trial-ignores-the-entry
+        description: "a tentativa gravada no entry deixa de valer (so o caminho)"
+        find: 'entry = self.find_video_entry(path=video_path) or {"path": video_path}'
+        replace: 'entry = {"path": video_path}'
       - id: sessions-without-project-data
         description: "o delegador deixa de passar project_data e as tentativas somem da grade"
         find: |-
@@ -9155,3 +9172,15 @@ _load_registry()"
         description: "o resumo final deixa de dizer por que o aquario foi recusado"
         find: 'for aq_id, folder, foreign in ctx.get("refused", []):'
         replace: "for aq_id, folder, foreign in []:"
+  batch_sequential_explosion_trial:
+    source: src/zebtrack/coordinators/video_processing_coordinator.py
+    tests:
+      - tests/coordinators/test_video_selection_and_completion_mixins.py
+    mutations:
+      - id: explosion-without-video-path
+        description: "a explosao do lote sequencial deixa de passar o caminho do video (sem tentativa)"
+        find: |-
+          aquarium_configs=aq_configs,
+                                  video_path=video_path_str,
+        replace: |-
+          aquarium_configs=aq_configs,

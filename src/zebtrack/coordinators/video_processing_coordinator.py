@@ -1186,7 +1186,9 @@ class VideoProcessingCoordinator(
                         for aq in aquariums_to_process
                     ]
                     aq_dirs = self.project_manager.resolve_multi_aquarium_results_directories(
-                        experiment_id=experiment_id, aquarium_configs=aq_configs
+                        experiment_id=experiment_id,
+                        aquarium_configs=aq_configs,
+                        video_path=video_path_str,
                     )
                     for aq in aquariums_to_process:
                         aq_task = video_info.copy()

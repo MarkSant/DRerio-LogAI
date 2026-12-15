@@ -28,6 +28,7 @@ from zebtrack.core.project.types import AssetType
 from zebtrack.core.project.video_manager import VideoManager
 from zebtrack.core.project.zone_manager import ZoneManager
 from zebtrack.core.project.zone_orchestration_manager import ZoneOrchestrationManager
+from zebtrack.core.services import trial_policy
 from zebtrack.core.state_manager import StateManager
 from zebtrack.i18n import _
 
@@ -1249,12 +1250,24 @@ class ProjectManager:
         self,
         experiment_id: str,
         aquarium_configs: list[dict],
+        *,
+        video_path: str | None = None,
     ) -> dict[int, Path]:
-        """Resolve results directories for multiple aquariums."""
+        """Resolve results directories for multiple aquariums.
+
+        With ``video_path``, a project with trials puts each aquarium under the
+        video's ``Tentativa_N`` (CONTRACTS 3.4): the entry is found by PATH, and
+        ``trial_policy.resolve_entry_trial`` applies stored > pattern > ``1``.
+        """
+        trial = None
+        if video_path:
+            entry = self.find_video_entry(path=video_path) or {"path": video_path}
+            trial = trial_policy.resolve_entry_trial(entry, self.project_data)
         return self.output_registration_manager.resolve_multi_aquarium_results_directories(
             experiment_id,
             aquarium_configs,
             project_path=self.project_path,
+            trial=trial,
         )
 
     def register_multi_aquarium_outputs(

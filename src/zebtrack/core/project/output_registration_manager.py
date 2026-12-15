@@ -843,16 +843,20 @@ class OutputRegistrationManager:
         aquarium_configs: list[dict],
         *,
         project_path: Path | str | None,
+        trial: int | None = None,
     ) -> dict[int, Path]:
         """Resolve results directories for multiple aquariums.
 
         Creates hierarchical structure:
-            {project_root}/Grupo_{group}/Dia_{day}/Sujeito_{subject_id}/
+            {project_root}/Grupo_{group}/Dia_{day}/Sujeito_{subject_id}/[Tentativa_{trial}/]
 
         Args:
             experiment_id: Experiment/video identifier.
             aquarium_configs: List of aquarium config dicts with aquarium_id, group, etc.
             project_path: Path to the project root directory.
+            trial: The video's resolved trial (TASK-089), appended under each
+                aquarium's subject folder; ``None`` (a project without trials)
+                leaves the folders as they always were.
 
         Returns:
             Dict mapping aquarium_id to Path for each aquarium's results directory.
@@ -874,6 +878,8 @@ class OutputRegistrationManager:
             subject_component = self._format_subject_component({"subject_id": subject_id})
 
             results_dir = Path(project_path) / group_component / day_component / subject_component
+            if trial is not None:
+                results_dir = results_dir / trial_policy.trial_dirname(trial)
 
             # Não cria a pasta ANSIOSAMENTE quando o grupo está ausente/vazio.
             # Antes, um grupo vazio caía no fallback ``Grupo_Sem_Grupo`` e o
