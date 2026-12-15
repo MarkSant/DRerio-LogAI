@@ -9,6 +9,7 @@
 # delete the line. Never add an entry to make the test pass.
 
 [pydantic] Pydantic reads it: model_config and the field/model validators run inside the model machinery, never from a call site
+src/zebtrack/analysis/aggregation_policy.py::variable::ReportAggregation.model_config
 src/zebtrack/analysis/protocols/barnes/contract.py::method::BarnesParams._quadrant_fits
 src/zebtrack/analysis/protocols/barnes/contract.py::variable::BarnesParams.model_config
 src/zebtrack/analysis/protocols/barnes/contract.py::variable::BarnesVideoInputs.model_config
