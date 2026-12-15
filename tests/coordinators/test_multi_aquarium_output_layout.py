@@ -254,22 +254,28 @@ def test_every_aquarium_folder_gets_the_videos_trial():
     )
 
 
-def test_the_task_trial_is_the_stored_one_and_never_repeated():
-    from zebtrack.core.video.processing_worker import _WorkerProcess
+def test_the_task_trial_is_only_the_one_the_task_builder_stamped():
+    """The worker cannot tell whether the project has trials (no project_data): it
+    applies only the trial the main process resolved and stamped (hub review #7),
+    never one the entry merely stores, and never twice."""
+    from zebtrack.core.video.processing_worker import AQUARIUM_TRIAL_TASK_KEY, _WorkerProcess
 
-    task = {"path": "/in/GC1-2.mp4", "metadata": {"trial": 2}}
+    stamped = {"path": "/in/GC1-2.mp4", AQUARIUM_TRIAL_TASK_KEY: 2}
 
-    assert _WorkerProcess._task_trial(task, "/p/GC1-2") == 2
-    assert _WorkerProcess._task_trial({"path": "/in/GC1-2.mp4", "trial": 3}, "/p/x") == 3
-    assert _WorkerProcess._task_trial({"path": "/in/GC1-2.mp4", "metadata": {}}, "/p/x") is None
-    assert _WorkerProcess._task_trial(task, "/p/Grupo_GC/Dia_01/Sujeito_01/Tentativa_2") is None
+    assert _WorkerProcess._task_trial(stamped, "/p/GC1-2") == 2
+    assert _WorkerProcess._task_trial({"path": "/in/GC1-2.mp4", "trial": 3}, "/p/x") is None
+    stored = {"path": "/in/GC1-2.mp4", "metadata": {"trial": 2}}
+    assert _WorkerProcess._task_trial(stored, "/p/x") is None
+    assert _WorkerProcess._task_trial({**stamped, AQUARIUM_TRIAL_TASK_KEY: "x"}, "/p/x") is None
+    assert _WorkerProcess._task_trial(stamped, "/p/Grupo_GC/Dia_01/Sujeito_01/Tentativa_2") is None
 
 
 def test_sequential_and_parallel_put_the_trial_under_each_aquariums_subject(tmp_path):
     """Both modes end in ``Sujeito_*/Tentativa_N`` for the same video; only the
     anchor differs (project folders vs the video's own folder)."""
     from zebtrack.core.project.project_manager import ProjectManager
-    from zebtrack.core.video.processing_worker import _WorkerProcess
+    from zebtrack.core.services import trial_policy
+    from zebtrack.core.video.processing_worker import AQUARIUM_TRIAL_TASK_KEY, _WorkerProcess
 
     video = "/in/dual/GC1-2.mp4"
     pm = ProjectManager(settings_obj=None)
@@ -286,8 +292,12 @@ def test_sequential_and_parallel_put_the_trial_under_each_aquariums_subject(tmp_
     anchor = pm.resolve_results_directory("GC1-2", video_path=video)
     entry = pm.find_video_entry(path=video)
     assert entry is not None
+    task = {
+        **entry,
+        AQUARIUM_TRIAL_TASK_KEY: trial_policy.resolve_entry_trial(entry, pm.project_data),
+    }
     parallel = _WorkerProcess._aquarium_output_folders(
-        anchor, [aquarium], trial=_WorkerProcess._task_trial(entry, anchor)
+        anchor, [aquarium], trial=_WorkerProcess._task_trial(task, anchor)
     )[0]
 
     assert sequential == tmp_path / "Grupo_CTRL" / "Dia_01" / "Sujeito_01" / "Tentativa_2"

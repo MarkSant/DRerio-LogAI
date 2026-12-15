@@ -23,7 +23,7 @@ import traceback
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
 import cv2
 import numpy as np
@@ -54,6 +54,12 @@ if TYPE_CHECKING:
     from zebtrack.core.services.worker_model_resolution import WorkerModelSpec
 
 log = structlog.get_logger()
+
+#: Task key the main process stamps with the trial a multi-aquarium video's
+#: aquarium folders get (TASK-089). The worker has no project data, so it cannot
+#: tell whether the project has trials: it applies ONLY this stamp, never a trial
+#: the entry merely stores. Written by ``_VideoSelectionMixin._stamp_resolved_trial``.
+AQUARIUM_TRIAL_TASK_KEY: Final = "aquarium_trial"
 
 #: Key of the ``info`` mapping handed to ``on_frame_processed`` that carries the
 #: worker's ``{class id: role token}`` (see :func:`frame_info_with_roles`).
@@ -561,15 +567,16 @@ class _WorkerProcess(multiprocessing.Process):
 
         The worker has no ``project_data``: the task builder
         (``_VideoSelectionMixin._stamp_resolved_trial``) resolved the trial in the
-        main process (stored > pattern > ``1``) and put it on the task, which is
-        read here with ``trial_policy.trial_of_entry``. A project without trials
-        gets none. When the video's own folder already ends in
+        main process (stored > pattern > ``1``, ``None`` without trials) and stamped
+        it under ``AQUARIUM_TRIAL_TASK_KEY``. Only that stamp is applied: a trial the
+        entry merely stores is not, since in a project without trials it must be
+        ignored (CONTRACTS 2.2). When the video's own folder already ends in
         ``Tentativa_N`` (a video whose entry has a design), the trial is in the
         anchor and is not repeated under each aquarium.
         """
         if trial_policy.parse_trial_dirname(Path(results_dir).name) is not None:
             return None
-        return trial_policy.trial_of_entry(task)
+        return trial_policy.parse_trial(task.get(AQUARIUM_TRIAL_TASK_KEY))
 
     @staticmethod
     def _format_day(value) -> str:

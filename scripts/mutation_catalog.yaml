@@ -9111,6 +9111,10 @@ _load_registry()"
         replace: |-
           if False:
                           folder = folder / trial_component
+      - id: worker-applies-a-stored-trial
+        description: "o worker volta a aplicar a tentativa apenas gravada no entry (projeto sem tentativas)"
+        find: "return trial_policy.parse_trial(task.get(AQUARIUM_TRIAL_TASK_KEY))"
+        replace: "return trial_policy.trial_of_entry(task)"
       - id: trial-repeated-under-a-trial-anchor
         description: "a tentativa se repete sob uma ancora que ja e Tentativa_N"
         find: |-
@@ -9171,10 +9175,14 @@ _load_registry()"
         description: "a tarefa multi-aquario paralela deixa de levar a tentativa resolvida"
         find: "                self._stamp_resolved_trial(video_info)\n"
         replace: "\n"
-      - id: entry-metadata-written
-        description: "a tentativa derivada passa a ser gravada no metadata do proprio entry"
-        find: 'video_info["metadata"] = dict(video_info.get("metadata") or {})'
-        replace: 'video_info.setdefault("metadata", {})'
+      - id: stale-stamp-kept
+        description: "num projeto sem tentativas, um carimbo antigo de tentativa continua na tarefa"
+        find: "            video_info.pop(AQUARIUM_TRIAL_TASK_KEY, None)\n"
+        replace: "            pass\n"
+      - id: stamp-ignores-the-entry
+        description: "o carimbo deixa de ler o entry do projeto (a tentativa gravada se perde)"
+        find: "source = found if isinstance(found, Mapping) else video_info"
+        replace: "source = video_info"
   sequential_shared_folder_refusal:
     source: src/zebtrack/coordinators/sequential_processing_coordinator.py
     tests:
