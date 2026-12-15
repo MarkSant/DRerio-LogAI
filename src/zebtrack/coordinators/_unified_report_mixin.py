@@ -208,6 +208,8 @@ class UnifiedReportMixin:
         # second read is refused and reported instead of quietly doubling a row.
         seen_summaries: dict[str, str] = {}
         collided_summaries: list[str] = []
+        # Multi-aquarium rows with no group of their own (shown as N/A).
+        undesigned_aquariums: list[str] = []
 
         for path in video_paths:
             entry = self.project_manager.find_video_entry(path=path)
@@ -226,18 +228,27 @@ class UnifiedReportMixin:
                     exp_id, video_path=path
                 )
                 for aq_id, out_info in multi_outputs.items():
+                    aquarium_label = (
+                        f"{os.path.splitext(os.path.basename(path))[0]}_aq{int(aq_id) + 1}"
+                    )
+                    # The video's metadata is the FIRST aquarium's design (the zone
+                    # assignment copies it there), so only aquarium 1 may fall back
+                    # on it. Any other aquarium without a design of its own used to
+                    # borrow aquarium 1's group and subject in silence.
+                    video_design = fresh_meta if int(aq_id) == 0 else {}
+                    group = out_info.get("group") or video_design.get("group")
+                    subject = out_info.get("subject_id") or video_design.get("subject")
+                    if not group:
+                        undesigned_aquariums.append(aquarium_label)
                     entries_to_process.append(
                         {
                             "parquet_files": out_info.get("parquet_files", {}),
                             "metadata": {
-                                "group": out_info.get("group") or fresh_meta.get("group"),
-                                "group_id": out_info.get("group") or fresh_meta.get("group_id"),
-                                "subject": out_info.get("subject_id") or fresh_meta.get("subject"),
+                                "group": group,
+                                "group_id": group or video_design.get("group_id"),
+                                "subject": subject,
                                 "day": out_info.get("day") or fresh_meta.get("day"),
-                                "experiment_id": (
-                                    f"{os.path.splitext(os.path.basename(path))[0]}"
-                                    f"_aq{int(aq_id) + 1}"
-                                ),
+                                "experiment_id": aquarium_label,
                                 "aquarium_id": int(aq_id) + 1,
                             },
                             "is_multi": True,
@@ -310,6 +321,30 @@ class UnifiedReportMixin:
                         "first of each pair is in the report:\n\n{detail}{extra}\n\n"
                         "Re-generate the analysis of those videos so each one writes "
                         "its own summary."
+                    ).format(detail=detail, extra=extra),
+                ),
+            )
+
+        if undesigned_aquariums:
+            # Each aquarium's group comes from its zones; one without it would
+            # otherwise sit in the report as "N/A" and pool with nothing.
+            log.warning(
+                "workflow.unified_report.aquarium_without_group",
+                aquariums=undesigned_aquariums,
+            )
+            detail = "\n".join(f"- {label}" for label in undesigned_aquariums[:10])
+            extra = (
+                "" if len(undesigned_aquariums) <= 10 else f"\n(+{len(undesigned_aquariums) - 10})"
+            )
+            self._publish_event(
+                UIEvents.UI_SHOW_WARNING,
+                payloads.MessagePayload(
+                    title=_("Aquariums without a group"),
+                    message=_(
+                        "These aquariums have no group or subject assigned, so the "
+                        "report lists them as N/A:\n\n{detail}{extra}\n\n"
+                        "Assign each aquarium's group and subject in the Zone Configuration tab "
+                        "and generate the report again."
                     ).format(detail=detail, extra=extra),
                 ),
             )

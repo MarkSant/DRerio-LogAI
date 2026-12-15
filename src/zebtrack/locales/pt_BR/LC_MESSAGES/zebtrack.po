@@ -16971,6 +16971,25 @@ msgstr "A estratégia de busca foi salva como corrigida. Gere novamente o relat�
 msgid "🐀 Search strategy (Barnes)"
 msgstr "🐀 Estratégia de busca (Barnes)"
 
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+msgid "Aquariums without a group"
+msgstr "Aquários sem grupo"
+
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+#, python-brace-format
+msgid ""
+"These aquariums have no group or subject assigned, so the report lists them as N/A:\n"
+"\n"
+"{detail}{extra}\n"
+"\n"
+"Assign each aquarium's group and subject in the Zone Configuration tab and generate the report again."
+msgstr ""
+"Estes aquários não têm grupo nem sujeito atribuídos, por isso o relatório os lista como N/A:\n"
+"\n"
+"{detail}{extra}\n"
+"\n"
+"Atribua o grupo e o sujeito de cada aquário na aba Configuração de Zonas e gere o relatório de novo."
+
 #~ msgid "Detector parameters updated."
 #~ msgstr "Parâmetros do detector atualizados."
 

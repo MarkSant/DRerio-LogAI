@@ -1563,3 +1563,45 @@ class TestBarnesUnifiedReport:
             assert not [s for s in workbook.sheet_names if s.startswith("barnes_")]
         [word_path] = tmp_path.glob("unified_report_*.docx")
         assert "Barnes Maze Results" not in [p.text for p in Document(str(word_path)).paragraphs]
+
+
+class TestMultiAquariumDesignInTheUnifiedReport:
+    def test_aquarium_two_never_borrows_aquarium_one_design(self, coordinator, tmp_path):
+        """The video's metadata is aquarium 1's design (the zone assignment copies
+        the first aquarium into it). Aquarium 2 without a group of its own was
+        labelled with it, silently; now it is ``N/A`` and the report warns."""
+        outputs = {}
+        for aq in (0, 1):
+            folder = tmp_path / f"aq{aq}"
+            folder.mkdir()
+            summary = folder / f"DUAL_aq{aq + 1}_summary.parquet"
+            pd.DataFrame({"experiment_id": ["x"], "total_distance_cm": [float(aq)]}).to_parquet(
+                summary, index=False
+            )
+            outputs[str(aq)] = {
+                "parquet_files": {"summary": str(summary)},
+                "group": "CTRL" if aq == 0 else "",
+                "subject_id": "1" if aq == 0 else "",
+                "day": 1,
+            }
+        video = str(tmp_path / "DUAL.mp4")
+        coordinator.project_manager.find_video_entry = Mock(
+            return_value={"path": video, "multi_aquarium_outputs": outputs}
+        )
+        coordinator.project_manager.get_metadata_for_experiment = Mock(
+            return_value={"group": "CTRL", "group_id": "CTRL", "subject": "1", "day": 1}
+        )
+
+        with patch.object(coordinator.project_manager, "project_path", tmp_path):
+            coordinator.generate_unified_report([video])
+
+        final = pd.read_parquet(next(tmp_path.rglob("*_summary_*.parquet")))
+        by_aq = dict(zip(final["aquarium_id"], final["group_id"], strict=True))
+        assert by_aq == {1: "CTRL", 2: "N/A"}
+        assert dict(zip(final["aquarium_id"], final["subject"], strict=True))[2] == "N/A"
+        warnings = [
+            c.args[1]
+            for c in coordinator._publish_event.call_args_list
+            if c.args[0] == UIEvents.UI_SHOW_WARNING
+        ]
+        assert any("DUAL_aq2" in w.message for w in warnings)

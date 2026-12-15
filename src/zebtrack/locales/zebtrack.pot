@@ -14467,3 +14467,17 @@ msgstr ""
 #: src/zebtrack/ui/terminology.py
 msgid "🐾 {label}"
 msgstr ""
+
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+msgid "Aquariums without a group"
+msgstr ""
+
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+#, python-brace-format
+msgid ""
+"These aquariums have no group or subject assigned, so the report lists them as N/A:\n"
+"\n"
+"{detail}{extra}\n"
+"\n"
+"Assign each aquarium's group and subject in the Zone Configuration tab and generate the report again."
+msgstr ""

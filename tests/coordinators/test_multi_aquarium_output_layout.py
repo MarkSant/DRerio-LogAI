@@ -168,3 +168,65 @@ def test_completion_fills_the_design_of_a_scanned_layout_too(tmp_path):
     assert {aq: (o["group"], o["subject_id"], o["day"]) for aq, o in outputs.items()} == {
         1: ("CBD", "2", 2)
     }
+
+
+def _design_host(multi):
+    from unittest.mock import MagicMock
+
+    host = VideoCompletionMixin()
+    host.project_manager = MagicMock()
+    host.project_manager.get_multi_aquarium_zone_data.return_value = multi
+    return host
+
+
+def test_an_undeclared_day_keeps_the_scanned_day():
+    """``AquariumData.day`` defaults to 0, "not declared". Written over the
+    scan's day 1 it registered day 0 while the folder says ``Dia_01``."""
+    from zebtrack.core.detection import MultiAquariumZoneData
+
+    host = _design_host(
+        MultiAquariumZoneData(
+            aquariums=[_aquarium(0, "CTRL", "1", 0)], video_width=640, video_height=480
+        )
+    )
+    outputs = {0: {"group": "", "subject_id": "", "day": 1}}
+
+    host._fill_aquarium_design("v.mp4", outputs)
+
+    assert outputs[0] == {"group": "CTRL", "subject_id": "1", "day": 1}
+
+
+def test_every_skipped_design_is_logged():
+    """No zones, no aquarium list or an output without its zone used to return
+    or ``continue`` silently, leaving the aquarium as group ``N/A``."""
+    from structlog.testing import capture_logs
+
+    from zebtrack.core.detection import MultiAquariumZoneData
+
+    events = []
+    for multi in (
+        None,
+        MultiAquariumZoneData(
+            aquariums=[_aquarium(0, "CTRL", "1", 1)], video_width=640, video_height=480
+        ),
+    ):
+        with capture_logs() as logs:
+            _design_host(multi)._fill_aquarium_design("v.mp4", {0: {}, 1: {"day": 1}})
+        events.append({(e["event"], e.get("reason")) for e in logs})
+
+    assert ("controller.video_completed.aquarium_design_skipped", "no_multi_aquarium_data") in (
+        events[0]
+    )
+    assert ("controller.video_completed.aquarium_design_skipped", "no_matching_zone") in events[1]
+    assert ("controller.video_completed.aquarium_without_group", None) in events[1]
+
+
+def test_a_broken_zone_object_is_not_swallowed():
+    """``AttributeError`` is a bug in the caller, not "the zones are unavailable"."""
+    import pytest
+
+    host = _design_host(None)
+    host.project_manager.get_multi_aquarium_zone_data.side_effect = AttributeError("bug")
+
+    with pytest.raises(AttributeError):
+        host._fill_aquarium_design("v.mp4", {0: {}})

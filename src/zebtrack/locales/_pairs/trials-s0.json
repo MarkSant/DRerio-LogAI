@@ -1,0 +1,5 @@
+{
+  "_comment": "TASK-089 S0: appended by hand to the .pot/.po (CONTRACTS §8).",
+  "Aquariums without a group": "Aquários sem grupo",
+  "These aquariums have no group or subject assigned, so the report lists them as N/A:\n\n{detail}{extra}\n\nAssign each aquarium's group and subject in the Zone Configuration tab and generate the report again.": "Estes aquários não têm grupo nem sujeito atribuídos, por isso o relatório os lista como N/A:\n\n{detail}{extra}\n\nAtribua o grupo e o sujeito de cada aquário na aba Configuração de Zonas e gere o relatório de novo."
+}
