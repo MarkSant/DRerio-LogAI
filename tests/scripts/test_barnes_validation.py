@@ -3752,3 +3752,152 @@ def test_recompute_adds_no_path_note_when_the_analysis_reports_the_whole_trial(
 
     assert row["path_length_cm"] == 500.0
     assert not any("START -> entry" in n for n in recomputer.notes)
+
+
+# --- validate and recompute keep the validation animals untouched too ----------------------------
+
+
+def _four_animal_setup(tmp_path: Path) -> tuple[Path, Path, Path]:
+    """A lab sheet, a mapping and a split file for animals 1-4 (animal 4 is the validation one)."""
+    csv = tmp_path / "lat.csv"
+    pd.DataFrame(
+        {"g": ["A"] * 4, "d": [1] * 4, "s": [1, 2, 3, 4], "e": [10.0, 20.0, 30.0, 40.0]}
+    ).to_csv(csv, index=False)
+    mapping = tmp_path / "m.yaml"
+    mapping.write_text(
+        "sheets:\n  latencies:\n    file: lat.csv\n    censor_at_s: 240\n"
+        "    columns: {group: g, day: d, subject: s, encounter_latency_s: e}\n",
+        encoding="utf-8",
+    )
+    split = tmp_path / "split.json"
+    sets = {"calibration": [1, 2], "test": [3], "validation": [4]}
+    split.write_text(
+        json.dumps(
+            {
+                "version": bv.SPLIT_FILE_VERSION,
+                "unit": "subject",
+                "seed": 1,
+                "sets": {
+                    name: [{"group": "A", "subject": str(n)} for n in animals]
+                    for name, animals in sets.items()
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    return csv, mapping, split
+
+
+def _matched(summary_path: Path) -> int:
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    return int(summary["summary"]["latencies"]["matching"]["matched"])
+
+
+def test_validate_leaves_the_validation_animals_out_unless_they_are_revealed(tmp_path):
+    _, mapping, split = _four_animal_setup(tmp_path)
+    unified = pd.DataFrame(
+        {
+            "group": ["A"] * 4,
+            "day": ["1"] * 4,
+            "subject": ["1", "2", "3", "4"],
+            "experiment_id": ["a", "b", "c", "d"],
+            "barnes_status": ["ok"] * 4,
+            "barnes_encounter_latency_s": [11.0, 21.0, 31.0, 41.0],
+            "barnes_encounter_censored": [False] * 4,
+        }
+    )
+    unified.to_parquet(tmp_path / "unified_summary_20260101_000000_000009.parquet")
+    base = ["validate", "--mapping", str(mapping), "--unified", str(tmp_path)]
+
+    assert bv.run([*base, "--out", str(tmp_path / "all")]) == 0
+    assert bv.run([*base, "--split-file", str(split), "--out", str(tmp_path / "held")]) == 0
+    assert (
+        bv.run(
+            [
+                *base,
+                *["--split-file", str(split), "--reveal-validation"],
+                *["--out", str(tmp_path / "shown")],
+            ]
+        )
+        == 0
+    )
+
+    assert _matched(tmp_path / "all" / "summary.json") == 4
+    assert _matched(tmp_path / "held" / "summary.json") == 3
+    assert _matched(tmp_path / "shown" / "summary.json") == 4
+    held = (tmp_path / "held" / "report.md").read_text(encoding="utf-8")
+    assert "validation" in held.lower() and "left out" in held
+    shown = (tmp_path / "shown" / "report.md").read_text(encoding="utf-8")
+    assert "REVEALED" in shown
+
+
+def test_recompute_never_analyses_the_validation_animals_unless_they_are_revealed(tmp_path):
+    root = tmp_path / "r"
+    for n in (1, 2, 3, 4):
+        _write_case(root, group="A", day="1", subject=str(n), base=f"rat{n}")
+    _, mapping, split = _four_animal_setup(tmp_path)
+    base = ["recompute", "--mapping", str(mapping), "--results-root", str(root)]
+
+    held = bv.run([*base, "--split-file", str(split), "--out", str(tmp_path / "held")])
+    shown = bv.run(
+        [*base, "--split-file", str(split), "--reveal-validation", "--out", str(tmp_path / "shown")]
+    )
+
+    def analysed(out: Path) -> list[str]:
+        table = pd.read_excel(out / "comparison.xlsx", sheet_name="app_results")
+        return sorted(str(s) for s in table["subject"])
+
+    assert held == 0 and shown == 0
+    assert analysed(tmp_path / "held") == ["1", "2", "3"]
+    assert analysed(tmp_path / "shown") == ["1", "2", "3", "4"]
+
+
+def test_a_split_file_that_does_not_fit_the_videos_stops_validate_and_recompute(tmp_path):
+    _, mapping, split = _four_animal_setup(tmp_path)
+    data = json.loads(split.read_text(encoding="utf-8"))
+    data["sets"]["calibration"] = []  # animals 1 and 2 are now unknown to the file
+    split.write_text(json.dumps(data), encoding="utf-8")
+    pd.DataFrame(
+        {
+            "group": ["A"] * 4,
+            "day": ["1"] * 4,
+            "subject": ["1", "2", "3", "4"],
+            "experiment_id": list("abcd"),
+            "barnes_status": ["ok"] * 4,
+            "barnes_encounter_latency_s": [11.0, 21.0, 31.0, 41.0],
+        }
+    ).to_parquet(tmp_path / "unified_summary_20260101_000000_000010.parquet")
+
+    code = bv.run(
+        [
+            *["validate", "--mapping", str(mapping), "--unified", str(tmp_path)],
+            *["--split-file", str(split), "--out", str(tmp_path / "o")],
+        ]
+    )
+
+    assert code == 2
+
+
+def test_the_split_options_of_validate_need_a_split_file_to_mean_anything(tmp_path):
+    _, mapping, _ = _four_animal_setup(tmp_path)
+
+    code = bv.run(
+        [
+            *["validate", "--mapping", str(mapping), "--unified", str(tmp_path)],
+            *["--reveal-validation", "--out", str(tmp_path / "o")],
+        ]
+    )
+
+    assert code == 2
+
+
+def test_no_lab_member_is_named_in_the_validation_tool_or_its_guide():
+    root = Path(bv.__file__).resolve().parents[1]
+    owned = [
+        root / "scripts" / "barnes_validation.py",
+        root / "docs" / "tasks" / "v8.1" / "barnes" / "VALIDATION.md",
+        Path(__file__),
+    ]
+    needle = "You" + "ssef"  # spelled in two parts so this file does not name them either
+
+    assert [p.name for p in owned if needle in p.read_text(encoding="utf-8")] == []

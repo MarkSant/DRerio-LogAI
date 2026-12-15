@@ -1821,7 +1821,7 @@ def apply_ceiling(
 ) -> tuple[pd.DataFrame, dict[str, dict[str, int]]]:
     """Censor the app's latencies at the lab's ceiling, the way the lab's own are.
 
-    The lab scores "did not happen within ``ceiling_s``" as the ceiling (180 s on the Youssef
+    The lab scores "did not happen within ``ceiling_s``" as the ceiling (180 s on the lab's
     sheet, 240 s in the protocol), and the app may run with another ``max_trial_s``: a latency
     the app measured at 200 s is, by the lab's rule, a rat that had not encountered the hole
     yet. So, on a COPY, every app latency at or above the ceiling is flagged censored (an app
@@ -4182,7 +4182,7 @@ def _build_parser() -> argparse.ArgumentParser:
         type=float,
         default=DEFAULT_CENSOR_AT_S,
         help="the lab's latency ceiling (s) written into the mapping (default 240; 180 for the "
-        "Youssef sheet)",
+        "lab's sheet)",
     )
 
     def common(p: argparse.ArgumentParser, *, mapping_required: bool) -> None:
@@ -4219,11 +4219,24 @@ def _build_parser() -> argparse.ArgumentParser:
             help="pixel/cm fallback when the project has no calibration",
         )
 
+    def hold_back_args(p: argparse.ArgumentParser) -> None:
+        p.add_argument(
+            "--split-file",
+            help="a split.json of a calibrate run: its validation animals are left out (and, for "
+            "recompute, never analysed) unless --reveal-validation is given",
+        )
+        p.add_argument(
+            "--reveal-validation",
+            action="store_true",
+            help="include the validation animals of --split-file (do it once, at the end)",
+        )
+
     validate = sub.add_parser("validate", help="lab sheets vs the app's unified report")
     common(validate, mapping_required=True)
     validate.add_argument(
         "--unified", required=True, help="unified*_summary_*.parquet (or the folder that holds it)"
     )
+    hold_back_args(validate)
 
     recompute = sub.add_parser("recompute", help="re-run the analysis with BarnesParams overrides")
     common(recompute, mapping_required=False)
@@ -4235,6 +4248,7 @@ def _build_parser() -> argparse.ArgumentParser:
         metavar="KEY=VALUE",
         help="a BarnesParams override, e.g. --set visit_min_cover=0.4",
     )
+    hold_back_args(recompute)
 
     calibrate_p = sub.add_parser("calibrate", help="grid-search thresholds, hold out the rest")
     common(calibrate_p, mapping_required=True)
@@ -4301,6 +4315,53 @@ def _recomputer_from(
     return recomputer
 
 
+def _read_split_file(path: str) -> dict[str, Any]:
+    """The JSON of a ``split.json`` (an unreadable file stops the run)."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValidationInputError(f"cannot read the split file {path}: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ValidationInputError(f"the split file {path} must hold a JSON object")
+    return data
+
+
+def hold_back_validation(
+    identities: pd.DataFrame,
+    matches: Mapping[str, MatchResult],
+    args: argparse.Namespace,
+) -> tuple[list[int] | None, list[str]]:
+    """The app rows ``validate``/``recompute`` may look at: the validation animals are held back.
+
+    Without ``--split-file`` nothing is held back (``None``). With one, the animals of its
+    ``validation`` set are left out of the comparison - and, in ``recompute``, never analysed -
+    unless ``--reveal-validation`` says the choice is final. ``--reveal-validation`` alone means
+    nothing and is refused.
+
+    Returns:
+        (the app rows to use or ``None`` for all, notes for the report)
+    """
+    split_file = getattr(args, "split_file", None)
+    reveal = bool(getattr(args, "reveal_validation", False))
+    if not split_file:
+        if reveal:
+            raise ValidationInputError("--reveal-validation needs --split-file")
+        return None, []
+    matched = sorted({ai for m in matches.values() for _li, ai in m.pairs})
+    split = split_by_subject(identities, matched, SplitSpec(from_file=_read_split_file(split_file)))
+    if reveal:
+        return None, [
+            f"Validation REVEALED: the {len(split.validation)} video(s) of the validation animals "
+            f"in {split_file} are included. Use this once, when the thresholds are final."
+        ]
+    keep = [i for i in matched if i not in set(split.validation)]
+    return keep, [
+        f"Validation animals left out: {len(split.validation)} video(s) of the validation set of "
+        f"{split_file} are not compared (and not analysed); {len(keep)} video(s) are. "
+        "Run once more with --reveal-validation when the choice is final."
+    ]
+
+
 def _split_spec_from(args: argparse.Namespace) -> SplitSpec | None:
     """The three-way split ``calibrate`` was asked for, ``None`` for the two-way fraction."""
     given = (
@@ -4309,13 +4370,7 @@ def _split_spec_from(args: argparse.Namespace) -> SplitSpec | None:
         or args.reveal_validation
     )
     if args.split_file:
-        try:
-            data = json.loads(Path(args.split_file).read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:
-            raise ValidationInputError(
-                f"cannot read the split file {args.split_file}: {exc}"
-            ) from exc
-        return SplitSpec(seed=args.seed, from_file=data)
+        return SplitSpec(seed=args.seed, from_file=_read_split_file(args.split_file))
     if args.split_by is None:
         if given:
             raise ValidationInputError(
@@ -4363,23 +4418,31 @@ def run(argv: Sequence[str] | None = None) -> int:
                 max_trial_s=latency_sheet.censor_at_s if latency_sheet else DEFAULT_CENSOR_AT_S,
                 match=mapping.match,
             )
-            result = evaluate(lab_tables, app, match_all(lab_tables, app, mapping.match))
-            result.notes = [*notes, *app_notes]
+            matches = match_all(lab_tables, app, mapping.match)
+            keep, hold_notes = hold_back_validation(app, matches, args)
+            result = evaluate(lab_tables, app, matches, only_app_rows=keep)
+            result.notes = [*notes, *app_notes, *hold_notes]
             paths = write_outputs(
                 args.out, result, title="Barnes validation — unified report vs lab"
             )
         elif args.mode == "recompute":
             overrides = _parse_overrides(args.set)
             with _recomputer_from(args, mapping) as recomputer:
-                app = recomputer.run_all(overrides)
                 identities = recomputer.identity_table()
-                app["video_path"] = identities["video_path"].to_numpy()
-                notes = list(recomputer.notes)
+                lab_tables, lab_notes = ({}, []) if mapping is None else load_lab_tables(mapping)
+                matches = (
+                    {} if mapping is None else match_all(lab_tables, identities, mapping.match)
+                )
+                if mapping is None and (args.split_file or args.reveal_validation):
+                    raise ValidationInputError("--split-file needs --mapping (the lab's sheets)")
+                keep, hold_notes = hold_back_validation(identities, matches, args)
+                app = recomputer.run_all(overrides, indexes=keep)
+                app["video_path"] = identities.loc[app.index, "video_path"].to_numpy()
+                notes = [*recomputer.notes, *hold_notes]
                 if mapping is None:
                     result = ValidationResult(summary={}, pair_tables={}, notes=notes)
                 else:
-                    lab_tables, lab_notes = load_lab_tables(mapping)
-                    result = evaluate(lab_tables, app, match_all(lab_tables, app, mapping.match))
+                    result = evaluate(lab_tables, app, matches, only_app_rows=keep)
                     result.notes = [*lab_notes, *notes]
             title = f"Barnes validation — recompute {overrides or '(project params)'} vs lab"
             paths = write_outputs(args.out, result, title=title, app_table=app)
