@@ -14527,3 +14527,278 @@ msgid ""
 "Aquarium {number} was not processed: its folder could not be read ({error}):\n"
 "{folder}"
 msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Raw (one row per video)"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Per animal × day"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Group × day × trial"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Group × day"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Learning curve (by session)"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Wide table (one row per animal)"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Mean of the trials"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Median of the trials"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Best trial"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "First trial"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Last trial"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Mean"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "SD"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "SEM"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Median"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "IQR"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Min"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Max"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Confidence interval"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "n (animals)"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+#, python-brace-format
+msgid "  • Levels: {levels}"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "none"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+#, python-brace-format
+msgid "  • Per-animal statistic: {statistic}"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+#, python-brace-format
+msgid "  • Difference last − first trial: {state}"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "yes"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "no"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+#, python-brace-format
+msgid "  • Group statistics: {statistics}"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+#, python-brace-format
+msgid "  • Confidence level: {level}"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Report aggregation"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "This project has trials. Choose which tables the reports include; the statistics count animals, never trials."
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Levels:"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Per-animal statistic:"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Difference last − first trial"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Group statistics:"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Confidence level:"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Restore defaults"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Choose at least one aggregation level for the reports."
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "⚠ No level chosen: the reports would have no table."
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "⚠ No group statistic chosen: the group tables would be empty."
+msgstr ""
+
+#: src/zebtrack/ui/wizard/confirmation_step.py
+#: src/zebtrack/ui/wizard/detection_step.py
+msgid "Trials"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/confirmation_step.py
+#: src/zebtrack/ui/wizard/detection_step.py
+msgid "🔁 Trials:"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/confirmation_step.py
+msgid "📊 Report aggregation:"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/custom_regex_dialog.py
+#: src/zebtrack/ui/wizard/detection_step.py
+msgid "Trial"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/custom_regex_dialog.py
+#, python-brace-format
+msgid "✗ Invalid regex - {error}"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/custom_regex_dialog.py
+#, python-brace-format
+msgid "✓ Found a trial in all {total} video(s)."
+msgstr ""
+
+#: src/zebtrack/ui/wizard/custom_regex_dialog.py
+#, python-brace-format
+msgid "✗ No video matches. The pattern is searched on the whole path: anchor it on the extension, e.g. {example}"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/custom_regex_dialog.py
+#, python-brace-format
+msgid "⚠ Found a trial in {matched} of {total} video(s); the others count as trial 1."
+msgstr ""
+
+#: src/zebtrack/ui/wizard/custom_regex_dialog.py
+msgid "Trial after a dash"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/custom_regex_dialog.py
+msgid "Trial pattern (optional):"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/custom_regex_dialog.py
+#, python-brace-format
+msgid "E.g. {example} - searched on the whole path, so anchor it on the extension. Leave empty if the animals are recorded once a day."
+msgstr ""
+
+#: src/zebtrack/ui/wizard/detection_step.py
+msgid "Trial per file"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/detection_step.py
+#, python-brace-format
+msgid "{trial} (default)"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/templates.py
+msgid "The template's trial pattern is not a valid regular expression and was dropped: the project will have no trials until you set one in the detection step."
+msgstr ""
+
+#: src/zebtrack/ui/wizard/templates.py
+msgid "The template's report aggregation choices could not be read and were dropped: every aggregation level will be on."
+msgstr ""
+
+#: src/zebtrack/ui/wizard/trial_overview.py
+#, python-brace-format
+msgid ", and {count} more"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/trial_overview.py
+#, python-brace-format
+msgid "⚠ The trial pattern matched no trial in {count} video(s); they count as trial 1:"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/trial_overview.py
+#, python-brace-format
+msgid "⚠ {count} cell(s) hold more than one video. Nothing is renumbered: fix the file names or the trial pattern."
+msgstr ""
+
+#: src/zebtrack/ui/wizard/trial_overview.py
+#, python-brace-format
+msgid "    • {group} · {day} · {subject} · trial {trial}: {paths}"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/trial_overview.py
+#, python-brace-format
+msgid "trial {trial}: {count}"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/trial_overview.py
+#, python-brace-format
+msgid "  • Trial pattern: {pattern}"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/trial_overview.py
+#, python-brace-format
+msgid "  • Videos by trial — {counts}"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/trial_overview.py
+#, python-brace-format
+msgid "  • {group} · {day}: {subjects} subject(s), trials {trials}"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/trial_overview.py
+#, python-brace-format
+msgid "      ⚠ {subject} has only trial(s) {trials}"
+msgstr ""
