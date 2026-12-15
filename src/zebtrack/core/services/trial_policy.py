@@ -165,11 +165,17 @@ def trial_pattern(project_data: Mapping[str, Any] | None) -> str | None:
     if raw is None:
         return None
     if not isinstance(raw, str):
-        log.warning("trial_policy.trial_pattern.invalid", value=repr(raw))
+        _warn_non_text_pattern(repr(raw))
         return None
     if not raw.strip():
         return None
     return raw if _compiles(raw) else None
+
+
+@lru_cache(maxsize=32)
+def _warn_non_text_pattern(value: str) -> None:
+    """Warn ONCE per stored value that the trial pattern is not text (``repr``)."""
+    log.warning("trial_policy.trial_pattern.invalid", value=value)
 
 
 @lru_cache(maxsize=32)

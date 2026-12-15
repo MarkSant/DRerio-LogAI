@@ -8932,6 +8932,13 @@ _load_registry()"
         description: "toda celula com um video vira duplicada"
         find: "if len(paths) > 1}"
         replace: "if len(paths) > 0}"
+      - id: non-text-pattern-floods
+        description: "um padrao que nao e texto volta a ser avisado a cada leitura"
+        find: |-
+          @lru_cache(maxsize=32)
+          def _warn_non_text_pattern(
+        replace: |-
+          def _warn_non_text_pattern(
       - id: invalid-regex-enables
         description: "um padrao de tentativa invalido volta a ligar as tentativas"
         find: "return raw if _compiles(raw) else None"

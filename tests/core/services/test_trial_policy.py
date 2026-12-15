@@ -146,10 +146,17 @@ def test_trial_pattern_absent_or_blank_is_none(project: Any) -> None:
     assert tp.trial_pattern(project) is None
 
 
-def test_trial_pattern_that_is_not_text_degrades_with_a_warning() -> None:
+def test_trial_pattern_that_is_not_text_degrades_with_one_warning() -> None:
+    """Re-review #4: once per value, like an invalid regex, not once per call."""
+    tp._warn_non_text_pattern.cache_clear()
     with structlog.testing.capture_logs() as logs:
-        assert tp.trial_pattern(_project(pattern=3)) is None
-    assert [e["event"] for e in logs] == ["trial_policy.trial_pattern.invalid"]
+        for _ in range(5):
+            assert tp.trial_pattern(_project(pattern=3)) is None
+        assert tp.trial_pattern(_project(pattern=["x"])) is None
+    assert [(e["event"], e["value"]) for e in logs] == [
+        ("trial_policy.trial_pattern.invalid", "3"),
+        ("trial_policy.trial_pattern.invalid", "['x']"),
+    ]
 
 
 @pytest.mark.parametrize("bad", ["(", "GC(\\d+", "[z-a]"])
