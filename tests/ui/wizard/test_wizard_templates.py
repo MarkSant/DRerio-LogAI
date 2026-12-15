@@ -20,6 +20,7 @@ from zebtrack.core.services.experiment_profile import (
 )
 from zebtrack.ui.wizard import templates
 from zebtrack.ui.wizard.templates import (
+    NO_TRIALS_TEMPLATE_SCHEMA_VERSION,
     NOTE_ANALYSIS_WINDOW_DROPPED,
     NOTE_CLASS_ROLES_DROPPED,
     NOTE_EXPERIMENT_PROFILE_NORMALISED,
@@ -131,7 +132,7 @@ class TestTemplateManager:
         with open(self.templates_dir / "live_t.json", encoding="utf-8") as handle:
             data = json.load(handle)
 
-        assert data["schema_version"] == 6
+        assert data["schema_version"] == 5
         for key, expected in payload.items():
             assert data[key] == expected, f"{key!r} not persisted correctly"
 
@@ -318,7 +319,7 @@ class TestSaveTemplateAnalysisWindow:
         assert manager.save_template("Barnes", {"analysis_window": window})
 
         data = json.loads((tmp_path / "barnes.json").read_text(encoding="utf-8"))
-        assert data["schema_version"] == TEMPLATE_SCHEMA_VERSION == 6
+        assert data["schema_version"] == NO_TRIALS_TEMPLATE_SCHEMA_VERSION == 5
         assert data["analysis_window"] == window
 
     def test_saved_template_loads_back_unchanged(self, tmp_path: Path):
@@ -1031,6 +1032,56 @@ class TestTrialsInTemplates:
 
     def test_the_schema_is_v6(self):
         assert TEMPLATE_SCHEMA_VERSION == 6
+
+    def test_a_template_without_trials_is_saved_as_schema_5(self):
+        saved = self._save({"project_type": "experimental"})
+
+        assert saved["schema_version"] == NO_TRIALS_TEMPLATE_SCHEMA_VERSION == 5
+        assert AGGREGATION_KEY not in saved
+        assert "trial_pattern" not in (saved["custom_regex_patterns"] or {})
+
+    def test_an_unusable_trial_pattern_still_makes_a_v6_file_without_choices(self):
+        saved = self._save(
+            {
+                "project_type": "experimental",
+                "custom_regex_patterns": {"group_pattern": "G", "trial_pattern": "(unclosed"},
+            }
+        )
+
+        assert saved["schema_version"] == TEMPLATE_SCHEMA_VERSION
+        assert AGGREGATION_KEY not in saved
+
+    def test_a_stale_aggregation_without_trials_still_saves_schema_5(self):
+        patterns = {k: v for k, v in _LAB_PATTERNS.items() if k != "trial_pattern"}
+        saved = self._save(
+            {
+                "project_type": "experimental",
+                "custom_regex_patterns": patterns,
+                AGGREGATION_KEY: _stored_aggregation(),
+            }
+        )
+
+        assert saved["schema_version"] == 5
+
+    def test_a_template_without_trials_is_byte_identical_to_the_schema_5_one(self):
+        wizard_data = {
+            "project_type": "experimental",
+            "custom_regex_patterns": {"group_pattern": "G"},
+        }
+        saved = self._save(wizard_data)
+
+        assert set(saved) == {
+            "schema_version", "wizard_schema_version", "name", "created_at", "project_type",
+            "num_aquariums", "animals_per_aquarium", "aquarium_width_cm", "aquarium_height_cm",
+            "analysis_interval_frames", "display_interval_frames", "parquet_import_scope",
+            "detected_design", "custom_regex_patterns", "model_selection", "weight_assignments",
+            "detector_parameters", "use_openvino", "experiment_days", "num_groups",
+            "subjects_per_group", "group_names", "camera_index", "camera_friendly_name",
+            "use_arduino", "arduino_port", "external_trigger_mode", "use_timed_recording",
+            "recording_duration_s", "use_countdown", "countdown_duration_s",
+            "preserve_real_aquarium_shape", "selected_live_mode", "behavioral_analysis",
+            "analysis_window", "model_overrides", "has_folder_structure", "folder_meaning",
+        }  # fmt: skip
 
     def test_a_project_with_trials_saves_its_pattern_and_its_aggregation(self):
         saved = self._save(

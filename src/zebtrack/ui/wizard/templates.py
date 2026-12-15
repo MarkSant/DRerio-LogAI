@@ -51,6 +51,11 @@ log = structlog.get_logger()
 #: neither) loads as it always did.
 TEMPLATE_SCHEMA_VERSION = 6
 
+#: What a template WITHOUT trials is saved as. The file is byte-for-byte what 8.x wrote, so
+#: an older install on another lab machine can still read it; only a template that carries
+#: a trial key is v6 (an older reader would silently ignore those keys otherwise).
+NO_TRIALS_TEMPLATE_SCHEMA_VERSION = 5
+
 #: Tokens a migration leaves for the confirmation step. Never translated: the
 #: text is built at display time by :func:`template_migration_note_text`.
 NOTE_EXTERNAL_TRIGGER_CONVERTED = "external_trigger_converted"
@@ -555,7 +560,7 @@ class TemplateManager:
 
             # Extract relevant fields for template
             template = {
-                "schema_version": TEMPLATE_SCHEMA_VERSION,
+                "schema_version": NO_TRIALS_TEMPLATE_SCHEMA_VERSION,
                 "wizard_schema_version": wizard_data.get("wizard_schema_version"),
                 "name": name,
                 "created_at": datetime.now().isoformat(),
@@ -611,6 +616,11 @@ class TemplateManager:
                     resolve_report_aggregation({AGGREGATION_KEY: wizard_data.get(AGGREGATION_KEY)}),
                 )
                 template[AGGREGATION_KEY] = aggregation[AGGREGATION_KEY]
+                template["schema_version"] = TEMPLATE_SCHEMA_VERSION
+            elif trial_policy.TRIAL_PATTERN_KEY in (template["custom_regex_patterns"] or {}):
+                # A pattern that is present but unusable still makes the file a v6 one: the
+                # key is v6 vocabulary, and the reader that drops it must be a v6 reader.
+                template["schema_version"] = TEMPLATE_SCHEMA_VERSION
 
             # Write template to file
             with open(template_path, "w", encoding="utf-8") as f:

@@ -9580,6 +9580,18 @@ _load_registry()"
         description: "uma estatistica de grupo desconhecida deixa de gerar nota"
         find: "        or any(item not in normalised[\"group_statistics\"] for item in group_statistics)\n"
         replace: "        or False\n"
+      - id: no-trials-saved-as-v6
+        description: "um modelo sem tentativas deixa de ser gravado como esquema 5"
+        find: "                \"schema_version\": NO_TRIALS_TEMPLATE_SCHEMA_VERSION,\n"
+        replace: "                \"schema_version\": TEMPLATE_SCHEMA_VERSION,\n"
+      - id: trials-saved-as-v5
+        description: "um modelo com tentativas continua gravado como esquema 5"
+        find: "                template[AGGREGATION_KEY] = aggregation[AGGREGATION_KEY]\n                template[\"schema_version\"] = TEMPLATE_SCHEMA_VERSION\n"
+        replace: "                template[AGGREGATION_KEY] = aggregation[AGGREGATION_KEY]\n"
+      - id: unusable-trial-key-saved-as-v5
+        description: "um padrao de tentativa inutilizavel deixa o arquivo como esquema 5"
+        find: "            elif trial_policy.TRIAL_PATTERN_KEY in (template[\"custom_regex_patterns\"] or {}):\n"
+        replace: "            elif False:\n"
 
   project_workflow_report_aggregation:
     source: src/zebtrack/core/project/project_workflow_service.py
