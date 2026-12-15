@@ -9430,8 +9430,20 @@ _load_registry()"
         replace: "if not isinstance(value, numbers.Real):"
       - id: first-follows-row-order
         description: "primeira/ultima tentativa seguem a ordem das linhas, nao o numero da tentativa"
-        find: "    return sorted(kept, key=lambda pair: pair[0])"
-        replace: "    return kept"
+        find: "    return sorted(kept, key=lambda pair: pair[0]) + unnumbered"
+        replace: "    return kept + unnumbered"
+      - id: duplicate-trial-takes-first-recording
+        description: "a tentativa gravada duas vezes vale a primeira gravacao, nao a media"
+        find: "    kept = [(number, sum(values) / len(values)) for number, values in numbered.items()]"
+        replace: "    kept = [(number, values[0]) for number, values in numbered.items()]"
+      - id: duplicate-trial-counts-twice
+        description: "cada gravacao da mesma tentativa conta como uma tentativa"
+        find: "            numbered.setdefault(number, []).append(finite[0])"
+        replace: "            numbered.setdefault(number + 1e-9 * len(numbered), []).append(finite[0])"
+      - id: unnumbered-trials-merged
+        description: "tentativas sem numero viram UMA tentativa"
+        find: "        if math.isfinite(number):\n            numbered"
+        replace: "        if True:\n            numbered"
       - id: best-lower-takes-max
         description: "melhor tentativa de uma latencia passa a ser a mais longa"
         find: "    if direction == \"lower\":\n        return min(values)"
@@ -9457,6 +9469,18 @@ _load_registry()"
     tests:
       - tests/analysis/reporters/test_trial_aggregates.py
     mutations:
+      - id: collapse-averages-rows
+        description: "o colapso por animal e dia faz a media das LINHAS (tentativa duplicada pesa dobrado)"
+        find: "            row[metric] = animal_value(_trial_pairs(cell, metric), \"mean\", None)"
+        replace: "            row[metric] = float(cell[metric].mean())"
+      - id: n-trials-ignores-unnumbered
+        description: "n_trials ignora as tentativas sem numero"
+        find: "    return len(numbered) + sum(1 for trial in cell[\"_trial\"] if trial is None)"
+        replace: "    return len(numbered)"
+      - id: missing-trial-becomes-nan
+        description: "uma tentativa ausente ao lado de numeros vira NaN e quebra as chaves"
+        find: "            \"_trial\": pd.Series([parse_trial(v) for v in trials], index=df.index, dtype=object),"
+        replace: "            \"_trial\": pd.Series([parse_trial(v) for v in trials], index=df.index),"
       - id: subjects-of-a-group-merged
         description: "os animais de um grupo viram UM animal (n = 1, o bug do separador NUL)"
         find: "animals.append(repr((group_text, subject_text)))"

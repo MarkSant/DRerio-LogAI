@@ -359,6 +359,25 @@ def test_delta_last_first_follows_the_trial_number() -> None:
     assert math.isnan(ap.delta_last_first([]))
 
 
+def test_a_trial_number_given_twice_is_one_trial_their_mean() -> None:
+    """T1 = 10 and 20 is one trial valued 15: the trials are 15 and 30."""
+    values = [(1, 10.0), (1, 20.0), (2, 30.0)]
+    assert ap.animal_value(values, "mean", None) == 22.5
+    assert ap.animal_value(values, "median", None) == 22.5
+    assert ap.animal_value(values, "first", None) == 15.0
+    assert ap.animal_value(values, "best", "lower") == 15.0
+    assert ap.delta_last_first(values) == 15.0
+    # A missing value is not a recording of the trial: T1 stays 20.
+    assert ap.animal_value([(1, math.nan), (1, 20.0), (2, 30.0)], "first", None) == 20.0
+
+
+def test_unnumbered_trials_stay_one_per_row() -> None:
+    """``inf`` marks a trial without a number: two of them are two trials, never one."""
+    values = [(math.inf, 10.0), (math.inf, 20.0), (2, 60.0)]
+    assert ap.animal_value(values, "mean", None) == 30.0
+    assert ap.animal_value(values, "last", None) == 20.0
+
+
 def test_metric_directions_are_the_ones_the_user_confirmed() -> None:
     """S0, Q2: latencies, errors, path lengths lower; target-quadrant time higher."""
     assert ap.metric_direction("barnes_entry_latency_s") == "lower"

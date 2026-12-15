@@ -275,6 +275,64 @@ def test_a_duplicated_trial_is_averaged_into_its_animal_first() -> None:
     assert _row(aggregates.sheets["animal_day"], group_id="CTRL", subject=1)["n_trials"] == 3
 
 
+def _twice_recorded() -> pd.DataFrame:
+    """Animal A/1, day 1: trial 1 recorded twice (10 and 20), trial 2 once (30).
+
+    Trial 1 is ONE trial valued 15, so the animal's trials are 15 and 30:
+    mean 22.5, median 22.5, first 15, best (lower) 15, delta 30 - 15 = 15.
+    Counting the rows would give mean 20, first 10 and delta 20.
+    """
+    rows = [(1, 10.0), (1, 20.0), (2, 30.0)]
+    return pd.DataFrame(
+        {
+            "group_id": "A",
+            "subject": 1,
+            "day": 1,
+            "trial": [trial for trial, _value in rows],
+            "barnes_entry_latency_s": [value for _trial, value in rows],
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    ("statistic", "expected"),
+    [("mean", 22.5), ("median", 22.5), ("first", 15.0), ("best", 15.0), ("last", 30.0)],
+)
+def test_a_trial_recorded_twice_is_one_trial_value(statistic: str, expected: float) -> None:
+    sheets = _aggregate(_twice_recorded(), per_animal_statistic=statistic).sheets
+    animal = _row(sheets["animal_day"], group_id="A", subject=1)
+    assert animal["barnes_entry_latency_s"] == pytest.approx(expected)
+    assert animal["barnes_entry_latency_s_delta_last_first"] == pytest.approx(15.0)
+    assert animal["n_trials"] == 2
+    # group_day reads animal_day, so it inherits the one value per trial.
+    day = _row(sheets["group_day"], group_id="A", day=1)
+    assert day["barnes_entry_latency_s_mean"] == pytest.approx(expected)
+    assert day["n_animals"] == 1
+
+
+def test_collapse_trials_averages_a_trial_recorded_twice_first() -> None:
+    collapsed = ta.collapse_trials(_twice_recorded())
+    assert len(collapsed) == 1
+    assert collapsed.iloc[0]["barnes_entry_latency_s"] == pytest.approx(22.5)
+
+
+def test_rows_without_a_trial_number_are_never_merged_into_one_trial() -> None:
+    """Unknown trials are one trial per row: 10, 20 and 60 average 30, not (15 + 60) / 2."""
+    df = pd.DataFrame(
+        {
+            "group_id": "A",
+            "subject": 1,
+            "day": 1,
+            "trial": [None, None, 2],
+            "barnes_entry_latency_s": [10.0, 20.0, 60.0],
+        }
+    )
+    animal = _row(_aggregate(df).sheets["animal_day"], group_id="A", subject=1)
+    assert animal["barnes_entry_latency_s"] == pytest.approx(30.0)
+    assert animal["n_trials"] == 3
+    assert ta.collapse_trials(df).iloc[0]["barnes_entry_latency_s"] == pytest.approx(30.0)
+
+
 # --- learning curve and wide -------------------------------------------------------
 
 

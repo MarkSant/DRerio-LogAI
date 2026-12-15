@@ -327,8 +327,10 @@ def _prepare(df: pd.DataFrame, columns: FrameColumns) -> _Prepared:
             "_animal": animals,
             "_group": group_labels,
             "_subject": subject_labels,
-            "_day": [_day_value(v) for v in days],
-            "_trial": [parse_trial(v) for v in trials],
+            # Object columns: a missing day or trial stays None. Inferred, a None
+            # beside numbers became NaN, and NaN != NaN split every lookup by key.
+            "_day": pd.Series([_day_value(v) for v in days], index=df.index, dtype=object),
+            "_trial": pd.Series([parse_trial(v) for v in trials], index=df.index, dtype=object),
         },
         index=df.index,
     )
@@ -356,6 +358,24 @@ def _animal_means(cell: pd.DataFrame, metric: str) -> list[float]:
     return [float(v) for v in cell.groupby("_animal", sort=False)[metric].mean().dropna()]
 
 
+def _trial_pairs(cell: pd.DataFrame, metric: str) -> list[tuple[float, object]]:
+    """``(trial, value)`` of one animal's rows; ``inf`` for a trial without a number.
+
+    :func:`animal_value` and :func:`delta_last_first` turn a trial number given
+    twice into one trial (the mean of its recordings) before any statistic.
+    """
+    return [
+        (math.inf if trial is None else trial, value)
+        for trial, value in zip(cell["_trial"], cell[metric], strict=True)
+    ]
+
+
+def _n_trials(cell: pd.DataFrame) -> int:
+    """Distinct trial numbers, plus one per row that has no number."""
+    numbered = {trial for trial in cell["_trial"] if trial is not None}
+    return len(numbered) + sum(1 for trial in cell["_trial"] if trial is None)
+
+
 def _n_censored(cell: pd.DataFrame, metric: str) -> int:
     flags = cell.get(f"_cens::{metric}")
     if flags is None:
@@ -380,13 +400,10 @@ def _animal_day(prepared: _Prepared, aggregation: ReportAggregation, cols: Frame
             cols.group: first["_group"],
             cols.subject: first["_subject"],
             cols.day: _identity(day),
-            "n_trials": int(cell["_trial"].nunique(dropna=True) or len(cell)),
+            "n_trials": _n_trials(cell),
         }
         for metric in prepared.metrics:
-            pairs = [
-                (trial if trial is not None else math.inf, value)
-                for trial, value in zip(cell["_trial"], cell[metric], strict=True)
-            ]
+            pairs = _trial_pairs(cell, metric)
             row[metric] = animal_value(
                 pairs, aggregation.per_animal_statistic, metric_direction(metric)
             )
@@ -707,6 +724,9 @@ def collapse_trials(
 ) -> pd.DataFrame:
     """``df`` with one row per animal and day: the MEAN of its trials.
 
+    A trial recorded in two videos counts once (the mean of its recordings), as
+    in ``animal_day``: the mean is over trials, never over rows.
+
     What the pre-existing tables (``Descriptive Stats``, the Word "by group"
     statistics and boxplots) read in a trials project, so their counts are animals
     and they keep the meaning they have in a project without trials (one row per
@@ -726,7 +746,7 @@ def collapse_trials(
             if column in df.columns:
                 row[column] = original[column]
         for metric in prepared.metrics:
-            row[metric] = float(cell[metric].mean()) if cell[metric].notna().any() else math.nan
+            row[metric] = animal_value(_trial_pairs(cell, metric), "mean", None)
         rows.append(row)
     return pd.DataFrame(rows)
 
