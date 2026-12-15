@@ -1605,3 +1605,63 @@ class TestMultiAquariumDesignInTheUnifiedReport:
             if c.args[0] == UIEvents.UI_SHOW_WARNING
         ]
         assert any("DUAL_aq2" in w.message for w in warnings)
+
+
+class TestPixelUnitSummaries:
+    """B2 made a project without a tank size produce pixel-unit summaries; the
+    unified report must say so, never pool px and cm in silence."""
+
+    def _run(self, coordinator, tmp_path, units: dict[str, str | None]):
+        entries: dict[str, dict[str, Any]] = {}
+        for name, unit in units.items():
+            folder = tmp_path / f"{name}_results"
+            folder.mkdir()
+            summary = folder / f"{name}_summary.parquet"
+            pd.DataFrame({"experiment_id": [name], "total_distance_cm": [1.0]}).to_parquet(
+                summary, index=False
+            )
+            video = str(tmp_path / f"{name}.mp4")
+            entries[video] = {
+                "path": video,
+                "parquet_files": {"summary": str(summary)},
+                "metadata": {"group": "CTRL", "subject": "1", "day": 1, "experiment_id": name},
+            }
+            if unit:
+                entries[video]["summary_distance_units"] = unit
+        coordinator.project_manager.find_video_entry = Mock(
+            side_effect=lambda path, *a, **k: entries.get(str(path))
+        )
+        coordinator.project_manager.get_metadata_for_experiment = Mock(
+            side_effect=lambda exp, video_path=None: dict(entries[str(video_path)]["metadata"])
+        )
+        with patch.object(coordinator.project_manager, "project_path", tmp_path):
+            coordinator.generate_unified_report(list(entries))
+        warnings = [
+            c.args[1].message
+            for c in coordinator._publish_event.call_args_list
+            if c.args[0] == UIEvents.UI_SHOW_WARNING
+        ]
+        from docx import Document
+
+        docx = next(tmp_path.rglob("*_report_*.docx"))
+        text = "\n".join(p.text for p in Document(str(docx)).paragraphs)
+        return warnings, text
+
+    def test_a_mixed_report_warns_and_stamps_the_caveat(self, coordinator, tmp_path):
+        warnings, text = self._run(coordinator, tmp_path, {"CAL": None, "RAW": "px"})
+
+        assert any("RAW" in w and "CAL" not in w for w in warnings)
+        assert "RAW" in text and "PIXELS" in text
+        assert "mixes them with calibrated videos" in text
+
+    def test_an_all_calibrated_report_says_nothing(self, coordinator, tmp_path):
+        warnings, text = self._run(coordinator, tmp_path, {"A": None, "B": None})
+
+        assert warnings == []
+        assert "PIXELS" not in text
+
+    def test_an_all_pixel_report_has_no_mixing_sentence(self, coordinator, tmp_path):
+        _warnings, text = self._run(coordinator, tmp_path, {"A": "px", "B": "px"})
+
+        assert "PIXELS" in text
+        assert "mixes them with calibrated videos" not in text

@@ -1535,3 +1535,57 @@ def test_summary_geometry_without_any_tank_stays_in_pixels(coordinator):
     assert video_h == 440
     assert [r.name for r in rois] == ["Esquerda"]
     assert rois[0].geometry.bounds == (40.0, 40.0, 320.0, 440.0)
+
+
+def test_summary_geometry_takes_the_videos_tank_before_the_projects(coordinator):
+    """The individual report's precedence (``_resolve_pixel_cm``): the video's own
+    metadata first, then the project calibration. The summary read them the other
+    way round, so one video gave two px/cm ratios."""
+    px_x, px_y, *_rest, cal = coordinator._prepare_summary_geometry(
+        _ARENA,
+        [_ROI],
+        ["Esquerda"],
+        [(255, 0, 0)],
+        {"aquarium_width_cm": 20.0, "aquarium_height_cm": 15.0},
+        metadata={"aquarium_width_cm": 30.0, "aquarium_height_cm": 30.0},
+    )
+
+    assert cal is not None
+    assert (px_x, px_y) == pytest.approx((20.0, 20.0))
+
+
+@pytest.mark.parametrize(
+    ("arena", "calib", "reason"),
+    [
+        (_ARENA, {}, "tank size missing"),
+        (
+            _ARENA[:2],
+            {"aquarium_width_cm": 20.0, "aquarium_height_cm": 15.0},
+            "arena polygon has fewer than 3 points",
+        ),
+    ],
+)
+def test_summary_geometry_logs_the_real_reason_for_pixel_units(coordinator, arena, calib, reason):
+    """A two-point arena is not "tank size missing"."""
+    from structlog.testing import capture_logs
+
+    with capture_logs() as logs:
+        *_rest, cal = coordinator._prepare_summary_geometry(arena, [], [], [], calib)
+
+    assert cal is None
+    assert [
+        e["reason"] for e in logs if e["event"] == "report_generation.summary.no_calibration"
+    ] == [reason]
+
+
+def test_a_pixel_unit_summary_is_marked_on_its_entry_and_a_calibrated_one_clears_it():
+    """The unit decision travels with the entry, so the unified report can tell a
+    pixel summary from a cm one without a new column in the summary."""
+    from zebtrack.coordinators.report_generation_coordinator import record_summary_units
+
+    entry: dict = {}
+    record_summary_units(entry, calibration=None, label="V1")
+    assert entry == {"summary_distance_units": "px"}
+
+    record_summary_units(entry, calibration=object(), label="V1")
+    assert entry == {}

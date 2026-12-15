@@ -131,3 +131,16 @@ class TestExportMultiAquariumReports:
             base_name="clip",
         )
         assert result == {}
+
+
+def test_caveats_are_written_into_the_document(tmp_path):
+    """A caveat goes INSIDE the report: whoever reads it months later never saw
+    the dialog (the same rule as the heterogeneous-duration caveat)."""
+    out = tmp_path / "report"
+    export_project_report(
+        pd.DataFrame({"group_id": ["A"], "total_distance_cm": [1.0]}),
+        out,
+        caveats=["Distances of V1 are in pixels."],
+    )
+
+    assert "Distances of V1 are in pixels." in _doc_text(tmp_path / "report.docx")

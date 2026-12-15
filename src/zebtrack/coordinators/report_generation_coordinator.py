@@ -36,7 +36,11 @@ from zebtrack.analysis.time_base import (
     resolve_recording_time_base,
     retime_from_ledger,
 )
-from zebtrack.coordinators._unified_report_mixin import UnifiedReportMixin, unified_day
+from zebtrack.coordinators._unified_report_mixin import (
+    SUMMARY_UNITS_KEY,
+    UnifiedReportMixin,
+    unified_day,
+)
 from zebtrack.coordinators.base_coordinator import BaseCoordinator
 from zebtrack.core.detection import MultiAquariumZoneData, ZoneData
 from zebtrack.core.detection.calibration import Calibration
@@ -72,6 +76,21 @@ def _positive_float(value: object) -> float | None:
     except (TypeError, ValueError):
         return None
     return number if math.isfinite(number) and number > 0 else None
+
+
+def record_summary_units(target: dict, *, calibration: object | None, label: object) -> None:
+    """Mark ``target`` (a video entry or an aquarium output) with its summary's units.
+
+    A summary without a tank size is written in PIXELS under the ``*_cm`` column
+    names (INVENTORY B2). The mark travels with the entry, not as a new summary
+    column, so the unified report can warn without changing any schema; a
+    calibrated summary removes it, which keeps a calibrated project unchanged.
+    """
+    if calibration is None:
+        target[SUMMARY_UNITS_KEY] = "px"
+        log.warning("report_generation.summary.pixel_units", video=str(label))
+    else:
+        target.pop(SUMMARY_UNITS_KEY, None)
 
 
 def _entry_metadata(entry: object) -> dict | None:
@@ -846,6 +865,11 @@ class ReportGenerationCoordinator(BaseCoordinator, UnifiedReportMixin):
             calib,
             metadata=_entry_metadata(video),
         )
+        record_summary_units(
+            video["multi_aquarium_outputs"][str(aq_id)],
+            calibration=cal,
+            label=f"{exp_id}_aq{aq_id + 1}",
+        )
 
         aq_meta = {
             "experiment_id": f"{exp_id}_aq{aq_id + 1}",
@@ -952,6 +976,8 @@ class ReportGenerationCoordinator(BaseCoordinator, UnifiedReportMixin):
                 calib,
                 metadata=_entry_metadata(video),
             )
+            if isinstance(video, dict):
+                record_summary_units(video, calibration=cal, label=exp_id)
 
             meta = dict(
                 self.project_manager.get_metadata_for_experiment(exp_id, video_path=str(path)) or {}
@@ -1363,29 +1389,36 @@ class ReportGenerationCoordinator(BaseCoordinator, UnifiedReportMixin):
     ) -> tuple:
         """Common geometry preparation for summary generation.
 
-        The tank size comes from the project calibration, else from the video's own
-        metadata (the individual report's order of fallbacks). With neither, the
-        project declared "no calibration" (0 x 0 is a valid wizard value): the
-        summary stays in pixel units, px/cm = 1.0, as the individual report does,
-        instead of dividing by zero and losing every summary and the unified report.
+        The tank size comes from the video's own metadata, else from the project
+        calibration, one dimension at a time: the individual report's precedence
+        (``_resolve_pixel_cm``). With neither, the project declared "no
+        calibration" (0 x 0 is a valid wizard value): the summary stays in pixel
+        units, px/cm = 1.0, as the individual report does, instead of dividing by
+        zero and losing every summary and the unified report. The caller marks
+        that summary with ``record_summary_units`` so the reports can warn.
         """
         import numpy as _np  # lazy: only needed for Calibration constructor
 
-        w_cm = _positive_float(calib.get("aquarium_width_cm"))
-        h_cm = _positive_float(calib.get("aquarium_height_cm"))
-        if (w_cm is None or h_cm is None) and metadata:
-            w_cm = _positive_float(metadata.get("aquarium_width_cm"))
-            h_cm = _positive_float(metadata.get("aquarium_height_cm"))
+        meta = metadata or {}
+        w_cm = _positive_float(meta.get("aquarium_width_cm")) or _positive_float(
+            calib.get("aquarium_width_cm")
+        )
+        h_cm = _positive_float(meta.get("aquarium_height_cm")) or _positive_float(
+            calib.get("aquarium_height_cm")
+        )
 
         cal: Calibration | None = None
-        if w_cm is not None and h_cm is not None and len(poly) >= 3:
+        reason = None
+        if w_cm is None or h_cm is None:
+            reason = "tank size missing"
+        elif len(poly) < 3:
+            reason = "arena polygon has fewer than 3 points"
+        else:
             cal = Calibration(_np.array(poly), w_cm, h_cm)
+            if cal.homography_matrix is None:
+                reason = "arena corners not found"
         if cal is None or cal.homography_matrix is None:
-            log.warning(
-                "report_generation.summary.no_calibration",
-                reason="tank size missing" if cal is None else "arena corners not found",
-                units="px",
-            )
+            log.warning("report_generation.summary.no_calibration", reason=reason, units="px")
             cal = None
             px_x, px_y = 1.0, 1.0
             all_points = [p for shape in (poly, *r_polys) for p in shape]

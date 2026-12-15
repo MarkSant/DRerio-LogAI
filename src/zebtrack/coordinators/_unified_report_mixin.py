@@ -70,6 +70,10 @@ _ENGLISH_DAY = re.compile(r"^\s*day[\s_-]*(\d+)\s*$", re.IGNORECASE)
 # What the enrichment writes for a video without a day.
 _MISSING_DAY = "N/A"
 
+# Entry / aquarium-output key a pixel-unit summary leaves behind
+# (``report_generation_coordinator.record_summary_units``, INVENTORY B2).
+SUMMARY_UNITS_KEY = "summary_distance_units"
+
 
 def unified_day(value: Any) -> Any:
     """One day, one value: ``1``, ``"1"``, ``"Dia_01"``, ``"D1"`` and ``"Day01"`` are day 1.
@@ -210,6 +214,8 @@ class UnifiedReportMixin:
         collided_summaries: list[str] = []
         # Multi-aquarium rows with no group of their own (shown as N/A).
         undesigned_aquariums: list[str] = []
+        # Videos whose summary is in pixels: no tank size (INVENTORY B2).
+        pixel_unit_videos: list[str] = []
 
         for path in video_paths:
             entry = self.project_manager.find_video_entry(path=path)
@@ -252,6 +258,7 @@ class UnifiedReportMixin:
                                 "aquarium_id": int(aq_id) + 1,
                             },
                             "is_multi": True,
+                            "distance_units": out_info.get(SUMMARY_UNITS_KEY),
                         }
                     )
             else:
@@ -272,6 +279,7 @@ class UnifiedReportMixin:
                         "metadata": fresh_meta,
                         "experiment_id": exp_id,
                         "is_multi": False,
+                        "distance_units": entry.get(SUMMARY_UNITS_KEY),
                     }
                 )
 
@@ -281,6 +289,7 @@ class UnifiedReportMixin:
                 dfs,
                 seen_summaries=seen_summaries,
                 collided=collided_summaries,
+                pixel_units=pixel_unit_videos,
             )
 
         if not dfs:
@@ -349,6 +358,8 @@ class UnifiedReportMixin:
                 ),
             )
 
+        caveats = self._pixel_unit_caveats(pixel_unit_videos, len(dfs))
+
         try:
             final_df, schema_mismatch, all_columns = self._align_and_concatenate_unified_dfs(dfs)
             self._export_unified_reports(
@@ -358,6 +369,7 @@ class UnifiedReportMixin:
                 schema_mismatch,
                 all_columns,
                 report_scope=scope,
+                caveats=caveats,
             )
         # except Exception justified: DataFrame alignment + multi-format export
         except Exception as e:
@@ -406,6 +418,51 @@ class UnifiedReportMixin:
         except (OSError, KeyError, ValueError) as e:
             log.debug("workflow.unified_report.color_collection_failed", path=path, error=str(e))
 
+    def _pixel_unit_caveats(self, pixel_unit_videos: list[str], total: int) -> list[str]:
+        """Warn about pixel-unit summaries now, and return the report's caveat.
+
+        A summary without a tank size keeps its values in PIXELS under the ``*_cm``
+        names (INVENTORY B2). The user is told which videos, and the Word report
+        carries the same caveat; when cm and px summaries share the report, it
+        also says that their values, and the Descriptive Stats averages, mix
+        units.
+        """
+        if not pixel_unit_videos:
+            return []
+        log.warning(
+            "workflow.unified_report.pixel_unit_summaries",
+            videos=pixel_unit_videos,
+            total=total,
+        )
+        detail = "\n".join(f"- {label}" for label in pixel_unit_videos[:10])
+        extra = "" if len(pixel_unit_videos) <= 10 else f"\n(+{len(pixel_unit_videos) - 10})"
+        self._publish_event(
+            UIEvents.UI_SHOW_WARNING,
+            payloads.MessagePayload(
+                title=_("Distances in pixels"),
+                message=_(
+                    "These videos have no tank size (in the project calibration or in "
+                    "the video's metadata), so their distances and speeds are in "
+                    "PIXELS, not cm:\n\n{detail}{extra}\n\nSet the tank size and "
+                    "generate the report again to have them in cm."
+                ).format(detail=detail, extra=extra),
+            ),
+        )
+        caveats = [
+            _(
+                "WARNING — the distances and speeds of these videos are in PIXELS, "
+                "not cm, because no tank size was set for them: {videos}."
+            ).format(videos=", ".join(pixel_unit_videos))
+        ]
+        if len(pixel_unit_videos) < total:
+            caveats.append(
+                _(
+                    "This report mixes them with calibrated videos: their values are "
+                    "not comparable, and Descriptive Stats averages both units together."
+                )
+            )
+        return caveats
+
     def _append_entry_summaries(
         self,
         entries_to_process: list[dict],
@@ -414,8 +471,11 @@ class UnifiedReportMixin:
         *,
         seen_summaries: dict[str, str] | None = None,
         collided: list[str] | None = None,
+        pixel_units: list[str] | None = None,
     ) -> None:
         """Lê o sumário de cada process_entry (com fallback em disco) e acumula em ``dfs``.
+
+        ``pixel_units`` collects the label of every summary that is in pixels.
 
         ``seen_summaries`` mapeia caminho normalizado -> rótulo do primeiro vídeo que
         o reivindicou. Um caminho repetido indica que dois vídeos compartilham a mesma
@@ -463,6 +523,14 @@ class UnifiedReportMixin:
                 if entry_meta:
                     df = self._enrich_unified_report_metadata(df, entry_meta, process_entry)
                 dfs.append(df)
+                if pixel_units is not None and process_entry.get("distance_units") == "px":
+                    pixel_units.append(
+                        str(
+                            entry_meta.get("experiment_id")
+                            or process_entry.get("experiment_id")
+                            or fallback_id
+                        )
+                    )
             except (OSError, ValueError) as e:
                 log.warning("workflow.unified_report.read_failed", file=summary_path, error=str(e))
 
@@ -723,8 +791,12 @@ class UnifiedReportMixin:
         all_columns: list,
         *,
         report_scope: str = "all",
+        caveats: list[str] | None = None,
     ) -> None:
-        """Export unified reports (Parquet, Excel, and Word)."""
+        """Export unified reports (Parquet, Excel, and Word).
+
+        ``caveats`` (translated) are written into the Word report.
+        """
         from zebtrack.analysis.reporters import export_project_report
 
         run_id = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
@@ -824,6 +896,7 @@ class UnifiedReportMixin:
                 detector_params=None,
                 descriptive_stats_df=desc_stats_df if desc_stats_df is not None else None,
                 experiment_notes=notes_df if not notes_df.empty else None,
+                caveats=caveats,
             )
             exported_artifacts.append(f"{word_path.name}.docx")
             exported_paths["word"] = f"{word_path}.docx"

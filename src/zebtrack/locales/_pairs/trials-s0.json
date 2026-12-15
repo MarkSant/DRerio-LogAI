@@ -1,5 +1,9 @@
 {
   "_comment": "TASK-089 S0: appended by hand to the .pot/.po (CONTRACTS §8).",
   "Aquariums without a group": "Aquários sem grupo",
-  "These aquariums have no group or subject assigned, so the report lists them as N/A:\n\n{detail}{extra}\n\nAssign each aquarium's group and subject in the Zone Configuration tab and generate the report again.": "Estes aquários não têm grupo nem sujeito atribuídos, por isso o relatório os lista como N/A:\n\n{detail}{extra}\n\nAtribua o grupo e o sujeito de cada aquário na aba Configuração de Zonas e gere o relatório de novo."
+  "These aquariums have no group or subject assigned, so the report lists them as N/A:\n\n{detail}{extra}\n\nAssign each aquarium's group and subject in the Zone Configuration tab and generate the report again.": "Estes aquários não têm grupo nem sujeito atribuídos, por isso o relatório os lista como N/A:\n\n{detail}{extra}\n\nAtribua o grupo e o sujeito de cada aquário na aba Configuração de Zonas e gere o relatório de novo.",
+  "Distances in pixels": "Distâncias em pixels",
+  "These videos have no tank size (in the project calibration or in the video's metadata), so their distances and speeds are in PIXELS, not cm:\n\n{detail}{extra}\n\nSet the tank size and generate the report again to have them in cm.": "Estes vídeos não têm o tamanho do aquário (nem na calibração do projeto nem nos metadados do vídeo), por isso suas distâncias e velocidades estão em PIXELS, não em cm:\n\n{detail}{extra}\n\nDefina o tamanho do aquário e gere o relatório de novo para tê-las em cm.",
+  "WARNING — the distances and speeds of these videos are in PIXELS, not cm, because no tank size was set for them: {videos}.": "AVISO — as distâncias e velocidades destes vídeos estão em PIXELS, não em cm, porque nenhum tamanho de aquário foi definido para eles: {videos}.",
+  "This report mixes them with calibrated videos: their values are not comparable, and Descriptive Stats averages both units together.": "Este relatório os mistura com vídeos calibrados: seus valores não são comparáveis, e a aba Descriptive Stats faz a média das duas unidades juntas."
 }

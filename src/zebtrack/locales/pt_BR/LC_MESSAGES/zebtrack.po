@@ -16990,6 +16990,43 @@ msgstr ""
 "\n"
 "Atribua o grupo e o sujeito de cada aquário na aba Configuração de Zonas e gere o relatório de novo."
 
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+msgid "Distances in pixels"
+msgstr "Distâncias em pixels"
+
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+#, python-brace-format
+msgid ""
+"These videos have no tank size (in the project calibration or in the video's metadata), so their distances and speeds are in PIXELS, not cm:\n"
+"\n"
+"{detail}{extra}\n"
+"\n"
+"Set the tank size and generate the report again to have them in cm."
+msgstr ""
+"Estes vídeos não têm o tamanho do aquário (nem na calibração do projeto nem nos metadados do vídeo), por isso suas distâncias e velocidades estão em PIXELS, não em cm:\n"
+"\n"
+"{detail}{extra}\n"
+"\n"
+"Defina o tamanho do aquário e gere o relatório de novo para tê-las em cm."
+
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+#, python-brace-format
+msgid ""
+"WARNING — the distances and speeds of these videos are in PIXELS, not cm, "
+"because no tank size was set for them: {videos}."
+msgstr ""
+"AVISO — as distâncias e velocidades destes vídeos estão em PIXELS, não em "
+"cm, porque nenhum tamanho de aquário foi definido para eles: {videos}."
+
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+msgid ""
+"This report mixes them with calibrated videos: their values are not "
+"comparable, and Descriptive Stats averages both units together."
+msgstr ""
+"Este relatório os mistura com vídeos calibrados: seus valores não são "
+"comparáveis, e a aba Descriptive Stats faz a média das duas unidades "
+"juntas."
+
 #~ msgid "Detector parameters updated."
 #~ msgstr "Parâmetros do detector atualizados."
 

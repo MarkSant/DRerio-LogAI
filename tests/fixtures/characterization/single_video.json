@@ -21,6 +21,7 @@
   "results_dir": "<ROOT>/input/SINGLE_01_results",
   "sha256": "0c4f41eb0f1712ba7f80e84d82361891f3ff19ef4b4e705d3c45f900524baf0e",
   "status": "processed",
+  "summary_distance_units": "px",
   "zones_finalized": false
  },
  "outputs": {
