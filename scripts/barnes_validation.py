@@ -2512,6 +2512,13 @@ class CaseRunner(Protocol):
     ) -> dict[str, Any]: ...
 
 
+_PATH_FALLBACK_NOTE: Final = (
+    "recompute: path_length_cm is the 8.1 entry_path_length_cm (START -> entry), not the whole "
+    "trial's path: this analysis does not report trial_path_length_cm, and the lab's distance may "
+    "cover more."
+)
+
+
 class Recomputer:
     """Re-runs the analysis (never detection) of existing results with ``BarnesParams`` overrides.
 
@@ -2670,7 +2677,15 @@ class Recomputer:
             protocol_inputs=inputs,
         )
         start = None if window is None or window.start is None else window.start.t_s
-        row = metrics_row(report["protocol_metrics"], window_start_s=start)
+        metrics = report["protocol_metrics"]
+        if (
+            metrics.get("status") == "ok"
+            and "trial_path_length_cm" not in metrics
+            and metrics.get("entry_path_length_cm") is not None
+            and _PATH_FALLBACK_NOTE not in self.notes
+        ):
+            self.notes.append(_PATH_FALLBACK_NOTE)
+        row = metrics_row(metrics, window_start_s=start)
         row.update(group=case.group, day=case.day, subject=case.subject, experiment_id=case.base)
         return row
 

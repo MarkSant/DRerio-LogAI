@@ -3705,3 +3705,50 @@ def test_a_subjectless_video_keeps_its_set_when_the_split_file_is_reused_in_anot
     flat = [item["subject"] for items in written["sets"].values() for item in items]
     assert any(s.startswith("unnamed_video_clip_") for s in flat)
     assert not any(s.startswith("unnamed_video_") and s[14:].isdigit() for s in flat)
+
+
+def _with_path_keys(
+    monkeypatch: pytest.MonkeyPatch, recomputer: bv.Recomputer, **keys: Any
+) -> None:
+    """Make the real analysis report exactly these path-length keys (v2 and/or 8.1)."""
+    real = recomputer._service.run_full_analysis
+
+    def wrapped(*args: Any, **kwargs: Any) -> Any:
+        report, *rest = real(*args, **kwargs)
+        metrics = {
+            k: v
+            for k, v in report["protocol_metrics"].items()
+            if k not in ("trial_path_length_cm", "entry_path_length_cm")
+        }
+        report["protocol_metrics"] = {**metrics, **keys}
+        return (report, *rest)
+
+    monkeypatch.setattr(recomputer._service, "run_full_analysis", wrapped)
+
+
+def test_recompute_says_when_its_path_length_is_the_8_1_start_to_entry_one(
+    results_root, monkeypatch
+):
+    cases, _ = bv.discover_cases(results_root)
+    with bv.Recomputer(cases, project_data=PROJECT) as recomputer:
+        _with_path_keys(monkeypatch, recomputer, entry_path_length_cm=412.0)
+        first = recomputer.run_case(0)
+        recomputer.run_case(0)  # a second run must not repeat the note
+
+    assert first["path_length_cm"] == 412.0
+    notes = [n for n in recomputer.notes if "START -> entry" in n]
+    assert len(notes) == 1 and "path_length_cm" in notes[0]
+
+
+def test_recompute_adds_no_path_note_when_the_analysis_reports_the_whole_trial(
+    results_root, monkeypatch
+):
+    cases, _ = bv.discover_cases(results_root)
+    with bv.Recomputer(cases, project_data=PROJECT) as recomputer:
+        _with_path_keys(
+            monkeypatch, recomputer, trial_path_length_cm=500.0, entry_path_length_cm=412.0
+        )
+        row = recomputer.run_case(0)
+
+    assert row["path_length_cm"] == 500.0
+    assert not any("START -> entry" in n for n in recomputer.notes)
