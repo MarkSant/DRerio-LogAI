@@ -1,3 +1,6 @@
+import os
+import shutil
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -1730,3 +1733,155 @@ class TestRelocationRefusesNamesItCannotAttribute:
             "3_CoordMovimento_CECT_4_aq1.parquet",
             "4_Relatorio_G_S_Dia1.docx",
         ]
+
+
+class TestRelocationThatFailsHalfway:
+    """TASK-089 S1b review: files and metadata always agree, and a retry can work.
+
+    A file held open (Word on a ``.docx``) makes ``shutil.move`` fail after some files
+    already moved. The move is undone, or, when that fails too, the warning says
+    where everything is.
+    """
+
+    _folder = staticmethod(TestRelocationIntoSharedFolders._folder)
+    _config = staticmethod(TestRelocationIntoSharedFolders._config)
+    _setup = staticmethod(TestRelocationIntoSharedFolders._setup)
+    _warnings = staticmethod(TestRelocationIntoSharedFolders._warnings)
+
+    NAMES = (
+        "1_ProcessingArea_A_aq1.parquet",
+        "3_CoordMovimento_A_aq1.parquet",
+        "4_Relatorio_A_aq1.docx",
+        "A_aq1_summary.parquet",
+    )
+
+    def _aquarium(self, coordinator, tmp_path):
+        old_dir = self._folder(tmp_path, "Grupo_Sem_Grupo", "Dia_01", "Sujeito_Indefinido")
+        for name in self.NAMES:
+            (old_dir / name).write_text(name)
+        new_dir = tmp_path / "Grupo_G" / "Dia_01" / "Sujeito_S"
+        entry = {
+            "path": str(tmp_path / "A.mp4"),
+            "multi_aquarium_outputs": {
+                "0": {
+                    "results_dir": str(old_dir),
+                    "parquet_files": {"trajectory": str(old_dir / self.NAMES[1])},
+                }
+            },
+        }
+        self._setup(coordinator, tmp_path, new_dir, [entry])
+        return old_dir, new_dir, entry
+
+    @staticmethod
+    def _flaky(fails, *, leave_copy=False):
+        """A ``shutil.move`` that raises for ``(folder, name)`` pairs in ``fails``."""
+        real = shutil.move
+
+        def move(src, dst):
+            key = (os.path.normcase(os.path.dirname(str(src))), os.path.basename(str(src)))
+            if key in fails:
+                if leave_copy:
+                    shutil.copy2(src, dst)
+                raise PermissionError(32, "The process cannot access the file")
+            return real(src, dst)
+
+        return move
+
+    def _relocate(self, coordinator, entry, tmp_path):
+        with patch.object(coordinator, "_publish_event") as publish:
+            stayed = coordinator._relocate_multi_aquarium_folders(
+                str(tmp_path / "A.mp4"), entry, [self._config()]
+            )
+        return stayed, publish
+
+    def test_what_was_already_moved_is_put_back_and_the_new_folders_are_not_left(
+        self, coordinator, tmp_path
+    ):
+        old_dir, new_dir, entry = self._aquarium(coordinator, tmp_path)
+        fails = {(os.path.normcase(str(old_dir)), self.NAMES[2])}
+
+        with patch(
+            "zebtrack.coordinators.multi_aquarium_coordinator.shutil.move",
+            side_effect=self._flaky(fails),
+        ):
+            stayed, publish = self._relocate(coordinator, entry, tmp_path)
+
+        assert stayed == [0]
+        assert sorted(p.name for p in old_dir.iterdir()) == sorted(self.NAMES)
+        assert not (tmp_path / "Grupo_G").exists()
+        output = entry["multi_aquarium_outputs"]["0"]
+        assert output["results_dir"] == str(old_dir)
+        assert Path(output["parquet_files"]["trajectory"]).exists()
+        (message,) = self._warnings(publish)
+        assert "could not be moved" in message
+        assert "The process cannot access the file" in message
+
+    def test_a_copy_the_failed_move_left_behind_does_not_block_the_retry(
+        self, coordinator, tmp_path
+    ):
+        old_dir, new_dir, entry = self._aquarium(coordinator, tmp_path)
+        fails = {(os.path.normcase(str(old_dir)), self.NAMES[2])}
+
+        with patch(
+            "zebtrack.coordinators.multi_aquarium_coordinator.shutil.move",
+            side_effect=self._flaky(fails, leave_copy=True),
+        ):
+            self._relocate(coordinator, entry, tmp_path)
+        stayed, publish = self._relocate(coordinator, entry, tmp_path)
+
+        assert stayed == []
+        assert self._warnings(publish) == []
+        assert sorted(p.name for p in new_dir.iterdir()) == sorted(self.NAMES)
+        output = entry["multi_aquarium_outputs"]["0"]
+        assert output["results_dir"] == str(new_dir)
+        assert Path(output["parquet_files"]["trajectory"]).parent == new_dir
+
+    def test_when_putting_back_fails_too_the_warning_says_where_everything_is(
+        self, coordinator, tmp_path
+    ):
+        old_dir, new_dir, entry = self._aquarium(coordinator, tmp_path)
+        fails = {
+            (os.path.normcase(str(old_dir)), self.NAMES[2]),
+            (os.path.normcase(str(new_dir)), self.NAMES[1]),
+        }
+
+        with patch(
+            "zebtrack.coordinators.multi_aquarium_coordinator.shutil.move",
+            side_effect=self._flaky(fails),
+        ):
+            stayed, publish = self._relocate(coordinator, entry, tmp_path)
+
+        assert stayed == [0]
+        assert [p.name for p in new_dir.iterdir()] == [self.NAMES[1]]
+        output = entry["multi_aquarium_outputs"]["0"]
+        assert output["results_dir"] == str(old_dir)
+        assert Path(output["parquet_files"]["trajectory"]) == new_dir / self.NAMES[1]
+        (message,) = self._warnings(publish)
+        assert self.NAMES[1] in message and str(new_dir) in message and str(old_dir) in message
+        assert "could not be put back" in message
+
+    def test_a_move_that_works_is_unchanged(self, coordinator, tmp_path):
+        old_dir, new_dir, entry = self._aquarium(coordinator, tmp_path)
+
+        stayed, publish = self._relocate(coordinator, entry, tmp_path)
+
+        assert stayed == [] and self._warnings(publish) == []
+        assert sorted(p.name for p in new_dir.iterdir()) == sorted(self.NAMES)
+        assert not old_dir.exists()
+
+    def test_a_folder_that_cannot_be_created_keeps_the_aquarium_where_it_is(
+        self, coordinator, tmp_path
+    ):
+        old_dir, new_dir, entry = self._aquarium(coordinator, tmp_path)
+
+        with patch(
+            "zebtrack.coordinators.multi_aquarium_coordinator.os.makedirs",
+            side_effect=PermissionError("read-only drive"),
+        ):
+            stayed, publish = self._relocate(coordinator, entry, tmp_path)
+
+        assert stayed == [0]
+        assert sorted(p.name for p in old_dir.iterdir()) == sorted(self.NAMES)
+        assert entry["multi_aquarium_outputs"]["0"]["results_dir"] == str(old_dir)
+        (message,) = self._warnings(publish)
+        assert "could not be moved" in message and "read-only drive" in message

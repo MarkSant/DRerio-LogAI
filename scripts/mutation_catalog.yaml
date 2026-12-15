@@ -9620,6 +9620,34 @@ _load_registry()"
         description: "arquivos que podem ser de um homonimo deixam de recusar a mudanca"
         find: '                return [], ("ambiguous", ambiguous)'
         replace: "                pass"
+      - id: failed-move-not-undone
+        description: "um move que falha no meio deixa de devolver o que ja moveu"
+        find: "return error, self._undo_move(old_dir, new_dir, moved, current, created)"
+        replace: "return error, []"
+      - id: failed-copy-left-behind
+        description: "a copia que o move falho deixou no destino nao e removida"
+        find: "        if os.path.lexists(os.path.join(old_dir, failed)) and os.path.lexists(leftover):"
+        replace: "        if False:"
+      - id: unrestorable-file-not-reported
+        description: "o arquivo que nao voltou deixa de ser listado como preso"
+        find: "            except OSError:\n                stranded.append(name)"
+        replace: "            except OSError:\n                pass"
+      - id: created-folders-left-behind
+        description: "as pastas criadas pelo move falho continuam depois de desfeito"
+        find: "        for folder in created:"
+        replace: "        for folder in []:"
+      - id: stranded-paths-not-adopted
+        description: "os arquivos registrados que ficaram no destino deixam de apontar para la"
+        find: "                files[key] = os.path.join(new_dir, name)"
+        replace: "                pass"
+      - id: stranded-sentence-dropped
+        description: "o aviso de arquivos presos deixa de ser usado"
+        find: "        if stranded:\n            return _("
+        replace: "        if False:\n            return _("
+      - id: failed-move-not-stayed
+        description: "um aquario cujo move falhou deixa de entrar em stayed"
+        find: "                    error, stranded = failure\n                    stayed.append(aq_id)"
+        replace: "                    error, stranded = failure"
       - id: foreign-target-allowed
         description: "mover para uma pasta com resultados de outro video deixa de ser recusado"
         find: 'return [], ("foreign", foreign)'

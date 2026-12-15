@@ -794,11 +794,23 @@ class MultiAquariumCoordinator(BaseCoordinator):
                     )
                     continue
 
-                os.makedirs(new_results_dir, exist_ok=True)
-                for item in to_move:
-                    src = os.path.join(old_results_dir, item)
-                    dst = os.path.join(new_results_dir, item)
-                    shutil.move(src, dst)
+                failure = self._move_files(old_results_dir, new_results_dir, to_move)
+                if failure is not None:
+                    error, stranded = failure
+                    stayed.append(aq_id)
+                    self._adopt_stranded(output_info, new_results_dir, stranded)
+                    refusals.append(
+                        self._relocation_failure(
+                            video_path, aq_id, old_results_dir, new_results_dir, error, stranded
+                        )
+                    )
+                    log.warning(
+                        "processing_coordinator.folder_relocation_failed",
+                        aq_id=aq_id,
+                        error=str(error),
+                        stranded=stranded,
+                    )
+                    continue
 
                 # Update output info paths
                 output_info["results_dir"] = new_results_dir
@@ -932,14 +944,103 @@ class MultiAquariumCoordinator(BaseCoordinator):
         ).format(**fields)
 
     @staticmethod
+    def _missing_ancestors(folder: Path | str) -> list[str]:
+        """The folders ``os.makedirs(folder)`` would create, deepest first."""
+        missing: list[str] = []
+        current = os.path.abspath(str(folder))
+        while current and not os.path.exists(current):
+            missing.append(current)
+            parent = os.path.dirname(current)
+            if parent == current:
+                break
+            current = parent
+        return missing
+
+    def _move_files(
+        self, old_dir: Path | str, new_dir: Path | str, names: list[str]
+    ) -> tuple[OSError, list[str]] | None:
+        """Move ``names`` from ``old_dir`` to ``new_dir``; on failure, undo it.
+
+        Returns ``None`` when everything moved, else ``(error, stranded)``: the file
+        that failed, whatever was moved before it is put back, and ``stranded`` lists
+        the names that could not be put back (they stay in ``new_dir``). The folders
+        this call created are removed again when they end up empty, so a retry starts
+        from the state before the move.
+        """
+        created = self._missing_ancestors(new_dir)
+        os.makedirs(new_dir, exist_ok=True)
+        moved: list[str] = []
+        current = ""
+        try:
+            for current in names:
+                shutil.move(os.path.join(old_dir, current), os.path.join(new_dir, current))
+                moved.append(current)
+        except OSError as error:
+            return error, self._undo_move(old_dir, new_dir, moved, current, created)
+        return None
+
+    @staticmethod
+    def _undo_move(
+        old_dir: Path | str,
+        new_dir: Path | str,
+        moved: list[str],
+        failed: str,
+        created: list[str],
+    ) -> list[str]:
+        """Put ``moved`` back in ``old_dir``; the names that could not go back."""
+        stranded: list[str] = []
+        leftover = os.path.join(new_dir, failed)
+        if os.path.lexists(os.path.join(old_dir, failed)) and os.path.lexists(leftover):
+            # shutil.move copies and then deletes the source: a locked source leaves a copy
+            try:
+                os.remove(leftover)
+            except OSError:
+                stranded.append(failed)
+        for name in reversed(moved):
+            try:
+                shutil.move(os.path.join(new_dir, name), os.path.join(old_dir, name))
+            except OSError:
+                stranded.append(name)
+        for folder in created:
+            try:
+                os.rmdir(folder)
+            except OSError:
+                break
+        return sorted(stranded)
+
+    @staticmethod
+    def _adopt_stranded(output_info: dict, new_dir: Path | str, stranded: list[str]) -> None:
+        """Point the registered files that could not go back at where they really are."""
+        files = output_info.get("parquet_files") or {}
+        for key, registered in list(files.items()):
+            name = os.path.basename(str(registered or ""))
+            if name in stranded and os.path.exists(os.path.join(new_dir, name)):
+                files[key] = os.path.join(new_dir, name)
+
+    @staticmethod
     def _relocation_failure(
         video_path: Path | str,
         aq_id: int,
         old_dir: Path | str,
         new_dir: Path | str,
         error: OSError,
+        stranded: list[str] | None = None,
     ) -> str:
         """The translated sentence for a relocation that could not be carried out."""
+        if stranded:
+            return _(
+                "Aquarium {number} of {video}: moving its files to '{new}' failed ({error}) "
+                "and these could not be put back in '{old}': {files}. They are now in "
+                "'{new}'; the rest of its files are in '{old}'. Move them back by hand. "
+                "The group, subject and day you chose for it were not applied."
+            ).format(
+                number=aq_id + 1,
+                video=os.path.basename(str(video_path)),
+                old=old_dir,
+                new=new_dir,
+                error=error,
+                files=", ".join(stranded),
+            )
         return _(
             "Aquarium {number} of {video} stays in '{old}': its files could not be moved to "
             "'{new}' ({error}). The group, subject and day you chose for it were not applied."
