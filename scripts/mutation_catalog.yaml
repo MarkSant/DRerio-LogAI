@@ -8915,3 +8915,47 @@ _load_registry()"
         description: "dois videos do mesmo id passam a ser resolvidos pelo primeiro, sem olhar o numero do treino"
         find: "        if len(entries) > 1 and case.trial is not None:"
         replace: "        if False:"
+      - id: mixed-report-row-fallback-dropped
+        description: "uma linha com a coluna v2 vazia deixa de ser preenchida pela coluna 8.1"
+        find: "                values = values.where(~usable, frame[header])"
+        replace: "                values = values"
+      - id: mixed-report-overwrites-v2
+        description: "o valor v2 presente passa a ser trocado pelo da coluna 8.1"
+        find: "            usable = empty & ~frame[header].map(_is_missing)"
+        replace: "            usable = ~frame[header].map(_is_missing)"
+      - id: recompute-ceiling-ignores-mapping
+        description: "sem --censor-at o teto da analise deixa de ser o da planilha"
+        find: "    if ceiling is None and mapping is not None and \"latencies\" in mapping.sheets:"
+        replace: "    if False:"
+      - id: bare-latency-always-ignored
+        description: "uma Latencia sem outra palavra deixa de ser o encontro quando o bloco nao tem outro candidato"
+        find: "        slot[\"encounter_latency_s\"] = col\n        result.mapped.setdefault"
+        replace: "        pass\n        result.mapped.setdefault"
+      - id: entry-header-needs-latency-word
+        description: "um titulo com 'entrada' so e a entrada se tambem disser latencia, antes do encontro"
+        find: "    (\"entry_latency_s\", r\"\\b(?:entrada|entry)\\b\"),"
+        replace: "    (\"entry_latency_s\", r\"\\b(?:latencia|latency)\\b.*\\b(?:entrada|entry)\\b\"),"
+      - id: trial-folder-outermost-wins
+        description: "a pasta de tentativa mais externa passa a valer, nao a mais interna"
+        find: "        for part in reversed(folders):  # the INNERMOST trial folder: an outer one never wins"
+        replace: "        for part in folders:  # the INNERMOST trial folder: an outer one never wins"
+      - id: trial-folder-padded-kept
+        description: "Tentativa_01 deixa de virar o treino 1 (o zero a esquerda fica)"
+        find: "                identity[\"trial\"] = str(int(trial.group(1)))"
+        replace: "                identity[\"trial\"] = trial.group(1)"
+      - id: recompute-path-note-always-repeated
+        description: "a nota do caminho START->entrada passa a ser repetida a cada video"
+        find: "            and _PATH_FALLBACK_NOTE not in self.notes"
+        replace: "            and True"
+      - id: recompute-path-note-with-v2-key
+        description: "a nota do caminho START->entrada aparece mesmo quando a analise reporta o caminho todo"
+        find: "            and \"trial_path_length_cm\" not in metrics"
+        replace: "            and True"
+      - id: validation-animals-always-held-back
+        description: "--reveal-validation deixa de revelar os animais de validacao"
+        find: "    if reveal:\n        return None, ["
+        replace: "    if False:\n        return None, ["
+      - id: validation-animals-never-held-back
+        description: "os animais de validacao entram na comparacao mesmo sem --reveal-validation"
+        find: "    keep = [i for i in matched if i not in set(split.validation)]"
+        replace: "    keep = list(matched)"

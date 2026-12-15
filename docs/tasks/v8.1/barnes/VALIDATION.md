@@ -61,16 +61,18 @@ The labels may be in any spelling of direct / serial / random; `direta`, `seriad
 and the English words are built in, and anything else goes in the mapping's `label_map`. A label
 the tool does not know is **reported**, never guessed.
 
-### 1.3 Probe
+### 1.3 First-hole score (and probe)
 
-| Grupo | Dia | Animal | Score 1º buraco | Latência 1º erro (s) | Tentativas |
+| Grupo | Dia | Animal | Score Erro (1 - 10) | Latência 1º erro (s) | Tentativas |
 |---|---|---|---|---|---|
 | CBD | 4 | 7 | 4 | 12,3 | 3 |
 
-* *Score of the first hole*: the lab's number for the hole the rat visited first.
-  **Confirm with the lab** that it is `min(distance + 1, 10)` (target = 1, +1 per hole away, the
-  opposite hole = 10): that is what the app computes (`probe_score`, CONTRACTS §3), and this
-  comparison is how that assumption gets checked.
+* *First-hole score* (`first_hole_score`; the lab's *Score Erro (1 - 10)*): the lab's number for the
+  hole the rat visited first — burrow (target) = 1, **+1 per hole of distance**, the opposite hole
+  = 10, i.e. `min(distance + 1, 10)`. The lab confirmed that this is what its column holds, and it is
+  what the app computes (CONTRACTS §3). It is compared in **every** trial the sheet covers, not only
+  in probes. (`probe_score` is the old name of the field and is still read as an alias; the sheet
+  is still called `probe` in the mapping.)
 * *First-error latency* is blank when the first hole was the target (the app also leaves it
   blank); a blank on both sides counts as agreement.
 * *Attempts*: visits up to and including the first visit to the target.
@@ -134,7 +136,7 @@ sheets:
       group: Grupo
       day: Dia
       subject: Animal
-      probe_score: "Score 1º buraco"
+      first_hole_score: "Score Erro (1 - 10)"   # burrow = 1, +1 per hole, opposite = 10
       first_error_latency_s: "Latência 1º erro (s)"
       attempts: "Tentativas"
   spatial:                         # where the rat spent the trial (optional)
@@ -144,9 +146,9 @@ sheets:
       day: Dia
       subject: Animal
       trial: Tentativa
-      target_quadrant_time_s: "Tempo Quadrante (Toca)"
-      outside_quadrant_time_s: "Tempo Quadrante (Fora)"
-      path_length_cm: "Distância (cm)"
+      target_quadrant_time_s: "Tempo Quadrante (Toca)"     # up to the entry (or the ceiling)
+      outside_quadrant_time_s: "Tempo Quadrante (Fora)"     # up to the entry (or the ceiling)
+      path_length_cm: "Distância (cm)"                       # up to the entry (or the ceiling)
 
 app:
   columns: {}                      # only if the unified file's headers differ (see §3.1)
@@ -160,8 +162,8 @@ app:
 | `encounter_censored`, `entry_censored` | Optional yes/no columns; ORed with "value ≥ `censor_at_s`". |
 | `primary_errors`, `total_errors` | Error counts (latencies sheet). |
 | `strategy` | Strategy label (strategy sheet). |
-| `probe_score`, `first_error_latency_s`, `attempts` | Probe sheet. |
-| `target_quadrant_time_s`, `outside_quadrant_time_s`, `path_length_cm` | Spatial sheet (§4.3). |
+| `first_hole_score`, `first_error_latency_s`, `attempts` | The `probe` sheet. `probe_score` is accepted as the old name of `first_hole_score`. |
+| `target_quadrant_time_s`, `outside_quadrant_time_s`, `path_length_cm` | Spatial sheet (§4.3). The lab measures all three **up to the burrow entry**, or up to the ceiling when the rat never enters. |
 
 Optional per sheet: `encoding`, `delimiter` (csv), `header_row`, `censor_at_s`. A mistake in the file
 (unknown sheet or field, a column the sheet does not have, a label the map cannot place) stops the
@@ -248,10 +250,11 @@ How the sheet is read, so a wrong guess is visible rather than silent:
   for it. The titles are the next row and the animals start under it. `--block-row`, `--header-row`,
   `--first-data-row` and `--animal-column` (a letter or a title) override each position.
 * **Columns** are mapped by title, **first rule wins**, on the title folded to lower-case letters and
-  digits (accents, spaces and punctuation ignored): *Latência (Entrada)* → entry latency (this rule is
-  tried before the next one, which would also take it); any other *Latência* → encounter latency;
-  *Estratégia*; *Tempo Quadrante (Toca)* → target quadrant; *(Fora)* → outside quadrant; *Score* →
-  probe score; *Distância* → path length (cm). `--column-map file.json|yaml` (`field: [regex, …]`)
+  digits (accents, spaces and punctuation ignored), **by the words and not by their order**: any title
+  with *entrada* / *entry* (*Latência (Entrada)*, *Entrada (Latência)*) → entry latency; *nose*,
+  *poke*, *encontro* → encounter latency; a **bare** *Latência* is the encounter only when the block
+  has no other candidate for it; *Estratégia*; *Tempo Quadrante (Toca)* → target quadrant; *(Fora)* →
+  outside quadrant; *Score* → first-hole score; *Distância* → path length (cm). `--column-map file.json|yaml` (`field: [regex, …]`)
   adds rules that are tried **first**. A title that matches nothing, or a second title for the same
   field in one block, is **listed with its cell address** and ignored.
 * **Cells** accept seconds (`83.5`, `83,5`), clock times (`1:05`, an Excel time) and blanks. A blank
@@ -263,8 +266,11 @@ How the sheet is read, so a wrong guess is visible rather than silent:
   `subject`, `trial`, `day`), built from the identity — never from the row order. With `--video-dir`
   the report says how many of those files exist. The matching reads the same fields back from the
   app's file names (§2).
-* **Checks that cost nothing**: the entry latency should equal *Toca + Fora* (the lab's rule) — the
-  report counts the trials where it does; and an entry before the encounter is flagged.
+* **Checks that cost nothing**: on the lab's sheet *Tempo Quadrante (Toca)* + *(Fora)* = the entry
+  latency (the rat is timed up to the entry, or up to the ceiling when it never enters). The report
+  counts the trials where it does and lists **by row** (day and trial, never a value) those where it
+  differs by more than 0.5 s — a typing slip, or a trial scored with another stop rule. An entry
+  before the encounter is flagged too.
 
 `--censor-at` (default 240) goes into the mapping as the ceiling of the latencies sheet.
 
@@ -288,6 +294,17 @@ that cannot be found is **listed in the report notes** and left blank — the re
 skips a metric. If the censoring flags (`barnes_*_censored`) are missing, they are **derived** as
 `latency >= 240 s` (the lab sheet's `censor_at_s`) so a ceiling value never counts as an observation;
 the notes say how many were derived.
+
+`validate` (and `recompute`, §3.2) take `--split-file split.json` too: the animals of its
+**validation** set are then **left out** of the comparison, and the report says how many videos
+were. `--reveal-validation` includes them — once, when the choice of thresholds is final. Without
+`--split-file`, `--reveal-validation` is refused. The validation animals stay untouched whatever
+mode you run.
+
+If a unified report has rows from both vocabularies (an older v2 summary and a newer 8.1 one), each
+renamed metric is read **row by row**: where the v2 column is empty the 8.1 column is used, and the
+notes count the rows that came from the fallback. A v2 value is never replaced. The 8.1 path length
+stops at the entry, so for it the notes say how many rows have only that value.
 
 ### 3.2 `recompute` — re-run the analysis only
 
@@ -325,7 +342,12 @@ individual report, it works in the arena's local pixel space and uses the report
   and its frame rate and any warning; a recording none of them can date is **refused**.
 * Multi-aquarium trajectories are skipped (Barnes is one arena per video).
 
-Without `--mapping` it only writes the recomputed table (`app_results` sheet).
+Without `--mapping` it only writes the recomputed table (`app_results` sheet). With `--mapping` and
+`--split-file`, the validation animals are **not analysed at all** unless `--reveal-validation` is
+given (§3.1).
+
+When the analysis reports only the 8.1 `entry_path_length_cm`, the recomputed `path_length_cm` runs
+from the START to the entry rather than over the whole trial: the notes say so, once.
 
 Without `--project` the project's Barnes block is unknown, so the `BarnesParams` defaults apply
 (18 holes — the metrics use the count the ROI names describe and warn if it differs — and a 184 cm
@@ -360,7 +382,7 @@ python scripts/barnes_validation.py calibrate `
 
    | Group | Parameters (current default → default grid) | Judged on |
    |---|---|---|
-   | `visits` | `visit_min_cover` (0.3 → 0.2, 0.3, 0.4, 0.5); `visit_enter_frames` (2 → 1, 2, 3); `visit_exit_frames` (3 → 2, 3, 5) — 36 candidates | encounter-latency MAD **and the number of pairs the two sides disagree on being censored**, primary/total-error MAD, probe score / attempts / first-error MAD |
+   | `visits` | `visit_min_cover` (0.3 → 0.2, 0.3, 0.4, 0.5); `visit_enter_frames` (2 → 1, 2, 3); `visit_exit_frames` (3 → 2, 3, 5) — 36 candidates | encounter-latency MAD **and the number of pairs the two sides disagree on being censored**, primary/total-error MAD, first-hole score / attempts / first-error MAD |
    | `entry` | `entry_min_cover` (0.5 → 0.4, 0.5, 0.65); `entry_max_visible_fraction` (0.35 → 0.25, 0.35, 0.5); `entry_hold_s` (0.5 → 0.3, 0.5, 1.0); `entry_absent_s` (3.0 → 2, 3, 5) — 81 candidates | entry-latency MAD and the number of pairs the two sides disagree on being censored |
    | `strategy` | `center_radius_ratio` (0.5 → 0.4, 0.5, 0.6); `strategy_direct_max_errors` (3 → 2, 3, 4); `strategy_serial_min_adjacent_fraction` (⅔ → 0.5, ⅔, 0.8); `strategy_serial_max_center_crossings` (1 → 0, 1, 2) — 81 candidates | share of strategies that differ from the lab's |
 
@@ -451,12 +473,13 @@ In the `--out` folder:
 * Counts of what was compared are always shown: pairs, lab blanks, app blanks, and the app's
   `status` of the matched rows (`ok`, or e.g. `unavailable:layout_unresolved` — a row the app could
   not compute is *visible*, not dropped).
-* **`--censor-at`** (validate / recompute / calibrate; the mapping's value, else 240) is applied to
-  **both** sides before anything is compared. The lab's 180 s sheet and the protocol's 240 s differ,
+* **`--censor-at`** (validate / recompute / calibrate; else the mapping's `censor_at_s`, else 240) is
+  applied to **both** sides before anything is compared. The lab's 180 s sheet and the protocol's 240 s differ,
   and the app may have run with a different `max_trial_s`: every app latency at or above the ceiling
   is flagged censored (a flag the app already set is never lowered) and values above it are set to
   it, so a 200 s measurement is, by the lab's rule, a rat that had not found the hole. In `recompute`
-  and `calibrate` the same number is also the analysis' own `max_trial_s`. The report prints how many
+  and `calibrate` the same number — taken from the mapping when `--censor-at` is not given — is also
+  the analysis' own `max_trial_s`, so the trial really closes there. The report prints how many
   values the ceiling changed.
 * **Trials are matched by (group, animal, day, trial)** and the trial comes from the file name or the
   project metadata, never from the row order (§2).
@@ -507,14 +530,16 @@ Three blocks per latency, in this order of importance:
   label. Pairs where the lab label is blank or unmapped, or the app produced none (a trial with no
   hole visit), are counted separately. Landis & Koch's bands (0.41–0.60 moderate, 0.61–0.80
   substantial, > 0.80 almost perfect) are the usual convention.
-* **Probe**: exact-agreement rate of the first-hole score (and of attempts, with MAD and Spearman);
+* **First-hole score and probe**: exact-agreement rate of the first-hole score (every trial) and of
+  attempts, with MAD and Spearman;
   for the first-error latency, how many trials have both, neither, or only one side present, then
   the usual Bland–Altman/ICC on the trials with both.
 * **Spatial** (the `spatial` sheet): bias, limits of agreement, MAD, ICC(2,1) and Spearman ρ of the
   time in the target quadrant (*Tempo Quadrante (Toca)*), the time **outside** it (*(Fora)*, once the
-  app writes `outside_quadrant_time_s`) and the path length in cm. The lab's rule is *Toca + Fora =
-  entry latency*: if the lab measures them up to the entry, compare with the app's values up to the
-  entry (the 8.1 `barnes_entry_path_cm`), not with a whole-trial value.
+  app writes `outside_quadrant_time_s`) and the path length in cm. The lab measures all
+  three **up to the burrow entry** (or the ceiling when the rat never enters) and *Toca + Fora =
+  entry latency* on its sheet (§3.0 flags the rows where it does not): compare them with the app's
+  values up to the entry (the 8.1 `barnes_entry_path_cm`), not with a whole-trial value.
 * **START offset** (app START − manual START, seconds): mean, median, SD, extremes, 5th/95th
   percentiles and the share of trials within ±0.5, ±1 and ±2 s. A systematic offset of a second or
   more inflates every latency by the same amount and is the first thing to rule out; a large spread
@@ -561,7 +586,7 @@ These are not statistics the tool can settle; the `pairs_*` tabs tell you which 
 `3_CoordMovimento_*`, `3c_Objetos_*`, unified report or project exist for them on the machine that
 holds the lab data — and the tool only reads the app's results, so there is nothing to compare with
 the lab's sheet. Producing them means running detection with the rat weight over all 45 videos,
-which takes hours and was **not started** (it is the maintainer's decision, §7.3). No lab value is
+which takes hours and was **not started**: the lab's videos are processed by the user themself, with the recipe of §7.2 (time estimate in §7.3). No lab value is
 quoted anywhere in this repository; the numbers below describe the *corpus*, not any animal.
 
 ### 7.1 The corpus (aggregate facts)
@@ -582,36 +607,81 @@ The split the user chose is 39 / 3 / 3 videos = **13 calibration animals, 1 test
 validation animal**, seeded: `--split-by subject --test-subjects 1 --validation-subjects 1 --seed 1`.
 It is written to `split.json` so TASK-089 S8 (the nose-poke rule) reuses the same animals.
 
-### 7.2 How to produce the baseline
+### 7.2 How to produce the baseline (a recipe to follow on your own)
 
-1. **Import the sheet** (seconds): `import-wide` (§3.0) with `--group GC --days 1 --censor-at 180
-   --video-dir <the 45 videos>`. Read `import_report.md`: the unmapped columns and the unreadable
-   cells are listed by address; "Videos in …: 45 of 45" confirms the names.
-2. **Create the project in the app** (manual, once): a *pre-recorded* project over the 45 videos with
-   the rat weight, the Barnes protocol and the 18-hole table, and the arena and ROIs named as in
-   `CONTRACTS.md` (`toca`, `quadrante_alvo`, `buraco_±NN`, …). The ROIs are the contract — the tool
-   takes the number of holes from their names.
-3. **Process the batch** in the app (detection + tracking + recorder + analysis), then generate the
-   unified report. This is the long step.
-4. **Baseline with the current rule**, calibration and test sets only — the validation animal stays
-   untouched (no `--reveal-validation`):
+Everything below is done by you, on the machine that holds the videos. Nothing is copied into the
+repository. Replace the folders by yours (`C:\lab\...` for the lab's files, `C:\Projetos\Barnes`
+for the project).
 
-   ```powershell
-   python scripts/barnes_validation.py calibrate `
-     --mapping C:\lab\import\lab_mapping.yaml `
-     --results-root C:\Projetos\Barnes --project C:\Projetos\Barnes `
-     --split-by subject --test-subjects 1 --validation-subjects 1 --seed 1 `
-     --censor-at 180 --grid pinned.yaml --out C:\lab\baseline
-   ```
+**Step 1 — import the lab's sheet (seconds).**
 
-   `pinned.yaml` lists each searched parameter with **one** value, its current one (the table in
-   §3.3: `visit_min_cover: [0.3]`, `visit_enter_frames: [2]`, …): a file you give is *merged over*
-   the default grid, so an empty file would still search everything. With one candidate per group
-   nothing is searched, and `report.md` holds the **default-parameter** numbers on the calibration
-   and the test animals, with `split.json` the three sets. `validate` reads the same lab sheets
-   straight from an existing unified report, without recomputing.
-5. Copy only the **aggregate** figures (bias, limits of agreement, MAD, ICC, kappa, agreement rates)
-   into this section — never a per-animal row of `pairs_*`.
+```powershell
+python scripts/barnes_validation.py import-wide `
+  --lab-file "C:\lab\Treinos - Barnes.xlsx" `
+  --group GC --days 1 --censor-at 180 `
+  --video-dir C:\lab\VideosGC-Dia1 `
+  --out C:\lab\import
+```
+
+Read `C:\lab\import\import_report.md`: "Videos in …: 45 of 45" confirms the names; the unmapped
+titles and unreadable cells are listed by cell address; the *Toca + Fora* section lists the rows
+(day and trial) where it differs from the entry latency, to be looked at in the sheet.
+
+**Step 2 — create the project in the app (manual, once).**
+
+1. Project wizard → **pre-recorded** project over the 45 videos. In **Experiment Profile** choose
+   **Animal model: Rodent** and **Protocol: Barnes maze (rodents)** (or the **Barnes maze (rat)**
+   template); table diameter 184 cm; the rat weight (`best_det_topdown_rat_v2`, classes `arena`,
+   `experimenter`, `rat`, `start_box`, `rat` is the subject).
+2. Once the trial dimension of TASK-089 (S1/S2) is in your build, give the project the trial
+   pattern `-(\d+)\.\w+$` (the trial is the number before the extension: `GC12-3.mp4` → 3). Before
+   that, leave it: the matching reads the trial out of the file name by itself
+   (`match.name_pattern` in the generated mapping).
+3. **Zones** tab → **Barnes assistant** (guide: `docs/wiki/user-guide/BARNES_MAZE.md` §2): detect
+   the table, click the escape hole, confirm **18 holes**, trial type **Training**, **Apply**, then
+   **Apply to other videos…** to copy the layout (the burrow is the same in all 45 trials of day
+   1). The ROIs `toca`, `quadrante_alvo`, `buraco_±NN`, `buraco_oposto` must keep their names —
+   the metrics read them.
+
+**Step 3 — process the batch (the long step).** In the app, start the batch: detection, tracking,
+recording and analysis of the 45 videos, then generate the **unified report** (it is the same
+`barnes_*` columns `validate` reads). Plan for 1–2 hours (§7.3).
+
+**Step 4 — the baseline with the current thresholds.** Only the calibration and the test animals
+are looked at; the validation animal stays untouched (no `--reveal-validation`).
+
+```powershell
+python scripts/barnes_validation.py calibrate `
+  --mapping C:\lab\import\lab_mapping.yaml `
+  --results-root C:\Projetos\Barnes --project C:\Projetos\Barnes `
+  --split-by subject --test-subjects 1 --validation-subjects 1 --seed 1 `
+  --censor-at 180 --grid C:\lab\pinned.yaml --out C:\lab\baseline
+```
+
+`pinned.yaml` lists each searched parameter with **one** value, its current one (the table in §3.3:
+`visit_min_cover: [0.3]`, `visit_enter_frames: [2]`, …): a file you give is *merged over* the
+default grid, so an empty file would still search everything. With one candidate per group nothing
+is searched, and `report.md` holds the **default-parameter** numbers on the calibration and the
+test animals, with `split.json` holding the three sets.
+
+**Step 5 — compare straight from the unified report (seconds)**, keeping the validation animal out
+with the same split:
+
+```powershell
+python scripts/barnes_validation.py validate `
+  --mapping C:\lab\import\lab_mapping.yaml `
+  --unified C:\Projetos\Barnes\unified_reports\total `
+  --split-file C:\lab\baseline\split.json --censor-at 180 --out C:\lab\validate_baseline
+```
+
+**Step 6 — calibrate.** Repeat step 4 without `--grid` (the default grid; hours — size it first, §7.3)
+or with a grid file of your own, with `--split-file C:\lab\baseline\split.json` so the same animals
+stay in the same sets. Read the **test** section of `report.md` only. When the thresholds are final,
+run it **once** more with `--reveal-validation`.
+
+**Step 7 — what may leave the lab.** Copy only the **aggregate** figures (bias, limits of agreement,
+MAD, ICC, kappa, agreement rates) into this section — never a per-animal row of `pairs_*`,
+`lab_long.csv` or `comparison.xlsx`.
 
 ### 7.3 Estimated time (not measured)
 
