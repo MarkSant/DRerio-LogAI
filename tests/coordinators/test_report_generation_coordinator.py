@@ -1430,3 +1430,60 @@ class TestMultiAquariumCarriesItsAquarium:
 
         assert context.call_args.kwargs["aquarium_id"] == 0
         assert "protocol_inputs" not in context.call_args.kwargs
+
+
+# --- summary geometry without a tank size (INVENTORY B2) -----------------------
+
+_ARENA = [(40, 40), (600, 40), (600, 440), (40, 440)]
+_ROI = [(40, 40), (320, 40), (320, 440), (40, 440)]
+
+
+def test_summary_geometry_warps_with_the_project_tank(coordinator):
+    px_x, px_y, poly, video_h, rois, colors, cal = coordinator._prepare_summary_geometry(
+        _ARENA,
+        [_ROI],
+        ["Esquerda"],
+        [(255, 0, 0)],
+        {"aquarium_width_cm": 20.0, "aquarium_height_cm": 15.0},
+    )
+
+    assert cal is not None and cal.homography_matrix is not None
+    assert (px_x, px_y) == pytest.approx((600 / 20.0, 450 / 15.0))
+    assert video_h == 450
+    assert [r.name for r in rois] == ["Esquerda"]
+    assert colors == {"Esquerda": (255, 0, 0)}
+
+
+def test_summary_geometry_falls_back_to_the_videos_own_tank(coordinator):
+    """No project tank: the video's metadata decides, as in the individual report."""
+    px_x, px_y, _poly, video_h, _rois, _colors, cal = coordinator._prepare_summary_geometry(
+        _ARENA,
+        [_ROI],
+        ["Esquerda"],
+        [(255, 0, 0)],
+        {"aquarium_width_cm": 0, "aquarium_height_cm": 0},
+        metadata={"aquarium_width_cm": 30.0, "aquarium_height_cm": 30.0},
+    )
+
+    assert cal is not None and cal.homography_matrix is not None
+    assert (px_x, px_y) == pytest.approx((20.0, 20.0))
+    assert video_h == 600
+
+
+def test_summary_geometry_without_any_tank_stays_in_pixels(coordinator):
+    """0 x 0 is documented as "no calibration": a pixel-unit summary, never a crash.
+
+    It used to divide by zero, so every summary failed and the unified report came
+    out empty with only a log warning.
+    """
+    px_x, px_y, poly, video_h, rois, _colors, cal = coordinator._prepare_summary_geometry(
+        _ARENA, [_ROI], ["Esquerda"], [(255, 0, 0)], {}
+    )
+
+    assert cal is None
+    assert (px_x, px_y) == (1.0, 1.0)
+    assert poly == [[40.0, 40.0], [600.0, 40.0], [600.0, 440.0], [40.0, 440.0]]
+    # The arena's bottom edge: the geotaxis floor the individual report uses too.
+    assert video_h == 440
+    assert [r.name for r in rois] == ["Esquerda"]
+    assert rois[0].geometry.bounds == (40.0, 40.0, 320.0, 440.0)

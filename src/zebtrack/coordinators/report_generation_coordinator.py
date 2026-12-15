@@ -63,6 +63,23 @@ if TYPE_CHECKING:
 log = structlog.get_logger()
 
 
+def _positive_float(value: object) -> float | None:
+    """``value`` as a float when it is a finite number > 0, else ``None``."""
+    if isinstance(value, bool):
+        return None
+    try:
+        number = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) and number > 0 else None
+
+
+def _entry_metadata(entry: object) -> dict | None:
+    """The video entry's ``metadata`` dict, when it has one."""
+    meta = entry.get("metadata") if isinstance(entry, dict) else None
+    return meta if isinstance(meta, dict) else None
+
+
 class ReportGenerationCoordinator(BaseCoordinator, UnifiedReportMixin):
     """Coordinator for all report generation workflows.
 
@@ -827,6 +844,7 @@ class ReportGenerationCoordinator(BaseCoordinator, UnifiedReportMixin):
             aq_zone.roi_names,
             aq_zone.roi_colors,
             calib,
+            metadata=_entry_metadata(video),
         )
 
         aq_meta = {
@@ -932,6 +950,7 @@ class ReportGenerationCoordinator(BaseCoordinator, UnifiedReportMixin):
                 list(zone_data.roi_names),
                 list(zone_data.roi_colors),
                 calib,
+                metadata=_entry_metadata(video),
             )
 
             meta = self.project_manager.get_metadata_for_experiment(
@@ -1329,20 +1348,51 @@ class ReportGenerationCoordinator(BaseCoordinator, UnifiedReportMixin):
         r_names: list,
         r_colors: list,
         calib: dict,
+        metadata: dict | None = None,
     ) -> tuple:
-        """Common geometry preparation for summary generation."""
+        """Common geometry preparation for summary generation.
+
+        The tank size comes from the project calibration, else from the video's own
+        metadata (the individual report's order of fallbacks). With neither, the
+        project declared "no calibration" (0 x 0 is a valid wizard value): the
+        summary stays in pixel units, px/cm = 1.0, as the individual report does,
+        instead of dividing by zero and losing every summary and the unified report.
+        """
         import numpy as _np  # lazy: only needed for Calibration constructor
 
-        w_cm = calib.get("aquarium_width_cm", 0)
-        h_cm = calib.get("aquarium_height_cm", 0)
-        cal = Calibration(_np.array(poly), w_cm, h_cm)
-        _video_w, video_h = cal.target_dims_px
-        px_x, px_y = cal.pixel_per_cm_ratio
-        poly_warped = cal.transform_points(poly)
+        w_cm = _positive_float(calib.get("aquarium_width_cm"))
+        h_cm = _positive_float(calib.get("aquarium_height_cm"))
+        if (w_cm is None or h_cm is None) and metadata:
+            w_cm = _positive_float(metadata.get("aquarium_width_cm"))
+            h_cm = _positive_float(metadata.get("aquarium_height_cm"))
+
+        cal: Calibration | None = None
+        if w_cm is not None and h_cm is not None and len(poly) >= 3:
+            cal = Calibration(_np.array(poly), w_cm, h_cm)
+        if cal is None or cal.homography_matrix is None:
+            log.warning(
+                "report_generation.summary.no_calibration",
+                reason="tank size missing" if cal is None else "arena corners not found",
+                units="px",
+            )
+            cal = None
+            px_x, px_y = 1.0, 1.0
+            all_points = [p for shape in (poly, *r_polys) for p in shape]
+            video_h = int(max((float(y) for _x, y in all_points), default=0.0))
+        else:
+            _video_w, video_h = cal.target_dims_px
+            px_x, px_y = cal.pixel_per_cm_ratio
+
+        def _transform(points: list) -> list:
+            if cal is None:
+                return [[float(x), float(y)] for x, y in points]
+            return cal.transform_points(points)
+
+        poly_warped = _transform(poly)
 
         rois: list[ROI] = []
         for i, r_poly in enumerate(r_polys):
-            wp = cal.transform_points(r_poly)
+            wp = _transform(r_poly)
             name = r_names[i] if i < len(r_names) else f"ROI {i + 1}"
             roi = build_roi_from_polygon(
                 name, [(float(x), float(y)) for x, y in wp], coordinate_space="px"

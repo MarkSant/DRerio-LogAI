@@ -104,9 +104,9 @@ LEGACY_FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "legacy" / "
 #: Pre-recorded project: two groups, a longitudinal subject (same stem on two
 #: days), and one ROI per video so that every animal has different numbers.
 ARENA = [(40, 40), (600, 40), (600, 440), (40, 440)]
-# Every project declares its tank. With the default 0 x 0 ("no calibration") the
-# per-video summaries fail on a division by zero and the unified report comes out
-# empty, which a golden would then pin as correct (finding in INVENTORY.md).
+# Every project declares its tank, as the wizard does; the cm-calibrated summary path
+# is the one these goldens pin. The single video declares none (0 x 0, "no
+# calibration"), so its summary is the pixel-unit one (INVENTORY.md B2).
 TANK_CM = (20.0, 15.0)
 PRERECORDED_VIDEOS: tuple[tuple[str, str, int, int, list[tuple[int, int]], str], ...] = (
     ("Dia_1/CTRL_1.mp4", "CTRL", 1, 1, [(40, 40), (320, 40), (320, 440), (40, 440)], "Esquerda"),
