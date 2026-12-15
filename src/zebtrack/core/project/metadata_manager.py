@@ -469,18 +469,25 @@ class MetadataManager:
 
     @staticmethod
     def _child_dirs(folder: Path, *, root: bool = False) -> list[os.DirEntry[str]]:
-        """The sub-folders of ``folder``; an unreadable folder has none."""
+        """The sub-folders of ``folder``; an unreadable folder has none.
+
+        An unreadable folder hides whatever sessions it holds, so it is a warning
+        at every level (``project.scan.folder_unreadable``). Only a project root
+        that does not exist yet is expected, and stays a debug line.
+        """
         try:
             # ``with``: an open iterator keeps the folder locked on Windows (A8-003).
             with os.scandir(folder) as scan:
                 return [entry for entry in scan if entry.is_dir()]
-        except OSError:
-            if root:
+        except OSError as exc:
+            if root and isinstance(exc, FileNotFoundError):
                 log.debug(
                     "project.scan.hierarchical_root_scan_failed",
                     project_path=str(folder),
                     exc_info=True,
                 )
+            else:
+                log.warning("project.scan.folder_unreadable", folder=str(folder), error=str(exc))
             return []
 
     @staticmethod

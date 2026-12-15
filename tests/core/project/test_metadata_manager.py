@@ -508,6 +508,41 @@ class TestCompletedTrials:
             (1, "Ctrl", "1")
         }
 
+    @pytest.mark.parametrize("level", ["Grupo_Ctrl", "Dia_01", "Sujeito_01"])
+    def test_an_unreadable_folder_is_a_warning_at_every_level(self, tmp_path, monkeypatch, level):
+        """Hub review #10: a folder that cannot be listed hides its sessions, so it is
+        reported wherever it is, not only at the project root."""
+        import os
+
+        import structlog.testing
+
+        self._cell(tmp_path, "Sujeito_01", 1, 2, 3)
+        blocked = {
+            "Grupo_Ctrl": tmp_path / "Grupo_Ctrl",
+            "Dia_01": tmp_path / "Grupo_Ctrl" / "Dia_01",
+            "Sujeito_01": tmp_path / "Grupo_Ctrl" / "Dia_01" / "Sujeito_01",
+        }[level]
+        real_scandir = os.scandir
+
+        def scandir(path):
+            if Path(path) == blocked:
+                raise PermissionError("denied")
+            return real_scandir(path)
+
+        monkeypatch.setattr(os, "scandir", scandir)
+        with structlog.testing.capture_logs() as logs:
+            assert MetadataManager.get_completed_sessions(tmp_path, project_data=self.LIVE) == set()
+
+        warnings = [e for e in logs if e["event"] == "project.scan.folder_unreadable"]
+        assert [(e["log_level"], e["folder"]) for e in warnings] == [("warning", str(blocked))]
+
+    def test_a_missing_project_root_is_not_a_warning(self, tmp_path):
+        import structlog.testing
+
+        with structlog.testing.capture_logs() as logs:
+            assert MetadataManager.get_completed_trials(tmp_path / "nowhere") == set()
+        assert [e for e in logs if e["log_level"] == "warning"] == []
+
     def test_a_session_outside_any_trial_does_not_count_with_trials(self, tmp_path):
         self._session(tmp_path, "Grupo_Ctrl", "Dia_01", "Sujeito_01", "live_1")
 

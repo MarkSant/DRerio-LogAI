@@ -9043,6 +9043,14 @@ _load_registry()"
     tests:
       - tests/core/project/test_metadata_manager.py
     mutations:
+      - id: unreadable-folder-silent
+        description: "uma pasta ilegivel abaixo da raiz volta a ser ignorada em silencio"
+        find: 'log.warning("project.scan.folder_unreadable", folder=str(folder), error=str(exc))'
+        replace: "pass"
+      - id: missing-root-warns
+        description: "a raiz de um projeto ainda sem pastas passa a ser um aviso"
+        find: "if root and isinstance(exc, FileNotFoundError):"
+        replace: "if False:"
       - id: one-trial-completes-the-cell
         description: "uma unica tentativa passa a completar a celula"
         find: "done = required <= MetadataManager._completed_trials_of_subject(subject_dir)"
