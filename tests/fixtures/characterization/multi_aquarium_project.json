@@ -13,10 +13,10 @@
     "frame_crop_box": null,
     "group": "CTRL",
     "parquet_files": {
-     "summary": "<ROOT>/project/Grupo_CTRL/Dia_01/Sujeito_01/DUAL_01_aq1_summary.parquet",
-     "trajectory": "<ROOT>/project/Grupo_CTRL/Dia_01/Sujeito_01/3_CoordMovimento_DUAL_01_aquarium_1.parquet"
+     "summary": "<ROOT>/project/DUAL_01/Grupo_CTRL/Dia_01/Sujeito_1/DUAL_01_aq1_summary.parquet",
+     "trajectory": "<ROOT>/project/DUAL_01/Grupo_CTRL/Dia_01/Sujeito_1/3_CoordMovimento_DUAL_01_aquarium_1.parquet"
     },
-    "results_dir": "<ROOT>/project/Grupo_CTRL/Dia_01/Sujeito_01",
+    "results_dir": "<ROOT>/project/DUAL_01/Grupo_CTRL/Dia_01/Sujeito_1",
     "subject_id": "1"
    },
    "1": {
@@ -24,10 +24,10 @@
     "frame_crop_box": null,
     "group": "CBD",
     "parquet_files": {
-     "summary": "<ROOT>/project/Grupo_CBD/Dia_01/Sujeito_02/DUAL_01_aq2_summary.parquet",
-     "trajectory": "<ROOT>/project/Grupo_CBD/Dia_01/Sujeito_02/3_CoordMovimento_DUAL_01_aquarium_2.parquet"
+     "summary": "<ROOT>/project/DUAL_01/Grupo_CBD/Dia_01/Sujeito_2/DUAL_01_aq2_summary.parquet",
+     "trajectory": "<ROOT>/project/DUAL_01/Grupo_CBD/Dia_01/Sujeito_2/3_CoordMovimento_DUAL_01_aquarium_2.parquet"
     },
-    "results_dir": "<ROOT>/project/Grupo_CBD/Dia_01/Sujeito_02",
+    "results_dir": "<ROOT>/project/DUAL_01/Grupo_CBD/Dia_01/Sujeito_2",
     "subject_id": "2"
    }
   },
@@ -100,7 +100,7 @@
      ]
     }
    },
-   "project/Grupo_CBD/Dia_01/Sujeito_02/1_ProcessingArea_DUAL_01_aquarium_2.parquet": {
+   "project/DUAL_01/Grupo_CBD/Dia_01/Sujeito_2/1_ProcessingArea_DUAL_01_aquarium_2.parquet": {
     "columns": [
      "x",
      "y"
@@ -121,7 +121,7 @@
      ]
     }
    },
-   "project/Grupo_CBD/Dia_01/Sujeito_02/2_AreasOfInterest_DUAL_01_aquarium_2.parquet": {
+   "project/DUAL_01/Grupo_CBD/Dia_01/Sujeito_2/2_AreasOfInterest_DUAL_01_aquarium_2.parquet": {
     "columns": [
      "roi_name",
      "point_index",
@@ -156,7 +156,7 @@
      ]
     }
    },
-   "project/Grupo_CBD/Dia_01/Sujeito_02/3_CoordMovimento_DUAL_01_aquarium_2.parquet": {
+   "project/DUAL_01/Grupo_CBD/Dia_01/Sujeito_2/3_CoordMovimento_DUAL_01_aquarium_2.parquet": {
     "columns": [
      "timestamp",
      "frame",
@@ -174,7 +174,7 @@
     ],
     "rows": 12
    },
-   "project/Grupo_CBD/Dia_01/Sujeito_02/3c_Objetos_DUAL_01_aquarium_2.parquet": {
+   "project/DUAL_01/Grupo_CBD/Dia_01/Sujeito_2/3c_Objetos_DUAL_01_aquarium_2.parquet": {
     "columns": [
      "frame",
      "timestamp",
@@ -192,7 +192,7 @@
     ],
     "rows": 24
    },
-   "project/Grupo_CBD/Dia_01/Sujeito_02/4_Relatorio_CBD_2_Dia1.docx": [
+   "project/DUAL_01/Grupo_CBD/Dia_01/Sujeito_2/4_Relatorio_CBD_2_Dia1.docx": [
     [
      "Heading 1",
      "Analysis Report - DUAL_01"
@@ -234,7 +234,7 @@
      "Validation Details"
     ]
    ],
-   "project/Grupo_CBD/Dia_01/Sujeito_02/4_Relatorio_CBD_2_Dia1.xlsx": {
+   "project/DUAL_01/Grupo_CBD/Dia_01/Sujeito_2/4_Relatorio_CBD_2_Dia1.xlsx": {
     "sheet_names": [
      "Sheet1",
      "por_animal"
@@ -498,7 +498,7 @@
      }
     }
    },
-   "project/Grupo_CBD/Dia_01/Sujeito_02/DUAL_01_aq2_summary.parquet": {
+   "project/DUAL_01/Grupo_CBD/Dia_01/Sujeito_2/DUAL_01_aq2_summary.parquet": {
     "columns": [
      "experiment_id",
      "video_name",
@@ -569,7 +569,7 @@
     ],
     "rows": 1
    },
-   "project/Grupo_CTRL/Dia_01/Sujeito_01/1_ProcessingArea_DUAL_01_aquarium_1.parquet": {
+   "project/DUAL_01/Grupo_CTRL/Dia_01/Sujeito_1/1_ProcessingArea_DUAL_01_aquarium_1.parquet": {
     "columns": [
      "x",
      "y"
@@ -590,7 +590,7 @@
      ]
     }
    },
-   "project/Grupo_CTRL/Dia_01/Sujeito_01/2_AreasOfInterest_DUAL_01_aquarium_1.parquet": {
+   "project/DUAL_01/Grupo_CTRL/Dia_01/Sujeito_1/2_AreasOfInterest_DUAL_01_aquarium_1.parquet": {
     "columns": [
      "roi_name",
      "point_index",
@@ -625,7 +625,7 @@
      ]
     }
    },
-   "project/Grupo_CTRL/Dia_01/Sujeito_01/3_CoordMovimento_DUAL_01_aquarium_1.parquet": {
+   "project/DUAL_01/Grupo_CTRL/Dia_01/Sujeito_1/3_CoordMovimento_DUAL_01_aquarium_1.parquet": {
     "columns": [
      "timestamp",
      "frame",
@@ -643,7 +643,7 @@
     ],
     "rows": 12
    },
-   "project/Grupo_CTRL/Dia_01/Sujeito_01/3c_Objetos_DUAL_01_aquarium_1.parquet": {
+   "project/DUAL_01/Grupo_CTRL/Dia_01/Sujeito_1/3c_Objetos_DUAL_01_aquarium_1.parquet": {
     "columns": [
      "frame",
      "timestamp",
@@ -661,7 +661,7 @@
     ],
     "rows": 24
    },
-   "project/Grupo_CTRL/Dia_01/Sujeito_01/4_Relatorio_CTRL_1_Dia1.docx": [
+   "project/DUAL_01/Grupo_CTRL/Dia_01/Sujeito_1/4_Relatorio_CTRL_1_Dia1.docx": [
     [
      "Heading 1",
      "Analysis Report - DUAL_01"
@@ -703,7 +703,7 @@
      "Validation Details"
     ]
    ],
-   "project/Grupo_CTRL/Dia_01/Sujeito_01/4_Relatorio_CTRL_1_Dia1.xlsx": {
+   "project/DUAL_01/Grupo_CTRL/Dia_01/Sujeito_1/4_Relatorio_CTRL_1_Dia1.xlsx": {
     "sheet_names": [
      "Sheet1",
      "por_animal"
@@ -967,7 +967,7 @@
      }
     }
    },
-   "project/Grupo_CTRL/Dia_01/Sujeito_01/DUAL_01_aq1_summary.parquet": {
+   "project/DUAL_01/Grupo_CTRL/Dia_01/Sujeito_1/DUAL_01_aq1_summary.parquet": {
     "columns": [
      "experiment_id",
      "video_name",
@@ -1517,74 +1517,6 @@
         "Analysis Window Stop (s)"
        ],
        [
-        "CTRL",
-        "1",
-        1,
-        "DUAL_01_aq1",
-        1,
-        true,
-        "<DATETIME>",
-        9.030501,
-        "lateral",
-        7.090168,
-        0,
-        1,
-        0,
-        0,
-        9.30754,
-        8.333333,
-        1.5,
-        0,
-        8.333333,
-        33.333333,
-        58.333333,
-        0,
-        0,
-        1,
-        0,
-        false,
-        true,
-        0,
-        28.924078,
-        3.664342,
-        8.574717,
-        2.162738,
-        3.545084,
-        2.090922,
-        "Red",
-        0,
-        0,
-        1,
-        3.425827,
-        1,
-        0.970371,
-        4.402844,
-        1.5,
-        0,
-        2,
-        18.181818,
-        2.512464,
-        23.79012,
-        12,
-        0,
-        0,
-        111,
-        1,
-        111,
-        100,
-        null,
-        null,
-        12,
-        1,
-        12,
-        "DUAL_01",
-        null,
-        null,
-        null,
-        null,
-        null
-       ],
-       [
         "CBD",
         "2",
         1,
@@ -1633,6 +1565,74 @@
         9.090909,
         2.451365,
         23.491151,
+        12,
+        0,
+        0,
+        111,
+        1,
+        111,
+        100,
+        null,
+        null,
+        12,
+        1,
+        12,
+        "DUAL_01",
+        null,
+        null,
+        null,
+        null,
+        null
+       ],
+       [
+        "CTRL",
+        "1",
+        1,
+        "DUAL_01_aq1",
+        1,
+        true,
+        "<DATETIME>",
+        9.030501,
+        "lateral",
+        7.090168,
+        0,
+        1,
+        0,
+        0,
+        9.30754,
+        8.333333,
+        1.5,
+        0,
+        8.333333,
+        33.333333,
+        58.333333,
+        0,
+        0,
+        1,
+        0,
+        false,
+        true,
+        0,
+        28.924078,
+        3.664342,
+        8.574717,
+        2.162738,
+        3.545084,
+        2.090922,
+        "Red",
+        0,
+        0,
+        1,
+        3.425827,
+        1,
+        0.970371,
+        4.402844,
+        1.5,
+        0,
+        2,
+        18.181818,
+        2.512464,
+        23.79012,
         12,
         0,
         0,
@@ -2503,28 +2503,28 @@
    "project/DUAL_01/",
    "project/DUAL_01/1_ProcessingArea_DUAL_01.parquet",
    "project/DUAL_01/2_AreasOfInterest_DUAL_01.parquet",
-   "project/Grupo_CBD/",
-   "project/Grupo_CBD/Dia_01/",
-   "project/Grupo_CBD/Dia_01/Sujeito_02/",
-   "project/Grupo_CBD/Dia_01/Sujeito_02/1_ProcessingArea_DUAL_01_aquarium_2.parquet",
-   "project/Grupo_CBD/Dia_01/Sujeito_02/2_AreasOfInterest_DUAL_01_aquarium_2.parquet",
-   "project/Grupo_CBD/Dia_01/Sujeito_02/3_CoordMovimento_DUAL_01_aquarium_2.parquet",
-   "project/Grupo_CBD/Dia_01/Sujeito_02/3c_Objetos_DUAL_01_aquarium_2.parquet",
-   "project/Grupo_CBD/Dia_01/Sujeito_02/4_Relatorio_CBD_2_Dia1.docx",
-   "project/Grupo_CBD/Dia_01/Sujeito_02/4_Relatorio_CBD_2_Dia1.xlsx",
-   "project/Grupo_CBD/Dia_01/Sujeito_02/DUAL_01_aq2_summary.parquet",
-   "project/Grupo_CBD/Dia_01/Sujeito_02/DUAL_01_bg.png",
-   "project/Grupo_CTRL/",
-   "project/Grupo_CTRL/Dia_01/",
-   "project/Grupo_CTRL/Dia_01/Sujeito_01/",
-   "project/Grupo_CTRL/Dia_01/Sujeito_01/1_ProcessingArea_DUAL_01_aquarium_1.parquet",
-   "project/Grupo_CTRL/Dia_01/Sujeito_01/2_AreasOfInterest_DUAL_01_aquarium_1.parquet",
-   "project/Grupo_CTRL/Dia_01/Sujeito_01/3_CoordMovimento_DUAL_01_aquarium_1.parquet",
-   "project/Grupo_CTRL/Dia_01/Sujeito_01/3c_Objetos_DUAL_01_aquarium_1.parquet",
-   "project/Grupo_CTRL/Dia_01/Sujeito_01/4_Relatorio_CTRL_1_Dia1.docx",
-   "project/Grupo_CTRL/Dia_01/Sujeito_01/4_Relatorio_CTRL_1_Dia1.xlsx",
-   "project/Grupo_CTRL/Dia_01/Sujeito_01/DUAL_01_aq1_summary.parquet",
-   "project/Grupo_CTRL/Dia_01/Sujeito_01/DUAL_01_bg.png",
+   "project/DUAL_01/Grupo_CBD/",
+   "project/DUAL_01/Grupo_CBD/Dia_01/",
+   "project/DUAL_01/Grupo_CBD/Dia_01/Sujeito_2/",
+   "project/DUAL_01/Grupo_CBD/Dia_01/Sujeito_2/1_ProcessingArea_DUAL_01_aquarium_2.parquet",
+   "project/DUAL_01/Grupo_CBD/Dia_01/Sujeito_2/2_AreasOfInterest_DUAL_01_aquarium_2.parquet",
+   "project/DUAL_01/Grupo_CBD/Dia_01/Sujeito_2/3_CoordMovimento_DUAL_01_aquarium_2.parquet",
+   "project/DUAL_01/Grupo_CBD/Dia_01/Sujeito_2/3c_Objetos_DUAL_01_aquarium_2.parquet",
+   "project/DUAL_01/Grupo_CBD/Dia_01/Sujeito_2/4_Relatorio_CBD_2_Dia1.docx",
+   "project/DUAL_01/Grupo_CBD/Dia_01/Sujeito_2/4_Relatorio_CBD_2_Dia1.xlsx",
+   "project/DUAL_01/Grupo_CBD/Dia_01/Sujeito_2/DUAL_01_aq2_summary.parquet",
+   "project/DUAL_01/Grupo_CBD/Dia_01/Sujeito_2/DUAL_01_bg.png",
+   "project/DUAL_01/Grupo_CTRL/",
+   "project/DUAL_01/Grupo_CTRL/Dia_01/",
+   "project/DUAL_01/Grupo_CTRL/Dia_01/Sujeito_1/",
+   "project/DUAL_01/Grupo_CTRL/Dia_01/Sujeito_1/1_ProcessingArea_DUAL_01_aquarium_1.parquet",
+   "project/DUAL_01/Grupo_CTRL/Dia_01/Sujeito_1/2_AreasOfInterest_DUAL_01_aquarium_1.parquet",
+   "project/DUAL_01/Grupo_CTRL/Dia_01/Sujeito_1/3_CoordMovimento_DUAL_01_aquarium_1.parquet",
+   "project/DUAL_01/Grupo_CTRL/Dia_01/Sujeito_1/3c_Objetos_DUAL_01_aquarium_1.parquet",
+   "project/DUAL_01/Grupo_CTRL/Dia_01/Sujeito_1/4_Relatorio_CTRL_1_Dia1.docx",
+   "project/DUAL_01/Grupo_CTRL/Dia_01/Sujeito_1/4_Relatorio_CTRL_1_Dia1.xlsx",
+   "project/DUAL_01/Grupo_CTRL/Dia_01/Sujeito_1/DUAL_01_aq1_summary.parquet",
+   "project/DUAL_01/Grupo_CTRL/Dia_01/Sujeito_1/DUAL_01_bg.png",
    "project/config_snapshot.yaml",
    "project/project_config.json",
    "project/unified_reports/",

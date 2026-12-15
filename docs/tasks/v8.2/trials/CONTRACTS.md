@@ -197,14 +197,16 @@ trajectory parent > resolver); only the resolver branch learns the trial.
 The trial is the video's; each aquarium's own `Sujeito_*` folder gets it:
 
 ```text
-<project>/Grupo_CTRL/Dia_01/Sujeito_01/Tentativa_2/3_CoordMovimento_<stem>_aquarium_1.parquet
+<project>/<stem>/Grupo_CTRL/Dia_01/Sujeito_1/Tentativa_2/3_CoordMovimento_<stem>_aquarium_1.parquet
 ```
 
 The worker's rule (`processing_worker.py:1297-1320`) and the sequential path
 (`sequential_processing_coordinator.py:240`) append `trial_dirname(trial)` when the task carries a
-trial. Since S0 (INVENTORY B1/B7, `82ef7fd2`) both modes take the aquarium folders from one
-rule, `_WorkerProcess._aquarium_output_folders` (the project's `Grupo_X/Dia_YY/Sujeito_Z`); the
-trial is appended there, nowhere else.
+trial. The parallel worker's folders come from `_WorkerProcess._aquarium_output_folders`,
+anchored at the video's own results folder; the sequential path uses the project's
+`Grupo_X/Dia_YY/Sujeito_Z`. **S1 owns making these one rule**, and must design it against the
+collisions INVENTORY B7 lists: S0 tried the project folders for the parallel mode too and
+reverted it, because the aquarium design does not follow the video.
 
 ### 3.5 Live project
 

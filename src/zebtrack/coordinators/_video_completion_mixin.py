@@ -151,7 +151,6 @@ class VideoCompletionMixin:
             alt_multi_outputs,
             v_exp_id,
             video_results_dir,
-            aquarium_results_dirs=video_info.get("aquarium_results_dirs"),
         )
 
     def _register_completed_outputs(
@@ -163,20 +162,9 @@ class VideoCompletionMixin:
         alt_multi_outputs,
         experiment_id,
         video_results_dir: Path | str | None,
-        *,
-        aquarium_results_dirs: dict | None = None,
     ) -> None:
-        """Register outputs after video completion.
-
-        ``aquarium_results_dirs``: the folders the main process resolved for a
-        parallel multi-aquarium task (project rule); they are looked at first.
-        """
+        """Register outputs after video completion."""
         outputs_by_aquarium = alt_multi_outputs.copy() if alt_multi_outputs else {}
-
-        if not outputs_by_aquarium and not trajectory_exists and aquarium_results_dirs:
-            self._collect_resolved_aquarium_outputs(
-                aquarium_results_dirs, experiment_id, outputs_by_aquarium
-            )
 
         # Procura recursiva por saídas de cada aquário (layout antigo ``aquarium_N/``
         # OU novo por metadados ``Grupo_X/Dia_YY/Sujeito_Z/``) quando ainda não há
@@ -232,29 +220,6 @@ class VideoCompletionMixin:
                 UIEvents.UI_REFRESH_PROJECT_VIEWS,
                 payloads.ProjectViewsRefreshRequestedPayload(),
             )
-
-    @staticmethod
-    def _collect_resolved_aquarium_outputs(
-        aquarium_results_dirs: dict, experiment_id, outputs_by_aquarium: dict
-    ) -> None:
-        """This video's trajectory in each aquarium's resolved folder.
-
-        Matched by its exact name (``3_CoordMovimento_<id>_aquarium_<N>``): the
-        folder is the subject's, and another video of that subject may share it.
-        """
-        for raw_id, folder in aquarium_results_dirs.items():
-            try:
-                aq_id = int(raw_id)
-            except (TypeError, ValueError):
-                continue
-            trajectory = Path(str(folder)) / (
-                f"3_CoordMovimento_{experiment_id}_aquarium_{aq_id + 1}.parquet"
-            )
-            if trajectory.is_file():
-                outputs_by_aquarium[aq_id] = {
-                    "results_dir": str(folder),
-                    "parquet_files": {"trajectory": str(trajectory)},
-                }
 
     def _fill_aquarium_design(self, video_path: Path | str, outputs_by_aquarium: dict) -> None:
         """Group, subject and day of each aquarium output, from the aquarium zones.

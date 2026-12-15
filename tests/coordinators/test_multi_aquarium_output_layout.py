@@ -91,7 +91,7 @@ def test_report_base_falls_back_when_missing():
     assert base == "aquario_2_S02_Dia1"
 
 
-# --- one folder rule for every multi-aquarium path (INVENTORY B1, B7) ----------
+# --- per-video aquarium folders (B7) and the aquarium design (B1) --------------
 
 
 def _aquarium(aq_id: int, group: str, subject: str, day: int):
@@ -107,15 +107,18 @@ def _aquarium(aq_id: int, group: str, subject: str, day: int):
     )
 
 
-def test_worker_uses_the_folders_resolved_by_the_project():
+def test_two_videos_with_one_aquarium_design_never_share_a_folder():
+    """Every aquarium folder hangs under its VIDEO's results folder. The aquarium
+    design (group, subject, day from the zones) does not follow the video, so
+    reused zones give two videos the same ``Grupo/Dia/Sujeito`` (INVENTORY B7)."""
     from zebtrack.core.video.processing_worker import _WorkerProcess
 
-    aquariums = [_aquarium(0, "CTRL", "1", 1), _aquarium(1, "CBD", "2", 2)]
-    folders = _WorkerProcess._aquarium_output_folders(
-        "/p/DUAL_01", aquariums, {0: "/p/Grupo_CTRL/Dia_01/Sujeito_01", "1": "/p/x"}
-    )
+    aquariums = [_aquarium(0, "CTRL", "1", 1), _aquarium(1, "CBD", "2", 1)]
+    first = _WorkerProcess._aquarium_output_folders("/p/DAY1", aquariums)
+    second = _WorkerProcess._aquarium_output_folders("/p/DAY2", aquariums)
 
-    assert folders == {0: "/p/Grupo_CTRL/Dia_01/Sujeito_01", 1: "/p/x"}
+    assert not set(first.values()) & set(second.values())
+    assert all(Path(f).as_posix().startswith("/p/DAY1/") for f in first.values())
 
 
 def test_worker_without_a_project_keeps_its_own_rule_under_the_results_folder():
@@ -123,69 +126,11 @@ def test_worker_without_a_project_keeps_its_own_rule_under_the_results_folder():
     from zebtrack.core.video.processing_worker import _WorkerProcess
 
     aquariums = [_aquarium(0, "CTRL", "1", 1), _aquarium(1, "Controle Ação", "S02", 2)]
-    folders = _WorkerProcess._aquarium_output_folders("/v/DUAL_results", aquariums, None)
+    folders = _WorkerProcess._aquarium_output_folders("/v/DUAL_results", aquariums)
 
     assert {k: Path(v).as_posix() for k, v in folders.items()} == {
         0: "/v/DUAL_results/Grupo_CTRL/Dia_01/Sujeito_1",
         1: "/v/DUAL_results/Grupo_Controle_Ação/Dia_02/Sujeito_S02",
-    }
-
-
-def test_completion_reads_the_resolved_folders_and_the_aquarium_design(tmp_path):
-    """The parallel path used to register each aquarium with group/subject "" and
-    day 1, so the unified report showed group and subject N/A (B1)."""
-    from unittest.mock import MagicMock
-
-    from zebtrack.core.detection import MultiAquariumZoneData
-
-    dirs = {
-        0: tmp_path / "Grupo_CTRL" / "Dia_01" / "Sujeito_01",
-        1: tmp_path / "Grupo_CBD" / "Dia_02" / "Sujeito_02",
-    }
-    for aq_id, folder in dirs.items():
-        _touch(folder / f"3_CoordMovimento_DUAL_01_aquarium_{aq_id + 1}.parquet")
-    # A sibling video's trajectory in the same folder is not this video's output.
-    _touch(dirs[0] / "3_CoordMovimento_OTHER_aquarium_1.parquet")
-
-    host = VideoCompletionMixin()
-    host.project_manager = MagicMock()
-    host.project_manager.get_multi_aquarium_zone_data.return_value = MultiAquariumZoneData(
-        aquariums=[_aquarium(0, "CTRL", "1", 1), _aquarium(1, "CBD", "2", 2)],
-        video_width=640,
-        video_height=480,
-    )
-    host._report_coordinator = None
-    host._sequential_coordinator = None
-    host._publish_event = MagicMock()
-
-    video = tmp_path / "DUAL_01.mp4"
-    per_video = tmp_path / "DUAL_01"
-    per_video.mkdir()
-    host._on_video_completed(
-        [
-            {
-                "path": str(video),
-                "results_dir": str(per_video),
-                "experiment_id": "DUAL_01",
-                "aquarium_results_dirs": {k: str(v) for k, v in dirs.items()},
-            }
-        ],
-        0,
-        1,
-        "DUAL_01",
-        True,
-    )
-
-    registered = host.project_manager.register_multi_aquarium_outputs.call_args.kwargs
-    outputs = registered["outputs_by_aquarium"]
-    assert {aq: Path(o["parquet_files"]["trajectory"]).name for aq, o in outputs.items()} == {
-        0: "3_CoordMovimento_DUAL_01_aquarium_1.parquet",
-        1: "3_CoordMovimento_DUAL_01_aquarium_2.parquet",
-    }
-    assert {aq: Path(o["results_dir"]) for aq, o in outputs.items()} == dirs
-    assert {aq: (o["group"], o["subject_id"], o["day"]) for aq, o in outputs.items()} == {
-        0: ("CTRL", "1", 1),
-        1: ("CBD", "2", 2),
     }
 
 

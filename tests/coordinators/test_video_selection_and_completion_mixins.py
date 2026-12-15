@@ -248,8 +248,13 @@ class TestExplodeSequentialTasks:
         assert tasks[0]["aquarium_id"] == 0
         assert tasks[1]["aquarium_id"] == 1
 
-    def test_parallel_multi_aquarium_task_carries_the_project_folders(self, coordinator):
-        """The parallel worker writes where the sequential path would (B7)."""
+    def test_a_parallel_multi_aquarium_task_keeps_its_per_video_folder(self, coordinator):
+        """The parallel worker writes under the video's own results folder.
+
+        S0 briefly sent it the project's ``Grupo/Dia/Sujeito`` folders, which every
+        video with the same aquarium design shares: reports, deletions and folder
+        moves then hit the other videos' outputs. The shared rule belongs to S1,
+        with collision handling (INVENTORY B7)."""
         aq1 = AquariumData(
             id=0, polygon=[[0, 0], [10, 0], [10, 10], [0, 10]], group="G1", subject_id="1", day=1
         )
@@ -264,43 +269,15 @@ class TestExplodeSequentialTasks:
         )
         from zebtrack.core.project.zone_manager import ZoneManager
 
-        zone_dict = ZoneManager.multi_aquarium_zone_data_to_dict(multi_data)
         resolver = coordinator.project_manager.resolve_multi_aquarium_results_directories
         resolver.return_value = {0: Path("/p/Grupo_G1"), 1: Path("/p/Grupo_G2")}
-        video = {"path": "/v/DUAL.mp4", "zone_data": zone_dict}
-
-        tasks = coordinator._explode_sequential_tasks([video])
-
-        assert len(tasks) == 1
-        assert tasks[0]["aquarium_results_dirs"] == {
-            0: str(Path("/p/Grupo_G1")),
-            1: str(Path("/p/Grupo_G2")),
-        }
-        assert "aquarium_results_dirs" not in video  # the caller's dict is untouched
-        resolver.assert_called_once_with(
-            experiment_id="DUAL",
-            aquarium_configs=[
-                {"aquarium_id": 0, "group": "G1", "subject_id": "1", "day": 1},
-                {"aquarium_id": 1, "group": "G2", "subject_id": "2", "day": 2},
-            ],
-        )
-
-    def test_parallel_multi_aquarium_without_a_project_folder_keeps_the_task(self, coordinator):
-        multi_data = MultiAquariumZoneData(
-            aquariums=[AquariumData(id=0, polygon=[[0, 0], [10, 0], [10, 10], [0, 10]])],
-            video_width=640,
-            video_height=480,
-            sequential_processing=False,
-        )
-        from zebtrack.core.project.zone_manager import ZoneManager
-
-        coordinator.project_manager.resolve_multi_aquarium_results_directories.return_value = {}
         video = {
-            "path": "v.mp4",
+            "path": "/v/DUAL.mp4",
             "zone_data": ZoneManager.multi_aquarium_zone_data_to_dict(multi_data),
         }
 
         assert coordinator._explode_sequential_tasks([video]) == [video]
+        resolver.assert_not_called()
 
 
 class TestSelectEligibleVideos:

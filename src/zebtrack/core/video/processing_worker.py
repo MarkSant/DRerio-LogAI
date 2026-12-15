@@ -522,36 +522,29 @@ class _WorkerProcess(multiprocessing.Process):
 
     @classmethod
     def _aquarium_output_folders(
-        cls,
-        results_dir: Path | str,
-        aquariums: Iterable[Any],
-        resolved: Mapping[Any, str] | None,
+        cls, results_dir: Path | str, aquariums: Iterable[Any]
     ) -> dict[int, str]:
         """The folder each aquarium of a parallel multi-aquarium run writes to.
 
-        In a project the main process resolves them with the PROJECT rule
-        (``resolve_multi_aquarium_results_directories``, the one the sequential path
-        uses) and sends them as ``aquarium_results_dirs``: until then this worker
-        built its own ``<project>/<stem>/Grupo_X/Dia_YY/Sujeito_1`` while the
-        sequential toggle of the same project wrote ``<project>/Grupo_X/Dia_YY/
-        Sujeito_01`` (INVENTORY B7). Keys may arrive as ``str`` after a JSON trip.
+        Each aquarium writes in its OWN design folder, ANCHORED at this video's
+        ``results_dir`` (``<video>_results`` for a single video, ``<project>/<stem>``
+        in a project): ``<results_dir>/Grupo_X/Dia_YY/Sujeito_Z/``. The anchor is what
+        keeps two videos apart: the aquarium design (group, subject, day from the
+        zones) does not follow the video, so reused zones give two videos the same
+        ``Grupo/Dia/Sujeito`` (INVENTORY B7). The sequential path uses the project's
+        folders instead; one rule for both is S1's, with collision handling.
 
-        Without a resolved folder (a single video, no project) each aquarium writes
-        under ``results_dir`` (``<video>_results/Grupo_X/Dia_YY/Sujeito_Z/``), so
-        the tree stays inside the video's own results folder.
+        ``_sanitize_component`` keeps group and subject as written ("Controle",
+        "S01", like ``OutputRegistrationManager``); ``_format_day`` pads the day.
         """
-        by_id = {str(key): str(value) for key, value in (resolved or {}).items() if value}
         folders: dict[int, str] = {}
         for aq in aquariums:
-            folder = by_id.get(str(aq.id))
-            if folder is None:
-                grupo = cls._sanitize_component(getattr(aq, "group", "") or "")
-                dia = cls._format_day(getattr(aq, "day", None))
-                sujeito = cls._sanitize_component(getattr(aq, "subject_id", "") or "")
-                folder = str(
-                    Path(results_dir) / f"Grupo_{grupo}" / f"Dia_{dia}" / f"Sujeito_{sujeito}"
-                )
-            folders[aq.id] = folder
+            grupo = cls._sanitize_component(getattr(aq, "group", "") or "")
+            dia = cls._format_day(getattr(aq, "day", None))
+            sujeito = cls._sanitize_component(getattr(aq, "subject_id", "") or "")
+            folders[aq.id] = str(
+                Path(results_dir) / f"Grupo_{grupo}" / f"Dia_{dia}" / f"Sujeito_{sujeito}"
+            )
         return folders
 
     @staticmethod
@@ -1327,9 +1320,7 @@ class _WorkerProcess(multiprocessing.Process):
             zones_by_aq = {aq.id: aq.to_zone_data() for aq in video_zone_data.aquariums}
 
             output_folders_by_aquarium = self._aquarium_output_folders(
-                results_dir,
-                video_zone_data.aquariums,
-                video_metadata.get("aquarium_results_dirs"),
+                results_dir, video_zone_data.aquariums
             )
             for aq_id, aq_folder in output_folders_by_aquarium.items():
                 log.info(

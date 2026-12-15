@@ -147,12 +147,32 @@ Each is reproducible on `49d9fdf4` and, where marked, pinned by a characterisati
 | B12 | **Unified `Group` column is not first.** The priority list names `group`, but `_enrich_unified_report_metadata` drops `group` and writes `group_id` (displayed `Group`), which the list does not name, so it lands in the alphabetical tail. | `_unified_report_mixin.py:474-483` vs `report_generation_coordinator.py:1040-1044` | `prerecorded_project.json` Data header (`Subject, Day, Experiment ID, …, Group, …`) | Low (cosmetic, but S3's column contract must state the order it really wants) |
 
 **Status after S0 (user decision Q1: fix what no later stage covers).** Fixed on this branch:
-B1 + B7 (`82ef7fd2`), B2 (`f43bbbe4`), B3 (`9e627a98`), B4 + B6 (`2acfb2da`), B5 + B12
-(`cd3e4651`), B8 + B10 (`ebb91e0a`). Each fix has a failing-first test and a justified golden
-change in its commit. Left to their stages: **B9** (S4, block report per trial) and **B11**
-(S6, Barnes encounter). Since B12, the unified table leads with
+B1 (`82ef7fd2`), B2 (`f43bbbe4`), B3 (`9e627a98`), B4 + B6 (`2acfb2da`), B5 + B12
+(`cd3e4651`), B8 + B10 (`ebb91e0a`), and the hub review's corrections of those fixes (listed
+after this paragraph). Each fix has a failing-first test and a justified golden change in its
+commit. Left to their stages: **B7** (S1, below), **B9** (S4, block report per trial) and
+**B11** (S6, Barnes encounter). Since B12, the unified table leads with
 `group_id, subject, day, experiment_id, aquarium_id`; S3 must keep that order. Q3 was also
 applied (`01505484`): "Attempts to target" is now "Buracos até o alvo" in pt_BR.
+
+**B7 goes to S1: the collisions a shared folder rule must handle.** S0 first sent the parallel
+worker the project's `Grupo/Dia/Sujeito` folders (the sequential path's rule) and then reverted
+it (hub review item 2): dropping the per-video `<stem>/` level makes every video with the same
+aquarium design share one folder, and that design does not follow the video. `AquariumData.day`
+comes from the zones (default 0, read as day 1), so reused zones or `apply_to_all` give two
+videos, even of two different days, the same `Grupo_X/Dia_YY/Sujeito_Z`. In that folder:
+
+- `_build_aquarium_report_base` names the report `4_Relatorio_{group}_{subject}_Dia{day}`, with
+  no stem: the second video overwrites the first one's report;
+- `asset_manager.remove_video_entry` / `remove_aquarium_subject_data` `rmtree` a folder that
+  holds the other videos' outputs;
+- `_relocate_multi_aquarium_folders` moves those outputs along with this video's;
+- `sequential_processing_coordinator.py:420-427` registers the first `3_CoordMovimento*` it
+  lists, possibly another video's.
+
+**The sequential mode already has every one of these risks today**: it writes to the project
+folders. S1's unified rule (with the trial level) must keep two videos apart, by stem or by
+refusing the collision, and S1 should fix the sequential exposure with it.
 
 ## 10. What the characterisation net pins
 
