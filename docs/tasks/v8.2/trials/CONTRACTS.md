@@ -410,9 +410,10 @@ after S0. `models.py` is the one shared file: S2 first, then S5.
   removed (the folder only if it ends up empty), and refuses with a warning, instead of moving,
   when `_relocate_multi_aquarium_folders` would move files into a folder that holds another
   video's results or would overwrite a same-name file.
-- **Vocabulary (user decision pending):** `reporter.po` already maps `msgid "Trial"` to "Ensaio"
-  (Barnes) while §5.1 displays the trial column as "Tentativa"; S1 recommends "Tentativa"
-  everywhere. S3/S6 wait for the user's choice before touching those msgstrs.
+- **Vocabulary (decided by the user, 2026-12-15): "Tentativa" everywhere in pt_BR.** Folders,
+  wizard, columns and the Barnes texts say "tentativa"; `reporter.po` `msgid "Trial"` becomes
+  "Tentativa" and the ~12 Barnes msgstrs that say "ensaio" are re-translated (msgstr only, no
+  msgid change). S3 does it, as a catalogue-only commit; English is unchanged.
 
 ## 8. Shared artefacts
 
