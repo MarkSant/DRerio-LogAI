@@ -76,6 +76,7 @@ class SingleVideoMixin:
     _get_video_dimensions: Any
     create_processing_callbacks: Any
     create_processing_context: Any
+    _stamp_resolved_trial: Any
 
     def start_single_video_processing(
         self,
@@ -455,6 +456,9 @@ class SingleVideoMixin:
         # (``_load_zones_for_eligible_videos``), so this is the proven branch.
         for task in scanned:
             task["results_dir"] = str(out_dir)
+            # The same trial stamp the batch gives (TASK-089): a parallel
+            # multi-aquarium video puts its aquarium folders under Tentativa_N.
+            self._stamp_resolved_trial(task)
 
         self.process_videos(scanned, out_dir, zone_data=zone_data, single_video_config=config)
 

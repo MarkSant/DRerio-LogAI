@@ -9228,3 +9228,12 @@ _load_registry()"
                                   video_path=video_path_str,
         replace: |-
           aquarium_configs=aq_configs,
+  single_selection_trial_stamp:
+    source: src/zebtrack/coordinators/_single_video_mixin.py
+    tests:
+      - tests/coordinators/test_single_video_mixin_helpers.py
+    mutations:
+      - id: single-selection-without-stamp
+        description: "um video multi-aquario selecionado sozinho perde a pasta Tentativa_N que o lote da"
+        find: "            self._stamp_resolved_trial(task)\n"
+        replace: "            pass\n"
