@@ -3900,3 +3900,15 @@ def test_no_lab_member_is_named_in_the_validation_tool_or_its_guide():
     needle = "You" + "ssef"  # spelled in two parts so this file does not name them either
 
     assert [p.name for p in owned if needle in p.read_text(encoding="utf-8")] == []
+
+
+def test_a_bare_latency_is_read_as_the_encounter_into_the_long_table(tmp_path):
+    wide = bv.read_wide_sheet(
+        bv.WideSpec(
+            file=_one_block_sheet(tmp_path, ["Lat\u00eancia", "Lat\u00eancia (Entrada)"]),
+            group="TG",
+        )
+    )
+
+    assert wide.table["encounter_latency_s"].tolist() == [10.0]
+    assert wide.table["entry_latency_s"].tolist() == [20.0]
