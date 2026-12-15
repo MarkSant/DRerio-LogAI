@@ -86,6 +86,19 @@ def _coerce_aquarium_count(value: Any) -> int | None:
     return None
 
 
+def _aquarium_configs(aquariums: Any) -> list[dict[str, Any]]:
+    """The aquarium design ``resolve_multi_aquarium_results_directories`` resolves."""
+    return [
+        {
+            "aquarium_id": aq.id,
+            "group": aq.group,
+            "subject_id": aq.subject_id,
+            "day": int(aq.day) if aq.day else 1,
+        }
+        for aq in aquariums
+    ]
+
+
 def _payload_get(payload: payloads.EventPayload | dict[str, Any], key: str, default=None):
     if isinstance(payload, dict):
         return payload.get(key, default)
@@ -1162,15 +1175,7 @@ class VideoProcessingCoordinator(
                         if allowed_aq_ids is None or aq.id in allowed_aq_ids
                     ]
 
-                    aq_configs = [
-                        {
-                            "aquarium_id": aq.id,
-                            "group": aq.group,
-                            "subject_id": aq.subject_id,
-                            "day": int(aq.day) if aq.day else 1,
-                        }
-                        for aq in aquariums_to_process
-                    ]
+                    aq_configs = _aquarium_configs(aquariums_to_process)
                     aq_dirs = self.project_manager.resolve_multi_aquarium_results_directories(
                         experiment_id=experiment_id, aquarium_configs=aq_configs
                     )
@@ -1196,6 +1201,34 @@ class VideoProcessingCoordinator(
                 except (KeyError, AttributeError, ValueError):
                     log.exception("workflow.sequential_explosion_failed")
                     final_tasks.append(video_info)
+            elif zone_data_dict and "aquariums" in zone_data_dict:
+                final_tasks.append(self._with_aquarium_results_dirs(video_info, zone_data_dict))
             else:
                 final_tasks.append(video_info)
         return final_tasks
+
+    def _with_aquarium_results_dirs(self, video_info: dict, zone_data_dict: dict) -> dict:
+        """A parallel multi-aquarium task carrying each aquarium's PROJECT folder.
+
+        The same rule as the sequential branch above, so the processing-mode toggle
+        no longer decides where a project's outputs land (INVENTORY B7). Without a
+        project there is nothing to resolve and the task is returned as is: the
+        worker then keeps its own layout under the video's results folder.
+        """
+        try:
+            from zebtrack.core.project.zone_manager import ZoneManager
+
+            multi_data = ZoneManager.multi_aquarium_zone_data_from_dict(zone_data_dict)
+            experiment_id = os.path.splitext(os.path.basename(str(video_info.get("path", ""))))[0]
+            aq_dirs = self.project_manager.resolve_multi_aquarium_results_directories(
+                experiment_id=experiment_id,
+                aquarium_configs=_aquarium_configs(multi_data.aquariums),
+            )
+        except (KeyError, AttributeError, ValueError):
+            log.exception("workflow.parallel_aquarium_folders_failed")
+            return video_info
+        if not aq_dirs:
+            return video_info
+        task = video_info.copy()
+        task["aquarium_results_dirs"] = {aq_id: str(path) for aq_id, path in aq_dirs.items()}
+        return task

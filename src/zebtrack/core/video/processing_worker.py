@@ -20,7 +20,7 @@ import re
 import threading
 import time
 import traceback
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -519,6 +519,40 @@ class _WorkerProcess(multiprocessing.Process):
         sanitized = re.sub(r"\s+", "_", sanitized)
         sanitized = re.sub(r"_+", "_", sanitized)
         return sanitized.strip("._") or "Indefinido"
+
+    @classmethod
+    def _aquarium_output_folders(
+        cls,
+        results_dir: Path | str,
+        aquariums: Iterable[Any],
+        resolved: Mapping[Any, str] | None,
+    ) -> dict[int, str]:
+        """The folder each aquarium of a parallel multi-aquarium run writes to.
+
+        In a project the main process resolves them with the PROJECT rule
+        (``resolve_multi_aquarium_results_directories``, the one the sequential path
+        uses) and sends them as ``aquarium_results_dirs``: until then this worker
+        built its own ``<project>/<stem>/Grupo_X/Dia_YY/Sujeito_1`` while the
+        sequential toggle of the same project wrote ``<project>/Grupo_X/Dia_YY/
+        Sujeito_01`` (INVENTORY B7). Keys may arrive as ``str`` after a JSON trip.
+
+        Without a resolved folder (a single video, no project) each aquarium writes
+        under ``results_dir`` (``<video>_results/Grupo_X/Dia_YY/Sujeito_Z/``), so
+        the tree stays inside the video's own results folder.
+        """
+        by_id = {str(key): str(value) for key, value in (resolved or {}).items() if value}
+        folders: dict[int, str] = {}
+        for aq in aquariums:
+            folder = by_id.get(str(aq.id))
+            if folder is None:
+                grupo = cls._sanitize_component(getattr(aq, "group", "") or "")
+                dia = cls._format_day(getattr(aq, "day", None))
+                sujeito = cls._sanitize_component(getattr(aq, "subject_id", "") or "")
+                folder = str(
+                    Path(results_dir) / f"Grupo_{grupo}" / f"Dia_{dia}" / f"Sujeito_{sujeito}"
+                )
+            folders[aq.id] = folder
+        return folders
 
     @staticmethod
     def _format_day(value) -> str:
@@ -1292,30 +1326,16 @@ class _WorkerProcess(multiprocessing.Process):
         if isinstance(video_zone_data, MultiAquariumZoneData):
             zones_by_aq = {aq.id: aq.to_zone_data() for aq in video_zone_data.aquariums}
 
-            # Cada aquário grava na PRÓPRIA pasta de metadados, ANCORADA na raiz
-            # ``results_dir`` (que para vídeo pré-gravado é ``<video>_results``, junto
-            # ao vídeo): ``<results_dir>/Grupo_X/Dia_YY/Sujeito_Z/``. A raiz contém a
-            # árvore Grupo/Dia/Sujeito (como a pasta de um projeto), sem espalhar
-            # ``Grupo_*`` no diretório-pai.
-            #
-            # Importante: ancorar em ``results_dir`` (sem "subir N níveis") — o cálculo
-            # antigo subia 3 níveis e gravava FORA da pasta do vídeo; a versão seguinte
-            # usava ``aquarium_{N}`` (sem metadados). Aqui usamos ``_sanitize_component``
-            # p/ grupo e sujeito (mantém "Controle"/"S01", igual à convenção de projeto
-            # em ``OutputRegistrationManager``) e ``_format_day`` p/ o dia (``Dia_01``).
-            output_folders_by_aquarium: dict[int, str] = {}
-            for aq in video_zone_data.aquariums:
-                grupo = self._sanitize_component(getattr(aq, "group", "") or "")
-                dia = self._format_day(getattr(aq, "day", None))
-                sujeito = self._sanitize_component(getattr(aq, "subject_id", "") or "")
-                aq_folder = (
-                    Path(results_dir) / f"Grupo_{grupo}" / f"Dia_{dia}" / f"Sujeito_{sujeito}"
-                )
-                output_folders_by_aquarium[aq.id] = str(aq_folder)
+            output_folders_by_aquarium = self._aquarium_output_folders(
+                results_dir,
+                video_zone_data.aquariums,
+                video_metadata.get("aquarium_results_dirs"),
+            )
+            for aq_id, aq_folder in output_folders_by_aquarium.items():
                 log.info(
                     "worker.multi_aquarium.folder_resolved",
-                    aquarium_id=aq.id,
-                    folder=str(aq_folder),
+                    aquarium_id=aq_id,
+                    folder=aq_folder,
                 )
 
             recorder.start_recording_multi_aquarium(
