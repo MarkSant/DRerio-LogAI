@@ -51,15 +51,15 @@ class TestReportGenerationCoordinatorExtended:
     def test_build_aquarium_report_base(self):
         meta1 = {"group": "Controle", "subject": "S01", "day": "1"}
         base1 = ReportGenerationCoordinator._build_aquarium_report_base(meta1, 0)
-        assert base1 == "Controle_S01_Dia1"
+        assert base1 == "aq1_Controle_S01_Dia1"
 
         meta_empty: dict = {}
         base_empty = ReportGenerationCoordinator._build_aquarium_report_base(meta_empty, 0)
-        assert base_empty == "aquario_1_S01_Dia1"
+        assert base_empty == "aq1_aquario_1_S01_Dia1"
 
         meta_special = {"group": "Tratado A/B", "subject": "Peixe 2", "day": "Dia_5"}
         base_special = ReportGenerationCoordinator._build_aquarium_report_base(meta_special, 1)
-        assert base_special == "Tratado_A_B_Peixe_2_Dia5"
+        assert base_special == "aq2_Tratado_A_B_Peixe_2_Dia5"
 
 
 class TestReportGenerationCoordinatorExtended7:

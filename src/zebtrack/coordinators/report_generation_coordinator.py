@@ -48,6 +48,7 @@ from zebtrack.core.project.output_registration_manager import resolve_entry_resu
 from zebtrack.core.services.project_settings_snapshot import (
     build_project_settings_snapshot,
 )
+from zebtrack.core.services.trial_policy import TRIAL_COLUMN, parse_trial, resolve_entry_trial
 from zebtrack.i18n import _
 from zebtrack.ui import payloads
 from zebtrack.ui.event_bus_v2 import UIEvents
@@ -426,6 +427,10 @@ class ReportGenerationCoordinator(BaseCoordinator, UnifiedReportMixin):
                 or "1"
             ),
         }
+        # The video's trial (all its aquariums share it); only with trials.
+        trial = resolve_entry_trial(entry, getattr(self.project_manager, "project_data", None))
+        if trial is not None:
+            aq_metadata[TRIAL_COLUMN] = trial
 
         # Geometry
         arena_polygon: list[tuple[float, float]] = []
@@ -508,16 +513,24 @@ class ReportGenerationCoordinator(BaseCoordinator, UnifiedReportMixin):
             aquarium_id=aq_id,
         )
 
-        report_base = self._build_aquarium_report_base(aq_metadata, aq_id)
+        report_base = self._build_aquarium_report_base(
+            aq_metadata, aq_id, trial=aq_metadata.get(TRIAL_COLUMN)
+        )
         self._export_individual_outputs(analysis_result, aq_results_dir, report_base)
 
     @staticmethod
-    def _build_aquarium_report_base(aq_metadata: dict, aq_id: int) -> str:
-        """Nome-base do relatório a partir dos metadados do aquário: ``Grupo_Sujeito_DiaN``.
+    def _build_aquarium_report_base(aq_metadata: dict, aq_id: int, *, trial: object = None) -> str:
+        """Base name of an aquarium's report: ``<stem>_aq<N>_<group>_<subject>_Dia<d>``.
 
-        Ex.: ``Controle_S01_Dia1``. Cai em ``aquario_{N+1}``/``S{N+1}`` por componente
-        ausente. Mantém "Controle"/"S01" (não extrai dígitos), igual à convenção de
-        pastas Grupo_/Sujeito_.
+        Ex.: ``tank_video_aq1_Controle_S01_Dia1``, plus ``_Tentativa<t>`` when the
+        project declares trials (``trial``). The stem (``experiment_id``) and the
+        aquarium number keep apart what the design alone did not: two videos, or
+        two aquariums of one video, sharing a group/subject/day wrote the same
+        ``4_Relatorio_<group>_<subject>_Dia<N>`` into a shared sequential folder,
+        and the second silently replaced the first (CONTRACTS §7.1). Without a
+        stem the name starts at ``aq<N>``. A missing group/subject falls back to
+        ``aquario_{N+1}``/``S{N+1}``; "Controle"/"S01" are kept as written, like
+        the Grupo_/Sujeito_ folders.
         """
 
         def _clean(value: object, fallback: str) -> str:
@@ -531,7 +544,13 @@ class ReportGenerationCoordinator(BaseCoordinator, UnifiedReportMixin):
         subject = _clean(aq_metadata.get("subject"), f"S{aq_id + 1:02d}")
         day_match = re.search(r"\d+", str(aq_metadata.get("day", "1")))
         day = day_match.group() if day_match else "1"
-        return f"{group}_{subject}_Dia{day}"
+        stem = _clean(aq_metadata.get("experiment_id"), "")
+        parts = [stem] if stem else []
+        parts += [f"aq{aq_id + 1}", group, subject, f"Dia{day}"]
+        parsed = parse_trial(trial)
+        if parsed is not None:
+            parts.append(f"Tentativa{parsed}")
+        return "_".join(parts)
 
     def _generate_standard_report(
         self, path: Path | str, exp_id: str, entry: dict, metadata: dict
