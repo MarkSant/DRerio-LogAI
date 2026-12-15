@@ -9406,3 +9406,187 @@ _load_registry()"
         description: "um video multi-aquario selecionado sozinho perde a pasta Tentativa_N que o lote da"
         find: "            self._stamp_resolved_trial(task)\n"
         replace: "            pass\n"
+  # --- TASK-089 S3 ---
+  aggregation_policy_statistics:
+    source: src/zebtrack/analysis/aggregation_policy.py
+    tests:
+      - tests/analysis/test_aggregation_policy.py
+    mutations:
+      - id: sd-population
+        description: "o DP passa a dividir por n (populacional) e nao por n - 1"
+        find: "sum((value - mean) ** 2 for value in data) / (n - 1)"
+        replace: "sum((value - mean) ** 2 for value in data) / n"
+      - id: ci-normal-not-t
+        description: "o IC usa 1.96 fixo em vez do t de Student com n - 1 graus"
+        find: "float(student_t.ppf((1 + ci_level) / 2, n - 1)) * sem"
+        replace: "1.959964 * sem"
+      - id: iqr-from-min
+        description: "o IIQ passa a ser Q3 - minimo"
+        find: "_quantile(ordered, 0.75) - _quantile(ordered, 0.25)"
+        replace: "_quantile(ordered, 0.75) - _quantile(ordered, 0.0)"
+      - id: bool-is-a-value
+        description: "True passa a contar como o valor 1 de um animal"
+        find: "if isinstance(value, bool) or not isinstance(value, numbers.Real):"
+        replace: "if not isinstance(value, numbers.Real):"
+      - id: first-follows-row-order
+        description: "primeira/ultima tentativa seguem a ordem das linhas, nao o numero da tentativa"
+        find: "    return sorted(kept, key=lambda pair: pair[0])"
+        replace: "    return kept"
+      - id: best-lower-takes-max
+        description: "melhor tentativa de uma latencia passa a ser a mais longa"
+        find: "    if direction == \"lower\":\n        return min(values)"
+        replace: "    if direction == \"lower\":\n        return max(values)"
+      - id: best-guesses-without-direction
+        description: "metrica sem direcao ganha uma melhor tentativa inventada"
+        find: "    if direction == \"higher\":\n        return max(values)\n    return math.nan"
+        replace: "    return max(values)"
+      - id: delta-of-one-trial
+        description: "delta ultima - primeira de UMA tentativa vira 0 em vez de vazio"
+        find: "    if len(trials) < 2:\n        return math.nan\n    return trials[-1][1] - trials[0][1]"
+        replace: "    if len(trials) < 1:\n        return math.nan\n    return trials[-1][1] - trials[0][1]"
+      - id: ci-label-always-95
+        description: "um IC de 90% sai rotulado ci95"
+        find: "        return f\"ci{rounded}\""
+        replace: "        return \"ci95\""
+      - id: target-quadrant-lower
+        description: "tempo no quadrante alvo passa a ser melhor quando MENOR"
+        find: "\"barnes_target_quadrant_pct\": \"higher\","
+        replace: "\"barnes_target_quadrant_pct\": \"lower\","
+  trial_aggregates_levels:
+    source: src/zebtrack/analysis/reporters/trial_aggregates.py
+    tests:
+      - tests/analysis/reporters/test_trial_aggregates.py
+    mutations:
+      - id: subjects-of-a-group-merged
+        description: "os animais de um grupo viram UM animal (n = 1, o bug do separador NUL)"
+        find: "animals.append(repr((group_text, subject_text)))"
+        replace: "animals.append(repr((group_text,)))"
+      - id: anonymous-rows-merged
+        description: "linhas sem grupo/sujeito sao fundidas num animal so"
+        find: "animals.append(repr((\"#row\", position)))"
+        replace: "animals.append(repr((\"#row\",)))"
+      - id: trial-cell-counts-rows
+        description: "n de grupo x dia x tentativa passa a contar videos, nao animais"
+        find: |-
+          cols.group: group,
+                      cols.day: _identity(day),
+                      cols.trial: _identity(trial),
+                      "n_animals": int(cell["_animal"].nunique()),
+        replace: |-
+          cols.group: group,
+                      cols.day: _identity(day),
+                      cols.trial: _identity(trial),
+                      "n_animals": len(cell),
+      - id: trial-cell-pseudo-replicated
+        description: "a tentativa duplicada de um animal entra duas vezes na estatistica"
+        find: "            _describe_row(row, metric, _animal_means(cell, metric), aggregation)\n            if metric in prepared.censored:\n                row[f\"{metric}_n_censored\"] = _n_censored(cell, metric)\n        rows.append(row)\n    return pd.DataFrame(rows)\n\n\ndef _group_day("
+        replace: "            _describe_row(row, metric, [float(v) for v in cell[metric].dropna()], aggregation)\n            if metric in prepared.censored:\n                row[f\"{metric}_n_censored\"] = _n_censored(cell, metric)\n        rows.append(row)\n    return pd.DataFrame(rows)\n\n\ndef _group_day("
+      - id: censoring-ignores-flag
+        description: "n_censored passa a contar todas as tentativas, censuradas ou nao"
+        find: "    return int((flags & cell[metric].notna()).sum())"
+        replace: "    return int(cell[metric].notna().sum())"
+      - id: roi-latency-companion-missed
+        description: "a latencia de uma ROI perde sua coluna de censura"
+        find: "candidates.append(f\"latency_censored_{roi.group(1)}\")"
+        replace: "candidates.append(\"latency_censored_\")"
+      - id: day-label-not-normalised
+        description: "Dia_1 (ao vivo) e 1 (pre-gravado) viram dois dias"
+        find: "    return int(match.group(1)) if match else str(value).strip()"
+        replace: "    return str(value).strip()"
+      - id: group-day-censored-max
+        description: "censuradas de grupo x dia deixam de somar os animais"
+        find: "row[f\"{metric}_n_censored\"] = int(cell[f\"{metric}_n_censored\"].sum())"
+        replace: "row[f\"{metric}_n_censored\"] = int(cell[f\"{metric}_n_censored\"].max())"
+      - id: sessions-trial-major
+        description: "a curva de aprendizagem ordena por tentativa antes do dia"
+        find: "    return sorted(pairs, key=lambda p: (_sort_key(p[0]), _sort_key(p[1])))"
+        replace: "    return sorted(pairs, key=lambda p: (_sort_key(p[1]), _sort_key(p[0])))"
+      - id: thresholds-are-metrics
+        description: "limiares (configuracao) passam a ser agregados como metricas"
+        find: "        if \"threshold\" in lowered or lowered.endswith(\"censored\"):"
+        replace: "        if lowered.endswith(\"censored\"):"
+      - id: delta-ignores-choice
+        description: "o delta ultima - primeira sai mesmo desligado pelo usuario"
+        find: "            if aggregation.delta_last_first:"
+        replace: "            if True:"
+      - id: wide-ignores-choice
+        description: "a aba wide_by_animal sai mesmo desligada pelo usuario"
+        find: "    if \"wide\" in levels:"
+        replace: "    if True:"
+      - id: aggregates-without-trials
+        description: "um projeto sem tentativas ganha os niveis de agregacao"
+        find: "    if not aggregation.enabled or df is None or df.empty:"
+        replace: "    if df is None or df.empty:"
+  unified_report_trials:
+    source: src/zebtrack/coordinators/_unified_report_mixin.py
+    tests:
+      - tests/coordinators/test_unified_report.py
+    mutations:
+      - id: trial-not-after-day
+        description: "a coluna trial deixa de vir logo apos day"
+        find: "    \"day\",\n    TRIAL_COLUMN,\n    \"experiment_id\","
+        replace: "    \"day\",\n    \"experiment_id\","
+      - id: descriptive-stats-pseudo-replicated
+        description: "Descriptive Stats volta a contar tentativas como animais"
+        find: "            stats_source = collapse_trials(final_df)"
+        replace: "            stats_source = final_df"
+      - id: level-sheets-dropped
+        description: "as abas dos niveis deixam de ser escritas"
+        find: "for sheet_name, sheet in (aggregates.sheets if aggregates else {}).items():"
+        replace: "for sheet_name, sheet in {}.items():"
+      - id: aggregation-failure-silent
+        description: "uma falha na agregacao some sem aviso ao usuario"
+        find: "            export_failures.append(_(\"Trial aggregation: {error}\").format(error=e))"
+        replace: "            pass"
+      - id: trial-without-trials
+        description: "um projeto sem tentativas ganha a coluna trial"
+        find: "            trial = resolve_entry_trial(entry, project_data)"
+        replace: "            trial = 1"
+      - id: notes-dropped
+        description: "a aba Notes deixa de explicar os niveis"
+        find: "        rows = aggregation_note_rows(aggregates)"
+        replace: "        rows = []"
+  report_generation_trial_names:
+    source: src/zebtrack/coordinators/report_generation_coordinator.py
+    tests:
+      - tests/coordinators/test_multi_aquarium_output_layout.py
+      - tests/coordinators/test_unified_report.py
+    mutations:
+      - id: report-name-without-stem
+        description: "dois videos com o mesmo desenho voltam a gravar o MESMO relatorio"
+        find: "        parts = [stem] if stem else []"
+        replace: "        parts = []"
+      - id: report-name-without-aquarium
+        description: "os dois aquarios de um video voltam a gravar o MESMO relatorio"
+        find: "parts += [f\"aq{aq_id + 1}\", group, subject, f\"Dia{day}\"]  # i18n: not-ui"
+        replace: "parts += [group, subject, f\"Dia{day}\"]  # i18n: not-ui"
+      - id: report-name-without-trial
+        description: "duas tentativas voltam a gravar o MESMO relatorio"
+        find: "            parts.append(f\"Tentativa{parsed}\")"
+        replace: "            pass"
+      - id: unified-row-without-trial
+        description: "o relatorio unificado perde a coluna trial"
+        find: "        if TRIAL_COLUMN in entry_meta:\n            df[TRIAL_COLUMN] = entry_meta[TRIAL_COLUMN]"
+        replace: "        if False:\n            df[TRIAL_COLUMN] = entry_meta[TRIAL_COLUMN]"
+  report_generation_summary_trial:
+    source: src/zebtrack/coordinators/report_generation_coordinator.py
+    tests:
+      - tests/integration/test_flow_e2e_prerecorded_project.py
+    mutations:
+      - id: summary-without-trial
+        description: "o sumario de um video de projeto com tentativas nao diz a tentativa"
+        find: "            if trial is not None:\n                meta[TRIAL_COLUMN] = trial"
+        replace: "            if False:\n                meta[TRIAL_COLUMN] = trial"
+  project_reporter_trials:
+    source: src/zebtrack/analysis/reporters/project_reporter.py
+    tests:
+      - tests/analysis/reporters/test_project_reporter.py
+    mutations:
+      - id: by-group-pseudo-replicated
+        description: "as estatisticas por grupo do Word voltam a contar tentativas"
+        find: "    available_metrics = _descriptive_metric_names(group_df, protocol_frame=aggregated_df)"
+        replace: "    group_df = aggregated_df\n    available_metrics = _descriptive_metric_names(group_df, protocol_frame=aggregated_df)"
+      - id: trial-section-dropped
+        description: "o Word perde a secao dos niveis de agregacao"
+        find: "        render_trial_aggregates(document, trial_aggregates, aggregation)"
+        replace: "        pass"

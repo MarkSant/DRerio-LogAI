@@ -564,3 +564,151 @@ msgstr ""
 #: src/zebtrack/analysis/reporters/barnes_aggregates.py
 msgid "(no group)"
 msgstr ""
+
+#: src/zebtrack/analysis/reporters/trial_aggregates.py
+msgid "<metric>_n_censored counts the trials whose value is the ceiling of the trial (the event did not happen): a lower bound, not a measurement. Those values are aggregated as stored."
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/trial_aggregates.py
+msgid "CI {level}% {bound}"
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/trial_aggregates.py
+msgid "Censored"
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/trial_aggregates.py
+msgid "Data: one row per video, i.e. per trial (column 'trial'). Use it for mixed models in R or GraphPad; never average it as if each row were an animal."
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/trial_aggregates.py
+msgid "Group and day, from the per-animal values (group_day)"
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/trial_aggregates.py
+msgid "Group, day and trial (group_day_trial)"
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/trial_aggregates.py
+msgid "IQR"
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/trial_aggregates.py
+msgid "Learning curve (learning_curve)"
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/trial_aggregates.py
+msgid "Max"
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/trial_aggregates.py
+msgid "Mean"
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/trial_aggregates.py
+msgid "Median"
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/trial_aggregates.py
+msgid "Min"
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/trial_aggregates.py
+msgid "No metric to aggregate."
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/trial_aggregates.py
+msgid "Per animal and day (animal_day)"
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/trial_aggregates.py
+msgid "Per animal, one column per session (wide_by_animal)"
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/trial_aggregates.py
+msgid "SD"
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/trial_aggregates.py
+msgid "SEM"
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/trial_aggregates.py
+msgid "Session (day-trial)"
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/trial_aggregates.py
+msgid "Subject"
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/trial_aggregates.py
+msgid "These metrics have no 'better' direction, so they have no best trial and are left empty: {metrics}."
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/project_reporter.py
+msgid "This project has trials: each animal and day enters these statistics once, as the mean of its trials, so 'Count' is a number of animals."
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/trial_aggregates.py
+msgid "Trials: aggregation levels"
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/trial_aggregates.py
+msgid "Word shows the key metrics; every metric is in the spreadsheet, one sheet per level."
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/trial_aggregates.py
+msgid "animal_day: one row per animal and day. Each metric is {statistic}; n_trials counts them; <metric>_delta_last_first is the last trial minus the first."
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/trial_aggregates.py
+msgid "group_day: one row per group and day, computed from animal_day: one value per animal, so n is the number of animals, never of trials."
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/trial_aggregates.py
+msgid "group_day_trial: one row per group, day and trial; statistics over the animals of that trial (n = animals)."
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/trial_aggregates.py
+msgid "high"
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/trial_aggregates.py
+msgid "its best trial"
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/trial_aggregates.py
+msgid "its first trial"
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/trial_aggregates.py
+msgid "its last trial"
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/trial_aggregates.py
+msgid "learning_curve: one row per group and session (D<day>-T<trial>, in recording order), mean ± SEM over the animals."
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/trial_aggregates.py
+msgid "low"
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/trial_aggregates.py
+msgid "n is always the number of distinct animals (group + subject), never the number of trials or rows."
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/trial_aggregates.py
+msgid "the mean of its trials"
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/trial_aggregates.py
+msgid "the median of its trials"
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/trial_aggregates.py
+msgid "wide_by_animal: one row per animal; one column per metric, day and trial (<metric>_D<day>_T<trial>), the layout of a lab spreadsheet."
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/trial_aggregates.py
+msgid "{count} row(s) have no group or subject: each one is counted as a separate animal. Assign their group and subject to aggregate them correctly."
+msgstr ""

@@ -10,7 +10,7 @@ from __future__ import annotations
 import io
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pandas as pd
 import structlog
@@ -23,6 +23,10 @@ from zebtrack.analysis.protocols.base import GenericReportSection
 from zebtrack.analysis.reporters.barnes_aggregates import is_barnes_frame, render_barnes_aggregates
 from zebtrack.analysis.visualization_generator import VisualizationGenerator
 
+if TYPE_CHECKING:
+    from zebtrack.analysis.aggregation_policy import ReportAggregation
+    from zebtrack.analysis.reporters.trial_aggregates import TrialAggregates
+
 log = structlog.get_logger(__name__)
 
 
@@ -34,6 +38,8 @@ def export_project_report(
     descriptive_stats_df: pd.DataFrame | None = None,
     experiment_notes: pd.DataFrame | None = None,
     caveats: list[str] | None = None,
+    trial_aggregates: TrialAggregates | None = None,
+    aggregation: ReportAggregation | None = None,
 ) -> None:
     """Export aggregated project report with comparative analysis.
 
@@ -49,6 +55,13 @@ def export_project_report(
         caveats: Optional warnings about the data itself (already translated),
             written right below the generation line: whoever reads the report
             later never saw the dialog that announced them.
+        trial_aggregates: The aggregation levels of a project with trials
+            (``trial_aggregates.compute_trial_aggregates``), rendered as their own
+            section; ``None`` (every project without trials) changes nothing. With
+            them, the "by group" statistics and the boxplots read one row per
+            animal and day (the mean of its trials), so their n is animals.
+        aggregation: The project's aggregation choices; required with
+            ``trial_aggregates``.
     """
     from zebtrack import __version__
 
@@ -113,13 +126,30 @@ def export_project_report(
     # Descriptive statistics by group
     document.add_heading("Descriptive Statistics by Group", level=2)
 
-    available_metrics = _descriptive_metric_names(aggregated_df)
+    # A trial is not an animal: with trials, the per-group tables and plots read
+    # one row per animal and day, as they do in a project without trials.
+    group_df = aggregated_df
+    if trial_aggregates is not None:
+        from zebtrack.analysis.reporters.trial_aggregates import collapse_trials
+
+        cols = trial_aggregates.columns
+        group_df = collapse_trials(
+            aggregated_df,
+            group_col=cols.group,
+            subject_col=cols.subject,
+            day_col=cols.day,
+            trial_col=cols.trial,
+        )
+        document.add_paragraph(_per_animal_caption())
+
+    # The protocol is read off the raw rows: the per-animal frame keeps numbers only.
+    available_metrics = _descriptive_metric_names(group_df, protocol_frame=aggregated_df)
 
     if not available_metrics:
         document.add_paragraph("No metrics available for descriptive statistics.")
 
     for metric in sorted(available_metrics):
-        desc_stats = aggregated_df.groupby("group_id")[metric].agg(["mean", "std", "count"])
+        desc_stats = group_df.groupby("group_id")[metric].agg(["mean", "std", "count"])
 
         display_name = DISPLAY_COLUMN_MAPPING.get(metric)
         if not display_name:
@@ -143,11 +173,17 @@ def export_project_report(
 
         document.add_paragraph("")
 
-    _render_comparative_boxplots(document, aggregated_df)
+    _render_comparative_boxplots(document, group_df)
 
     # Barnes protocol: learning curves, strategy distribution, probe comparison.
     # Nothing is written for a generic project.
     render_barnes_aggregates(document, aggregated_df)
+
+    # Trials projects only: one section per enabled aggregation level.
+    if trial_aggregates is not None and aggregation is not None:
+        from zebtrack.analysis.reporters.trial_aggregates import render_trial_aggregates
+
+        render_trial_aggregates(document, trial_aggregates, aggregation)
 
     # Before the pivot table, which switches the section to landscape.
     if experiment_notes is not None and not experiment_notes.empty:
@@ -161,8 +197,24 @@ def export_project_report(
     document.save(file_path)
 
 
-def _descriptive_metric_names(aggregated_df: pd.DataFrame) -> list[str]:
-    """The metric columns of "Descriptive Statistics by Group" present in the frame."""
+def _per_animal_caption() -> str:
+    """Caption of the per-group statistics of a trials project (translated)."""
+    from zebtrack.analysis.reporters.reporter_context import _
+
+    return _(
+        "This project has trials: each animal and day enters these statistics once, "
+        "as the mean of its trials, so 'Count' is a number of animals."
+    )
+
+
+def _descriptive_metric_names(
+    aggregated_df: pd.DataFrame, *, protocol_frame: pd.DataFrame | None = None
+) -> list[str]:
+    """The metric columns of "Descriptive Statistics by Group" present in the frame.
+
+    ``protocol_frame`` is the frame the protocol is recognised on (default: the
+    same frame); a per-animal frame has lost the ``barnes_status`` text column.
+    """
     metrics_of_interest = [
         "total_distance_cm",
         "mean_speed_cm_s",
@@ -181,7 +233,7 @@ def _descriptive_metric_names(aggregated_df: pd.DataFrame) -> list[str]:
     # A protocol swaps the zebrafish list for its own (ADR-014): the generic
     # metrics that stay, minus the sections its spec suppresses. A generic project
     # keeps the list above untouched.
-    suppressed = _suppressed_sections(aggregated_df)
+    suppressed = _suppressed_sections(aggregated_df if protocol_frame is None else protocol_frame)
     if GenericReportSection.THIGMOTAXIS in suppressed:
         metrics_of_interest = [m for m in metrics_of_interest if not m.startswith("thigmotaxis_")]
     if GenericReportSection.GEOTAXIS in suppressed:

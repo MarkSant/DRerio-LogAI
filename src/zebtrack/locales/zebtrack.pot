@@ -14527,3 +14527,7 @@ msgid ""
 "Aquarium {number} was not processed: its folder could not be read ({error}):\n"
 "{folder}"
 msgstr ""
+
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+msgid "Trial aggregation: {error}"
+msgstr ""

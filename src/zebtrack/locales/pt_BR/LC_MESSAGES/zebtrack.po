@@ -17044,6 +17044,11 @@ msgstr ""
 "{folder}\n"
 "Dois vídeos com o mesmo grupo, dia e sujeito sobrescreveriam ali o relatório um do outro. Dê a este aquário um grupo, dia ou sujeito próprio nas zonas, ou processe o vídeo no modo paralelo."
 
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+msgid "Trial aggregation: {error}"
+msgstr "Agregação das tentativas: {error}"
+
+
 #: src/zebtrack/coordinators/sequential_processing_coordinator.py
 #, python-brace-format
 msgid ""

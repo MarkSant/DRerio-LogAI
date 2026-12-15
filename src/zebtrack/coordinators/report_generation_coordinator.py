@@ -546,7 +546,8 @@ class ReportGenerationCoordinator(BaseCoordinator, UnifiedReportMixin):
         day = day_match.group() if day_match else "1"
         stem = _clean(aq_metadata.get("experiment_id"), "")
         parts = [stem] if stem else []
-        parts += [f"aq{aq_id + 1}", group, subject, f"Dia{day}"]
+        # File-name tokens, never translated (like the Grupo_/Dia_/Sujeito_ folders).
+        parts += [f"aq{aq_id + 1}", group, subject, f"Dia{day}"]  # i18n: not-ui
         parsed = parse_trial(trial)
         if parsed is not None:
             parts.append(f"Tentativa{parsed}")
@@ -898,6 +899,10 @@ class ReportGenerationCoordinator(BaseCoordinator, UnifiedReportMixin):
             "day": out.get("day"),
             "aquarium_id": aq_id + 1,
         }
+        # The summary carries the trial column only in a project with trials (§5.1).
+        trial = resolve_entry_trial(video, self.project_manager.project_data)
+        if trial is not None:
+            aq_meta[TRIAL_COLUMN] = trial
 
         behavioral_config = {}
         if self.analysis_service:
@@ -1010,6 +1015,12 @@ class ReportGenerationCoordinator(BaseCoordinator, UnifiedReportMixin):
                     or (video.get("experiment_id") if isinstance(video, dict) else None)
                     or exp_id
                 )
+            # The summary carries the trial column only in a project with trials (§5.1).
+            trial = resolve_entry_trial(
+                video if isinstance(video, dict) else None, self.project_manager.project_data
+            )
+            if trial is not None:
+                meta[TRIAL_COLUMN] = trial
             behavioral_config = {}
             service = self.analysis_service
             if service:
@@ -1128,6 +1139,11 @@ class ReportGenerationCoordinator(BaseCoordinator, UnifiedReportMixin):
 
         if "aquarium_id" in entry_meta:
             df["aquarium_id"] = entry_meta["aquarium_id"]
+
+        # Only a project with trials puts the trial in ``entry_meta`` (§5.1): a
+        # project without trials gets no column at all, not even an empty one.
+        if TRIAL_COLUMN in entry_meta:
+            df[TRIAL_COLUMN] = entry_meta[TRIAL_COLUMN]
 
         if process_entry.get("is_multi"):
             df["is_multi_aquarium"] = True

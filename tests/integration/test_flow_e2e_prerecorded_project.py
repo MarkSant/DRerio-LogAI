@@ -341,9 +341,14 @@ def trials_run(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
         coordinator = build_processing_coordinator(pm, settings)
         coordinator.process_pending_project_videos([stored[t] for t in LAB_TRIALS])
         wait_for_processing(coordinator)
+        # S3: the unified report of the three trials (CONTRACTS §5.4, §9).
+        reports = coordinator._report_coordinator
+        assert reports is not None
+        reports.generate_unified_report([stored[t] for t in LAB_TRIALS], replace_existing=True)
 
     subject = project_dir / "Grupo_GC" / "Dia_01" / "Sujeito_01"
     return {
+        "unified_dir": project_dir / "unified_reports" / "total",
         "pm": pm,
         "videos": videos,
         "stored_paths": stored,
@@ -410,3 +415,45 @@ def test_the_project_without_a_pattern_has_no_trial_anywhere(project_run: dict) 
     assert not trial_policy.trials_enabled(pm.project_data)
     assert all(trial_policy.trial_of_entry(e) is None for e in pm.get_all_videos())
     assert not list(project_run["project_dir"].rglob("Tentativa_*"))
+
+
+def _trials_unified_sheets(trials_run: dict) -> dict[str, pd.DataFrame]:
+    workbooks = sorted(trials_run["unified_dir"].glob("unified_summary_*.xlsx"))
+    assert len(workbooks) == 1, workbooks
+    return pd.read_excel(workbooks[0], sheet_name=None)
+
+
+def test_trials_summaries_carry_the_trial_column(trials_run: dict) -> None:
+    """CONTRACTS §5.1: each ``<stem>_summary.parquet`` says which trial it is."""
+    for trial, folder in trials_run["folders"].items():
+        summary = pd.read_parquet(folder / f"GC1-{trial}_summary.parquet")
+        assert list(summary[trial_policy.TRIAL_COLUMN]) == [trial]
+
+
+def test_trials_unified_report_has_the_trial_column_and_every_level(trials_run: dict) -> None:
+    sheets = _trials_unified_sheets(trials_run)
+    assert list(sheets) == [
+        "Data",
+        "Descriptive Stats",
+        "Notes",
+        "animal_day",
+        "group_day_trial",
+        "group_day",
+        "learning_curve",
+        "wide_by_animal",
+    ]
+    data = sheets["Data"]
+    assert list(data.columns[:4]) == ["Group", "Subject", "Day", "Trial"]
+    assert sorted(data["Trial"]) == list(LAB_TRIALS)
+
+
+def test_trials_of_one_animal_count_as_one_animal(trials_run: dict) -> None:
+    """Three trials of GC 1: n = 1 animal everywhere, never 3 (pseudo-replication)."""
+    sheets = _trials_unified_sheets(trials_run)
+    assert list(sheets["animal_day"]["n_trials"]) == [3]
+    assert list(sheets["group_day"]["n_animals"]) == [1]
+    assert set(sheets["group_day_trial"]["n_animals"]) == {1}
+    assert list(sheets["learning_curve"]["session"]) == ["D1-T1", "D1-T2", "D1-T3"]
+    assert len(sheets["wide_by_animal"]) == 1
+    counts = [c for c in sheets["Descriptive Stats"].columns if c.endswith("_count")]
+    assert counts and {int(sheets["Descriptive Stats"][c].iloc[0]) for c in counts} <= {0, 1}

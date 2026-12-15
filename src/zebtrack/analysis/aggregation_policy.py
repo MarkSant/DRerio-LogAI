@@ -8,9 +8,11 @@ project is created. Those choices are persisted as
 (:func:`resolve_report_aggregation`) and the only writer
 (:func:`set_report_aggregation`) of that key.
 
-This module holds the model and its persistence only. The statistics themselves,
-and ``METRIC_DIRECTIONS`` for the ``best`` per-animal statistic, belong to the
-report stage (S3).
+The model and its persistence come first (S1). The pure statistics follow (S3):
+``METRIC_DIRECTIONS`` for the ``best`` per-animal statistic, the per-animal value of
+a set of trials (:func:`animal_value`, :func:`delta_last_first`) and the group
+statistics over animals (:func:`describe_values`). The DataFrame levels that use
+them live in ``analysis/reporters/trial_aggregates.py``.
 
 Every field is optional and defaults to "everything on". A corrupt value degrades
 to that field's default with a ``aggregation_policy.<field>.invalid`` warning;
@@ -25,7 +27,7 @@ from __future__ import annotations
 
 import math
 import numbers
-from collections.abc import Mapping, MutableMapping
+from collections.abc import Iterable, Mapping, MutableMapping, Sequence
 from typing import Any, Final, Literal, get_args
 
 import structlog
@@ -37,11 +39,19 @@ log = structlog.get_logger()
 
 __all__ = [
     "AGGREGATION_KEY",
+    "METRIC_DIRECTIONS",
     "AggregationLevel",
     "AnimalStatistic",
     "GroupStatistic",
+    "MetricDirection",
     "ReportAggregation",
+    "animal_value",
+    "ci_label",
     "default_report_aggregation",
+    "delta_last_first",
+    "describe_values",
+    "group_statistic_columns",
+    "metric_direction",
     "resolve_report_aggregation",
     "set_report_aggregation",
 ]
@@ -228,3 +238,194 @@ def set_report_aggregation(
         "group_statistics": list(value.group_statistics),
         "ci_level": value.ci_level,
     }
+
+
+# ---------------------------------------------------------------------------
+# Statistics (S3, CONTRACTS §5.2-§5.4)
+# ---------------------------------------------------------------------------
+
+MetricDirection = Literal["lower", "higher"]
+
+#: Which way is "better" for a metric, for the ``best`` per-animal statistic.
+#: Confirmed by the user in S0 (Q2): latencies, errors and path lengths are better
+#: LOW; time in the target quadrant is better HIGH. Keys are the internal summary
+#: column names. A metric absent from this table has no direction: its ``best``
+#: value stays empty and the report's notes say so. Generic ROI metrics
+#: (``latency_to_<roi>_s``, ``time_in_<roi>_s``) are deliberately absent: whether
+#: reaching an ROI sooner is better depends on what that ROI is.
+#: The ``barnes_first_*`` / ``barnes_attempts_to_target`` / ``barnes_trial_path_*``
+#: keys are the names Barnes metrics v2 gives the probe metrics (CONTRACTS §6, S6).
+METRIC_DIRECTIONS: Final[Mapping[str, MetricDirection]] = {
+    "barnes_encounter_latency_s": "lower",
+    "barnes_entry_latency_s": "lower",
+    "barnes_primary_errors": "lower",
+    "barnes_total_errors": "lower",
+    "barnes_perseverative_errors": "lower",
+    "barnes_primary_path_cm": "lower",
+    "barnes_entry_path_cm": "lower",
+    "barnes_probe_first_error_latency_s": "lower",
+    "barnes_first_error_latency_s": "lower",
+    # Holes visited before the target (CONTRACTS §1): fewer is better.
+    "barnes_probe_attempts_to_target": "lower",
+    "barnes_attempts_to_target": "lower",
+    # ``min(|offset| + 1, cap)``: 1 is the target itself.
+    "barnes_probe_first_hole_score": "lower",
+    "barnes_first_hole_score": "lower",
+    "barnes_trial_path_length_cm": "lower",
+    "barnes_target_quadrant_time_s": "higher",
+    "barnes_target_quadrant_pct": "higher",
+}
+
+
+def metric_direction(metric: str) -> MetricDirection | None:
+    """The direction of ``metric`` (internal column name), or ``None`` when it has none."""
+    return METRIC_DIRECTIONS.get(metric)
+
+
+def _finite(values: Iterable[object]) -> list[float]:
+    """The finite numbers among ``values``; text, ``None``, NaN and booleans are dropped."""
+    kept: list[float] = []
+    for value in values:
+        if isinstance(value, bool) or not isinstance(value, numbers.Real):
+            continue
+        number = float(value)
+        if math.isfinite(number):
+            kept.append(number)
+    return kept
+
+
+def _quantile(ordered: list[float], q: float) -> float:
+    """Linear-interpolation quantile (pandas/numpy default) of an ordered list."""
+    position = (len(ordered) - 1) * q
+    low = math.floor(position)
+    high = math.ceil(position)
+    return ordered[low] + (ordered[high] - ordered[low]) * (position - low)
+
+
+def _ordered_trials(values_by_trial: Sequence[tuple[float, object]]) -> list[tuple[float, float]]:
+    """``(trial, value)`` pairs with a finite value, in trial-number order."""
+    kept: list[tuple[float, float]] = []
+    for trial, value in values_by_trial:
+        finite = _finite([value])
+        if finite:
+            kept.append((float(trial), finite[0]))
+    return sorted(kept, key=lambda pair: pair[0])
+
+
+def animal_value(
+    values_by_trial: Sequence[tuple[float, object]],
+    statistic: AnimalStatistic,
+    direction: MetricDirection | None,
+) -> float:
+    """One animal's value from its trials, by the chosen per-animal statistic.
+
+    ``values_by_trial`` pairs a trial number with that trial's value; ``first`` and
+    ``last`` follow the trial NUMBER, not the row order. A missing value is not a
+    trial (it is skipped). ``best`` needs a direction: without one the result is
+    NaN, never a guess. NaN when no trial has a value.
+    """
+    trials = _ordered_trials(values_by_trial)
+    if not trials:
+        return math.nan
+    values = [value for _trial, value in trials]
+    if statistic == "mean":
+        return sum(values) / len(values)
+    if statistic == "median":
+        return _quantile(sorted(values), 0.5)
+    if statistic == "first":
+        return values[0]
+    if statistic == "last":
+        return values[-1]
+    if direction == "lower":
+        return min(values)
+    if direction == "higher":
+        return max(values)
+    return math.nan
+
+
+def delta_last_first(values_by_trial: Sequence[tuple[float, object]]) -> float:
+    """Last trial minus first trial (by trial number); NaN with fewer than two values."""
+    trials = _ordered_trials(values_by_trial)
+    if len(trials) < 2:
+        return math.nan
+    return trials[-1][1] - trials[0][1]
+
+
+def ci_label(ci_level: float) -> str:
+    """Column token of an interval at ``ci_level``: 0.95 -> ``ci95``, 0.9 -> ``ci90``.
+
+    The token names the level actually computed, so a project that chose 90 % never
+    gets a column that says 95.
+    """
+    percent = ci_level * 100
+    rounded = round(percent)
+    if math.isclose(percent, rounded, abs_tol=1e-9):
+        return f"ci{rounded}"
+    return "ci" + f"{percent:g}".replace(".", "_")
+
+
+def group_statistic_columns(
+    statistics: Sequence[GroupStatistic], ci_level: float
+) -> tuple[str, ...]:
+    """The column suffixes :func:`describe_values` returns, in the chosen order.
+
+    ``ci95`` expands to ``<label>_low`` / ``<label>_high`` (:func:`ci_label`).
+    """
+    suffixes: list[str] = []
+    for statistic in statistics:
+        if statistic == "ci95":
+            label = ci_label(ci_level)
+            suffixes.extend((f"{label}_low", f"{label}_high"))
+        else:
+            suffixes.append(statistic)
+    return tuple(suffixes)
+
+
+def describe_values(
+    values: Iterable[object],
+    statistics: Sequence[GroupStatistic],
+    ci_level: float = DEFAULT_CI_LEVEL,
+) -> dict[str, float]:
+    """The chosen group statistics of ``values`` (one value per ANIMAL).
+
+    ``sd`` and ``sem`` are sample statistics (ddof = 1); ``iqr`` is Q3 - Q1 with
+    linear interpolation; ``ci95`` is the t-based interval of the mean at
+    ``ci_level`` (``scipy.stats.t``). With n < 2 the spread statistics and the
+    interval are NaN (an empty cell), never zero; ``n`` counts the finite values.
+    Keys follow :func:`group_statistic_columns`.
+    """
+    data = _finite(values)
+    n = len(data)
+    ordered = sorted(data)
+    mean = sum(data) / n if n else math.nan
+    sd = math.sqrt(sum((value - mean) ** 2 for value in data) / (n - 1)) if n >= 2 else math.nan
+    sem = sd / math.sqrt(n) if n >= 2 else math.nan
+    out: dict[str, float] = {}
+    for statistic in statistics:
+        if statistic == "mean":
+            out["mean"] = mean
+        elif statistic == "sd":
+            out["sd"] = sd
+        elif statistic == "sem":
+            out["sem"] = sem
+        elif statistic == "median":
+            out["median"] = _quantile(ordered, 0.5) if n else math.nan
+        elif statistic == "iqr":
+            out["iqr"] = _quantile(ordered, 0.75) - _quantile(ordered, 0.25) if n else math.nan
+        elif statistic == "min":
+            out["min"] = ordered[0] if n else math.nan
+        elif statistic == "max":
+            out["max"] = ordered[-1] if n else math.nan
+        elif statistic == "n":
+            out["n"] = float(n)
+        else:  # ci95
+            label = ci_label(ci_level)
+            low = high = math.nan
+            if n >= 2:
+                from scipy.stats import t as student_t
+
+                half = float(student_t.ppf((1 + ci_level) / 2, n - 1)) * sem
+                low, high = mean - half, mean + half
+            out[f"{label}_low"] = low
+            out[f"{label}_high"] = high
+    return out

@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any
 import pandas as pd
 import structlog
 
+from zebtrack.core.services.trial_policy import TRIAL_COLUMN, resolve_entry_trial
 from zebtrack.i18n import _
 from zebtrack.ui import payloads
 from zebtrack.ui.event_bus_v2 import UIEvents
@@ -36,12 +37,14 @@ log = structlog.get_logger()
 
 #: Columns that identify a row, in the order they lead the unified table.
 #: ``group`` is replaced by ``group_id`` before alignment; it stays here for a
-#: frame that never went through ``_enrich_unified_report_metadata``.
+#: frame that never went through ``_enrich_unified_report_metadata``. ``trial``
+#: exists only in a project with trials (CONTRACTS §5.1), right after ``day``.
 _IDENTITY_LEAD = (
     "group_id",
     "group",
     "subject",
     "day",
+    TRIAL_COLUMN,
     "experiment_id",
     "aquarium_id",
     "is_multi_aquarium",
@@ -52,6 +55,7 @@ _IDENTITY_LEAD = (
 _NON_METRIC_COLUMNS = frozenset(
     {
         "day",
+        TRIAL_COLUMN,
         "subject",
         "subject_id",
         "aquarium_id",
@@ -187,6 +191,8 @@ class UnifiedReportMixin:
         project_path = self.project_manager.project_path
         if not project_path:
             return
+        project_data = getattr(self.project_manager, "project_data", None)
+        project_data = project_data if isinstance(project_data, dict) else None
 
         # Cada escopo grava em sua própria subpasta para não colidir: gerar o
         # relatório total não apaga mais os parciais (selecionados) e vice-versa.
@@ -227,6 +233,9 @@ class UnifiedReportMixin:
             # Handle multi-aquarium entries
             multi_outputs = entry.get("multi_aquarium_outputs")
             entries_to_process: list[dict[str, Any]] = []
+            # The video's trial, shared by all its aquariums; None without trials,
+            # and then no ``trial`` key anywhere (CONTRACTS §5.1).
+            trial = resolve_entry_trial(entry, project_data)
 
             if multi_outputs:
                 exp_id = entry.get("experiment_id") or os.path.splitext(os.path.basename(path))[0]
@@ -256,6 +265,7 @@ class UnifiedReportMixin:
                                 "day": out_info.get("day") or fresh_meta.get("day"),
                                 "experiment_id": aquarium_label,
                                 "aquarium_id": int(aq_id) + 1,
+                                **({} if trial is None else {TRIAL_COLUMN: trial}),
                             },
                             "is_multi": True,
                             "distance_units": out_info.get(SUMMARY_UNITS_KEY),
@@ -273,6 +283,8 @@ class UnifiedReportMixin:
                 shown_id = (entry.get("metadata") or {}).get("experiment_id")
                 if shown_id and not fresh_meta.get("experiment_id"):
                     fresh_meta["experiment_id"] = shown_id
+                if trial is not None:
+                    fresh_meta[TRIAL_COLUMN] = trial
                 entries_to_process.append(
                     {
                         "parquet_files": entry.get("parquet_files", {}),
@@ -845,6 +857,17 @@ class UnifiedReportMixin:
         desc_stats_df: pd.DataFrame | None = None
         notes_df = self._collect_unified_notes(final_df)
 
+        # Trials projects only (None otherwise, and nothing below changes): the
+        # aggregation levels, and the existing tables read one row per animal x
+        # day so their counts are animals, never trials (CONTRACTS §5.4).
+        aggregation, aggregates = self._trial_aggregates(final_df, export_failures)
+        stats_source = final_df
+        if aggregates is not None:
+            from zebtrack.analysis.reporters.trial_aggregates import collapse_trials
+
+            stats_source = collapse_trials(final_df)
+        sheet_notes_df = self._with_aggregation_notes(notes_df, aggregates)
+
         # 1. Export Parquet
         parquet_path = unified_dir / f"{scope_prefix}_summary_{run_id}.parquet"
         try:
@@ -874,17 +897,20 @@ class UnifiedReportMixin:
 
             display_df = DataTransformer().prepare_for_display(final_df)
 
-            desc_stats_df = self._generate_descriptive_stats(final_df)
+            desc_stats_df = self._generate_descriptive_stats(stats_source)
 
             writer = pd.ExcelWriter(excel_path, engine="openpyxl")
             display_df.to_excel(writer, sheet_name="Data", index=False)
             if desc_stats_df is not None and not desc_stats_df.empty:
                 desc_stats_df.to_excel(writer, sheet_name="Descriptive Stats")
-            if not notes_df.empty:
-                notes_df.to_excel(writer, sheet_name="Notes", index=False)
+            if not sheet_notes_df.empty:
+                sheet_notes_df.to_excel(writer, sheet_name="Notes", index=False)
             # Barnes projects only: the aggregates behind the Word figures, for
             # statistics software. Empty for a generic project (no sheet at all).
             for sheet_name, sheet in barnes_sheets(final_df).items():
+                sheet.to_excel(writer, sheet_name=sheet_name, index=False)
+            # Trials projects only: one sheet per enabled aggregation level.
+            for sheet_name, sheet in (aggregates.sheets if aggregates else {}).items():
                 sheet.to_excel(writer, sheet_name=sheet_name, index=False)
 
             exported_artifacts.append(excel_path.name)
@@ -933,6 +959,8 @@ class UnifiedReportMixin:
                 descriptive_stats_df=desc_stats_df if desc_stats_df is not None else None,
                 experiment_notes=notes_df if not notes_df.empty else None,
                 caveats=caveats,
+                trial_aggregates=aggregates,
+                aggregation=aggregation,
             )
             exported_artifacts.append(f"{word_path.name}.docx")
             exported_paths["word"] = f"{word_path}.docx"
@@ -1019,6 +1047,54 @@ class UnifiedReportMixin:
                     ),
                 ),
             )
+
+    # ------------------------------------------------------------------
+    # Trial aggregation (TASK-089)
+    # ------------------------------------------------------------------
+
+    def _trial_aggregates(
+        self, final_df: pd.DataFrame, export_failures: list[str]
+    ) -> tuple[Any, Any]:
+        """The project's aggregation choices and the levels of ``final_df``.
+
+        ``(aggregation, None)`` without trials. A failure computing the levels
+        loses the levels, never the report: it is listed with the export failures
+        the user is warned about, and logged with its traceback.
+        """
+        from zebtrack.analysis.aggregation_policy import resolve_report_aggregation
+        from zebtrack.analysis.reporters.trial_aggregates import compute_trial_aggregates
+
+        project_data = getattr(self.project_manager, "project_data", None)
+        aggregation = resolve_report_aggregation(
+            project_data if isinstance(project_data, dict) else None
+        )
+        if not aggregation.enabled:
+            return aggregation, None
+        try:
+            return aggregation, compute_trial_aggregates(final_df, aggregation)
+        except (ValueError, TypeError, KeyError) as e:
+            export_failures.append(_("Trial aggregation: {error}").format(error=e))
+            log.error("workflow.unified_report.trial_aggregation_failed", exc_info=True)
+            return aggregation, None
+
+    @staticmethod
+    def _with_aggregation_notes(notes_df: pd.DataFrame, aggregates: Any) -> pd.DataFrame:
+        """The ``Notes`` sheet: the researcher's notes, then what each level is.
+
+        The aggregation rows have ``scope == "aggregation"``; a project without
+        trials gets ``notes_df`` itself, unchanged.
+        """
+        from zebtrack.analysis.reporters.trial_aggregates import aggregation_note_rows
+
+        rows = aggregation_note_rows(aggregates)
+        if not rows:
+            return notes_df
+        from zebtrack.core.services.experiment_notes import NOTE_COLUMNS
+
+        extra = pd.DataFrame(rows, columns=list(NOTE_COLUMNS))
+        if notes_df.empty:
+            return extra
+        return pd.concat([notes_df, extra], ignore_index=True)
 
     # ------------------------------------------------------------------
     # Experiment notes

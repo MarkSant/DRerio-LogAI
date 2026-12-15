@@ -1,0 +1,5 @@
+{
+  "_comment": "TASK-089 S3: the unified report's warning when the trial aggregation fails. Appended by hand (CONTRACTS §8).",
+  "_domain": "zebtrack",
+  "Trial aggregation: {error}": "Agregação das tentativas: {error}"
+}

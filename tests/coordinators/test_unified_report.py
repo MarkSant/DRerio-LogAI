@@ -1747,3 +1747,165 @@ class TestBarnesUnifiedReportWithAnUndatedVideo:
             if c.args[0] == UIEvents.UI_SHOW_ERROR
         ]
         assert errors == []
+
+
+# =============================================================================
+# TESTS: trials (TASK-089 S3, CONTRACTS §5.1 / §5.4)
+# =============================================================================
+
+TRIAL_PROJECT = {
+    "_wizard_metadata": {"custom_regex_patterns": {"trial_pattern": r"-(\d+)\.\w+$"}},
+}
+ALL_LEVELS = ("raw", "per_animal_day", "group_day_trial", "group_day", "learning_curve", "wide")
+LEVEL_SHEETS = ["animal_day", "group_day_trial", "group_day", "learning_curve", "wide_by_animal"]
+
+
+def _trial_project(coordinator, tmp_path: Path, *, trials: bool, aggregation=None) -> list[str]:
+    """Two groups x three animals x three trials of day 1, summaries on disk.
+
+    ``total_distance_cm`` = 10 * animal + trial, so each CTRL animal averages
+    10 * animal + 2 over its trials (12, 22, 32): mean 22, n = 3 animals.
+    """
+    entries: dict[str, dict[str, Any]] = {}
+    for group in ("CTRL", "CBD"):
+        for animal in (1, 2, 3):
+            for trial in (1, 2, 3):
+                stem = f"{group}{animal}-{trial}"
+                folder = tmp_path / stem
+                folder.mkdir()
+                summary = folder / f"{stem}_summary.parquet"
+                latency = 60.0 if trial == 1 else 30.0
+                pd.DataFrame(
+                    {
+                        "day": [1],
+                        "group": [group],
+                        "subject": [animal],
+                        "experiment_id": [stem],
+                        "total_distance_cm": [10.0 * animal + trial],
+                        "latency_to_Meio_s": [latency],
+                        "latency_censored_Meio": [latency == 60.0],
+                        "group_id": [group],
+                    }
+                ).to_parquet(summary, index=False)
+                metadata: dict[str, Any] = {"group": group, "day": 1, "subject": animal}
+                if trials:
+                    metadata["trial"] = trial
+                path = str(tmp_path / f"{stem}.mp4")
+                entries[path] = {
+                    "path": path,
+                    "experiment_id": stem,
+                    "metadata": metadata,
+                    "parquet_files": {"summary": str(summary)},
+                }
+    project: dict[str, Any] = dict(TRIAL_PROJECT) if trials else {}
+    if aggregation is not None:
+        project["report_aggregation"] = aggregation
+    pm = coordinator.project_manager
+    pm.project_data = project
+    pm.find_video_entry = Mock(side_effect=lambda path=None, **_kw: entries.get(path))
+    pm.get_metadata_for_experiment = Mock(
+        side_effect=lambda exp_id, video_path=None: {
+            k: v for k, v in entries[video_path]["metadata"].items() if k != "trial"
+        }
+    )
+    pm.get_multi_aquarium_zone_data = Mock(return_value=None)
+    pm.get_zone_data = Mock(return_value=None)
+    return list(entries)
+
+
+def _report_files(coordinator, scope: str = "total") -> dict[str, Path]:
+    folder = coordinator.project_manager.project_path / "unified_reports" / scope
+    return {
+        p.suffix: p for p in folder.iterdir() if p.suffix in {".xlsx", ".csv", ".parquet", ".docx"}
+    }
+
+
+def test_trials_unified_report_end_to_end(coordinator, tmp_path) -> None:
+    """2 groups x 3 animals x 3 trials: the trial column, every level, n = animals."""
+    from docx import Document
+
+    paths = _trial_project(coordinator, tmp_path, trials=True)
+    coordinator.generate_unified_report(paths)
+    files = _report_files(coordinator)
+
+    workbook = pd.read_excel(files[".xlsx"], sheet_name=None)
+    assert list(workbook) == ["Data", "Descriptive Stats", "Notes", *LEVEL_SHEETS]
+
+    data = workbook["Data"]
+    assert list(data.columns[:5]) == ["Group", "Subject", "Day", "Trial", "Experiment ID"]
+    assert sorted(data["Trial"]) == [1] * 6 + [2] * 6 + [3] * 6
+    assert list(pd.read_csv(files[".csv"]).columns[:5]) == list(data.columns[:5])
+    parquet = pd.read_parquet(files[".parquet"])
+    assert list(parquet.columns[:4]) == ["group_id", "subject", "day", "trial"]
+
+    # The pre-existing sheet now counts animals: 3 per group, never 9 trials.
+    stats = workbook["Descriptive Stats"]
+    assert "trial_mean" not in stats.columns
+    assert list(stats["total_distance_cm_count"]) == [3, 3]
+    assert list(stats["total_distance_cm_mean"]) == pytest.approx([22.0, 22.0])
+
+    group_day = workbook["group_day"]
+    assert list(group_day["n_animals"]) == [3, 3]
+    assert list(group_day["total_distance_cm_mean"]) == pytest.approx([22.0, 22.0])
+    assert list(group_day["total_distance_cm_sd"]) == pytest.approx([10.0, 10.0])
+    assert list(group_day["latency_to_Meio_s_n_censored"]) == [3, 3]
+
+    by_trial = workbook["group_day_trial"]
+    assert len(by_trial) == 6 and set(by_trial["n_animals"]) == {3}
+    wide = workbook["wide_by_animal"]
+    assert len(wide) == 6
+    assert "total_distance_cm_D1_T3" in wide.columns
+
+    notes = workbook["Notes"]
+    assert set(notes["scope"]) == {"aggregation"}
+    assert "group_day" in set(notes["subject"])
+
+    headings = [p.text for p in Document(str(files[".docx"])).paragraphs]
+    assert "Trials: aggregation levels" in headings
+
+
+def test_trials_partial_report_honours_the_chosen_levels(coordinator, tmp_path) -> None:
+    only_group_day = {level: level == "group_day" for level in ALL_LEVELS}
+    paths = _trial_project(
+        coordinator, tmp_path, trials=True, aggregation={"levels": only_group_day}
+    )
+    coordinator.generate_unified_report(paths[:9], report_scope="selected")
+    workbook = pd.read_excel(_report_files(coordinator, "selecionados")[".xlsx"], sheet_name=None)
+    assert list(workbook) == ["Data", "Descriptive Stats", "Notes", "group_day"]
+    group_day = workbook["group_day"]
+    assert list(group_day["group_id"]) == ["CTRL"]
+    assert list(group_day["n_animals"]) == [3]
+
+
+def test_without_trials_nothing_of_the_trials_appears(coordinator, tmp_path) -> None:
+    """The same videos in a project without trials: today's report, untouched."""
+    paths = _trial_project(coordinator, tmp_path, trials=False)
+    coordinator.generate_unified_report(paths)
+    files = _report_files(coordinator)
+    workbook = pd.read_excel(files[".xlsx"], sheet_name=None)
+    assert list(workbook) == ["Data", "Descriptive Stats"]
+    assert "Trial" not in workbook["Data"].columns
+    assert "trial" not in pd.read_parquet(files[".parquet"]).columns
+    # Every video is a row of the statistics, as before (the user never declared trials).
+    assert list(workbook["Descriptive Stats"]["total_distance_cm_count"]) == [9, 9]
+
+
+def test_a_failing_aggregation_loses_the_levels_never_the_report(
+    coordinator, tmp_path, monkeypatch
+) -> None:
+    from zebtrack.analysis.reporters import trial_aggregates
+
+    def _boom(*_args, **_kwargs):
+        raise ValueError("synthetic")
+
+    monkeypatch.setattr(trial_aggregates, "compute_trial_aggregates", _boom)
+    paths = _trial_project(coordinator, tmp_path, trials=True)
+    coordinator.generate_unified_report(paths)
+    workbook = pd.read_excel(_report_files(coordinator)[".xlsx"], sheet_name=None)
+    assert list(workbook) == ["Data", "Descriptive Stats"]
+    warnings = [
+        call[0][1].message
+        for call in coordinator._publish_event.call_args_list
+        if call[0][0] == UIEvents.UI_SHOW_WARNING
+    ]
+    assert any("synthetic" in message for message in warnings)

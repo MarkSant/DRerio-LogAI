@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import copy
 import json
+import math
 from collections.abc import MutableMapping
 from typing import Any
 
@@ -248,3 +249,126 @@ def test_the_model_is_frozen_and_strict() -> None:
         ap.ReportAggregation(**default.model_dump(), colour="red")  # type: ignore[call-arg]
     with pytest.raises(pydantic.ValidationError):
         ap.ReportAggregation(**{**default.model_dump(), "per_animal_statistic": "mode"})
+
+
+# --- statistics (S3): hand-computed values ----------------------------------------
+#
+# [1, 2, 3]: mean 2, sample SD 1, SEM 1/sqrt(3) = 0.577350, median 2, Q1 1.5 and Q3
+# 2.5 (linear interpolation) so IQR 1, t(0.975, df=2) = 4.302653 so the 95 % CI is
+# 2 -/+ 2.484138; t(0.95, df=2) = 2.919986 so the 90 % CI is 2 -/+ 1.685854.
+
+
+def test_describe_values_matches_the_hand_computation() -> None:
+    stats = ap.describe_values([3, 1, 2], ap.GROUP_STATISTICS)
+    assert list(stats) == [
+        "mean", "sd", "sem", "median", "iqr", "min", "max", "ci95_low", "ci95_high", "n"
+    ]  # fmt: skip
+    assert stats["mean"] == pytest.approx(2.0)
+    assert stats["sd"] == pytest.approx(1.0)
+    assert stats["sem"] == pytest.approx(0.5773503, rel=1e-6)
+    assert stats["median"] == pytest.approx(2.0)
+    assert stats["iqr"] == pytest.approx(1.0)
+    assert (stats["min"], stats["max"], stats["n"]) == (1.0, 3.0, 3.0)
+    assert stats["ci95_low"] == pytest.approx(2 - 2.4841377, rel=1e-6)
+    assert stats["ci95_high"] == pytest.approx(2 + 2.4841377, rel=1e-6)
+
+
+def test_the_interval_follows_the_chosen_level_and_names_it() -> None:
+    stats = ap.describe_values([1, 2, 3], ("ci95",), ci_level=0.9)
+    assert set(stats) == {"ci90_low", "ci90_high"}
+    assert stats["ci90_low"] == pytest.approx(2 - 1.6858545, rel=1e-6)
+    assert stats["ci90_high"] == pytest.approx(2 + 1.6858545, rel=1e-6)
+    assert ap.ci_label(0.95) == "ci95"
+    assert ap.ci_label(0.975) == "ci97_5"
+    assert ap.group_statistic_columns(("n", "ci95", "mean"), 0.9) == (
+        "n",
+        "ci90_low",
+        "ci90_high",
+        "mean",
+    )
+
+
+def test_one_animal_has_no_spread_and_no_interval() -> None:
+    """n < 2: SD, SEM and the CI are EMPTY (NaN), never zero; the rest is defined."""
+    stats = ap.describe_values([5.0], ap.GROUP_STATISTICS)
+    assert stats["mean"] == stats["median"] == stats["min"] == stats["max"] == 5.0
+    assert stats["iqr"] == 0.0
+    assert stats["n"] == 1.0
+    for key in ("sd", "sem", "ci95_low", "ci95_high"):
+        assert math.isnan(stats[key]), key
+
+
+def test_no_value_at_all_is_n_zero_and_empty_cells() -> None:
+    stats = ap.describe_values([], ap.GROUP_STATISTICS)
+    assert stats["n"] == 0.0
+    for key in ("mean", "sd", "sem", "median", "iqr", "min", "max", "ci95_low"):
+        assert math.isnan(stats[key]), key
+
+
+def test_only_finite_numbers_are_values() -> None:
+    """None, NaN, inf, text and booleans are not a measurement of an animal."""
+    stats = ap.describe_values([1, None, math.nan, math.inf, "7", True, 3], ("mean", "n"))
+    assert stats == {"mean": 2.0, "n": 2.0}
+
+
+def test_two_values_have_the_t_interval_with_one_degree_of_freedom() -> None:
+    # [1, 3]: mean 2, SD sqrt(2), SEM 1, t(0.975, 1) = 12.706205.
+    stats = ap.describe_values([1, 3], ("ci95",))
+    assert stats["ci95_low"] == pytest.approx(2 - 12.7062047, rel=1e-6)
+    assert stats["ci95_high"] == pytest.approx(2 + 12.7062047, rel=1e-6)
+
+
+TRIALS_OF_ONE_ANIMAL = [(3, 30.0), (1, 10.0), (2, 50.0)]  # rows out of trial order
+
+
+@pytest.mark.parametrize(
+    ("statistic", "direction", "expected"),
+    [
+        ("mean", None, 30.0),
+        ("median", None, 30.0),
+        ("first", None, 10.0),  # trial 1, although it is the second row
+        ("last", None, 30.0),  # trial 3, although it is the first row
+        ("best", "lower", 10.0),
+        ("best", "higher", 50.0),
+    ],
+)
+def test_animal_value_per_statistic(statistic: Any, direction: Any, expected: float) -> None:
+    assert ap.animal_value(TRIALS_OF_ONE_ANIMAL, statistic, direction) == expected
+
+
+def test_best_without_a_direction_is_empty_never_a_guess() -> None:
+    assert math.isnan(ap.animal_value(TRIALS_OF_ONE_ANIMAL, "best", None))
+
+
+def test_a_missing_trial_value_is_not_a_trial() -> None:
+    values = [(1, math.nan), (2, 20.0), (3, None), (4, 40.0)]
+    assert ap.animal_value(values, "first", None) == 20.0
+    assert ap.animal_value(values, "last", None) == 40.0
+    assert ap.animal_value(values, "mean", None) == 30.0
+    assert ap.delta_last_first(values) == 20.0
+    assert math.isnan(ap.animal_value([(1, None)], "mean", None))
+
+
+def test_median_of_an_even_count_interpolates() -> None:
+    assert ap.animal_value([(1, 1.0), (2, 2.0), (3, 4.0), (4, 10.0)], "median", None) == 3.0
+
+
+def test_delta_last_first_follows_the_trial_number() -> None:
+    assert ap.delta_last_first(TRIALS_OF_ONE_ANIMAL) == 20.0  # 30 (T3) - 10 (T1)
+    assert math.isnan(ap.delta_last_first([(1, 5.0)]))
+    assert math.isnan(ap.delta_last_first([]))
+
+
+def test_metric_directions_are_the_ones_the_user_confirmed() -> None:
+    """S0, Q2: latencies, errors, path lengths lower; target-quadrant time higher."""
+    assert ap.metric_direction("barnes_entry_latency_s") == "lower"
+    assert ap.metric_direction("barnes_encounter_latency_s") == "lower"
+    assert ap.metric_direction("barnes_primary_errors") == "lower"
+    assert ap.metric_direction("barnes_primary_path_cm") == "lower"
+    assert ap.metric_direction("barnes_probe_first_hole_score") == "lower"
+    assert ap.metric_direction("barnes_target_quadrant_pct") == "higher"
+    assert ap.metric_direction("barnes_target_quadrant_time_s") == "higher"
+    # A generic metric has no "better" side: the report never picks one.
+    assert ap.metric_direction("total_distance_cm") is None
+    assert ap.metric_direction("latency_to_Meio_s") is None
+    assert set(ap.METRIC_DIRECTIONS.values()) == {"lower", "higher"}
