@@ -9596,3 +9596,59 @@ _load_registry()"
         description: "o retrato de antes nao guarda os dados por aquario da entry"
         find: "for name in _OUTPUT_ASSIGNMENT_FIELDS if name in out}"
         replace: "for name in _OUTPUT_ASSIGNMENT_FIELDS if False}"
+
+  aquarium_folder_removal_wiring:
+    source: src/zebtrack/core/project/project_manager.py
+    tests:
+      - tests/test_project_manager.py
+    mutations:
+      - id: scope-ignores-other-videos
+        description: "a remocao de um aquario deixa de enxergar os outros videos do projeto"
+        find: "            delete_files,\n            other_entries=self.get_all_videos(),\n        )"
+        replace: "            delete_files,\n        )"
+      - id: subject-ignores-other-videos
+        description: "a remocao de um sujeito deixa de enxergar os outros videos do projeto"
+        find: "                        delete_files,\n                        other_entries=self.get_all_videos(),\n                    )"
+        replace: "                        delete_files,\n                    )"
+      - id: video-removal-notices-lost
+        description: "a remocao do video deixa de guardar o que manteve"
+        find: "            self._collect_removal_notices()\n        else:"
+        replace: "            pass\n        else:"
+      - id: scope-notices-lost
+        description: "a remocao de um aquario deixa de guardar o que manteve"
+        find: "            other_entries=self.get_all_videos(),\n        )\n        self._collect_removal_notices()"
+        replace: "            other_entries=self.get_all_videos(),\n        )\n        pass"
+      - id: same-notice-said-twice
+        description: "o mesmo aviso de pasta entra duas vezes"
+        find: "            if notice not in self.removal_notices:"
+        replace: "            if True:"
+      - id: notices-handed-over-twice
+        description: "os avisos entregues continuam guardados e saem de novo na proxima remocao"
+        find: "notices, self.removal_notices = self.removal_notices, []"
+        replace: "notices = list(self.removal_notices)"
+
+  project_lifecycle_removal_notices:
+    source: src/zebtrack/coordinators/project_lifecycle_coordinator.py
+    tests:
+      - tests/coordinators/test_project_lifecycle_coordinator.py
+    mutations:
+      - id: asset-removal-never-announces
+        description: "remover um ativo nao mostra o que foi mantido"
+        find: "        finally:\n            self._announce_removal_notices()\n\n    def _announce_removal_notices"
+        replace: "        finally:\n            pass\n\n    def _announce_removal_notices"
+      - id: cascade-never-announces
+        description: "remover um grupo/dia/sujeito nao mostra o que foi mantido"
+        find: "                return 0, 0\n        finally:\n            self._announce_removal_notices()"
+        replace: "                return 0, 0\n        finally:\n            pass"
+      - id: aquarium-never-announces
+        description: "remover um aquario nao mostra o que foi mantido"
+        find: "        finally:\n            self._announce_removal_notices()\n\n    def clear_aquarium_subject("
+        replace: "        finally:\n            pass\n\n    def clear_aquarium_subject("
+      - id: empty-notices-still-warn
+        description: "o aviso sai mesmo quando nada foi mantido"
+        find: "        if notices:\n"
+        replace: "        if True:\n"
+      - id: notices-run-together
+        description: "os avisos saem colados, sem linha em branco entre eles"
+        find: 'message="\n\n".join(notices)'
+        replace: 'message="".join(notices)'

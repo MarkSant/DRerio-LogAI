@@ -17084,6 +17084,10 @@ msgstr "O aquário {number} de {video} permanece em '{old}': a pasta '{new}' já
 msgid "Aquarium {number} of {video} stays in '{old}': its files could not be moved to '{new}' ({error}). The group, subject and day you chose for it were not applied."
 msgstr "O aquário {number} de {video} permanece em '{old}': não foi possível mover seus arquivos para '{new}' ({error}). O grupo, o sujeito e o dia escolhidos para ele não foram aplicados."
 
+#: src/zebtrack/coordinators/project_lifecycle_coordinator.py
+msgid "Some files were not deleted"
+msgstr "Alguns arquivos não foram apagados"
+
 #~ msgid "Detector parameters updated."
 #~ msgstr "Parâmetros do detector atualizados."
 

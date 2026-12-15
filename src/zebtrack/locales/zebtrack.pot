@@ -14556,3 +14556,7 @@ msgstr ""
 #, python-brace-format
 msgid "Aquarium {number} of {video} stays in '{old}': its files could not be moved to '{new}' ({error}). The group, subject and day you chose for it were not applied."
 msgstr ""
+
+#: src/zebtrack/coordinators/project_lifecycle_coordinator.py
+msgid "Some files were not deleted"
+msgstr ""

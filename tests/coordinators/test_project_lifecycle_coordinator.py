@@ -1,3 +1,4 @@
+from typing import ClassVar
 from unittest.mock import MagicMock
 
 import pytest
@@ -427,3 +428,66 @@ def test_can_remove_failure_refuses_with_a_message(coordinator):
 
     assert allowed is False
     assert reason == "Could not validate the requested removal."
+
+
+class TestRemovalNoticesReachTheUser:
+    """TASK-089 S1b: files a removal kept are shown through the existing warning event."""
+
+    NOTICES: ClassVar[list[str]] = [
+        "Not deleted from 'F': 4_Relatorio_X.docx.",
+        "Not deleted from 'G': y.docx.",
+    ]
+
+    @staticmethod
+    def _warnings(mock_event_bus):
+        from zebtrack.ui.event_bus_v2 import UIEvents
+
+        return [
+            call.args[0].data
+            for call in mock_event_bus.publish.call_args_list
+            if getattr(call.args[0], "type", None) == UIEvents.UI_SHOW_WARNING
+        ]
+
+    def test_a_removed_asset_shows_what_was_kept(self, coordinator, mock_event_bus):
+        coordinator.project_manager.remove_asset.return_value = True
+        coordinator.project_manager.take_removal_notices.return_value = list(self.NOTICES)
+
+        assert coordinator.delete_project_asset("video.mp4", "video") is True
+
+        (warning,) = self._warnings(mock_event_bus)
+        assert warning.title == "Some files were not deleted"
+        assert warning.message == "\n\n".join(self.NOTICES)
+
+    def test_a_cascade_shows_what_was_kept(self, coordinator, mock_event_bus):
+        coordinator.project_manager.remove_group.return_value = (2, 0)
+        coordinator.project_manager.take_removal_notices.return_value = list(self.NOTICES)
+
+        coordinator.delete_hierarchy_node("group", group_id="g1")
+
+        (warning,) = self._warnings(mock_event_bus)
+        assert warning.message == "\n\n".join(self.NOTICES)
+
+    def test_a_removed_aquarium_shows_what_was_kept(self, coordinator, mock_event_bus):
+        coordinator.project_manager.remove_aquarium_scope.return_value = True
+        coordinator.project_manager.take_removal_notices.return_value = list(self.NOTICES)
+
+        assert coordinator.delete_aquarium_scope("video.mp4", 1) is True
+
+        (warning,) = self._warnings(mock_event_bus)
+        assert warning.message == "\n\n".join(self.NOTICES)
+
+    def test_nothing_kept_shows_nothing(self, coordinator, mock_event_bus):
+        coordinator.project_manager.remove_asset.return_value = True
+        coordinator.project_manager.take_removal_notices.return_value = []
+
+        coordinator.delete_project_asset("video.mp4", "video")
+
+        assert self._warnings(mock_event_bus) == []
+
+    def test_a_removal_that_raises_still_hands_over_what_it_kept(self, coordinator, mock_event_bus):
+        coordinator.project_manager.remove_asset.side_effect = RuntimeError("boom")
+        coordinator.project_manager.take_removal_notices.return_value = list(self.NOTICES)
+
+        assert coordinator.delete_project_asset("video.mp4", "video") is False
+
+        assert len(self._warnings(mock_event_bus)) == 1

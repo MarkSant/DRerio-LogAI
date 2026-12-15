@@ -2186,3 +2186,102 @@ class TestFacadeAssets:
 
         pm.clear_multi_aquarium_zone_data(video["path"])
         assert pm.has_zone_data(video["path"]) is False
+
+
+class TestRemovalLeavesAnotherVideosFiles:
+    """TASK-089 S1b: removal sees the project's other videos and reports what it kept."""
+
+    LEGACY_REPORT = "4_Relatorio_A_S1_Dia1.docx"
+
+    @staticmethod
+    def _folder(tmp_path, name, *, files=()):
+        folder = tmp_path / "Grupo_A" / "Dia_01" / name
+        folder.mkdir(parents=True)
+        for file in files:
+            (folder / file).write_text("x")
+        return folder
+
+    @classmethod
+    def _project(cls, tmp_path):
+        a = _video(tmp_path, "A.mp4", group="A", day=1, subject="S1")
+        b = _video(tmp_path, "B.mp4", group="B", day=1, subject="S9")
+        pm = _disk_project(tmp_path, a, b)
+        shared = cls._folder(
+            tmp_path, "Sujeito_S1", files=("3_CoordMovimento_A_aq1.parquet", cls.LEGACY_REPORT)
+        )
+        other = cls._folder(tmp_path, "Sujeito_S2", files=("3_CoordMovimento_A_aq2.parquet",))
+        entry_a = pm.find_video_entry(path=a["path"])
+        entry_a["multi_aquarium_outputs"] = {  # type: ignore[index]
+            "0": {"subject_id": "S1", "results_dir": str(shared), "parquet_files": {}},
+            "1": {"subject_id": "S2", "results_dir": str(other), "parquet_files": {}},
+        }
+        entry_b = pm.find_video_entry(path=b["path"])
+        entry_b["multi_aquarium_outputs"] = {  # type: ignore[index]
+            "0": {"subject_id": "S9", "results_dir": str(shared), "parquet_files": {}},
+        }
+        return pm, a["path"], shared, other
+
+    def test_removing_an_aquarium_scope_keeps_what_another_registered_video_may_own(self, tmp_path):
+        pm, path, shared, _other = self._project(tmp_path)
+
+        assert pm.remove_aquarium_scope(path, 0, delete_files=True, delete_zone=False) is True
+
+        assert [p.name for p in shared.iterdir()] == [self.LEGACY_REPORT]
+        (notice,) = pm.take_removal_notices()
+        assert self.LEGACY_REPORT in notice and str(shared) in notice
+
+    def test_removing_a_subject_keeps_what_another_registered_video_may_own(self, tmp_path):
+        pm, _path, shared, _other = self._project(tmp_path)
+
+        assert pm.remove_subject("A", "1", "S1", delete_files=True) == (1, 0)
+
+        assert [p.name for p in shared.iterdir()] == [self.LEGACY_REPORT]
+        (notice,) = pm.take_removal_notices()
+        assert self.LEGACY_REPORT in notice
+
+    def test_a_folder_nobody_else_uses_is_still_removed_whole(self, tmp_path):
+        pm, path, _shared, other = self._project(tmp_path)
+
+        assert pm.remove_aquarium_scope(path, 1, delete_files=True, delete_zone=False) is True
+
+        assert not other.exists()
+        assert pm.take_removal_notices() == []
+
+    def test_removing_the_video_keeps_its_shared_results_dir_and_says_it_once(self, tmp_path):
+        pm, path, shared, _other = self._project(tmp_path)
+        pm.find_video_entry(path=path)["results_dir"] = str(shared)  # type: ignore[index]
+
+        assert pm.remove_asset(path, "video", delete_files=True) is True
+
+        assert [p.name for p in shared.iterdir()] == [self.LEGACY_REPORT]
+        (notice,) = pm.take_removal_notices()
+        assert self.LEGACY_REPORT in notice
+
+    def test_notices_gather_across_a_cascade_and_are_handed_over_once(self, tmp_path):
+        videos = [_video(tmp_path, f"A{n}.mp4", group="A", day=1, subject=f"S{n}") for n in (1, 2)]
+        c = _video(tmp_path, "C.mp4", group="B", day=1, subject="S9")
+        pm = _disk_project(tmp_path, *videos, c)
+        folders = [
+            self._folder(tmp_path, f"Sujeito_S{n}", files=(f"4_Relatorio_X{n}_Y_Dia1.docx",))
+            for n in (1, 2)
+        ]
+        entry_c = pm.find_video_entry(path=c["path"])
+        entry_c["multi_aquarium_outputs"] = {  # type: ignore[index]
+            str(n): {"results_dir": str(folder)} for n, folder in enumerate(folders)
+        }
+        for n, (video, folder) in enumerate(zip(videos, folders, strict=True), start=1):
+            pm.find_video_entry(path=video["path"])["multi_aquarium_outputs"] = {  # type: ignore[index]
+                "0": {"subject_id": f"S{n}", "results_dir": str(folder), "parquet_files": {}},
+                "1": {
+                    "subject_id": "other",
+                    "results_dir": str(tmp_path / "nowhere"),
+                    "parquet_files": {},
+                },
+            }
+
+        assert pm.remove_day("A", "1", delete_files=True) == (2, 0)
+
+        notices = pm.take_removal_notices()
+        assert len(notices) == 2
+        assert {n for n in (1, 2) if any(f"X{n}" in notice for notice in notices)} == {1, 2}
+        assert pm.take_removal_notices() == []
