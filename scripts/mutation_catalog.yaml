@@ -9337,10 +9337,6 @@ _load_registry()"
     tests:
       - tests/coordinators/test_sequential_processing_coordinator.py
     mutations:
-      - id: case-sensitive-on-windows
-        description: "no Windows, a trajetoria do proprio video com outra caixa vira de outro video"
-        find: "flags = re.IGNORECASE if _CASE_INSENSITIVE_NAMES else 0"
-        replace: "flags = 0"
       - id: shared-folder-processed
         description: "um aquario numa pasta de outro video volta a ser processado (e sobrescreve o relatorio)"
         find: |-
@@ -9349,22 +9345,6 @@ _load_registry()"
         replace: |-
           if False:
                       self._refuse_shared_aquarium_folder(
-      - id: own-trajectory-is-foreign
-        description: "reprocessar o mesmo video passa a ser recusado"
-        find: "and not own_trajectory.fullmatch(entry.name)"
-        replace: "and True"
-      - id: own-video-other-aquarium-foreign
-        description: "a trajetoria de OUTRO aquario do mesmo video volta a ser alheia (troca de sujeitos recusada)"
-        find: '_aq\d+\.parquet"'
-        replace: '_aq{aq_id + 1}\.parquet"'
-      - id: any-stem-is-own
-        description: "qualquer video com _aqN passa a contar como o proprio"
-        find: "re.escape(Path(str(video_path)).stem)"
-        replace: ".*"
-      - id: registered-homonym-missed
-        description: "um homonimo de outro dia registrado na pasta deixa de ser visto"
-        find: "if _same(other.get(\"results_dir\")) or any(_same(f) for f in folders):"
-        replace: "if _same(other.get(\"results_dir\")):"
       - id: unreadable-folder-escapes
         description: "uma pasta de aquario ilegivel volta a escapar e trava a corrida sequencial"
         find: "        except OSError as exc:\n            # Unreadable folder"
@@ -9385,6 +9365,34 @@ _load_registry()"
         description: "o resumo final deixa de dizer por que o aquario foi recusado"
         find: 'for aq_id, folder, foreign, error in ctx.get("refused", []):'
         replace: "for aq_id, folder, foreign, error in []:"
+  sequential_shared_folder_refusal_name_rule:
+    # The name rule of the S1 block above moved to a shared helper in S1b (the removal and
+    # relocation paths use it too): the same mutations, now aimed at the helper.
+    source: src/zebtrack/core/services/aquarium_folder_ownership.py
+    tests:
+      - tests/coordinators/test_sequential_processing_coordinator.py
+      - tests/core/services/test_aquarium_folder_ownership.py
+    mutations:
+      - id: case-sensitive-on-windows
+        description: "no Windows, a trajetoria do proprio video com outra caixa vira de outro video"
+        find: "return re.IGNORECASE if ignore else 0"
+        replace: "return 0"
+      - id: own-trajectory-is-foreign
+        description: "reprocessar o mesmo video passa a ser recusado"
+        find: "and not own.fullmatch(entry.name)"
+        replace: "and True"
+      - id: own-video-other-aquarium-foreign
+        description: "a trajetoria de OUTRO aquario do mesmo video volta a ser alheia (troca de sujeitos recusada)"
+        find: '_aq\d+\.parquet"'
+        replace: '_aq1\.parquet"'
+      - id: any-stem-is-own
+        description: "qualquer video com _aqN passa a contar como o proprio"
+        find: "stem = re.escape(Path(str(video_path)).stem)\n    return re.compile("
+        replace: "stem = \".*\"\n    return re.compile("
+      - id: registered-homonym-missed
+        description: "um homonimo de outro dia registrado na pasta deixa de ser visto"
+        find: 'if _same_folder(other.get("results_dir"), path) or any('
+        replace: 'if _same_folder(other.get("results_dir"), path) or False and any('
   batch_sequential_explosion_trial:
     source: src/zebtrack/coordinators/video_processing_coordinator.py
     tests:
@@ -9406,3 +9414,122 @@ _load_registry()"
         description: "um video multi-aquario selecionado sozinho perde a pasta Tentativa_N que o lote da"
         find: "            self._stamp_resolved_trial(task)\n"
         replace: "            pass\n"
+
+  # --- TASK-089 S1b ---
+  aquarium_folder_ownership:
+    source: src/zebtrack/core/services/aquarium_folder_ownership.py
+    tests:
+      - tests/core/services/test_aquarium_folder_ownership.py
+    mutations:
+      - id: bare-name-takes-any-suffix
+        description: "o nome sem aquario passa a reivindicar <stem>_x.parquet, de outro video"
+        find: 'tail = r"(?:(?:_aq\d+|_aquarium_\d+)(?:[._].*)?|\.[^.]+)"'
+        replace: 'tail = r"(?:(?:_aq\d+|_aquarium_\d+)(?:[._].*)?|[._].*)"'
+      - id: prefix-required
+        description: "o arquivo sem prefixo (<stem>_aq1.mp4) deixa de ser do video"
+        find: "rf\"(?:{prefixes})?{stem}{tail}\""
+        replace: "rf\"(?:{prefixes}){stem}{tail}\""
+      - id: case-flag-ignored
+        description: "o argumento case_insensitive deixa de valer"
+        find: "ignore = CASE_INSENSITIVE_NAMES if case_insensitive is None else case_insensitive"
+        replace: "ignore = CASE_INSENSITIVE_NAMES"
+      - id: every-parquet-is-a-trajectory
+        description: "qualquer parquet (3c_, 3b_) passa a contar como trajetoria"
+        find: "if entry.name.startswith(TRAJECTORY_PREFIX)"
+        replace: "if entry.name.startswith('3')"
+      - id: csv-is-a-trajectory
+        description: "so o .parquet e trajetoria; um .csv passa a contar"
+        find: 'and entry.name.endswith(".parquet")'
+        replace: "and True"
+      - id: own-entry-counts-as-another-video
+        description: "o proprio video registrado passa a ser listado como outro video"
+        find: "or os.path.normcase(os.path.abspath(other_path)) == own_video:"
+        replace: "or False:"
+      - id: aquarium-outputs-ignored
+        description: "a pasta registrada em multi_aquarium_outputs de outro video e ignorada"
+        find: "_same_folder(each, path) for each in folders"
+        replace: "False for each in folders"
+      - id: directory-is-own-file
+        description: "uma subpasta com nome do video passa a ser apagada como arquivo proprio"
+        find: "if entry.is_file() and own.fullmatch(entry.name):"
+        replace: "if own.fullmatch(entry.name):"
+
+  aquarium_folder_removal:
+    source: src/zebtrack/core/project/asset_manager.py
+    tests:
+      - tests/core/project/test_asset_manager.py
+    mutations:
+      - id: shared-folder-removed-whole
+        description: "uma pasta compartilhada passa a ser apagada inteira"
+        find: "            if not foreign:\n"
+        replace: "            if True:\n"
+      - id: unshared-folder-trimmed
+        description: "uma pasta so do video deixa de ser apagada inteira"
+        find: "            if not foreign:\n"
+        replace: "            if False:\n"
+      - id: every-file-is-own
+        description: "todos os arquivos da pasta compartilhada passam a ser apagados"
+        find: "mine = split_by_ownership(folder, own)[0]"
+        replace: "mine = [path for path in folder.iterdir() if path.is_file()]"
+      - id: emptied-folder-kept
+        description: "a pasta que a remocao esvaziou deixa de ser removida"
+        find: "            if not names:\n"
+        replace: "            if False:\n"
+      - id: sibling-aquarium-not-protected
+        description: "a pasta de dois aquarios do mesmo video perde a protecao do irmao"
+        find: "aquarium_id=aquarium_id if shares_folder else None,"
+        replace: "aquarium_id=None,"
+      - id: aquarium-shares-with-itself
+        description: "o proprio aquario passa a contar como quem divide a pasta"
+        find: "other is not aq_data"
+        replace: "True"
+      - id: registered-videos-ignored
+        description: "a remocao de video deixa de olhar os outros videos registrados"
+        find: "registered = self._registered_videos(project_data)"
+        replace: "registered: list[dict[str, Any]] = []"
+      - id: other-entries-ignored
+        description: "other_entries da remocao de aquario deixa de valer"
+        find: "list(other_entries or []),"
+        replace: "[],"
+      - id: kept-files-unannounced
+        description: "o que ficou na pasta compartilhada deixa de ser avisado"
+        find: "        self.removal_notices.append(\n            _(\n                \"Not deleted from"
+        replace: "        [].append(\n            _(\n                \"Not deleted from"
+
+  aquarium_folder_relocation:
+    source: src/zebtrack/coordinators/multi_aquarium_coordinator.py
+    tests:
+      - tests/coordinators/test_multi_aquarium_coordinator.py
+    mutations:
+      - id: foreign-target-allowed
+        description: "mover para uma pasta com resultados de outro video deixa de ser recusado"
+        find: 'return [], ("foreign", foreign)'
+        replace: "pass"
+      - id: same-name-overwrites
+        description: "um arquivo de mesmo nome no destino deixa de bloquear a mudanca"
+        find: "        if clashes:\n"
+        replace: "        if False:\n"
+      - id: shared-source-moves-everything
+        description: "uma origem compartilhada passa a levar os arquivos do outro video"
+        find: "names = [name for name in names if own.fullmatch(name)]"
+        replace: "pass"
+      - id: shared-source-undetected
+        description: "a origem so e vista como compartilhada se nao houver outro video"
+        find: "if foreign_results(old_dir, video_path, registered, own=own):"
+        replace: "if False:"
+      - id: respelled-folder-is-a-move
+        description: "a mesma pasta escrita de outro jeito deixa de ser a mesma"
+        find: "if os.path.normcase(os.path.abspath(old_results_dir)) == os.path.normcase("
+        replace: "if old_results_dir == os.path.normcase("
+      - id: warning-always-published
+        description: "o aviso sai mesmo sem nenhuma recusa"
+        find: "        if refusals:\n"
+        replace: "        if True:\n"
+      - id: same-name-reads-as-foreign
+        description: "a recusa por nome igual passa a dizer que e de outro video"
+        find: 'if reason == "foreign":'
+        replace: "if True:"
+      - id: warning-lists-every-file
+        description: "o aviso deixa de limitar a lista a cinco arquivos"
+        find: 'shown = ", ".join(files[:5])'
+        replace: 'shown = ", ".join(files)'

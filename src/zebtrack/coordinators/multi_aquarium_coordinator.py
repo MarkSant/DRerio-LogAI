@@ -18,6 +18,10 @@ from typing import TYPE_CHECKING, Any, cast
 import structlog
 
 from zebtrack.coordinators.base_coordinator import BaseCoordinator
+from zebtrack.core.services.aquarium_folder_ownership import (
+    foreign_results,
+    own_video_output,
+)
 from zebtrack.core.services.single_subject_policy import (
     count_means_single,
     resolve_project_single_subject,
@@ -695,6 +699,13 @@ class MultiAquariumCoordinator(BaseCoordinator):
 
         Moves files from 'Sujeito_Indefinido' folders to properly named
         subject/group folders based on assignment configs.
+
+        An aquarium's folder follows its DESIGN, not the video, so the target can
+        already hold ANOTHER video's results (INVENTORY B7). That aquarium is then
+        refused: nothing moves, nothing is overwritten (``shutil.move`` replaces a
+        file of the same name), and the user is told which folder and which files.
+        A source folder that holds another video's files gives up only this
+        video's own.
         """
         multi_outputs = entry.get("multi_aquarium_outputs")
         if not multi_outputs:
@@ -705,6 +716,7 @@ class MultiAquariumCoordinator(BaseCoordinator):
         if not project_path:
             return
 
+        refusals: list[str] = []
         for config in configs:
             aq_id = config.get("aquarium_id", 0)
             aq_id_str = str(aq_id)
@@ -735,17 +747,38 @@ class MultiAquariumCoordinator(BaseCoordinator):
                 )
             )
 
-            if old_results_dir == new_results_dir:
+            if os.path.normcase(os.path.abspath(old_results_dir)) == os.path.normcase(
+                os.path.abspath(new_results_dir)
+            ):
                 continue
 
             # Move files
             try:
+                to_move, blocked = self._plan_folder_move(
+                    video_path, old_results_dir, new_results_dir
+                )
+                if blocked is not None:
+                    refusals.append(
+                        self._relocation_refusal(
+                            video_path, aq_id, old_results_dir, new_results_dir, *blocked
+                        )
+                    )
+                    log.warning(
+                        "processing_coordinator.folder_relocation_refused",
+                        aq_id=aq_id,
+                        video=str(video_path),
+                        old=old_results_dir,
+                        new=new_results_dir,
+                        reason=blocked[0],
+                        files=blocked[1],
+                    )
+                    continue
+
                 os.makedirs(new_results_dir, exist_ok=True)
-                for item in os.listdir(old_results_dir):
+                for item in to_move:
                     src = os.path.join(old_results_dir, item)
                     dst = os.path.join(new_results_dir, item)
-                    if os.path.isfile(src):
-                        shutil.move(src, dst)
+                    shutil.move(src, dst)
 
                 # Update output info paths
                 output_info["results_dir"] = new_results_dir
@@ -783,6 +816,72 @@ class MultiAquariumCoordinator(BaseCoordinator):
                     aq_id=aq_id,
                     error=str(e),
                 )
+
+        if refusals:
+            self._publish_event(
+                UIEvents.UI_SHOW_WARNING,
+                payloads.MessagePayload(
+                    title=_("Results folder not changed"), message="\n\n".join(refusals)
+                ),
+            )
+
+    def _plan_folder_move(
+        self, video_path: Path | str, old_dir: Path | str, new_dir: Path | str
+    ) -> tuple[list[str], tuple[str, list[str]] | None]:
+        """What an aquarium's relocation moves, or why it must not happen.
+
+        Returns ``(names to move, None)``, or ``([], (reason, names))`` with the
+        reason ``"foreign"`` (the target holds another video's results) or
+        ``"same_name"`` (a file there has the name of one to move). A source folder
+        that holds another video's results gives up only this video's own files;
+        otherwise every file goes, as it always did. Raises ``OSError`` for a
+        folder that cannot be read.
+        """
+        own = own_video_output(video_path)
+        registered = self.project_manager.get_all_videos() or []
+
+        foreign = foreign_results(new_dir, video_path, registered, own=own)
+        if foreign:
+            return [], ("foreign", foreign)
+
+        names = sorted(
+            name for name in os.listdir(old_dir) if os.path.isfile(os.path.join(old_dir, name))
+        )
+        if foreign_results(old_dir, video_path, registered, own=own):
+            names = [name for name in names if own.fullmatch(name)]
+
+        clashes = [name for name in names if os.path.lexists(os.path.join(new_dir, name))]
+        if clashes:
+            return [], ("same_name", clashes)
+        return names, None
+
+    @staticmethod
+    def _relocation_refusal(
+        video_path: Path | str,
+        aq_id: int,
+        old_dir: Path | str,
+        new_dir: Path | str,
+        reason: str,
+        files: list[str],
+    ) -> str:
+        """The translated sentence for one refused relocation."""
+        shown = ", ".join(files[:5]) + (", ..." if len(files) > 5 else "")
+        fields = {
+            "number": aq_id + 1,
+            "video": os.path.basename(str(video_path)),
+            "old": old_dir,
+            "new": new_dir,
+            "files": shown,
+        }
+        if reason == "foreign":
+            return _(
+                "Aquarium {number} of {video} stays in '{old}': the folder '{new}' already "
+                "holds another video's results ({files}). Nothing was moved or overwritten."
+            ).format(**fields)
+        return _(
+            "Aquarium {number} of {video} stays in '{old}': the folder '{new}' already holds "
+            "files with the same names ({files}). Nothing was moved or overwritten."
+        ).format(**fields)
 
     # ========================================================================
     # Arena & ROI Polygon Management

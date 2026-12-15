@@ -1,0 +1,181 @@
+"""The one rule for "is this file this video's own?" in an aquarium's shared folder."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from zebtrack.core.services.aquarium_folder_ownership import (
+    PER_VIDEO_PREFIXES,
+    foreign_results,
+    foreign_trajectories,
+    other_videos_in_folder,
+    own_video_output,
+    own_video_trajectory,
+    split_by_ownership,
+)
+
+
+class TestOwnVideoOutput:
+    @pytest.mark.parametrize("prefix", PER_VIDEO_PREFIXES)
+    def test_every_per_video_prefix_is_claimed_with_the_stem_and_aquarium(self, prefix):
+        own = own_video_output("/in/vid.mp4")
+
+        assert own.fullmatch(f"{prefix}vid_aq1.parquet")
+        assert own.fullmatch(f"{prefix}vid_aq12.json")
+        assert own.fullmatch(f"{prefix}vid_aquarium_2.parquet")
+
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "vid_aq1.mp4",
+            "vid_aq2_summary.xlsx",
+            "vid_aq1_report.docx",
+            "vid.mp4",
+            "3_CoordMovimento_vid.parquet",
+        ],
+    )
+    def test_the_unprefixed_and_bare_names_of_the_video_are_claimed(self, name):
+        assert own_video_output("/in/vid.mp4").fullmatch(name)
+
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "3_CoordMovimento_vid2_aq1.parquet",
+            "3_CoordMovimento_vid-2_aq1.parquet",
+            "3_CoordMovimento_other_aq1.parquet",
+            "3_CoordMovimento_vid_x_aq1.parquet",
+            "3_CoordMovimento_vid_x.parquet",
+            "xx3_CoordMovimento_vid_aq1.parquet",
+            "4_Relatorio_Grupo_X_S1_Dia1.docx",
+            "4_Relatorio_G_vid_aq1_extra",
+            "9_Unknown_vid_aq1.parquet",
+        ],
+    )
+    def test_another_videos_files_and_the_stemless_report_are_not_claimed(self, name):
+        assert own_video_output("/in/vid.mp4").fullmatch(name) is None
+
+    def test_the_stem_is_taken_literally_not_as_a_pattern(self):
+        own = own_video_output("/in/a.b+c.mp4")
+
+        assert own.fullmatch("3_CoordMovimento_a.b+c_aq1.parquet")
+        assert own.fullmatch("3_CoordMovimento_aXb+c_aq1.parquet") is None
+
+    def test_one_aquarium_claims_only_its_own_number(self):
+        own = own_video_output("/in/vid.mp4", aquarium_id=0)
+
+        assert own.fullmatch("3_CoordMovimento_vid_aq1.parquet")
+        assert own.fullmatch("3_CoordMovimento_vid_aquarium_1.parquet")
+        assert own.fullmatch("4_Relatorio_vid_aq1_summary.xlsx")
+        assert own.fullmatch("3_CoordMovimento_vid_aq2.parquet") is None
+        assert own.fullmatch("3_CoordMovimento_vid_aq10.parquet") is None
+        assert own.fullmatch("3_CoordMovimento_vid_aq11.parquet") is None
+        assert own.fullmatch("3_CoordMovimento_vid.parquet") is None
+
+    def test_the_tenth_aquarium_is_not_the_first(self):
+        own = own_video_output("/in/vid.mp4", aquarium_id=9)
+
+        assert own.fullmatch("3_CoordMovimento_vid_aq10.parquet")
+        assert own.fullmatch("3_CoordMovimento_vid_aq1.parquet") is None
+
+    @pytest.mark.parametrize("windows", [True, False])
+    def test_case_matters_only_where_the_file_system_ignores_it(self, windows):
+        own = own_video_output("/in/vid.MP4", case_insensitive=windows)
+
+        assert bool(own.fullmatch("3_CoordMovimento_VID_aq1.parquet")) is windows
+        assert bool(own.fullmatch("3_coordmovimento_vid_aq1.parquet")) is windows
+
+
+class TestOwnVideoTrajectory:
+    @pytest.mark.parametrize("windows", [True, False])
+    def test_only_the_trajectory_of_the_video_whichever_aquarium(self, windows):
+        own = own_video_trajectory("/in/vid.MP4", case_insensitive=windows)
+
+        assert own.fullmatch("3_CoordMovimento_vid_aq2.parquet")
+        assert own.fullmatch("3_CoordMovimento_vid_aq2.csv") is None
+        assert own.fullmatch("3_CoordMovimento_vid.parquet") is None
+        assert own.fullmatch("3c_Objetos_vid_aq2.parquet") is None
+        assert bool(own.fullmatch("3_CoordMovimento_VID_aq1.parquet")) is windows
+
+
+class TestFolderScans:
+    def test_foreign_trajectories_are_sorted_and_skip_the_videos_own(self, tmp_path):
+        for name in (
+            "3_CoordMovimento_b_aq1.parquet",
+            "3_CoordMovimento_a_aq1.parquet",
+            "3_CoordMovimento_vid_aq1.parquet",
+            "3_CoordMovimento_c_aq1.csv",
+            "3c_Objetos_b_aq1.parquet",
+        ):
+            (tmp_path / name).write_bytes(b"x")
+
+        found = foreign_trajectories(tmp_path, own_video_output("/in/vid.mp4"))
+
+        assert found == ["3_CoordMovimento_a_aq1.parquet", "3_CoordMovimento_b_aq1.parquet"]
+
+    def test_a_missing_folder_has_nothing_foreign(self, tmp_path):
+        own = own_video_output("/in/vid.mp4")
+
+        assert foreign_trajectories(tmp_path / "missing", own) == []
+
+    def test_an_unreadable_folder_raises_instead_of_reading_as_free(self, tmp_path, monkeypatch):
+        from pathlib import Path
+
+        monkeypatch.setattr(Path, "iterdir", lambda self: (_ for _ in ()).throw(OSError("no")))
+
+        with pytest.raises(OSError):
+            foreign_trajectories(tmp_path, own_video_output("/in/vid.mp4"))
+
+    def test_another_registered_video_in_the_folder_is_named_by_its_file(self, tmp_path):
+        folder = tmp_path / "Sujeito_1"
+        folder.mkdir()
+        entries: list[dict[str, Any]] = [
+            {"path": str(tmp_path / "vid.mp4"), "results_dir": str(folder)},
+            {
+                "path": str(tmp_path / "B.mp4"),
+                "multi_aquarium_outputs": {"0": {"results_dir": str(folder)}},
+            },
+            {"path": str(tmp_path / "C.mp4"), "results_dir": str(tmp_path / "elsewhere")},
+            {"path": str(tmp_path / "D.mp4"), "results_dir": str(folder)},
+            {"path": "", "results_dir": str(folder)},
+            {"path": str(tmp_path / "E.mp4"), "multi_aquarium_outputs": {"0": "not-a-dict"}},
+        ]
+
+        found = other_videos_in_folder(folder, tmp_path / "vid.mp4", entries)
+
+        assert found == ["B.mp4", "D.mp4"]
+
+    def test_foreign_results_lists_trajectories_then_registered_videos(self, tmp_path):
+        folder = tmp_path / "Sujeito_1"
+        folder.mkdir()
+        (folder / "3_CoordMovimento_other_aq1.parquet").write_bytes(b"x")
+        entries = [{"path": str(tmp_path / "B.mp4"), "results_dir": str(folder)}]
+
+        assert foreign_results(folder, tmp_path / "vid.mp4", entries) == [
+            "3_CoordMovimento_other_aq1.parquet",
+            "B.mp4",
+        ]
+
+    def test_foreign_results_is_empty_for_the_videos_own_folder(self, tmp_path):
+        folder = tmp_path / "Sujeito_1"
+        folder.mkdir()
+        (folder / "3_CoordMovimento_vid_aq1.parquet").write_bytes(b"x")
+        (folder / "4_Relatorio_G_S_Dia1.docx").write_bytes(b"x")
+
+        assert foreign_results(folder, tmp_path / "vid.mp4", []) == []
+
+    def test_split_by_ownership_sends_folders_and_unattributable_files_to_the_rest(self, tmp_path):
+        (tmp_path / "3_CoordMovimento_vid_aq1.parquet").write_bytes(b"x")
+        (tmp_path / "3_CoordMovimento_b_aq1.parquet").write_bytes(b"x")
+        (tmp_path / "4_Relatorio_G_S_Dia1.docx").write_bytes(b"x")
+        (tmp_path / "vid_aq1").mkdir()
+
+        mine, rest = split_by_ownership(tmp_path, own_video_output("/in/vid.mp4"))
+
+        assert [p.name for p in mine] == ["3_CoordMovimento_vid_aq1.parquet"]
+        assert [p.name for p in rest] == [
+            "3_CoordMovimento_b_aq1.parquet",
+            "4_Relatorio_G_S_Dia1.docx",
+            "vid_aq1",
+        ]

@@ -17055,6 +17055,30 @@ msgstr ""
 "O aquário {number} não foi processado: a pasta dele não pôde ser lida ({error}):\n"
 "{folder}"
 
+#: src/zebtrack/core/project/asset_manager.py
+#, python-brace-format
+msgid "Nothing was deleted from '{folder}': it could not be read ({error})."
+msgstr "Nada foi apagado de '{folder}': a pasta não pôde ser lida ({error})."
+
+#: src/zebtrack/core/project/asset_manager.py
+#, python-brace-format
+msgid "Not deleted from '{folder}': {files}. The folder is shared with another video's results, and these files cannot be attributed to the video that was removed."
+msgstr "Arquivos não apagados em '{folder}': {files}. A pasta é compartilhada com os resultados de outro vídeo, e não é possível atribuir estes arquivos ao vídeo que foi removido."
+
+#: src/zebtrack/coordinators/multi_aquarium_coordinator.py
+msgid "Results folder not changed"
+msgstr "Pasta de resultados não alterada"
+
+#: src/zebtrack/coordinators/multi_aquarium_coordinator.py
+#, python-brace-format
+msgid "Aquarium {number} of {video} stays in '{old}': the folder '{new}' already holds another video's results ({files}). Nothing was moved or overwritten."
+msgstr "O aquário {number} de {video} permanece em '{old}': a pasta '{new}' já guarda os resultados de outro vídeo ({files}). Nada foi movido nem sobrescrito."
+
+#: src/zebtrack/coordinators/multi_aquarium_coordinator.py
+#, python-brace-format
+msgid "Aquarium {number} of {video} stays in '{old}': the folder '{new}' already holds files with the same names ({files}). Nothing was moved or overwritten."
+msgstr "O aquário {number} de {video} permanece em '{old}': a pasta '{new}' já guarda arquivos com os mesmos nomes ({files}). Nada foi movido nem sobrescrito."
+
 #~ msgid "Detector parameters updated."
 #~ msgstr "Parâmetros do detector atualizados."
 

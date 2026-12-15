@@ -18,6 +18,11 @@ import cv2
 import structlog
 
 from zebtrack.coordinators.base_coordinator import BaseCoordinator
+from zebtrack.core.services.aquarium_folder_ownership import (
+    CASE_INSENSITIVE_NAMES,
+    foreign_results,
+    own_video_trajectory,
+)
 from zebtrack.i18n import _
 from zebtrack.ui import payloads as payloads
 from zebtrack.ui.event_bus_v2 import UIEvents
@@ -37,7 +42,7 @@ log = structlog.get_logger()
 
 #: Windows file names are case-insensitive: the own-video trajectory rule then
 #: ignores case too, agreeing with the ``normcase`` path comparison beside it.
-_CASE_INSENSITIVE_NAMES = os.name == "nt"
+_CASE_INSENSITIVE_NAMES = CASE_INSENSITIVE_NAMES
 
 
 class SequentialProcessingCoordinator(BaseCoordinator):
@@ -434,30 +439,14 @@ class SequentialProcessingCoordinator(BaseCoordinator):
         folder = Path(str(results_dir))
         if not folder.is_dir():
             return []
-        own_trajectory = self._own_video_trajectory(video_path)
-        foreign = sorted(
-            entry.name
-            for entry in folder.iterdir()
-            if entry.name.startswith("3_CoordMovimento")
-            and entry.name.endswith(".parquet")
-            and not own_trajectory.fullmatch(entry.name)
+        # The name rule is shared with the removal and relocation paths
+        # (core/services/aquarium_folder_ownership.py).
+        return foreign_results(
+            folder,
+            video_path,
+            self.project_manager.get_all_videos() or [],
+            own=self._own_video_trajectory(video_path),
         )
-
-        def _same(path: object) -> bool:
-            return bool(path) and os.path.normcase(os.path.abspath(str(path))) == (
-                os.path.normcase(os.path.abspath(str(folder)))
-            )
-
-        own_video = os.path.normcase(os.path.abspath(str(video_path)))
-        for other in self.project_manager.get_all_videos() or []:
-            other_path = str(other.get("path") or "")
-            if not other_path or os.path.normcase(os.path.abspath(other_path)) == own_video:
-                continue
-            outputs = other.get("multi_aquarium_outputs") or {}
-            folders = [out.get("results_dir") for out in outputs.values() if isinstance(out, dict)]
-            if _same(other.get("results_dir")) or any(_same(f) for f in folders):
-                foreign.append(os.path.basename(other_path))
-        return foreign
 
     def _refuse_shared_aquarium_folder(
         self,
@@ -498,9 +487,7 @@ class SequentialProcessingCoordinator(BaseCoordinator):
     def _own_video_trajectory(video_path: Path | str) -> re.Pattern[str]:
         """The name of a trajectory THIS video wrote, whichever aquarium:
         ``3_CoordMovimento_<stem>_aq<N>.parquet`` (use with ``fullmatch``)."""
-        stem = re.escape(Path(str(video_path)).stem)
-        flags = re.IGNORECASE if _CASE_INSENSITIVE_NAMES else 0
-        return re.compile(rf"3_CoordMovimento_{stem}_aq\d+\.parquet", flags)
+        return own_video_trajectory(video_path, case_insensitive=_CASE_INSENSITIVE_NAMES)
 
     @staticmethod
     def _own_aquarium_trajectory(

@@ -17,7 +17,7 @@ import os
 import re
 import shutil
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from copy import deepcopy
 from pathlib import Path
 from typing import Any, ClassVar, Literal, cast
@@ -27,6 +27,11 @@ import structlog
 from zebtrack.core.detection import ZoneData
 from zebtrack.core.project.roi_template_manager import ROITemplateManager
 from zebtrack.core.project.types import AssetType
+from zebtrack.core.services.aquarium_folder_ownership import (
+    foreign_results,
+    own_video_output,
+    split_by_ownership,
+)
 from zebtrack.i18n import _
 
 log = structlog.get_logger()
@@ -75,9 +80,15 @@ class AssetManager:
         "experiment_id": ("experiment_id", "video_name"),
     }
 
+    #: What the LAST removal left on disk and why (translated, one text per folder).
+    #: Reset by every ``remove_video_entry`` / ``remove_aquarium_subject_data`` call;
+    #: the caller that talks to the user reads it right after the call.
+    removal_notices: list[str]
+
     def __init__(self):
         """Initialize AssetManager with ROITemplateManager."""
         self.roi_template_manager = ROITemplateManager()
+        self.removal_notices = []
 
     @staticmethod
     def _slugify(value: str) -> str:
@@ -919,6 +930,7 @@ class AssetManager:
         """
         normalized_video_path = str(video_path).replace("\\", "/").lower()
         changed = False
+        self.removal_notices = []
 
         parquet_files = dict(video_entry.get("parquet_files") or {})
         if delete_files:
@@ -989,20 +1001,31 @@ class AssetManager:
                         parent = parent.parent
 
             # Delete multi-aquarium output directories if present
+            # An aquarium's folder follows its DESIGN, not the video, so another video
+            # can keep its results there: delete only this video's own files, and the
+            # folder only if it ends up empty (TASK-089 S1b).
             multi_aq_outputs = video_entry.get("multi_aquarium_outputs", {})
             if multi_aq_outputs:
+                registered = self._registered_videos(project_data)
                 for aq_key, aq_data in multi_aq_outputs.items():
                     aq_results_dir = aq_data.get("results_dir")
                     if aq_results_dir:
                         aq_results_path = Path(aq_results_dir)
                         if aq_results_path.exists() and aq_results_path.is_dir():
                             try:
-                                shutil.rmtree(aq_results_path, ignore_errors=True)
-                                log.info(
-                                    "project_manager.multi_aquarium_results_dir_deleted",
-                                    aquarium=aq_key,
-                                    results_dir=str(aq_results_path),
-                                )
+                                if self._remove_aquarium_folder(
+                                    aq_results_path,
+                                    video_path,
+                                    registered,
+                                    remove_tree=lambda folder: shutil.rmtree(
+                                        folder, ignore_errors=True
+                                    ),
+                                ):
+                                    log.info(
+                                        "project_manager.multi_aquarium_results_dir_deleted",
+                                        aquarium=aq_key,
+                                        results_dir=str(aq_results_path),
+                                    )
                             except OSError as e:
                                 log.warning(
                                     "project_manager.multi_aquarium_results_dir_delete_failed",
@@ -1050,21 +1073,32 @@ class AssetManager:
         video_entry: dict,
         aquarium_id: int,
         delete_files: bool,
+        *,
+        other_entries: Iterable[dict] | None = None,
     ) -> bool:
         """Remove one aquarium's data from a multi-subject video entry.
 
-        Deletes the aquarium's results directory and parquet files,
-        removes the key from ``multi_aquarium_outputs``, and refreshes
-        status flags.  Does **not** remove the video entry itself.
+        Deletes the aquarium's results and parquet files, removes the key from
+        ``multi_aquarium_outputs``, and refreshes status flags.  Does **not**
+        remove the video entry itself.
+
+        The aquarium's folder follows its DESIGN, so another video (or another
+        aquarium of this one) can keep its results there: only this aquarium's own
+        files are deleted, and the folder only if it ends up empty. What cannot be
+        attributed is kept and named in ``removal_notices``.
 
         Args:
             video_entry: The video entry dictionary (mutated in place).
             aquarium_id: Integer aquarium ID to remove.
             delete_files: Whether to delete physical files on disk.
+            other_entries: The project's other video entries, to tell a folder
+                another video records its results in; without them only the files
+                on disk tell.
 
         Returns:
             ``True`` if any change was made.
         """
+        self.removal_notices = []
         ma_outputs: dict | None = video_entry.get("multi_aquarium_outputs")
         if not ma_outputs:
             return False
@@ -1080,7 +1114,21 @@ class AssetManager:
         if delete_files:
             results_dir = aq_data.get("results_dir")
             if results_dir and os.path.isdir(results_dir):
-                self._rmtree_safe(results_dir)
+                shares_folder = any(
+                    other is not aq_data
+                    and isinstance(other, dict)
+                    and other.get("results_dir")
+                    and os.path.normcase(os.path.abspath(str(other["results_dir"])))
+                    == os.path.normcase(os.path.abspath(str(results_dir)))
+                    for other in ma_outputs.values()
+                )
+                self._remove_aquarium_folder(
+                    Path(results_dir),
+                    video_entry.get("path") or "",
+                    list(other_entries or []),
+                    aquarium_id=aquarium_id if shares_folder else None,
+                    remove_tree=self._rmtree_safe,
+                )
 
             for pq_path in (aq_data.get("parquet_files") or {}).values():
                 if pq_path:
@@ -1102,6 +1150,91 @@ class AssetManager:
         # Refresh status flags based on remaining aquariums
         self._refresh_multi_aquarium_flags(video_entry)
         return True
+
+    @staticmethod
+    def _registered_videos(project_data: dict[str, Any]) -> list[dict[str, Any]]:
+        """Every video entry the project's batches register."""
+        return [
+            video
+            for batch in project_data.get("batches", []) or []
+            for video in batch.get("videos", []) or []
+            if isinstance(video, dict)
+        ]
+
+    def _remove_aquarium_folder(
+        self,
+        folder: Path,
+        video_path: Path | str,
+        other_entries: Iterable[dict[str, Any]],
+        *,
+        remove_tree: Callable[[Path], object],
+        aquarium_id: int | None = None,
+    ) -> bool:
+        """Delete a video's results from an aquarium folder, never another video's.
+
+        A folder that holds nothing of another video (no foreign trajectory, no
+        other registered video recording there) goes whole through ``remove_tree``,
+        as it always did. A shared one loses only the files this video wrote (the
+        name rule is :mod:`~zebtrack.core.services.aquarium_folder_ownership`) and
+        is removed only if that empties it; what is left is named in
+        ``removal_notices``. A folder that cannot be read is left alone.
+
+        Args:
+            folder: The aquarium's results folder (it exists).
+            video_path: The video whose results are removed.
+            other_entries: The other video entries of the project.
+            remove_tree: How to delete an unshared folder.
+            aquarium_id: Restrict "own" to this aquarium's files (two aquariums of
+                one video can share a folder); ``None`` = every aquarium's.
+
+        Returns:
+            ``True`` when the folder is gone.
+        """
+        own = own_video_output(video_path, aquarium_id=aquarium_id)
+        try:
+            foreign = foreign_results(folder, video_path, other_entries, own=own)
+            if not foreign:
+                remove_tree(folder)
+                return True
+            mine = split_by_ownership(folder, own)[0]
+        except OSError as exc:
+            log.warning(
+                "asset_manager.aquarium_folder.unreadable", folder=str(folder), error=str(exc)
+            )
+            self.removal_notices.append(
+                _("Nothing was deleted from '{folder}': it could not be read ({error}).").format(
+                    folder=folder, error=str(exc) or type(exc).__name__
+                )
+            )
+            return False
+
+        for path in mine:
+            self.delete_file_if_exists(path)
+        try:
+            names = sorted(path.name for path in folder.iterdir())
+            if not names:
+                folder.rmdir()
+                return True
+        except OSError as exc:
+            log.warning(
+                "asset_manager.aquarium_folder.cleanup_failed", folder=str(folder), error=str(exc)
+            )
+            return False
+        log.warning(
+            "asset_manager.aquarium_folder.shared_kept",
+            folder=str(folder),
+            video=str(video_path),
+            foreign=foreign,
+            kept=names,
+        )
+        self.removal_notices.append(
+            _(
+                "Not deleted from '{folder}': {files}. The folder is shared with another "
+                "video's results, and these files cannot be attributed to the video that "
+                "was removed."
+            ).format(folder=folder, files=", ".join(names))
+        )
+        return False
 
     def _refresh_multi_aquarium_flags(self, video_entry: dict) -> None:
         """Update has_trajectory / has_summary from remaining aquariums."""
