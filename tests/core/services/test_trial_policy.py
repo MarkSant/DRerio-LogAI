@@ -346,6 +346,7 @@ def test_resolve_skips_an_invalid_explicit_trial_with_a_warning() -> None:
 )
 def test_a_defaulted_trial_is_a_warning_that_names_the_video(entry, project, reason) -> None:
     """Hub review #3: the default 1 is never silent; the views list it."""
+    tp._warn_defaulted.cache_clear()
     with structlog.testing.capture_logs() as logs:
         assert tp.resolve_entry_trial(entry, project) == 1
     assert logs == [
@@ -355,6 +356,23 @@ def test_a_defaulted_trial_is_a_warning_that_names_the_video(entry, project, rea
             "path": (entry or {}).get("path"),
             "reason": reason,
         }
+    ]
+
+
+def test_a_defaulted_trial_is_warned_once_per_video_and_reason() -> None:
+    """Re-review #1: one missed video is resolved from many places (zone loading,
+    the stamp, folders, registration, every report-tree rebuild); one warning."""
+    tp._warn_defaulted.cache_clear()
+    pattern_project = _project(pattern=LAB_PATTERN)
+    with structlog.testing.capture_logs() as logs:
+        for _ in range(10):
+            assert tp.resolve_entry_trial({"path": "C:/lab/GC1.mp4"}, pattern_project) == 1
+        assert tp.resolve_entry_trial({"path": "C:/lab/GC2.mp4"}, pattern_project) == 1
+        assert tp.resolve_entry_trial({"path": "C:/lab/GC1.mp4"}, _project(per_day=3)) == 1
+    assert [(e["path"], e["reason"]) for e in logs] == [
+        ("C:/lab/GC1.mp4", "pattern_missed"),
+        ("C:/lab/GC2.mp4", "pattern_missed"),
+        ("C:/lab/GC1.mp4", "no_pattern"),
     ]
 
 

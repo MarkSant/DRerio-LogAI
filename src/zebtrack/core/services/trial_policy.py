@@ -278,8 +278,8 @@ def resolve_entry_trial(
     the stored trial > the pattern applied to ``entry["path"]`` > ``1``. The
     default ``1`` is never "detected": it is logged as
     ``trial_policy.trial.defaulted`` (a warning naming the video, with
-    ``reason`` ``pattern_missed`` or ``no_pattern``), and the views list the
-    entries that fell to it.
+    ``reason`` ``pattern_missed`` or ``no_pattern``, once per video and reason),
+    and the views list the entries that fell to it.
 
     Pure: never writes (read-only migration).
     """
@@ -299,12 +299,22 @@ def resolve_entry_trial(
         extracted = extract_trial(str(path), pattern)
         if extracted is not None:
             return extracted
-    log.warning(
-        "trial_policy.trial.defaulted",
-        path=path,
-        reason="no_pattern" if pattern is None else "pattern_missed",
+    _warn_defaulted(
+        None if path is None else str(path),
+        "no_pattern" if pattern is None else "pattern_missed",
     )
     return 1
+
+
+@lru_cache(maxsize=4096)
+def _warn_defaulted(video: str | None, reason: str) -> None:
+    """Warn ONCE per (video, reason) that its trial fell to the default ``1``.
+
+    One missed video is resolved from many places (zone loading, the task stamp,
+    the result folders, output registration, every report-tree rebuild): an
+    uncached warning flooded the log with the same line.
+    """
+    log.warning("trial_policy.trial.defaulted", path=video, reason=reason)
 
 
 def trial_dirname(trial: int) -> str:

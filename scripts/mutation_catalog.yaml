@@ -8902,15 +8902,13 @@ _load_registry()"
       - id: no-default-trial
         description: "sem tentativa detectada o padrao 1 some"
         find: |-
-          return 1
-
-
-          def trial_dirname
+          "no_pattern" if pattern is None else "pattern_missed",
+              )
+              return 1
         replace: |-
-          return None
-
-
-          def trial_dirname
+          "no_pattern" if pattern is None else "pattern_missed",
+              )
+              return None
       - id: mirror-not-written
         description: "set_trial deixa de espelhar a tentativa no topo do entry"
         find: |-
@@ -8940,16 +8938,19 @@ _load_registry()"
         replace: "return raw"
       - id: silent-default
         description: "a tentativa que cai no padrao 1 deixa de ser avisada"
-        find: |-
-          log.warning(
-                  "trial_policy.trial.defaulted",
-        replace: |-
-          log.debug(
-                  "trial_policy.trial.defaulted",
+        find: 'log.warning("trial_policy.trial.defaulted", path=video, reason=reason)'
+        replace: 'log.debug("trial_policy.trial.defaulted", path=video, reason=reason)'
       - id: default-reason-inverted
         description: "o motivo do padrao 1 (sem padrao / padrao nao casou) sai trocado"
-        find: 'reason="no_pattern" if pattern is None else "pattern_missed",'
-        replace: 'reason="pattern_missed" if pattern is None else "no_pattern",'
+        find: '"no_pattern" if pattern is None else "pattern_missed",'
+        replace: '"pattern_missed" if pattern is None else "no_pattern",'
+      - id: default-warning-floods
+        description: "o aviso do padrao 1 volta a sair a cada resolucao (enxurrada no log)"
+        find: |-
+          @lru_cache(maxsize=4096)
+          def _warn_defaulted(
+        replace: |-
+          def _warn_defaulted(
   aggregation_policy_contract:
     source: src/zebtrack/analysis/aggregation_policy.py
     tests:
