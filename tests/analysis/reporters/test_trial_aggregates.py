@@ -278,22 +278,6 @@ def test_a_superseded_video_never_enters_a_trial_cell() -> None:
     assert _row(aggregates.sheets["animal_day"], group_id="CTRL", subject=1)["n_trials"] == 3
 
 
-def test_unnumbered_rows_of_one_animal_are_one_animal_in_their_trial_cell() -> None:
-    """Trial unknown: A/1 has 10 and 20, A/2 has 60. Over animals 15 and 60: mean 37.5."""
-    df = pd.DataFrame(
-        {
-            "group_id": "A",
-            "subject": [1, 1, 2],
-            "day": 1,
-            "trial": [None, None, None],
-            "barnes_entry_latency_s": [10.0, 20.0, 60.0],
-        }
-    )
-    cell = _aggregate(df).sheets["group_day_trial"].iloc[0]
-    assert cell["n_animals"] == 2
-    assert cell["barnes_entry_latency_s_mean"] == pytest.approx(37.5)
-
-
 def _retaken() -> pd.DataFrame:
     """Animal A/1, day 1: trial 1 recorded twice, an OLDER 10 and a NEWER 20; trial 2 = 30.
 
@@ -341,6 +325,34 @@ def test_the_retaken_trial_is_20_in_the_trial_levels_too() -> None:
     assert ta.collapse_trials(_retaken()).iloc[0]["barnes_entry_latency_s"] == pytest.approx(25.0)
 
 
+def test_n_censored_counts_the_kept_trials_never_a_replaced_copy() -> None:
+    """A/1: T1 old copy censored (60c, replaced), T1 new 20, T2 60c.
+
+    Censored trials kept: only T2. Counting rows would give 2.
+    """
+    df = pd.DataFrame(
+        {
+            "group_id": "A",
+            "subject": 1,
+            "day": 1,
+            "trial": [1, 1, 2],
+            "barnes_entry_latency_s": [60.0, 20.0, 60.0],
+            "barnes_entry_censored": [True, False, True],
+            ta.SUPERSEDED_COLUMN: ["new.mp4", "", ""],
+        }
+    )
+    sheets = _aggregate(df).sheets
+    assert (
+        _row(sheets["animal_day"], group_id="A", subject=1)["barnes_entry_latency_s_n_censored"]
+        == 1
+    )
+    assert _row(sheets["group_day"], group_id="A", day=1)["barnes_entry_latency_s_n_censored"] == 1
+    trial_cells = sheets["group_day_trial"]
+    assert list(trial_cells["barnes_entry_latency_s_n_censored"]) == [0, 1]
+    curve = sheets["learning_curve"]
+    assert list(curve["barnes_entry_latency_s_n_censored"]) == [0, 1]
+
+
 def test_drop_superseded_keeps_a_frame_without_the_column_untouched() -> None:
     lab = _lab()
     assert ta.drop_superseded(lab) is lab
@@ -376,21 +388,49 @@ def test_an_unresolved_duplicate_trial_is_refused_never_averaged() -> None:
     assert ta.per_animal_rows(df) is None
 
 
-def test_rows_without_a_trial_number_are_never_merged_into_one_trial() -> None:
-    """Unknown trials are one trial per row: 10, 20 and 60 average 30, not (15 + 60) / 2."""
+def test_rows_without_a_trial_are_left_out_and_named() -> None:
+    """A/1: two rows of unknown trial (10, 20) and trial 2 (60). Only trial 2 counts.
+
+    Treating the unknown rows as trials would make first/last depend on row order.
+    """
     df = pd.DataFrame(
         {
             "group_id": "A",
             "subject": 1,
             "day": 1,
-            "trial": [None, None, 2],
+            "trial": [None, "junk", 2],
+            "experiment_id": ["A1-x", "A1-y", "A1-2"],
             "barnes_entry_latency_s": [10.0, 20.0, 60.0],
         }
     )
-    animal = _row(_aggregate(df).sheets["animal_day"], group_id="A", subject=1)
-    assert animal["barnes_entry_latency_s"] == pytest.approx(30.0)
-    assert animal["n_trials"] == 3
-    assert ta.collapse_trials(df).iloc[0]["barnes_entry_latency_s"] == pytest.approx(30.0)
+    aggregates = _aggregate(df)
+    animal = _row(aggregates.sheets["animal_day"], group_id="A", subject=1)
+    assert animal["barnes_entry_latency_s"] == pytest.approx(60.0)
+    assert animal["n_trials"] == 1
+    assert aggregates.untrialed == ("A1-x", "A1-y")
+    notes = dict(aggregates.notes)
+    assert "A1-x, A1-y" in notes["untrialed"]
+    assert list(aggregates.sheets["group_day_trial"]["trial"]) == [2]
+    assert ta.collapse_trials(df).iloc[0]["barnes_entry_latency_s"] == pytest.approx(60.0)
+
+
+def test_a_row_without_a_trial_or_an_id_is_named_by_its_identity() -> None:
+    df = pd.DataFrame(
+        {
+            "group_id": ["A", "A"],
+            "subject": [1, 1],
+            "day": [1, 1],
+            "trial": [None, 1],
+            "total_distance_cm": [5.0, 7.0],
+        }
+    )
+    assert _aggregate(df).untrialed == ("A / 1 / 1",)
+
+
+def test_a_project_without_untrialed_rows_has_no_such_note() -> None:
+    aggregates = _aggregate(_lab())
+    assert aggregates.untrialed == ()
+    assert "untrialed" not in dict(aggregates.notes)
 
 
 def _one_animal_written_three_ways() -> pd.DataFrame:

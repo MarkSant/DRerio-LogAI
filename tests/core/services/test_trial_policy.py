@@ -524,6 +524,20 @@ def test_duplicate_cells_sees_a_wizard_day_and_a_live_day_as_one_day() -> None:
     assert tp.duplicate_cells(entries, project) == {("GC", "Dia_1", "1", 1): ["a.mp4", "b.mp4"]}
 
 
+def test_duplicate_cells_keys_the_group_like_the_subject() -> None:
+    """Group ``"01"``, ``1`` and ``" 1 "`` are one group, as the report counts them."""
+    project = _project(per_day=2)
+    entries = [
+        _video("a.mp4", "01", 1, 1, trial=1),
+        _video("b.mp4", 1, 1, 1, trial=1),
+        _video("c.mp4", " 1 ", 1, 1, trial=1),
+    ]
+    assert tp.duplicate_cells(entries, project) == {
+        ("1", "Dia_1", "1", 1): ["a.mp4", "b.mp4", "c.mp4"]
+    }
+    assert tp.group_key(" CTRL ") == "CTRL"
+
+
 # --- latest_per_cell --------------------------------------------------------------
 
 

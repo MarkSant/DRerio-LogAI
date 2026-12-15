@@ -418,8 +418,13 @@ def day_key(value: object) -> str:
 
 
 def group_key(value: object) -> str:
-    """The comparison key of a group: its text, stripped (``"A"`` and ``" A "`` are one)."""
-    return str(value).strip()
+    """The comparison key of a group: the subject's normaliser, :func:`subject_key`.
+
+    ``"A"`` and ``" A "`` are one group, and so are ``"01"``, ``1`` and ``1.0``: the
+    duplicate-cell warning, :func:`latest_per_cell` and the report's animals all
+    group through this one key, so they never disagree about what a group is.
+    """
+    return subject_key(value)
 
 
 CellKey = tuple[str, str, str, int]

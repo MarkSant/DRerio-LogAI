@@ -917,6 +917,10 @@ class UnifiedReportMixin:
         # levels, and the existing tables read one row per animal x day so their
         # counts are animals, never trials (CONTRACTS §5.4).
         aggregation, aggregates = self._trial_aggregates(analysis_df, export_failures)
+        if aggregates is not None and aggregates.untrialed:
+            from zebtrack.analysis.reporters.trial_aggregates import untrialed_warning
+
+            export_failures.append(untrialed_warning(aggregates.untrialed))
         stats_source, stats_caveat = self._per_animal_stats_source(analysis_df, aggregation)
         sheet_notes_df = self._with_aggregation_notes(notes_df, aggregates, superseded)
 

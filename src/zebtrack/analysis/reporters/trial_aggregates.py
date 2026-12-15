@@ -97,6 +97,7 @@ __all__ = [
     "superseded_rule",
     "trial_metric_columns",
     "trial_sheets",
+    "untrialed_warning",
 ]
 
 #: Sheet of each level (CONTRACTS §5.4). ``raw`` is the existing ``Data`` sheet.
@@ -194,6 +195,8 @@ class TrialAggregates:
     metrics: tuple[str, ...]
     #: The frame's identity column names.
     columns: FrameColumns = field(default_factory=FrameColumns)
+    #: The videos left out of every level because their trial is unknown.
+    untrialed: tuple[str, ...] = ()
 
 
 # ---------------------------------------------------------------------------
@@ -306,6 +309,7 @@ class _Prepared:
     metrics: tuple[str, ...]
     censored: tuple[str, ...]
     anonymous_rows: int
+    untrialed: tuple[str, ...]
 
 
 class DuplicateTrialError(ValueError):
@@ -326,6 +330,45 @@ def drop_superseded(df: pd.DataFrame) -> pd.DataFrame:
         return df
     replaced = [not _missing(value) for value in df[SUPERSEDED_COLUMN]]
     return df.loc[[not gone for gone in replaced]] if any(replaced) else df
+
+
+def _row_label(row: pd.Series, columns: FrameColumns) -> str:
+    """The video of a row, for a warning: its experiment id, else its identity."""
+    for name in ("experiment_id", "Experiment ID"):
+        if name in row.index and not _missing(row[name]):
+            return str(row[name])
+    return " / ".join(
+        "N/A" if name not in row.index or _missing(row[name]) else str(row[name])
+        for name in (columns.group, columns.subject, columns.day)
+    )
+
+
+def _analysable(df: pd.DataFrame, columns: FrameColumns) -> tuple[pd.DataFrame, tuple[str, ...]]:
+    """The rows the statistics read, and the videos left out for lack of a trial.
+
+    Rows a more recent video replaced are dropped (:func:`drop_superseded`). A row
+    whose trial is unknown is dropped too and named: first, last, best and the
+    trial levels all need the trial's number, and the order of the rows never
+    stands in for it. The unified report never has such a row (every video of a
+    trials project resolves a trial, by default 1, through
+    ``trial_policy.resolve_entry_trial``); a frame from elsewhere may.
+    """
+    df = drop_superseded(df)
+    trials: list[int | None] = (
+        [parse_trial(value) for value in df[columns.trial]]
+        if columns.trial in df.columns
+        else [None] * len(df)
+    )
+    unknown = [trial is None for trial in trials]
+    if not any(unknown):
+        return df, ()
+    left_out = tuple(
+        _row_label(row, columns)
+        for (_index, row), gone in zip(df.iterrows(), unknown, strict=True)
+        if gone
+    )
+    log.warning("trial_aggregates.untrialed_rows", videos=list(left_out))
+    return df.loc[[not gone for gone in unknown]], left_out
 
 
 def _refuse_duplicate_trials(frame: pd.DataFrame) -> None:
@@ -350,7 +393,7 @@ def _refuse_duplicate_trials(frame: pd.DataFrame) -> None:
 
 
 def _prepare(df: pd.DataFrame, columns: FrameColumns) -> _Prepared:
-    df = drop_superseded(df)
+    df, untrialed = _analysable(df, columns)
     metrics = tuple(trial_metric_columns(df, columns))
     groups = df[columns.group] if columns.group in df.columns else pd.Series(None, index=df.index)
     subjects = (
@@ -407,7 +450,7 @@ def _prepare(df: pd.DataFrame, columns: FrameColumns) -> _Prepared:
         if companion is not None:
             frame[f"_cens::{metric}"] = df[companion].map(_truthy).astype(bool)
             censored.append(metric)
-    return _Prepared(frame.reset_index(drop=True), metrics, tuple(censored), anonymous)
+    return _Prepared(frame.reset_index(drop=True), metrics, tuple(censored), anonymous, untrialed)
 
 
 def _cells(frame: pd.DataFrame, keys: Sequence[str]) -> list[tuple[tuple[Any, ...], pd.DataFrame]]:
@@ -425,21 +468,12 @@ def _animal_means(cell: pd.DataFrame, metric: str) -> list[float]:
 
 
 def _trial_pairs(cell: pd.DataFrame, metric: str) -> list[tuple[float, object]]:
-    """``(trial, value)`` of one animal's rows; ``inf`` for a trial without a number.
+    """``(trial, value)`` of one animal's rows: one row per trial, every trial numbered.
 
-    :func:`animal_value` and :func:`delta_last_first` turn a trial number given
-    twice into one trial (the mean of its recordings) before any statistic.
+    :func:`_analysable` left out the rows without a trial and the replaced videos,
+    and :func:`_refuse_duplicate_trials` refused a trial given twice.
     """
-    return [
-        (math.inf if trial is None else trial, value)
-        for trial, value in zip(cell["_trial"], cell[metric], strict=True)
-    ]
-
-
-def _n_trials(cell: pd.DataFrame) -> int:
-    """Distinct trial numbers, plus one per row that has no number."""
-    numbered = {trial for trial in cell["_trial"] if trial is not None}
-    return len(numbered) + sum(1 for trial in cell["_trial"] if trial is None)
+    return list(zip(cell["_trial"], cell[metric], strict=True))
 
 
 def _n_censored(cell: pd.DataFrame, metric: str) -> int:
@@ -466,7 +500,7 @@ def _animal_day(prepared: _Prepared, aggregation: ReportAggregation, cols: Frame
             cols.group: first["_group"],
             cols.subject: first["_subject"],
             cols.day: _identity(day),
-            "n_trials": _n_trials(cell),
+            "n_trials": int(cell["_trial"].nunique()),
         }
         for metric in prepared.metrics:
             pairs = _trial_pairs(cell, metric)
@@ -692,7 +726,17 @@ def _notes(
                 ).format(count=prepared.anonymous_rows),
             )
         )
+    if prepared.untrialed:
+        notes.append(("untrialed", untrialed_warning(prepared.untrialed)))
     return notes
+
+
+def untrialed_warning(videos: Sequence[str]) -> str:
+    """The warning naming the videos left out of the statistics for lack of a trial."""
+    return _(
+        "Left out of every statistic because their trial is unknown (first, last and "
+        "best need the trial number): {videos}."
+    ).format(videos=", ".join(videos))
 
 
 def aggregation_note_rows(aggregates: TrialAggregates | None) -> list[dict[str, str]]:
@@ -829,6 +873,7 @@ def compute_trial_aggregates(
         notes=_notes(prepared, aggregation, has_censoring=has_censoring),
         metrics=prepared.metrics,
         columns=cols,
+        untrialed=prepared.untrialed,
     )
 
 
@@ -869,7 +914,7 @@ def collapse_trials(
     if df.empty:
         return df
     cols = FrameColumns(group=group_col, subject=subject_col, day=day_col, trial=trial_col)
-    df = drop_superseded(df)
+    df, _untrialed = _analysable(df, cols)
     prepared = _prepare(df, cols)
     rows: list[dict[str, Any]] = []
     for (_animal, _day), cell in _cells(prepared.frame, ("_animal", "_day")):

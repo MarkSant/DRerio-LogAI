@@ -2102,3 +2102,29 @@ def test_a_trials_project_without_retakes_has_an_empty_superseded_column(
         if call[0][0] == UIEvents.UI_SHOW_WARNING
     ]
     assert warnings == []
+
+
+def test_a_row_without_a_trial_is_left_out_with_a_warning_naming_it(coordinator, tmp_path) -> None:
+    coordinator.project_manager.project_data = dict(TRIAL_PROJECT)
+    final_df = pd.DataFrame(
+        {
+            "group_id": ["CTRL", "CTRL", "CTRL"],
+            "subject": [1, 1, 2],
+            "day": [1, 1, 1],
+            "trial": [1, None, 1],
+            "experiment_id": ["CTRL1-1", "CTRL1-odd", "CTRL2-1"],
+            "total_distance_cm": [10.0, 500.0, 20.0],
+        }
+    )
+    unified_dir = tmp_path / "unified"
+    unified_dir.mkdir()
+    coordinator._export_unified_reports(final_df, unified_dir, {}, False, list(final_df.columns))
+    warnings = [
+        call[0][1].message
+        for call in coordinator._publish_event.call_args_list
+        if call[0][0] == UIEvents.UI_SHOW_WARNING
+    ]
+    assert any("CTRL1-odd" in message for message in warnings)
+    xlsx = next(unified_dir.glob("*.xlsx"))
+    stats = pd.read_excel(xlsx, sheet_name="Descriptive Stats")
+    assert list(stats["total_distance_cm_mean"]) == pytest.approx([15.0])

@@ -8168,7 +8168,7 @@ _load_registry()"
         replace: 'exclude_prefixes = ("validation_", "roi_color_")'
       - id: aggregate-sheets-not-written
         description: "as abas de agregados Barnes nao sao escritas no xlsx unificado"
-        find: 'for sheet_name, sheet in barnes_sheets(final_df).items():'
+        find: 'for sheet_name, sheet in barnes_sheets(analysis_df).items():'
         replace: 'for sheet_name, sheet in {}.items():'
 
   barnes_reports_block_dialog:
@@ -9457,6 +9457,10 @@ _load_registry()"
     tests:
       - tests/core/services/test_trial_policy.py
     mutations:
+      - id: group-key-not-subject
+        description: "o grupo \"01\" e o grupo 1 voltam a ser duas celulas no aviso de duplicadas"
+        find: "    return subject_key(value)\n"
+        replace: "    return str(value).strip()\n"
       - id: oldest-video-kept
         description: "a celula passa a manter o video MAIS ANTIGO"
         find: "        winner = max(indexes, key=rank)"
@@ -9507,6 +9511,14 @@ _load_registry()"
     tests:
       - tests/analysis/reporters/test_trial_aggregates.py
     mutations:
+      - id: untrialed-rows-counted
+        description: "uma linha sem tentativa volta a entrar nas estatisticas (ordem de linha decide)"
+        find: "    return df.loc[[not gone for gone in unknown]], left_out"
+        replace: "    return df, left_out"
+      - id: untrialed-not-noted
+        description: "as Notes deixam de nomear os videos sem tentativa"
+        find: "        notes.append((\"untrialed\", untrialed_warning(prepared.untrialed)))"
+        replace: "        pass"
       - id: superseded-rows-counted
         description: "a linha substituida por um video mais recente volta a entrar nas estatisticas"
         find: "    return df.loc[[not gone for gone in replaced]] if any(replaced) else df"
@@ -9523,14 +9535,6 @@ _load_registry()"
         description: "uma falha do colapso devolve as linhas como se fossem animais, sem aviso"
         find: "        log.error(\"trial_aggregates.collapse_failed\", exc_info=True)\n        return None"
         replace: "        log.error(\"trial_aggregates.collapse_failed\", exc_info=True)\n        return df"
-      - id: n-trials-ignores-unnumbered
-        description: "n_trials ignora as tentativas sem numero"
-        find: "    return len(numbered) + sum(1 for trial in cell[\"_trial\"] if trial is None)"
-        replace: "    return len(numbered)"
-      - id: missing-trial-becomes-nan
-        description: "uma tentativa ausente ao lado de numeros vira NaN e quebra as chaves"
-        find: "            \"_trial\": pd.Series([parse_trial(v) for v in trials], index=df.index, dtype=object),"
-        replace: "            \"_trial\": pd.Series([parse_trial(v) for v in trials], index=df.index),"
       - id: subjects-of-a-group-merged
         description: "os animais de um grupo viram UM animal (n = 1, o bug do separador NUL)"
         find: "animals.append(repr((group_text, subject_key(subject))))"
@@ -9555,22 +9559,6 @@ _load_registry()"
         description: "linhas sem grupo/sujeito sao fundidas num animal so"
         find: "animals.append(repr((\"#row\", position)))"
         replace: "animals.append(repr((\"#row\",)))"
-      - id: trial-cell-counts-rows
-        description: "n de grupo x dia x tentativa passa a contar videos, nao animais"
-        find: |-
-          cols.group: group,
-                      cols.day: _identity(day),
-                      cols.trial: _identity(trial),
-                      "n_animals": int(cell["_animal"].nunique()),
-        replace: |-
-          cols.group: group,
-                      cols.day: _identity(day),
-                      cols.trial: _identity(trial),
-                      "n_animals": len(cell),
-      - id: trial-cell-pseudo-replicated
-        description: "a tentativa duplicada de um animal entra duas vezes na estatistica"
-        find: "            _describe_row(row, metric, _animal_means(cell, metric), aggregation)\n            if metric in prepared.censored:\n                row[f\"{metric}_n_censored\"] = _n_censored(cell, metric)\n        rows.append(row)\n    return pd.DataFrame(rows)\n\n\ndef _group_day("
-        replace: "            _describe_row(row, metric, [float(v) for v in cell[metric].dropna()], aggregation)\n            if metric in prepared.censored:\n                row[f\"{metric}_n_censored\"] = _n_censored(cell, metric)\n        rows.append(row)\n    return pd.DataFrame(rows)\n\n\ndef _group_day("
       - id: censoring-ignores-flag
         description: "n_censored passa a contar todas as tentativas, censuradas ou nao"
         find: "    return int((flags & cell[metric].notna()).sum())"
@@ -9640,6 +9628,10 @@ _load_registry()"
         description: "o Word deixa de listar o video substituido"
         find: "            word_caveats += [superseded_rule(), *superseded_lines(superseded)]"
         replace: "            pass"
+      - id: untrialed-not-warned
+        description: "o usuario nao e avisado dos videos deixados de fora por falta de tentativa"
+        find: "            export_failures.append(untrialed_warning(aggregates.untrialed))"
+        replace: "            pass"
       - id: superseded-warning-dropped
         description: "o usuario nao e avisado de que um video foi substituido"
         find: "        self._warn_superseded(superseded)\n"
@@ -9707,6 +9699,23 @@ _load_registry()"
         description: "o enriquecimento do sumario descarta a coluna superseded_by"
         find: "            df[SUPERSEDED_COLUMN] = entry_meta[SUPERSEDED_COLUMN]"
         replace: "            pass"
+  report_generation_multi_aquarium_trial:
+    source: src/zebtrack/coordinators/report_generation_coordinator.py
+    tests:
+      - tests/coordinators/test_report_generation_coordinator.py
+    mutations:
+      - id: multi-summary-without-trial
+        description: "o sumario de um aquario nao diz a tentativa do video"
+        find: "            aq_meta[TRIAL_COLUMN] = trial"
+        replace: "            pass"
+      - id: multi-report-without-trial
+        description: "o relatorio de um aquario perde o _Tentativa<t> do nome"
+        find: "            aq_metadata, aq_id, trial=aq_metadata.get(TRIAL_COLUMN)"
+        replace: "            aq_metadata, aq_id, trial=None"
+      - id: multi-analysis-without-trial
+        description: "a analise de um aquario nao recebe a tentativa do video"
+        find: "            aq_metadata[TRIAL_COLUMN] = trial"
+        replace: "            pass"
   report_generation_summary_trial:
     source: src/zebtrack/coordinators/report_generation_coordinator.py
     tests:
@@ -9716,6 +9725,19 @@ _load_registry()"
         description: "o sumario de um video de projeto com tentativas nao diz a tentativa"
         find: "            if trial is not None:\n                meta[TRIAL_COLUMN] = trial"
         replace: "            if False:\n                meta[TRIAL_COLUMN] = trial"
+  project_reporter_aquarium_names:
+    source: src/zebtrack/analysis/reporters/project_reporter.py
+    tests:
+      - tests/analysis/reporters/test_project_reporter_extended.py
+    mutations:
+      - id: aquarium-files-without-aq
+        description: "os arquivos de um aquario ao vivo perdem o _aq<N> (dois aquarios, um nome)"
+        find: "        parts = [str(base_name), f\"aq{aq_id + 1}\"]"
+        replace: "        parts = [str(base_name)]"
+      - id: aquarium-files-with-none
+        description: "um grupo vazio vira \"None\" no nome do arquivo"
+        find: "                if value not in (None, \"\")"
+        replace: "                if value != \"\""
   project_reporter_trials:
     source: src/zebtrack/analysis/reporters/project_reporter.py
     tests:

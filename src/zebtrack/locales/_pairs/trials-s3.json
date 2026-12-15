@@ -45,5 +45,6 @@
   "live session folder": "pasta da sessão ao vivo",
   "file time": "data do arquivo",
   "no recording time known": "sem horário de gravação conhecido",
-  "{group} / {subject}, {day}, trial {trial}: {old} was replaced by the more recent {new} (by {source}).": "{group} / {subject}, {day}, tentativa {trial}: {old} foi substituído pelo mais recente {new} (por {source})."
+  "{group} / {subject}, {day}, trial {trial}: {old} was replaced by the more recent {new} (by {source}).": "{group} / {subject}, {day}, tentativa {trial}: {old} foi substituído pelo mais recente {new} (por {source}).",
+  "Left out of every statistic because their trial is unknown (first, last and best need the trial number): {videos}.": "Deixados de fora de todas as estatísticas porque a tentativa é desconhecida (primeira, última e melhor precisam do número da tentativa): {videos}."
 }

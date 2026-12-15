@@ -429,14 +429,17 @@ def export_multi_aquarium_reports(
                 None,
             )
 
+        # ``<stem>_aq<N>`` first, as ``_build_aquarium_report_base`` names the
+        # aquarium report: the aquarium folder's owner is found by that prefix, and
+        # two aquariums with one design never write the same name.
+        parts = [str(base_name), f"aq{aq_id + 1}"]
         if config:
-            group = getattr(config, "group", f"aq{aq_id + 1}")
-            subject = getattr(config, "subject_id", "")
-            suffix = f"_{group}_{subject}" if subject else f"_{group}"
-        else:
-            suffix = f"_aq{aq_id + 1}"
-
-        output_base = f"{base_name}{suffix}"
+            parts += [
+                str(value)
+                for value in (getattr(config, "group", None), getattr(config, "subject_id", None))
+                if value not in (None, "")
+            ]
+        output_base = "_".join(parts)
 
         try:
             ctx = ReporterContext.from_analysis(result)

@@ -744,3 +744,7 @@ msgstr ""
 #: src/zebtrack/analysis/reporters/trial_aggregates.py
 msgid "{group} / {subject}, {day}, trial {trial}: {old} was replaced by the more recent {new} (by {source})."
 msgstr ""
+
+#: src/zebtrack/analysis/reporters/trial_aggregates.py
+msgid "Left out of every statistic because their trial is unknown (first, last and best need the trial number): {videos}."
+msgstr ""
