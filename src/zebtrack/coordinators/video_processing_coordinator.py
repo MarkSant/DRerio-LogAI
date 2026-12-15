@@ -756,9 +756,23 @@ class VideoProcessingCoordinator(
                 self.settings.tracking.use_single_subject_tracker = use_single_subject
                 self.settings.video_processing.single_animal_per_aquarium = use_single_subject
 
-        analysis_interval, display_interval = (
-            mac._determine_processing_intervals(single_video_config) if mac else (10, 10)
-        )
+        if mac:
+            analysis_interval, display_interval = mac._determine_processing_intervals(
+                single_video_config
+            )
+        else:
+            # Same rule as the multi-aquarium coordinator's, not a fixed 10: a
+            # headless run used to ignore the project's interval (INVENTORY B3).
+            from zebtrack.core.services.processing_interval_resolver import (
+                resolve_processing_intervals,
+            )
+
+            intervals = resolve_processing_intervals(
+                config=single_video_config,
+                project_data=getattr(self.project_manager, "project_data", {}) or {},
+                settings_obj=self.settings,
+            )
+            analysis_interval, display_interval = intervals.analysis, intervals.display
 
         log.info(
             "create_processing_context",
