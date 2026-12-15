@@ -25,6 +25,7 @@ from zebtrack.ui.wizard.templates import (
     NOTE_EXPERIMENT_PROFILE_NORMALISED,
     NOTE_EXTERNAL_TRIGGER_CONVERTED,
     NOTE_REPORT_AGGREGATION_DROPPED,
+    NOTE_REPORT_AGGREGATION_REPAIRED,
     NOTE_TRIAL_PATTERN_DROPPED,
     TEMPLATE_SCHEMA_VERSION,
     TemplateManager,
@@ -1147,6 +1148,62 @@ class TestTrialsInTemplates:
         assert notes == (NOTE_REPORT_AGGREGATION_DROPPED,)
         assert AGGREGATION_KEY not in migrated
 
+    @pytest.mark.parametrize(
+        "corrupt",
+        [
+            {"levels": {"mystery": True}},
+            {"levels": {"raw": "yes"}},
+            {"levels": ["raw"]},
+            {"per_animal_statistic": "mode"},
+            {"delta_last_first": "yes"},
+            {"group_statistics": ["mean", "kurtosis"]},
+            {"group_statistics": "mean"},
+            {"ci_level": 5},
+            {"ci_level": True},
+            {"version": 99},
+        ],
+        ids=lambda corrupt: next(iter(corrupt)) + "=" + repr(next(iter(corrupt.values()))),
+    )
+    def test_a_corrupt_field_is_reset_with_a_visible_note(self, corrupt):
+        migrated, notes = migrate_template(
+            {"schema_version": 6, AGGREGATION_KEY: {"version": 1, **corrupt}}
+        )
+
+        assert notes == (NOTE_REPORT_AGGREGATION_REPAIRED,)
+        stored = migrated[AGGREGATION_KEY]
+        assert stored["ci_level"] == pytest.approx(0.95)
+        assert stored["per_animal_statistic"] == "mean"
+
+    @pytest.mark.parametrize(
+        "valid",
+        [
+            {},
+            {"levels": {"raw": False}},
+            {"per_animal_statistic": "best", "delta_last_first": False, "ci_level": 0.9},
+            {"group_statistics": ["mean", "sem", "mean"]},
+            {"group_statistics": []},
+        ],
+    )
+    def test_valid_choices_are_kept_without_a_note(self, valid):
+        migrated, notes = migrate_template(
+            {"schema_version": 6, AGGREGATION_KEY: {"version": 1, **valid}}
+        )
+
+        assert notes == ()
+        assert migrated[AGGREGATION_KEY]["version"] == 1
+
+    def test_only_the_corrupt_field_is_reset(self):
+        migrated, notes = migrate_template(
+            {
+                "schema_version": 6,
+                AGGREGATION_KEY: {"per_animal_statistic": "best", "ci_level": 5},
+            }
+        )
+
+        assert notes == (NOTE_REPORT_AGGREGATION_REPAIRED,)
+        assert migrated[AGGREGATION_KEY]["per_animal_statistic"] == "best"
+        assert migrated[AGGREGATION_KEY]["ci_level"] == pytest.approx(0.95)
+
     def test_a_null_aggregation_is_dropped_quietly(self):
         migrated, notes = migrate_template({"schema_version": 6, AGGREGATION_KEY: None})
 
@@ -1183,6 +1240,7 @@ class TestTrialsInTemplates:
     def test_the_notes_have_texts(self):
         assert "trial pattern" in template_migration_note_text(NOTE_TRIAL_PATTERN_DROPPED)
         assert "aggregation" in template_migration_note_text(NOTE_REPORT_AGGREGATION_DROPPED)
+        assert "replaced" in template_migration_note_text(NOTE_REPORT_AGGREGATION_REPAIRED)
 
 
 @pytest.mark.gui

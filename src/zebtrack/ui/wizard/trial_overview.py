@@ -22,6 +22,7 @@ anywhere — the wizard of such a project is byte-for-byte the one of today.
 from __future__ import annotations
 
 import copy
+import re
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
@@ -42,6 +43,7 @@ __all__ = [
     "format_duplicate_lines",
     "format_missed_lines",
     "format_trials_summary",
+    "format_unanchored_lines",
     "trial_pattern_of",
     "trials_declared",
     "with_trial_pattern",
@@ -290,6 +292,40 @@ def format_duplicate_lines(overview: TrialOverview) -> list[str]:
             )
         )
     return lines
+
+
+def _number_in(text: str) -> int | None:
+    """The last run of digits in ``text`` (``S01`` -> 1, ``Day03`` -> 3), or ``None``."""
+    found = re.findall(r"\d+", text)
+    return int(found[-1]) if found else None
+
+
+def format_unanchored_lines(overview: TrialOverview) -> list[str]:
+    """A hint when an unanchored pattern seems to read the day or the subject as the trial.
+
+    The pattern is searched on the WHOLE path, so one without an end anchor (``(\\d+)``,
+    ``-(\\d+)``) takes the first digits it finds, wherever they are. That is wrong silently
+    when those digits are the subject's or the day's. The sign: the extracted trial equals the
+    number in the video's own subject or day for most of the videos it matched (at least two,
+    so one coincidence never speaks). A pattern ending in ``$`` is anchored and never flagged.
+    """
+    if "$" in overview.pattern:
+        return []
+    matched = [row for row in overview.rows if row.trial is not None]
+    coincide = 0
+    for row in matched:
+        owned = {_number_in(row.subject), _number_in(row.day)} - {None}
+        if row.trial in owned:
+            coincide += 1
+    if coincide < 2 or coincide * 2 < len(matched):
+        return []
+    return [
+        _(
+            "⚠ The trial pattern is not anchored and equals the day or subject number in "
+            "{count} of {total} video(s): it may be reading those digits. Anchor it on the "
+            "extension, e.g. {example}"
+        ).format(count=coincide, total=len(matched), example=r"-(\d+)\.\w+$")
+    ]
 
 
 def _trial_range(trials: Iterable[int]) -> str:

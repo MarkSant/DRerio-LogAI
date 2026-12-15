@@ -17330,6 +17330,15 @@ msgstr "  • {group} · {day}: {subjects} sujeito(s), tentativas {trials}"
 msgid "      ⚠ {subject} has only trial(s) {trials}"
 msgstr "      ⚠ {subject} tem apenas a(s) tentativa(s) {trials}"
 
+#: src/zebtrack/ui/wizard/templates.py
+msgid "Some of the template's report aggregation choices were not valid and were replaced by the defaults. Check them in the confirmation step."
+msgstr "Algumas das escolhas de agregação dos relatórios do template não eram válidas e foram substituídas pelos padrões. Confira-as na etapa de confirmação."
+
+#: src/zebtrack/ui/wizard/trial_overview.py
+#, python-brace-format
+msgid "⚠ The trial pattern is not anchored and equals the day or subject number in {count} of {total} video(s): it may be reading those digits. Anchor it on the extension, e.g. {example}"
+msgstr "⚠ O padrão de tentativa não está ancorado e coincide com o número do dia ou do sujeito em {count} de {total} vídeo(s): ele pode estar lendo esses dígitos. Ancore-o na extensão, por ex. {example}"
+
 #~ msgid "Detector parameters updated."
 #~ msgstr "Parâmetros do detector atualizados."
 

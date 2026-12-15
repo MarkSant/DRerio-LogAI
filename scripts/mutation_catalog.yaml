@@ -9477,10 +9477,27 @@ _load_registry()"
         description: "videos sem grupo/dia/sujeito detectado passam a entrar no resumo por celula"
         find: "            if _NOT_DETECTED in (row.group, row.day, row.subject):\n"
         replace: "            if False:\n"
-      - id: multi-subject-keeps-a-subject
-        description: "um arquivo com varios sujeitos passa a receber o primeiro como seu"
-        find: 'if len(mappings) == 1 and first.get("subject"):'
-        replace: 'if first.get("subject"):'
+      - id: unanchored-always-flagged
+        description: "um padrao ancorado no fim passa a ser sinalizado como sem ancora"
+        find: "    if \"$\" in overview.pattern:\n        return []\n"
+        replace: "    if False:\n        return []\n"
+      - id: unanchored-single-coincidence
+        description: "uma unica coincidencia ja basta para o aviso"
+        find: "    if coincide < 2 or coincide * 2 < len(matched):\n"
+        replace: "    if coincide < 1 or coincide * 2 < len(matched):\n"
+      - id: unanchored-minority-flagged
+        description: "uma minoria de coincidencias tambem dispara o aviso"
+        find: "    if coincide < 2 or coincide * 2 < len(matched):\n"
+        replace: "    if coincide < 2:\n"
+      - id: unanchored-day-ignored
+        description: "os digitos do dia deixam de contar no aviso"
+        find: "        owned = {_number_in(row.subject), _number_in(row.day)} - {None}\n"
+        replace: "        owned = {_number_in(row.subject)} - {None}\n"
+      - id: preview-skips-design-enrichment
+        description: "a previa deixa de rodar o enriquecimento de desenho do projeto"
+        find: "    if entries and design:\n"
+        replace: "    if False:\n"
+
   wizard_aggregation_choices:
     source: src/zebtrack/ui/wizard/aggregation_choices.py
     tests:
@@ -9539,6 +9556,31 @@ _load_registry()"
         description: "a agregacao do modelo deixa de passar pela politica"
         find: "    migrated[AGGREGATION_KEY] = scratch[AGGREGATION_KEY]\n"
         replace: "    migrated[AGGREGATION_KEY] = raw\n"
+      - id: aggregation-repair-silent
+        description: "um campo corrompido volta a ser trocado sem aviso visivel"
+        find: "    if _aggregation_fields_replaced(raw, scratch[AGGREGATION_KEY]):\n"
+        replace: "    if False:\n"
+      - id: unknown-version-silent
+        description: "uma versao desconhecida deixa de gerar nota"
+        find: "    if raw.get(\"version\", AGGREGATION_VERSION) != AGGREGATION_VERSION or isinstance(\n"
+        replace: "    if False or isinstance(\n"
+      - id: unknown-level-silent
+        description: "um nivel desconhecido deixa de gerar nota"
+        find: "            name not in AGGREGATION_LEVELS or not isinstance(v, bool) for name, v in levels.items()\n"
+        replace: "            not isinstance(v, bool) for name, v in levels.items()\n"
+      - id: bad-statistic-silent
+        description: "uma estatistica por animal invalida deixa de gerar nota"
+        find: "    if statistic is not None and statistic != normalised[\"per_animal_statistic\"]:\n"
+        replace: "    if False:\n"
+      - id: bad-ci-level-silent
+        description: "um nivel de confianca invalido deixa de gerar nota"
+        find: "        isinstance(ci_level, bool) or ci_level != normalised[\"ci_level\"]\n"
+        replace: "        isinstance(ci_level, bool)\n"
+      - id: bad-group-statistic-silent
+        description: "uma estatistica de grupo desconhecida deixa de gerar nota"
+        find: "        or any(item not in normalised[\"group_statistics\"] for item in group_statistics)\n"
+        replace: "        or False\n"
+
   project_workflow_report_aggregation:
     source: src/zebtrack/core/project/project_workflow_service.py
     tests:
@@ -9575,9 +9617,13 @@ _load_registry()"
         replace: "        declared = True\n"
       - id: choices-reset-on-every-visit
         description: "as escolhas do usuario voltam ao padrao toda vez que o passo reaparece"
-        find: "        if declared and not self._aggregation_visible():\n"
+        find: "        if declared and (not self._aggregation_visible() or held != self._loaded_aggregation):\n"
         replace: "        if declared:\n"
       - id: template-saved-without-choices
         description: "o modelo salvo perde as escolhas feitas no passo de confirmacao"
         find: "            data[AGGREGATION_KEY] = self.aggregation_frame.to_wizard_value()\n        return data"
         replace: "            pass\n        return data"
+      - id: choices-not-reloaded-after-template
+        description: "as escolhas nao seguem um modelo carregado depois do passo ja exibido"
+        find: "        if declared and (not self._aggregation_visible() or held != self._loaded_aggregation):\n"
+        replace: "        if declared and not self._aggregation_visible():\n"

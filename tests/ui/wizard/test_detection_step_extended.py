@@ -279,6 +279,21 @@ class TestDetectionTrials:
         # Never renumbered: both keep trial 2.
         assert {tree.set(i, "trial") for i in flagged} == {"2"}
 
+    def test_a_pattern_reading_the_subject_digits_is_flagged_and_an_anchored_one_is_not(
+        self, tkinter_root, tmp_path
+    ):
+        (tmp_path / "a").mkdir()
+        (tmp_path / "b").mkdir()
+        flagged = _detect(
+            tkinter_root,
+            _lab_folder(tmp_path / "a"),
+            {**LAB_PATTERNS, "trial_pattern": r"GC(\d+)"},
+        )
+        anchored = _detect(tkinter_root, _lab_folder(tmp_path / "b"), LAB_PATTERNS)
+
+        assert "not anchored" in _results(flagged)
+        assert "not anchored" not in _results(anchored)
+
     def test_the_end_anchored_pattern_misses_every_video_and_says_so(self, tkinter_root, tmp_path):
         patterns = {**LAB_PATTERNS, "trial_pattern": r"-(\d+)$"}
         step = _detect(tkinter_root, _lab_folder(tmp_path), patterns)

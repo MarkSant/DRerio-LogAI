@@ -470,6 +470,23 @@ class TestConfirmationTrials:
         assert "1 cell(s) hold more than one video" in step.summary_text
         assert "GC1-1_copy-1.mp4" in step.summary_text
 
+    def test_a_pattern_reading_the_subject_digits_is_flagged(self, tkinter_root, tmp_path):
+        folder = tmp_path / "v"
+        folder.mkdir()
+        patterns = {**LAB_PATTERNS, "trial_pattern": r"GC(\d+)"}
+        data = _wizard_data_after_detection(tkinter_root, _lab_folder(folder), patterns)
+        step = _confirmation(tkinter_root, data, tmp_path)
+
+        assert "not anchored" in step.summary_text
+
+    def test_an_anchored_pattern_is_not_flagged(self, tkinter_root, tmp_path):
+        folder = tmp_path / "v"
+        folder.mkdir()
+        data = _wizard_data_after_detection(tkinter_root, _lab_folder(folder), LAB_PATTERNS)
+        step = _confirmation(tkinter_root, data, tmp_path)
+
+        assert "not anchored" not in step.summary_text
+
     def test_the_template_carries_the_choices_as_they_are_now(self, tkinter_root, tmp_path):
         folder = tmp_path / "v"
         folder.mkdir()

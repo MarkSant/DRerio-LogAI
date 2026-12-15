@@ -14802,3 +14802,12 @@ msgstr ""
 #, python-brace-format
 msgid "      ⚠ {subject} has only trial(s) {trials}"
 msgstr ""
+
+#: src/zebtrack/ui/wizard/templates.py
+msgid "Some of the template's report aggregation choices were not valid and were replaced by the defaults. Check them in the confirmation step."
+msgstr ""
+
+#: src/zebtrack/ui/wizard/trial_overview.py
+#, python-brace-format
+msgid "⚠ The trial pattern is not anchored and equals the day or subject number in {count} of {total} video(s): it may be reading those digits. Anchor it on the extension, e.g. {example}"
+msgstr ""

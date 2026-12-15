@@ -16,6 +16,8 @@ from pydantic import ValidationError
 
 from zebtrack.analysis.aggregation_policy import (
     AGGREGATION_KEY,
+    AGGREGATION_LEVELS,
+    AGGREGATION_VERSION,
     resolve_report_aggregation,
     set_report_aggregation,
 )
@@ -57,6 +59,7 @@ NOTE_CLASS_ROLES_DROPPED = "class_roles_dropped"
 NOTE_EXPERIMENT_PROFILE_NORMALISED = "experiment_profile_normalised"
 NOTE_TRIAL_PATTERN_DROPPED = "trial_pattern_dropped"
 NOTE_REPORT_AGGREGATION_DROPPED = "report_aggregation_dropped"
+NOTE_REPORT_AGGREGATION_REPAIRED = "report_aggregation_repaired"
 
 #: Template block that mirrors ``project_data["model_overrides"]`` (persistence
 #: contract — the same keys a project stores, so a template can be written by
@@ -292,7 +295,49 @@ def _migrate_report_aggregation(migrated: dict[str, Any]) -> list[str]:
     scratch: dict[str, Any] = {}
     set_report_aggregation(scratch, resolve_report_aggregation({AGGREGATION_KEY: raw}))
     migrated[AGGREGATION_KEY] = scratch[AGGREGATION_KEY]
+    if _aggregation_fields_replaced(raw, scratch[AGGREGATION_KEY]):
+        log.warning("template_manager.report_aggregation.repaired", value=repr(dict(raw)))
+        return [NOTE_REPORT_AGGREGATION_REPAIRED]
     return []
+
+
+def _aggregation_fields_replaced(raw: Mapping[str, Any], normalised: Mapping[str, Any]) -> bool:
+    """True when the policy replaced a field the template DID write by a default.
+
+    The policy never raises on project data: an unknown level, a ``ci_level`` outside (0, 1)
+    or a ``version`` it does not know take the defaults and leave a log line. A template is
+    the user's own choice, so that is told on screen, not only in the log. A field the
+    template simply left out is completed by the policy without a word (it is not corrupt).
+    """
+    if raw.get("version", AGGREGATION_VERSION) != AGGREGATION_VERSION or isinstance(
+        raw.get("version"), bool
+    ):
+        return True
+    levels = raw.get("levels")
+    if levels is not None and (
+        not isinstance(levels, Mapping)
+        or any(
+            name not in AGGREGATION_LEVELS or not isinstance(v, bool) for name, v in levels.items()
+        )
+    ):
+        return True
+    statistic = raw.get("per_animal_statistic")
+    if statistic is not None and statistic != normalised["per_animal_statistic"]:
+        return True
+    delta = raw.get("delta_last_first")
+    if delta is not None and not isinstance(delta, bool):
+        return True
+    group_statistics = raw.get("group_statistics")
+    if group_statistics is not None and (
+        isinstance(group_statistics, str)
+        or not isinstance(group_statistics, list | tuple)
+        or any(item not in normalised["group_statistics"] for item in group_statistics)
+    ):
+        return True
+    ci_level = raw.get("ci_level")
+    return ci_level is not None and (
+        isinstance(ci_level, bool) or ci_level != normalised["ci_level"]
+    )
 
 
 def _migrate_experiment_profile(migrated: dict[str, Any]) -> list[str]:
@@ -355,6 +400,10 @@ def template_migration_note_text(note: str) -> str:
         NOTE_REPORT_AGGREGATION_DROPPED: _(
             "The template's report aggregation choices could not be read and were "
             "dropped: every aggregation level will be on."
+        ),
+        NOTE_REPORT_AGGREGATION_REPAIRED: _(
+            "Some of the template's report aggregation choices were not valid and were "
+            "replaced by the defaults. Check them in the confirmation step."
         ),
     }
     return texts.get(note, note)

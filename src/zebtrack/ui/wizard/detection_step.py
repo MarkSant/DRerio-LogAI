@@ -36,6 +36,7 @@ from zebtrack.ui.wizard.trial_overview import (
     format_duplicate_lines,
     format_missed_lines,
     format_trials_summary,
+    format_unanchored_lines,
     trial_pattern_of,
 )
 
@@ -938,8 +939,10 @@ class DetectionStep(WizardStep):
         if self.trial_overview is not None:
             text += "\n" + _("🔁 Trials:") + "\n"
             text += "\n".join(format_trials_summary(self.trial_overview)) + "\n"
-            warnings = format_missed_lines(self.trial_overview) + format_duplicate_lines(
-                self.trial_overview
+            warnings = (
+                format_unanchored_lines(self.trial_overview)
+                + format_missed_lines(self.trial_overview)
+                + format_duplicate_lines(self.trial_overview)
             )
             if warnings:
                 text += "\n" + "\n".join(warnings) + "\n"

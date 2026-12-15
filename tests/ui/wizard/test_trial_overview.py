@@ -18,6 +18,7 @@ from zebtrack.ui.wizard.trial_overview import (
     format_duplicate_lines,
     format_missed_lines,
     format_trials_summary,
+    format_unanchored_lines,
     trial_pattern_of,
     trials_declared,
     with_trial_pattern,
@@ -295,3 +296,107 @@ class TestFormatting:
             "fix the file names or the trial pattern.",
             "    • GC · Day01 · S01 · trial 2: GC1-2.mp4, GC1-2.mp4",
         ]
+
+
+UNANCHORED = {"group_pattern": "GC", "trial_pattern": r"(\d+)"}
+
+
+class TestUnanchoredPattern:
+    """A pattern with no anchor takes the first digits anywhere in the path."""
+
+    def _overview(self, patterns, names=tuple(LAB)):
+        overview = build_trial_overview([_video(n) for n in names], _design(*names), patterns)
+        assert overview is not None
+        return overview
+
+    def test_digits_that_repeat_the_subject_are_flagged(self):
+        # ``GC1-2.mp4`` under ``C:/lab/...``: the first digits of the path are the animal.
+        names = ["GC1-1.mp4", "GC2-1.mp4", "GC3-1.mp4"]
+        overview = build_trial_overview(
+            [_video(n, folder="C:/lab/") for n in names],
+            _design(*names, folder="C:/lab/"),
+            UNANCHORED,
+        )
+        assert overview is not None
+
+        lines = format_unanchored_lines(overview)
+
+        assert len(lines) == 1
+        assert lines[0].startswith("⚠")
+        assert "day or subject" in lines[0]
+
+    def test_an_anchored_pattern_is_never_flagged(self):
+        assert format_unanchored_lines(self._overview(PATTERNS)) == []
+
+    def test_an_unanchored_pattern_that_finds_other_numbers_is_not_flagged(self):
+        names = ["GC1-7.mp4", "GC2-8.mp4", "GC3-9.mp4"]
+        overview = build_trial_overview(
+            [_video(n) for n in names],
+            _design(*names),
+            {"group_pattern": "GC", "trial_pattern": r"-(\d+)"},
+        )
+        assert overview is not None
+
+        assert format_unanchored_lines(overview) == []
+
+    def test_a_single_coincidence_is_not_enough(self):
+        names = ["GC1-1.mp4", "GC2-5.mp4", "GC3-6.mp4", "GC4-7.mp4"]
+        overview = build_trial_overview(
+            [_video(n) for n in names],
+            _design(*names),
+            {"group_pattern": "GC", "trial_pattern": r"-(\d+)"},
+        )
+        assert overview is not None
+
+        assert format_unanchored_lines(overview) == []
+
+    def test_the_day_digits_count_too(self):
+        names = ["a.mp4", "b.mp4", "c.mp4"]
+        videos = [_video(n, folder="C:/lab/Dia1/") for n in names]
+        design = {
+            "groups": ["GC"],
+            "subject_mappings": {
+                f"C:/lab/Dia1/{n}": [{"group": "GC", "day": "Day01", "subject": f"S{i + 7:02d}"}]
+                for i, n in enumerate(names)
+            },
+        }
+        overview = build_trial_overview(
+            videos, design, {"group_pattern": "GC", "trial_pattern": r"Dia(\d+)"}
+        )
+        assert overview is not None
+
+        assert len(format_unanchored_lines(overview)) == 1
+
+    def test_one_coincidence_in_one_video_is_not_enough(self):
+        overview = build_trial_overview(
+            [_video("GC1-1.mp4")],
+            _design("GC1-1.mp4"),
+            {"group_pattern": "GC", "trial_pattern": r"GC(\d+)"},
+        )
+        assert overview is not None
+
+        assert format_unanchored_lines(overview) == []
+
+    def test_two_coincidences_among_many_matches_are_a_minority(self):
+        names = ["GC1-1.mp4", "GC2-2.mp4", "GC3-7.mp4", "GC4-8.mp4", "GC5-9.mp4"]
+        overview = build_trial_overview(
+            [_video(n) for n in names],
+            _design(*names),
+            {"group_pattern": "GC", "trial_pattern": r"-(\d+)"},
+        )
+        assert overview is not None
+
+        assert format_unanchored_lines(overview) == []
+
+    def test_the_hint_reports_how_many_videos_coincide(self):
+        names = ["GC1-1.mp4", "GC2-1.mp4", "GC3-1.mp4"]
+        overview = build_trial_overview(
+            [_video(n, folder="C:/lab/") for n in names],
+            _design(*names, folder="C:/lab/"),
+            UNANCHORED,
+        )
+        assert overview is not None
+
+        (line,) = format_unanchored_lines(overview)
+
+        assert "in 3 of 3 video(s)" in line
