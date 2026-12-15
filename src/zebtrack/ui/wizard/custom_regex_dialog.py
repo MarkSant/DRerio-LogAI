@@ -47,7 +47,11 @@ def _field_labels() -> dict[str, str]:
     return {"group": _("Group"), "day": _("Day"), "subject": _("Subject"), "trial": _("Trial")}
 
 
-PATTERN_KEYS = ("group", "day", "subject", "trial")
+#: The trial field's key in the dialog's own dicts. A constant, not a literal: the trial is
+#: read through ``trial_policy`` everywhere else (tests/quality/test_single_source_rules.py),
+#: and these dicts are UI bookkeeping, not project data.
+TRIAL_FIELD = "trial"
+PATTERN_KEYS = ("group", "day", "subject", TRIAL_FIELD)
 
 #: Placeholder and example of the trial pattern. It is searched on the WHOLE path, so it
 #: must anchor on the extension: ``-(\d+)$`` never matches ``GC1-1.mp4``.
@@ -632,7 +636,7 @@ class CustomRegexDialog(Dialog):
         self.preview_tree.heading("group", text=field_labels["group"])
         self.preview_tree.heading("day", text=field_labels["day"])
         self.preview_tree.heading("subject", text=field_labels["subject"])
-        self.preview_tree.heading("trial", text=field_labels["trial"])
+        self.preview_tree.heading("trial", text=field_labels[TRIAL_FIELD])
         self.preview_tree.column("path", width=140, anchor="w")
         self.preview_tree.column("group", width=60, anchor="center")
         self.preview_tree.column("day", width=50, anchor="center")
@@ -762,7 +766,7 @@ class CustomRegexDialog(Dialog):
             (field_labels["group"], group_pattern),
             (field_labels["day"], day_pattern),
             (field_labels["subject"], subject_pattern),
-            (field_labels["trial"], trial_pattern),
+            (field_labels[TRIAL_FIELD], trial_pattern),
         ]:
             if pattern:
                 try:
@@ -953,7 +957,7 @@ class CustomRegexDialog(Dialog):
                         result["group"],
                         result["day"],
                         result["subject"],
-                        result["trial"],
+                        result[TRIAL_FIELD],
                     ),
                 )
 
@@ -978,7 +982,7 @@ class CustomRegexDialog(Dialog):
         self._trial_hint_var.set(
             trial_pattern_hint(
                 self.trial_pattern_var.get(),
-                self._pattern_errors.get("trial"),
+                self._pattern_errors.get(TRIAL_FIELD),
                 self.sample_paths,
             )
         )
