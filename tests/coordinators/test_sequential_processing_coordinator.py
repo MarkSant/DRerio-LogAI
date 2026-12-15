@@ -386,3 +386,58 @@ def test_the_summary_says_why_an_aquarium_was_refused(coordinator):
     message = event.data["message"]
     assert "Aquarium 1 was not processed" in message
     assert "DAY1.mp4" in message and "/p/Grupo_CTRL/Dia_01/Sujeito_01" in message
+
+
+@patch("zebtrack.core.video.processing_worker.ProcessingWorker")
+def test_swapping_subjects_and_reprocessing_the_same_video_is_not_refused(
+    mock_worker_class, coordinator, tmp_path
+):
+    """No trials. aq0 -> S1 and aq1 -> S2 were processed; the user swapped the
+    subjects. Each folder now holds the OTHER aquarium of the SAME video."""
+    s1, s2 = tmp_path / "Sujeito_S1", tmp_path / "Sujeito_S2"
+    s1.mkdir()
+    s2.mkdir()
+    (s1 / "3_CoordMovimento_VID_aq1.parquet").write_bytes(b"t")
+    (s2 / "3_CoordMovimento_VID_aq2.parquet").write_bytes(b"t")
+    coordinator.project_manager.get_all_videos.return_value = [
+        {
+            "path": "/in/VID.mp4",
+            "multi_aquarium_outputs": {
+                "0": {"results_dir": str(s1)},
+                "1": {"results_dir": str(s2)},
+            },
+        }
+    ]
+
+    assert coordinator._foreign_aquarium_results("/in/VID.mp4", 0, s2) == []
+    assert coordinator._foreign_aquarium_results("/in/VID.mp4", 1, s1) == []
+
+    coordinator.project_manager.resolve_results_directory.return_value = s2
+    aquarium, ctx = _aquarium_ctx("/in/VID.mp4")
+    with patch("cv2.VideoCapture"):
+        coordinator._start_single_aquarium_for_sequential(aquarium, ctx)
+
+    mock_worker_class.assert_called_once()
+    assert ctx["failed"] == [] and "refused" not in ctx
+
+
+def test_two_aquariums_of_one_video_sharing_a_design_are_not_foreign(coordinator, tmp_path):
+    folder = tmp_path / "Sujeito_01"
+    folder.mkdir()
+    (folder / "3_CoordMovimento_VID_aq1.parquet").write_bytes(b"t")
+    coordinator.project_manager.get_all_videos.return_value = []
+
+    assert coordinator._foreign_aquarium_results("/in/VID.mp4", 1, folder) == []
+
+
+def test_a_video_whose_stem_only_starts_like_this_one_is_still_foreign(coordinator, tmp_path):
+    folder = tmp_path / "Sujeito_01"
+    folder.mkdir()
+    (folder / "3_CoordMovimento_VID-2_aq1.parquet").write_bytes(b"t")
+    (folder / "3_CoordMovimento_VID_aq1_extra.parquet").write_bytes(b"t")
+    coordinator.project_manager.get_all_videos.return_value = []
+
+    assert coordinator._foreign_aquarium_results("/in/VID.mp4", 0, folder) == [
+        "3_CoordMovimento_VID-2_aq1.parquet",
+        "3_CoordMovimento_VID_aq1_extra.parquet",
+    ]

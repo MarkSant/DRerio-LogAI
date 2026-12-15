@@ -9137,8 +9137,16 @@ _load_registry()"
                       self._refuse_shared_aquarium_folder(
       - id: own-trajectory-is-foreign
         description: "reprocessar o mesmo video passa a ser recusado"
-        find: "and entry.name != own_name"
+        find: "and not own_trajectory.fullmatch(entry.name)"
         replace: "and True"
+      - id: own-video-other-aquarium-foreign
+        description: "a trajetoria de OUTRO aquario do mesmo video volta a ser alheia (troca de sujeitos recusada)"
+        find: '_aq\d+\.parquet"'
+        replace: '_aq{aq_id + 1}\.parquet"'
+      - id: any-stem-is-own
+        description: "qualquer video com _aqN passa a contar como o proprio"
+        find: "re.escape(Path(str(video_path)).stem)"
+        replace: ".*"
       - id: registered-homonym-missed
         description: "um homonimo de outro dia registrado na pasta deixa de ser visto"
         find: "if _same(other.get(\"results_dir\")) or any(_same(f) for f in folders):"

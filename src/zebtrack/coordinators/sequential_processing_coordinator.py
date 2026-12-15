@@ -10,6 +10,7 @@ Estimated size: ~450 lines (target <800).
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -412,18 +413,23 @@ class SequentialProcessingCoordinator(BaseCoordinator):
         when another registered video records its results there (which also catches
         a homonym of another day, whose trajectory has this same name).
 
-        Re-processing the same video is not a collision.
+        This video's OWN trajectories are never foreign, whichever aquarium wrote
+        them (``3_CoordMovimento_<stem>_aq<any N>``): re-processing the same video
+        after swapping two aquariums' subjects, or two aquariums of one video that
+        share a design, is not a collision with another video.
         """
         folder = Path(str(results_dir))
         if not folder.is_dir():
             return []
-        own_name = f"3_CoordMovimento_{Path(str(video_path)).stem}_aq{aq_id + 1}.parquet"
+        own_trajectory = re.compile(
+            rf"3_CoordMovimento_{re.escape(Path(str(video_path)).stem)}_aq\d+\.parquet"
+        )
         foreign = sorted(
             entry.name
             for entry in folder.iterdir()
             if entry.name.startswith("3_CoordMovimento")
             and entry.name.endswith(".parquet")
-            and entry.name != own_name
+            and not own_trajectory.fullmatch(entry.name)
         )
 
         def _same(path: object) -> bool:
