@@ -152,6 +152,29 @@ def test_trial_pattern_that_is_not_text_degrades_with_a_warning() -> None:
     assert [e["event"] for e in logs] == ["trial_policy.trial_pattern.invalid"]
 
 
+@pytest.mark.parametrize("bad", ["(", "GC(\\d+", "[z-a]"])
+def test_an_invalid_trial_pattern_is_no_pattern_with_one_warning(bad: str) -> None:
+    """Hub review #4: an invalid regex must not turn trials on, and is reported once,
+    not once per video."""
+    tp._compiles.cache_clear()
+    project = _project(pattern=bad)
+    with structlog.testing.capture_logs() as logs:
+        assert tp.trial_pattern(project) is None
+        assert tp.trials_enabled(project) is False
+        assert tp.resolve_entry_trial({"path": "C:/lab/GC1-2.mp4"}, project) is None
+        assert tp.duplicate_cells([{"path": "a"}, {"path": "b"}], project) == {}
+    assert [(e["event"], e["log_level"], e["pattern"]) for e in logs] == [
+        ("trial_policy.trial_pattern.invalid", "warning", bad)
+    ]
+
+
+def test_an_invalid_pattern_beside_trials_per_day_still_leaves_trials_on() -> None:
+    tp._compiles.cache_clear()
+    project = _project(pattern="(", per_day=3)
+    assert tp.trial_pattern(project) is None
+    assert tp.resolve_entry_trial({"path": "live.mp4"}, project) == 1
+
+
 @pytest.mark.parametrize(
     ("project", "enabled"),
     [

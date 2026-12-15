@@ -42,11 +42,12 @@ import numbers
 import os
 import re
 from collections.abc import Iterable, Mapping, MutableMapping
+from functools import lru_cache
 from typing import Any, Final
 
 import structlog
 
-from zebtrack.core.services.pattern_match import search_value
+from zebtrack.core.services.pattern_match import compile_user_pattern, search_value
 from zebtrack.core.services.session_duration_resolver import normalize_day
 
 log = structlog.get_logger()
@@ -148,8 +149,9 @@ def trials_per_day(project_data: Mapping[str, Any] | None) -> int | None:
 def trial_pattern(project_data: Mapping[str, Any] | None) -> str | None:
     """The pre-recorded trial pattern stored by the wizard, or ``None``.
 
-    Absent, ``None`` or blank mean "no pattern". A value that is not text degrades
-    to ``None`` with a warning.
+    Absent, ``None`` or blank mean "no pattern". A value that is not text, or a
+    regex that does not compile, degrades to ``None`` with a warning (once per
+    pattern): an invalid pattern never turns trials on.
     """
     if not isinstance(project_data, Mapping):
         return None
@@ -165,7 +167,26 @@ def trial_pattern(project_data: Mapping[str, Any] | None) -> str | None:
     if not isinstance(raw, str):
         log.warning("trial_policy.trial_pattern.invalid", value=repr(raw))
         return None
-    return raw if raw.strip() else None
+    if not raw.strip():
+        return None
+    return raw if _compiles(raw) else None
+
+
+@lru_cache(maxsize=32)
+def _compiles(pattern: str) -> bool:
+    """Whether ``pattern`` is a valid user regex; an invalid one is warned about ONCE.
+
+    Cached so that a bad pattern in the project is reported once per process, not
+    once per video or per folder resolution. Reading project data never raises:
+    the wizard validates the pattern as it is typed (``re.error`` from
+    ``pattern_match.compile_user_pattern``).
+    """
+    try:
+        compile_user_pattern(pattern)
+    except re.error as exc:
+        log.warning("trial_policy.trial_pattern.invalid", pattern=pattern, error=str(exc))
+        return False
+    return True
 
 
 def trials_enabled(project_data: Mapping[str, Any] | None) -> bool:

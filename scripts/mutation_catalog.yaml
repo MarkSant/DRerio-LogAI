@@ -8871,8 +8871,12 @@ _load_registry()"
         replace: "return count"
       - id: blank-pattern-enables
         description: "um padrao em branco passa a ligar as tentativas"
-        find: "return raw if raw.strip() else None"
-        replace: "return raw"
+        find: |-
+          if not raw.strip():
+                  return None
+        replace: |-
+          if False:
+                  return None
       - id: pattern-does-not-enable
         description: "so trials_per_day liga as tentativas; o padrao do pre-gravado e ignorado"
         find: "return trials_per_day(project_data) is not None or trial_pattern(project_data) is not None"
@@ -8930,6 +8934,10 @@ _load_registry()"
         description: "toda celula com um video vira duplicada"
         find: "if len(paths) > 1}"
         replace: "if len(paths) > 0}"
+      - id: invalid-regex-enables
+        description: "um padrao de tentativa invalido volta a ligar as tentativas"
+        find: "return raw if _compiles(raw) else None"
+        replace: "return raw"
       - id: silent-default
         description: "a tentativa que cai no padrao 1 deixa de ser avisada"
         find: |-
