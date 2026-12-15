@@ -329,6 +329,32 @@ def test_sequential_registers_only_its_own_trajectory(tmp_path, caplog):
     assert shared["log_level"] == "warning"
 
 
+def test_the_videos_other_aquarium_in_the_folder_is_not_another_video(tmp_path):
+    """Re-review #2: two aquariums of ONE video sharing a design write to one folder;
+    aquarium 1's trajectory there is this video's, not "two videos share this design"."""
+    import structlog.testing
+
+    from zebtrack.coordinators.sequential_processing_coordinator import (
+        SequentialProcessingCoordinator,
+    )
+
+    folder = tmp_path / "Sujeito_01"
+    _touch(folder / "3_CoordMovimento_VID_aq1.parquet")
+    _touch(folder / "3_CoordMovimento_VID_aq2.parquet")
+
+    with structlog.testing.capture_logs() as logs:
+        found = SequentialProcessingCoordinator._own_aquarium_trajectory("/in/VID.mp4", 1, folder)
+
+    assert found == folder / "3_CoordMovimento_VID_aq2.parquet"
+    assert [e for e in logs if e["event"].endswith("shared_aquarium_folder")] == []
+
+    _touch(folder / "3_CoordMovimento_VID-2_aq1.parquet")  # another video, same prefix
+    with structlog.testing.capture_logs() as logs:
+        SequentialProcessingCoordinator._own_aquarium_trajectory("/in/VID.mp4", 1, folder)
+    (shared,) = [e for e in logs if e["event"].endswith("shared_aquarium_folder")]
+    assert shared["other_trajectories"] == ["3_CoordMovimento_VID-2_aq1.parquet"]
+
+
 def test_sequential_without_its_trajectory_registers_none(tmp_path):
     import structlog.testing
 

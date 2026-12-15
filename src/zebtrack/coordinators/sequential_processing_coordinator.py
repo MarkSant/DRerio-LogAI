@@ -430,9 +430,7 @@ class SequentialProcessingCoordinator(BaseCoordinator):
         folder = Path(str(results_dir))
         if not folder.is_dir():
             return []
-        own_trajectory = re.compile(
-            rf"3_CoordMovimento_{re.escape(Path(str(video_path)).stem)}_aq\d+\.parquet"
-        )
+        own_trajectory = self._own_video_trajectory(video_path)
         foreign = sorted(
             entry.name
             for entry in folder.iterdir()
@@ -493,6 +491,13 @@ class SequentialProcessingCoordinator(BaseCoordinator):
             self._process_next_aquarium_in_sequence()
 
     @staticmethod
+    def _own_video_trajectory(video_path: Path | str) -> re.Pattern[str]:
+        """The name of a trajectory THIS video wrote, whichever aquarium:
+        ``3_CoordMovimento_<stem>_aq<N>.parquet`` (use with ``fullmatch``)."""
+        stem = re.escape(Path(str(video_path)).stem)
+        return re.compile(rf"3_CoordMovimento_{stem}_aq\d+\.parquet")
+
+    @staticmethod
     def _own_aquarium_trajectory(
         video_path: Path | str, aq_id: int, results_dir: Path
     ) -> Path | None:
@@ -517,12 +522,15 @@ class SequentialProcessingCoordinator(BaseCoordinator):
                 exc_info=True,
             )
             return None
+        # This video's OTHER aquariums share the folder when they share a design:
+        # they are not another video (re-review #2).
+        own_video = SequentialProcessingCoordinator._own_video_trajectory(video_path)
         others = [
             name
             for name in listed
             if name.startswith("3_CoordMovimento")
             and name.endswith(".parquet")
-            and name != own_name
+            and not own_video.fullmatch(name)
         ]
         if others:
             log.warning(

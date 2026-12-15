@@ -9152,6 +9152,10 @@ _load_registry()"
     tests:
       - tests/coordinators/test_multi_aquarium_output_layout.py
     mutations:
+      - id: own-other-aquarium-is-shared
+        description: "o outro aquario do MESMO video volta a ser avisado como outro video"
+        find: "and not own_video.fullmatch(name)"
+        replace: "and name != own_name"
       - id: wrong-aquarium-name
         description: "o nome esperado da trajetoria erra o aquario"
         find: |-
