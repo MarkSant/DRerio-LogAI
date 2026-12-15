@@ -1,0 +1,219 @@
+{
+ "combined_regex": {
+  "atomic": "G(?P<group>\\d+)_D(?P<day>\\d+)_S(?P<subject>\\d+)",
+  "full_context": "",
+  "lab": "(?P<group>GC)_Dia(?P<day>\\d+)_GC(?P<subject>\\d+)-",
+  "none": "",
+  "subject_only": "S(?P<subject>\\d+)"
+ },
+ "completed_sessions": [
+  [
+   1,
+   "CTRL",
+   "1"
+  ],
+  [
+   1,
+   "CTRL",
+   "4"
+  ],
+  [
+   2,
+   "CBD",
+   "3"
+  ]
+ ],
+ "duration_override_keys": [
+  "Dia_1|GC|1",
+  "Dia_1|GC|1",
+  "Dia_1|GC|S01",
+  "Dia_1|GC|*"
+ ],
+ "lab_enrichment": [
+  {
+   "day": "Day01",
+   "day_label": "01",
+   "group": "GC",
+   "group_display_name": "GC",
+   "metadata": {
+    "day": "Day01",
+    "day_label": "01",
+    "group": "GC",
+    "group_display_name": "GC",
+    "subject": "S01"
+   },
+   "path": "lab/VideosGC-Dia1/GC1-1.mp4",
+   "subject": "S01"
+  },
+  {
+   "day": "Day01",
+   "day_label": "01",
+   "group": "GC",
+   "group_display_name": "GC",
+   "metadata": {
+    "day": "Day01",
+    "day_label": "01",
+    "group": "GC",
+    "group_display_name": "GC",
+    "subject": "S01"
+   },
+   "path": "lab/VideosGC-Dia1/GC1-2.mp4",
+   "subject": "S01"
+  },
+  {
+   "day": "Day01",
+   "day_label": "01",
+   "group": "GC",
+   "group_display_name": "GC",
+   "metadata": {
+    "day": "Day01",
+    "day_label": "01",
+    "group": "GC",
+    "group_display_name": "GC",
+    "subject": "S01"
+   },
+   "path": "lab/VideosGC-Dia1/GC1-3.mp4",
+   "subject": "S01"
+  },
+  {
+   "day": "Day01",
+   "day_label": "01",
+   "group": "GC",
+   "group_display_name": "GC",
+   "metadata": {
+    "day": "Day01",
+    "day_label": "01",
+    "group": "GC",
+    "group_display_name": "GC",
+    "subject": "S02"
+   },
+   "path": "lab/VideosGC-Dia1/GC2-1.mp4",
+   "subject": "S02"
+  },
+  {
+   "day": "Day01",
+   "day_label": "01",
+   "group": "GC",
+   "group_display_name": "GC",
+   "metadata": {
+    "day": "Day01",
+    "day_label": "01",
+    "group": "GC",
+    "group_display_name": "GC",
+    "subject": "S02"
+   },
+   "path": "lab/VideosGC-Dia1/GC2-2.mp4",
+   "subject": "S02"
+  },
+  {
+   "day": "Day01",
+   "day_label": "01",
+   "group": "GC",
+   "group_display_name": "GC",
+   "metadata": {
+    "day": "Day01",
+    "day_label": "01",
+    "group": "GC",
+    "group_display_name": "GC",
+    "subject": "S02"
+   },
+   "path": "lab/VideosGC-Dia1/GC2-3.mp4",
+   "subject": "S02"
+  }
+ ],
+ "results_directory": [
+  {
+   "folder": "<ROOT>/project/Grupo_CTRL/Dia_01/Sujeito_01",
+   "metadata": {
+    "day": 1,
+    "group": "CTRL",
+    "subject": 1
+   }
+  },
+  {
+   "folder": "<ROOT>/project/Grupo_CTRL/Dia_01/Sujeito_01",
+   "metadata": {
+    "day": "1",
+    "group": "CTRL",
+    "subject": "1"
+   }
+  },
+  {
+   "folder": "<ROOT>/project/Grupo_CTRL/Dia_01/Sujeito_01",
+   "metadata": {
+    "day": "Dia_1",
+    "group": "CTRL",
+    "subject_id": "1"
+   }
+  },
+  {
+   "folder": "<ROOT>/project/Grupo_CTRL/Dia_01/Sujeito_S01",
+   "metadata": {
+    "day": "Day01",
+    "group": "CTRL",
+    "subject": "S01"
+   }
+  },
+  {
+   "folder": "<ROOT>/project/Grupo_GC/Dia_01/Sujeito_S01",
+   "metadata": {
+    "day": "Dia1",
+    "group": "GC",
+    "subject": "S01"
+   }
+  },
+  {
+   "folder": "<ROOT>/project/Grupo_Controle_Acao/Dia_02/Sujeito_Rato_A",
+   "metadata": {
+    "day": "Dia 2",
+    "group": "Controle Ação",
+    "subject": "Rato A"
+   }
+  },
+  {
+   "folder": "<ROOT>/project/Grupo_Grupo_Um/Dia_03/Sujeito_12",
+   "metadata": {
+    "day": 3,
+    "group": "G1",
+    "group_display_name": "Grupo Um",
+    "subject": 12
+   }
+  },
+  {
+   "folder": "<ROOT>/project/Grupo_CTRL/Dia_01/Sujeito_02",
+   "metadata": {
+    "day": 1.0,
+    "group": "CTRL",
+    "subject": 2.0
+   }
+  },
+  {
+   "folder": "<ROOT>/project/Grupo_CTRL/Dia_Indefinido/Sujeito_Indefinido",
+   "metadata": {
+    "group": "CTRL"
+   }
+  },
+  {
+   "folder": "<ROOT>/project/Grupo_Sem_Grupo/Dia_02/Sujeito_Indefinido",
+   "metadata": {
+    "day": 2
+   }
+  },
+  {
+   "folder": "<ROOT>/project/Grupo_Sem_Grupo/Dia_Indefinido/Sujeito_07",
+   "metadata": {
+    "subject": 7
+   }
+  },
+  {
+   "folder": "<ROOT>/project/Grupo_CTRL/Dia_01/Sujeito_01",
+   "metadata": {
+    "day": 1,
+    "group": "CTRL",
+    "subject": 1,
+    "trial": 2
+   }
+  }
+ ],
+ "results_directory_no_project": "<ROOT>/in/GC1-1_results"
+}

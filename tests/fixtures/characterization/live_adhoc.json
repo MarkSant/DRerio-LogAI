@@ -1,0 +1,274 @@
+{
+ "entry_keys": [
+  [
+   "has_arena",
+   "has_complete_data",
+   "has_rois",
+   "has_summary",
+   "has_trajectory",
+   "metadata",
+   "parquet_files",
+   "path",
+   "results_dir",
+   "sha256",
+   "status",
+   "zones_finalized"
+  ]
+ ],
+ "metadata": [
+  {
+   "polygon_source": "manual"
+  }
+ ],
+ "outputs": {
+  "files": {
+   "sessions/ADHOC_CAM_<TS>/1_ProcessingArea_ADHOC_CAM_<TS>.parquet": {
+    "columns": [
+     "x",
+     "y"
+    ],
+    "rows": 4,
+    "values": {}
+   },
+   "sessions/ADHOC_CAM_<TS>/2_AreasOfInterest_ADHOC_CAM_<TS>.parquet": {
+    "columns": [
+     "roi_name",
+     "point_index",
+     "x",
+     "y"
+    ],
+    "rows": 4,
+    "values": {}
+   },
+   "sessions/ADHOC_CAM_<TS>/3_CoordMovimento_ADHOC_CAM_<TS>.parquet": {
+    "columns": [
+     "timestamp",
+     "frame",
+     "track_id",
+     "x1",
+     "y1",
+     "x2",
+     "y2",
+     "confidence",
+     "uncertainty",
+     "bbox_iou",
+     "x_center_px",
+     "y_center_px"
+    ],
+    "rows": 40
+   },
+   "sessions/ADHOC_CAM_<TS>/3c_Objetos_ADHOC_CAM_<TS>.parquet": {
+    "columns": [
+     "frame",
+     "timestamp",
+     "t_event_s",
+     "class_id",
+     "class_name",
+     "role",
+     "x1",
+     "y1",
+     "x2",
+     "y2",
+     "confidence",
+     "track_id",
+     "aquarium_id"
+    ],
+    "rows": 40
+   },
+   "sessions/ADHOC_CAM_<TS>/4_Relatorio_ADHOC_CAM.docx": [
+    [
+     "Heading 1",
+     "Analysis Report - ADHOC_CAM"
+    ],
+    [
+     "Heading 2",
+     "Experiment Metadata"
+    ],
+    [
+     "Heading 2",
+     "Metrics Summary"
+    ],
+    [
+     "Heading 2",
+     "ROI Reference Map"
+    ],
+    [
+     "Heading 2",
+     "Visualizations"
+    ],
+    [
+     "Heading 2",
+     "ROI Coverage and Per-Animal Metrics"
+    ],
+    [
+     "Heading 2",
+     "Appendix: ROI Event Log"
+    ],
+    [
+     "Heading 2",
+     "Appendix: Trajectory Validation"
+    ],
+    [
+     "Heading 3",
+     "Quality Metrics"
+    ],
+    [
+     "Heading 3",
+     "Validation Details"
+    ]
+   ],
+   "sessions/ADHOC_CAM_<TS>/4_Relatorio_ADHOC_CAM.xlsx": {
+    "sheet_names": [
+     "Sheet1",
+     "por_animal"
+    ],
+    "sheets": {
+     "Sheet1": {
+      "header": [
+       "Experiment ID",
+       "date",
+       "camera_index",
+       "num_aquariums",
+       "animals_per_aquarium",
+       "group",
+       "Day",
+       "subject_id",
+       "Total Distance (cm)",
+       "Mean Speed (cm/s)",
+       "Median Speed (cm/s)",
+       "Max Speed (cm/s)",
+       "Speed Std Dev (cm/s)",
+       "Sharp Turns (count)",
+       "Sharp Turns (per min)",
+       "Speed Bursts (count)",
+       "Speed Bursts Duration (s)",
+       "Speed Burst Threshold (cm/s)",
+       "Inactivity Periods (count)",
+       "Inactivity Duration (s)",
+       "Inactivity (% of time)",
+       "Inactivity Threshold (cm/s)",
+       "Tortuosity",
+       "Mean Angular Velocity (°/s)",
+       "Max Angular Velocity (°/s)",
+       "Angular Velocity Std Dev (°/s)",
+       "Total Frames Analyzed",
+       "Video Duration (s)",
+       "Thigmotaxis Avg Dist (cm)",
+       "Thigmotaxis Near Wall (%)",
+       "Thigmotaxis Threshold (cm)",
+       "aquarium_perspective",
+       "Geotaxis Avg Bottom Dist (cm)",
+       "Geotaxis Near Bottom (%)",
+       "Geotaxis Threshold (cm)",
+       "Geotaxis Zone 1 - Bottom (%)",
+       "Geotaxis Zone 2 (%)",
+       "Geotaxis Zone 3 (%)",
+       "Geotaxis Bottom Zones (%)",
+       "Val: Total Frames",
+       "Val: Unique Tracks",
+       "validation_frame_range_min",
+       "validation_frame_range_max",
+       "validation_frame_range_span",
+       "Val: Coverage (%)",
+       "validation_temporal_gaps_count",
+       "validation_temporal_gaps_max_frames",
+       "Time in Esquerda (s)",
+       "Time in Esquerda (%)",
+       "Entries in Esquerda",
+       "exits_from_Esquerda",
+       "Latency to Esquerda (s)",
+       "Distance in Esquerda (cm)",
+       "Mean Speed in Esquerda (cm/s)",
+       "freezing_events_in_Esquerda",
+       "freezing_duration_in_Esquerda_s",
+       "roi_color_Esquerda",
+       "Total ROI Entries",
+       "Unobserved Time (s)",
+       "Latency to Esquerda Censored",
+       "In Esquerda at Window Start",
+       "Analysis Date",
+       "Group",
+       "Analysis Window Status",
+       "Analysis Window Start (s)",
+       "Analysis Window Stop (s)",
+       "Analysis Window Duration (s)",
+       "Analysis Window End Reason"
+      ],
+      "rows": 2
+     },
+     "por_animal": {
+      "header": [
+       "experiment_id",
+       "group_id",
+       "track_id",
+       "roi",
+       "tempo_s",
+       "percentual_tempo",
+       "entradas",
+       "saidas",
+       "latencia_primeira_entrada_s",
+       "distancia_cm",
+       "tempo_nao_observado_s",
+       "latency_censored",
+       "latency_present_at_start"
+      ],
+      "rows": 2
+     }
+    }
+   },
+   "sessions/ADHOC_CAM_<TS>/6_FrameLedger_ADHOC_CAM_<TS>.csv": {
+    "columns": [
+     "pipeline_frame",
+     "video_frame_index",
+     "t_capture_perf",
+     "t_capture_wall",
+     "outcome",
+     "is_analysis_frame",
+     "queued_for_analysis"
+    ],
+    "rows": 40
+   },
+   "sessions/ADHOC_CAM_<TS>/6_FrameLedger_ADHOC_CAM_<TS>.parquet": {
+    "columns": [
+     "pipeline_frame",
+     "video_frame_index",
+     "t_capture_perf",
+     "t_capture_wall",
+     "outcome",
+     "is_analysis_frame",
+     "queued_for_analysis"
+    ],
+    "rows": 40
+   },
+   "sessions/ADHOC_CAM_<TS>/6_FrameLedger_ADHOC_CAM_<TS>_anchor.json": {
+    "analysis_interval_frames": "int",
+    "base_name": "str",
+    "camera_frames_skipped": "int",
+    "first_captured_index": "int",
+    "first_video_index": "int",
+    "first_video_pipeline_frame": "int",
+    "fps_nominal": "float",
+    "fps_real_medio": "float",
+    "generated_wall_s": "float",
+    "recorder_start_time": "float",
+    "rows": "int",
+    "t0_perf": "float",
+    "t0_wall": "float"
+   }
+  },
+  "tree": [
+   "sessions/",
+   "sessions/ADHOC_CAM_<TS>/",
+   "sessions/ADHOC_CAM_<TS>/1_ProcessingArea_ADHOC_CAM_<TS>.parquet",
+   "sessions/ADHOC_CAM_<TS>/2_AreasOfInterest_ADHOC_CAM_<TS>.parquet",
+   "sessions/ADHOC_CAM_<TS>/3_CoordMovimento_ADHOC_CAM_<TS>.parquet",
+   "sessions/ADHOC_CAM_<TS>/3c_Objetos_ADHOC_CAM_<TS>.parquet",
+   "sessions/ADHOC_CAM_<TS>/4_Relatorio_ADHOC_CAM.docx",
+   "sessions/ADHOC_CAM_<TS>/4_Relatorio_ADHOC_CAM.xlsx",
+   "sessions/ADHOC_CAM_<TS>/6_FrameLedger_ADHOC_CAM_<TS>.csv",
+   "sessions/ADHOC_CAM_<TS>/6_FrameLedger_ADHOC_CAM_<TS>.parquet",
+   "sessions/ADHOC_CAM_<TS>/6_FrameLedger_ADHOC_CAM_<TS>_anchor.json",
+   "sessions/ADHOC_CAM_<TS>/ADHOC_CAM_<TS>.mp4"
+  ]
+ }
+}

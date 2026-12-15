@@ -1,0 +1,71 @@
+{
+ "completed_sessions": [],
+ "custom_regex_patterns": null,
+ "design": {
+  "experiment_days": 2,
+  "groups": [
+   "Controle",
+   "CBD_10mg"
+  ],
+  "num_groups": 2,
+  "subjects_per_group": 2
+ },
+ "folders": {
+  "CBD_10mg|Dia_1|1": "<ROOT>/Zebrafish_CBD_2026/Grupo_CBD_10mg/Dia_01/Sujeito_01",
+  "CBD_10mg|Dia_1|2": "<ROOT>/Zebrafish_CBD_2026/Grupo_CBD_10mg/Dia_01/Sujeito_02",
+  "CBD_10mg|Dia_2|1": "<ROOT>/Zebrafish_CBD_2026/Grupo_CBD_10mg/Dia_02/Sujeito_01",
+  "CBD_10mg|Dia_2|2": "<ROOT>/Zebrafish_CBD_2026/Grupo_CBD_10mg/Dia_02/Sujeito_02",
+  "Controle|Dia_1|1": "<ROOT>/Zebrafish_CBD_2026/Grupo_Controle/Dia_01/Sujeito_01",
+  "Controle|Dia_1|2": "<ROOT>/Zebrafish_CBD_2026/Grupo_Controle/Dia_01/Sujeito_02",
+  "Controle|Dia_2|1": "<ROOT>/Zebrafish_CBD_2026/Grupo_Controle/Dia_02/Sujeito_01",
+  "Controle|Dia_2|2": "<ROOT>/Zebrafish_CBD_2026/Grupo_Controle/Dia_02/Sujeito_02"
+ },
+ "keys": [
+  "_wizard_metadata",
+  "active_weight",
+  "analysis_interval_frames",
+  "analysis_parameters",
+  "analysis_profiles",
+  "analysis_window",
+  "arduino_port",
+  "batches",
+  "calibration",
+  "camera_friendly_name",
+  "camera_index",
+  "countdown_duration_s",
+  "detection_zones",
+  "display_interval_frames",
+  "experiment_days",
+  "external_trigger_mode",
+  "file_hash",
+  "groups",
+  "last_modified",
+  "last_selected_day",
+  "last_selected_group",
+  "model_overrides",
+  "model_selection",
+  "num_groups",
+  "openvino_device",
+  "preserve_real_aquarium_shape",
+  "project_name",
+  "project_type",
+  "recording_duration_s",
+  "roi_templates",
+  "session_duration_overrides",
+  "subjects_per_group",
+  "timestamp",
+  "tracking",
+  "use_arduino",
+  "use_countdown",
+  "use_openvino",
+  "use_timed_recording",
+  "videos",
+  "zones_by_video"
+ ],
+ "session_duration_overrides": {},
+ "tree": [
+  "README.md",
+  "project_config.json",
+  "weights_config.json"
+ ]
+}
