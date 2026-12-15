@@ -194,7 +194,12 @@ def _scan_entries(
 ) -> list[dict[str, Any]]:
     """One copy of each scanned video, carrying the design the project would store."""
     raw = (detected_design or {}).get("subject_mappings") or {}
-    subject_mappings = {str(key): value for key, value in raw.items()}
+    # Detection keys the mappings by ``str(Path)``; a scanned path may spell the same file
+    # with other separators, so the POSIX spelling is a key too (as project creation does).
+    subject_mappings: dict[str, Any] = {}
+    for key, value in raw.items():
+        subject_mappings[Path(str(key)).as_posix()] = value
+        subject_mappings[str(key)] = value
     entries: list[dict[str, Any]] = []
     for video in scanned_videos:
         entry = copy.deepcopy(dict(video))
