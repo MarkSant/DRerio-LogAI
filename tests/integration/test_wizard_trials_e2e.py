@@ -221,3 +221,82 @@ class TestLabProjectWithoutTrials:
         parts = Path(folder).relative_to(Path(str(project.project_path))).parts
         assert "Tentativa_1" not in parts
         assert parts[-3:] == ("Grupo_GC", "Dia_01", "Sujeito_S01")
+
+
+def _folder_design_folder(root: Path) -> Path:
+    """Folders name the group, file names the day, subject and trial; one file is stray.
+
+    ``Control/`` and ``Treatment/`` each hold ``Day1_Subject{1,2}-{1,2}.mp4``, plus a
+    ``Control/Day1_Subject1.mp4`` the trial pattern does not match.
+    """
+    folder = root / "exp"
+    for group in ("Control", "Treatment"):
+        (folder / group).mkdir(parents=True)
+        for subject in (1, 2):
+            for trial in (1, 2):
+                (folder / group / f"Day1_Subject{subject}-{trial}.mp4").touch()
+    (folder / "Control" / "Day1_Subject1.mp4").touch()
+    return folder
+
+
+class TestThePreviewIsWhatTheProjectStores:
+    """The preview and the created project run the same enrichment (no hand copy of it)."""
+
+    @pytest.mark.parametrize("patterns", [{"trial_pattern": r"-(\d+)\.\w+$"}, dict(LAB_PATTERNS)])
+    def test_every_row_matches_the_stored_entry(
+        self, tkinter_root, tmp_path: Path, patterns: dict[str, str]
+    ):
+        folder = (
+            _folder_design_folder(tmp_path)
+            if "group_pattern" not in patterns
+            else _lab_folder(tmp_path / "lab")
+        )
+        location = tmp_path / "projects"
+        location.mkdir()
+        detection = DetectionStep(
+            tkinter_root,
+            {
+                "video_paths": [str(folder)],
+                "project_type": "experimental",
+                "custom_regex_patterns": dict(patterns),
+                "auto_confirm_design": True,
+            },
+        )
+        detection.build_ui()
+        detection.on_show()
+        overview = detection.trial_overview
+        assert overview is not None
+        confirmation = ConfirmationStep(
+            tkinter_root, {"project_type": "experimental", **detection.get_data()}
+        )
+        confirmation.build_ui()
+        confirmation.project_location_var.set(str(location))
+        confirmation.project_name_var.set("Lab_GC")
+        confirmation.on_show()
+
+        pm = _create(location, confirmation.get_data())
+
+        stored = {Path(e["path"]).as_posix(): e for e in _entries(pm)}
+        assert len(stored) == len(overview.rows)
+        for row in overview.rows:
+            entry = stored[Path(row.path).as_posix()]
+            metadata = entry.get("metadata") or {}
+            assert (row.group, row.day, row.subject) == (
+                str(metadata.get("group") or "-"),
+                str(metadata.get("day") or "-"),
+                str(metadata.get("subject") or "-"),
+            ), row.path
+            assert row.effective_trial == trial_policy.resolve_entry_trial(
+                entry, pm.project_data
+            ), row.path
+        project_duplicates = trial_policy.duplicate_cells(_entries(pm), pm.project_data)
+        if "group_pattern" not in patterns:
+            # The folder design has no subject: the stray file and its neighbours share cells.
+            assert len(overview.duplicates) == 4
+        assert {
+            cell: sorted(Path(p).as_posix() for p in paths)
+            for cell, paths in overview.duplicates.items()
+        } == {
+            cell: sorted(Path(p).as_posix() for p in paths)
+            for cell, paths in project_duplicates.items()
+        }

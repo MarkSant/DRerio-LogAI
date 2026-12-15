@@ -26,7 +26,7 @@ from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import structlog
 
@@ -161,55 +161,47 @@ class TrialOverview:
         }
 
 
-def _mappings_for(path: Path | str, subject_mappings: Mapping[str, Any]) -> list[Mapping[str, Any]]:
-    """The design entries detection found for ``path`` (exact key, then POSIX-normalised)."""
-    key = str(path)
-    found = subject_mappings.get(key)
-    if not found and key:
-        found = subject_mappings.get(Path(key).as_posix())
-    return [m for m in (found or []) if isinstance(m, Mapping)]
+def _enriched_entries(
+    scanned_videos: Iterable[Mapping[str, Any]],
+    detected_design: Mapping[str, Any] | None,
+    patterns: Mapping[str, Any] | None,
+) -> tuple[list[dict[str, Any]], tuple[str, ...]]:
+    """The scanned videos as project creation will store them, and the paths the trial missed.
 
-
-def _design_fields(mappings: list[Mapping[str, Any]]) -> dict[str, Any]:
-    """group/day/subject the project's enrichment would store for a file.
-
-    Mirrors ``ProjectWorkflowService._enrich_videos_with_design_metadata``: a single
-    subject keeps its own; a multi-subject file keeps the first entry's group and day and
-    no subject.
+    Runs the SAME two steps ``ProjectWorkflowService._prepare_project_input`` runs, on
+    copies: the design enrichment (only when a design was detected) and the trial
+    enrichment. Nothing here re-implements them: a hand-written partial copy showed
+    ``-`` for the group, day and subject of every file whose design did not come from
+    ``subject_mappings`` (folder detection, or a custom regex that missed the file), while
+    the created project fell back to ``_extract_group/_day/_subject``.
     """
-    if not mappings:
-        return {}
-    first = mappings[0]
-    fields: dict[str, Any] = {}
-    for key in ("group", "day"):
-        if first.get(key):
-            fields[key] = first[key]
-    if len(mappings) == 1 and first.get("subject"):
-        fields["subject"] = first["subject"]
-    return fields
+    # Imported here: the workflow service is a core module that itself reaches into the
+    # wizard lazily, and a top-level import would make this module the first link of that
+    # cycle.
+    from zebtrack.core.project.project_workflow_service import ProjectWorkflowService
+
+    # The two enrichment methods read no collaborator (only each other), so none is given.
+    service = ProjectWorkflowService(
+        project_manager=cast(Any, None),
+        model_service=cast(Any, None),
+        state_manager=cast(Any, None),
+    )
+    design = dict(detected_design) if detected_design else None
+    custom_patterns = dict(patterns or {})
+    entries = [copy.deepcopy(dict(video)) for video in scanned_videos]
+    if entries and design:
+        entries = service._enrich_videos_with_design_metadata(
+            entries, design, custom_patterns, design.get("group_display_names")
+        )
+    missed = tuple(service._enrich_videos_with_trials(entries, custom_patterns))
+    return entries, missed
 
 
-def _scan_entries(
-    scanned_videos: Iterable[Mapping[str, Any]], detected_design: Mapping[str, Any] | None
-) -> list[dict[str, Any]]:
-    """One copy of each scanned video, carrying the design the project would store."""
-    raw = (detected_design or {}).get("subject_mappings") or {}
-    # Detection keys the mappings by ``str(Path)``; a scanned path may spell the same file
-    # with other separators, so the POSIX spelling is a key too (as project creation does).
-    subject_mappings: dict[str, Any] = {}
-    for key, value in raw.items():
-        subject_mappings[Path(str(key)).as_posix()] = value
-        subject_mappings[str(key)] = value
-    entries: list[dict[str, Any]] = []
-    for video in scanned_videos:
-        entry = copy.deepcopy(dict(video))
-        path = str(entry.get("path") or "")
-        fields = _design_fields(_mappings_for(path, subject_mappings))
-        if fields:
-            entry.update(fields)
-            entry["metadata"] = {**(entry.get("metadata") or {}), **fields}
-        entries.append(entry)
-    return entries
+def _design_value(entry: Mapping[str, Any], key: str) -> str:
+    """The group/day/subject the project stores for ``entry`` (root key, then ``metadata``)."""
+    metadata = entry.get("metadata")
+    value = entry.get(key) or (metadata.get(key) if isinstance(metadata, Mapping) else None)
+    return str(value or _NOT_DETECTED)
 
 
 def build_trial_overview(
@@ -219,22 +211,17 @@ def build_trial_overview(
 ) -> TrialOverview | None:
     """The trial preview of the scanned videos, or ``None`` when no trial pattern is set.
 
-    The trial of each video comes from ``ProjectWorkflowService._enrich_videos_with_trials``
-    (the function project creation runs), applied to COPIES of the scanned videos, so what
-    the user sees is what the project will store. The duplicate cells come from
+    The group, day, subject and trial of each video come from the two enrichment steps
+    project creation runs (``_enrich_videos_with_design_metadata`` and
+    ``_enrich_videos_with_trials``), applied to COPIES of the scanned videos, so what the
+    user sees is what the project will store. The duplicate cells come from
     ``trial_policy.duplicate_cells`` over the same copies.
     """
     pattern = trial_pattern_of(patterns)
     if pattern is None:
         return None
 
-    # Imported here: the workflow service is a core module that itself reaches into the
-    # wizard lazily, and a top-level import would make this module the first link of that
-    # cycle.
-    from zebtrack.core.project.project_workflow_service import ProjectWorkflowService
-
-    entries = _scan_entries(scanned_videos or [], detected_design)
-    missed = tuple(ProjectWorkflowService._enrich_videos_with_trials(entries, dict(patterns or {})))
+    entries, missed = _enriched_entries(scanned_videos or [], detected_design, patterns)
 
     view = _project_view(patterns)
     duplicates = {
@@ -245,9 +232,9 @@ def build_trial_overview(
     rows = tuple(
         TrialRow(
             path=str(entry.get("path") or ""),
-            group=str(entry.get("group") or _NOT_DETECTED),
-            day=str(entry.get("day") or _NOT_DETECTED),
-            subject=str(entry.get("subject") or _NOT_DETECTED),
+            group=_design_value(entry, "group"),
+            day=_design_value(entry, "day"),
+            subject=_design_value(entry, "subject"),
             trial=trial_policy.trial_of_entry(entry),
             effective_trial=trial_policy.resolve_entry_trial(entry, view) or 1,
             duplicate=str(entry.get("path") or "") in duplicated_paths,
