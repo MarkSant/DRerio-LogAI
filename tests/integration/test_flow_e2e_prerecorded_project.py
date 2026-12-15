@@ -321,7 +321,7 @@ def trials_run(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
         {"path": str(videos[t]), "metadata": {"group": "GC", "day": 1, "subject": 1}}
         for t in LAB_TRIALS
     ]
-    assert ProjectWorkflowService._enrich_videos_with_trials(video_files, LAB_PATTERNS) == 3
+    assert ProjectWorkflowService._enrich_videos_with_trials(video_files, LAB_PATTERNS) == []
 
     settings = flow_settings()
     with pytest.MonkeyPatch.context() as monkeypatch:

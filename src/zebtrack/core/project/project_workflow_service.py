@@ -1678,30 +1678,32 @@ class ProjectWorkflowService:
         return subject_value
 
     @staticmethod
-    def _enrich_videos_with_trials(videos: list[dict], custom_patterns: dict | None) -> int:
+    def _enrich_videos_with_trials(videos: list[dict], custom_patterns: dict | None) -> list[str]:
         """Store the trial each video's path yields, only in a project with a trial pattern.
 
         The pattern is the wizard's (``custom_regex_patterns["trial_pattern"]``), read
         through ``trial_policy`` like every other trial key, and searched on the full
         path. A video it does not match gets NO trial: the default ``1`` is derived
-        in memory (``resolve_entry_trial``), so the views can still list the videos
-        that fell to it. A project without a pattern never gets the key.
+        in memory (``resolve_entry_trial``). A project without a pattern never gets
+        the key.
 
         Mutates ``videos`` in place (they are already this call's own copies) and
-        returns how many got a trial.
+        returns the PATHS of the videos the pattern missed, in order: they will be
+        trial 1 by default, so the wizard can list them (TASK-089 S2). They are
+        also logged as ``project_workflow_service.trials_defaulted`` (a warning).
         """
         pattern = trial_policy.trial_pattern(
             {"_wizard_metadata": {"custom_regex_patterns": custom_patterns or {}}}
         )
         if pattern is None:
-            return 0
+            return []
         stored = 0
         unmatched: list[str] = []
         for video in videos:
             path = str(video.get("path") or "")
             trial = trial_policy.extract_trial(path, pattern) if path else None
             if trial is None:
-                unmatched.append(Path(path).name)
+                unmatched.append(path)
                 continue
             trial_policy.set_trial(video, trial)
             stored += 1
@@ -1709,9 +1711,14 @@ class ProjectWorkflowService:
             "project_workflow_service.trials_enriched",
             with_trial=stored,
             without_trial=len(unmatched),
-            unmatched_sample=unmatched[:5],
         )
-        return stored
+        if unmatched:
+            log.warning(
+                "project_workflow_service.trials_defaulted",
+                pattern=pattern,
+                unmatched=unmatched,
+            )
+        return unmatched
 
     def _enrich_videos_with_design_metadata(
         self,

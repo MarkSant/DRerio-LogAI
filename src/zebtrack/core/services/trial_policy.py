@@ -255,7 +255,10 @@ def resolve_entry_trial(
 
     Precedence: ``explicit`` (the live start argument, a trial the user typed) >
     the stored trial > the pattern applied to ``entry["path"]`` > ``1``. The
-    default ``1`` is never "detected": the views list the entries that fell to it.
+    default ``1`` is never "detected": it is logged as
+    ``trial_policy.trial.defaulted`` (a warning naming the video, with
+    ``reason`` ``pattern_missed`` or ``no_pattern``), and the views list the
+    entries that fell to it.
 
     Pure: never writes (read-only migration).
     """
@@ -275,6 +278,11 @@ def resolve_entry_trial(
         extracted = extract_trial(str(path), pattern)
         if extracted is not None:
             return extracted
+    log.warning(
+        "trial_policy.trial.defaulted",
+        path=path,
+        reason="no_pattern" if pattern is None else "pattern_missed",
+    )
     return 1
 
 

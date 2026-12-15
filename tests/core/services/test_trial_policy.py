@@ -313,6 +313,37 @@ def test_resolve_skips_an_invalid_explicit_trial_with_a_warning() -> None:
     assert [e["event"] for e in logs] == ["trial_policy.explicit_trial.invalid"]
 
 
+@pytest.mark.parametrize(
+    ("entry", "project", "reason"),
+    [
+        ({"path": "C:/lab/GC1.mp4"}, _project(pattern=LAB_PATTERN), "pattern_missed"),
+        ({"path": "live_x.mp4"}, _project(per_day=3), "no_pattern"),
+        (None, _project(pattern=LAB_PATTERN), "pattern_missed"),
+    ],
+)
+def test_a_defaulted_trial_is_a_warning_that_names_the_video(entry, project, reason) -> None:
+    """Hub review #3: the default 1 is never silent; the views list it."""
+    with structlog.testing.capture_logs() as logs:
+        assert tp.resolve_entry_trial(entry, project) == 1
+    assert logs == [
+        {
+            "event": "trial_policy.trial.defaulted",
+            "log_level": "warning",
+            "path": (entry or {}).get("path"),
+            "reason": reason,
+        }
+    ]
+
+
+def test_a_resolved_trial_logs_nothing() -> None:
+    project = _project(pattern=LAB_PATTERN)
+    with structlog.testing.capture_logs() as logs:
+        assert tp.resolve_entry_trial({"path": "C:/lab/GC1-2.mp4"}, project) == 2
+        assert tp.resolve_entry_trial({"path": "x.mp4", "trial": 3}, project) == 3
+        assert tp.resolve_entry_trial({"path": "x.mp4"}, project, explicit=2) == 2
+    assert logs == []
+
+
 def test_resolve_never_writes() -> None:
     project = _project(pattern=LAB_PATTERN)
     entry = {"path": "C:/lab/GC1-2.mp4", "metadata": {"group": "GC"}}

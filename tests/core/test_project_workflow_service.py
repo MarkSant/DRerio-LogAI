@@ -15,6 +15,7 @@ from typing import Any, ClassVar, cast
 from unittest.mock import MagicMock, Mock, patch
 
 import pytest
+import structlog.testing
 
 from zebtrack.core.exceptions import ProjectInvalidError
 from zebtrack.core.project.project_workflow_service import (
@@ -2336,9 +2337,9 @@ class TestEnrichTrials:
             {"path": f"C:/VideosGC-Dia1/GC{a}-{t}.mp4"} for a in (1, 15) for t in (1, 3)
         ]
 
-        stored = ProjectWorkflowService._enrich_videos_with_trials(videos, self.LAB_PATTERNS)
+        unmatched = ProjectWorkflowService._enrich_videos_with_trials(videos, self.LAB_PATTERNS)
 
-        assert stored == 4
+        assert unmatched == []
         assert [(v["metadata"]["trial"], v["trial"]) for v in videos] == [
             (1, 1),
             (3, 3),
@@ -2346,11 +2347,24 @@ class TestEnrichTrials:
             (3, 3),
         ]
 
-    def test_a_video_the_pattern_misses_gets_no_trial(self):
-        videos = [{"path": "C:/VideosGC-Dia1/GC1.mp4", "metadata": {"group": "GC"}}]
+    def test_a_video_the_pattern_misses_gets_no_trial_and_is_returned(self):
+        """Hub review #3: the misses (they default to 1) go back to the caller, so
+        the wizard can list them, and are logged as a warning."""
+        videos = [
+            {"path": "C:/VideosGC-Dia1/GC1.mp4", "metadata": {"group": "GC"}},
+            {"path": "C:/VideosGC-Dia1/GC1-2.mp4"},
+            {"path": "C:/VideosGC-Dia1/GC2.mp4"},
+        ]
 
-        assert ProjectWorkflowService._enrich_videos_with_trials(videos, self.LAB_PATTERNS) == 0
-        assert videos == [{"path": "C:/VideosGC-Dia1/GC1.mp4", "metadata": {"group": "GC"}}]
+        with structlog.testing.capture_logs() as logs:
+            unmatched = ProjectWorkflowService._enrich_videos_with_trials(videos, self.LAB_PATTERNS)
+
+        assert unmatched == ["C:/VideosGC-Dia1/GC1.mp4", "C:/VideosGC-Dia1/GC2.mp4"]
+        assert videos[0] == {"path": "C:/VideosGC-Dia1/GC1.mp4", "metadata": {"group": "GC"}}
+        assert videos[1]["trial"] == 2
+        (warning,) = [e for e in logs if e["log_level"] == "warning"]
+        assert warning["event"] == "project_workflow_service.trials_defaulted"
+        assert warning["unmatched"] == unmatched
 
     @pytest.mark.parametrize(
         "patterns",
@@ -2359,7 +2373,7 @@ class TestEnrichTrials:
     def test_a_project_without_a_trial_pattern_never_gets_the_key(self, patterns):
         videos = [{"path": "C:/VideosGC-Dia1/GC1-2.mp4", "metadata": {"group": "GC"}}]
 
-        assert ProjectWorkflowService._enrich_videos_with_trials(videos, patterns) == 0
+        assert ProjectWorkflowService._enrich_videos_with_trials(videos, patterns) == []
         assert videos == [{"path": "C:/VideosGC-Dia1/GC1-2.mp4", "metadata": {"group": "GC"}}]
 
     def test_prepare_project_input_enriches_trials_with_and_without_a_design(self):

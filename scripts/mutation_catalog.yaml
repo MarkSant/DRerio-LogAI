@@ -8930,6 +8930,18 @@ _load_registry()"
         description: "toda celula com um video vira duplicada"
         find: "if len(paths) > 1}"
         replace: "if len(paths) > 0}"
+      - id: silent-default
+        description: "a tentativa que cai no padrao 1 deixa de ser avisada"
+        find: |-
+          log.warning(
+                  "trial_policy.trial.defaulted",
+        replace: |-
+          log.debug(
+                  "trial_policy.trial.defaulted",
+      - id: default-reason-inverted
+        description: "o motivo do padrao 1 (sem padrao / padrao nao casou) sai trocado"
+        find: 'reason="no_pattern" if pattern is None else "pattern_missed",'
+        replace: 'reason="pattern_missed" if pattern is None else "no_pattern",'
   aggregation_policy_contract:
     source: src/zebtrack/analysis/aggregation_policy.py
     tests:
@@ -9117,11 +9129,15 @@ _load_registry()"
         description: "um video que o padrao nao casa passa a gravar a tentativa 1"
         find: |-
           if trial is None:
-                          unmatched.append(Path(path).name)
+                          unmatched.append(path)
                           continue
         replace: |-
           if trial is None:
                           trial = 1
+      - id: misses-not-returned
+        description: "o enriquecimento deixa de devolver os videos que cairam no padrao 1"
+        find: "        return unmatched\n"
+        replace: "        return []\n"
       - id: enrichment-skipped
         description: "a criacao do projeto deixa de gravar as tentativas"
         find: "            self._enrich_videos_with_trials(enriched_scanned_videos, custom_patterns)\n"
