@@ -765,8 +765,7 @@ def test_design_rules_without_trials(tmp_path: Path) -> None:
         "Grupo_CTRL/Dia_01/Sujeito_02/live_20261214_101011/1_ProcessingArea_b.parquet",
         "Grupo_CBD/Dia_02/Sujeito_03/live_20261214_101012/3_CoordMovimento_c.parquet",
         "day1_CTRL_4_20261214_101013/3_CoordMovimento_d.parquet",
-        # Today's behaviour, pinned: a non-numeric subject folder is never "completed"
-        # (INVENTORY.md B8). Fixing it is a deliberate golden change.
+        # A text subject is completed like a numeric one (INVENTORY.md B8, fixed).
         "Grupo_CTRL/Dia_01/Sujeito_S05/live_20261214_101014/3_CoordMovimento_e.parquet",
     ):
         target = sessions_root / rel

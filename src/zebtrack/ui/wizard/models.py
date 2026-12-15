@@ -362,11 +362,11 @@ class MultiAquariumData(BaseModel):
 
         **Full-context** (each pattern contains separators / other fields):
             ``(G\\d+)_D\\d+_C\\d+`` — already matches the whole block.
-            Joining these with ``_`` would produce an invalid pattern.
-            In this case we build a single self-contained pattern from
-            the **subject** pattern, injecting named groups for all three
-            captures so that a single ``finditer`` pass extracts group,
-            day **and** subject from each block.
+            Joining these with ``_`` would produce an invalid pattern, so no
+            combined pattern is built: the result is ``""``, and the caller
+            falls back to running each pattern on its own with ``finditer``
+            (``_process_path_with_individual_patterns``), which handles
+            multi-subject filenames.
 
         Args:
             group_pattern: Pattern for capturing group ID
@@ -374,7 +374,8 @@ class MultiAquariumData(BaseModel):
             subject_pattern: Pattern for capturing subject
 
         Returns:
-            Combined regex with named groups, or ``""`` if nothing provided.
+            Combined regex with named groups; ``""`` if nothing is provided or
+            if any pattern is full-context.
 
         Examples:
             Atomic patterns::
@@ -393,7 +394,7 @@ class MultiAquariumData(BaseModel):
                 ...     day_pattern=r"G\\d+_D(\\d+)_C\\d+",
                 ...     subject_pattern=r"G\\d+_D\\d+_(C\\d+)",
                 ... )
-                '(?P<group>G\\d+)_D(?P<day>\\d+)_(?P<subject>C\\d+)'
+                ''
         """
         if not any([group_pattern, day_pattern, subject_pattern]):
             return ""

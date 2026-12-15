@@ -389,7 +389,10 @@ class MetadataManager:
         """
         group_re = re.compile(r"^Grupo_(.+)$")
         day_re = re.compile(r"^Dia_0*(\d+)$")
-        subject_re = re.compile(r"^Sujeito_0*(\d+)$")
+        # Any subject the folder rule writes: a number (padded, ``Sujeito_01``) or
+        # text kept as written (``Sujeito_S05``). Digits only missed every text
+        # subject, which then never showed as done (INVENTORY B8).
+        subject_re = re.compile(r"^Sujeito_(.+)$")
         try:
             with os.scandir(project_root) as scan:
                 group_entries = list(scan)
@@ -457,7 +460,11 @@ class MetadataManager:
             if not subject_match:
                 continue
             if MetadataManager._subject_dir_has_session(Path(subject_entry.path)):
-                completed.add((day_num, group_name, subject_match.group(1)))
+                subject = subject_match.group(1)
+                # "007" and "7" are one subject, as the padded folders always were.
+                completed.add(
+                    (day_num, group_name, str(int(subject)) if subject.isdigit() else subject)
+                )
 
     @staticmethod
     def _subject_dir_has_session(subject_dir: Path) -> bool:

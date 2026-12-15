@@ -463,6 +463,22 @@ class TestCompletedSessionsOnDisk:
             (3, "Ctrl", "5"),
         }
 
+    def test_a_text_subject_counts_as_completed(self, tmp_path):
+        """The folder rule keeps a text subject as written (``Sujeito_S05``), but
+        the scan accepted only digits, so that session never showed as done in
+        the Progress grid (INVENTORY B8). A number still loses its padding."""
+        root = tmp_path / "proj"
+        root.mkdir()
+        self._session(root, "Grupo_Ctrl", "Dia_01", "Sujeito_S05", "live_1")
+        self._session(root, "Grupo_Ctrl", "Dia_01", "Sujeito_007", "live_1")
+        self._session(root, "Grupo_Ctrl", "Dia_01", "Sujeito_A_b", "live_1", trajectory=False)
+        (root / "Grupo_Ctrl" / "Dia_01" / "Sujeito_").mkdir()
+
+        assert MetadataManager.get_completed_sessions(root) == {
+            (1, "Ctrl", "S05"),
+            (1, "Ctrl", "7"),
+        }
+
     def test_without_a_project_there_are_no_sessions(self):
         assert MetadataManager.get_completed_sessions(None) == set()
 
