@@ -333,11 +333,11 @@ msgstr "Animal"
 
 #: src/zebtrack/analysis/reporters/barnes_section.py
 msgid "Attempts to target"
-msgstr "Tentativas até o alvo"
+msgstr "Buracos até o alvo"
 
 #: src/zebtrack/analysis/reporters/barnes_section.py
 msgid "Attempts until the target"
-msgstr "Tentativas até o alvo"
+msgstr "Buracos até o alvo"
 
 #: src/zebtrack/analysis/reporters/barnes_section.py
 msgid "Barnes Maze Results"
