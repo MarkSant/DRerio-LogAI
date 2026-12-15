@@ -1529,3 +1529,174 @@ class TestPrefixCollisionBetweenStems:
         AssetManager().remove_aquarium_subject_data(entry, 0, True)
 
         assert not mine.exists() and theirs.exists()
+
+
+class TestHomonymsInOneFolder:
+    """TASK-089 S1b review: the same stem on two days is never told apart by name."""
+
+    @staticmethod
+    def _entry(path, folder, **extra):
+        return {
+            "path": str(path),
+            "multi_aquarium_outputs": {"0": {"results_dir": str(folder), "parquet_files": {}}},
+            **extra,
+        }
+
+    @classmethod
+    def _homonyms(cls, tmp_path):
+        shared = tmp_path / "Grupo_A" / "Dia_01" / "Sujeito_1"
+        shared.mkdir(parents=True)
+        trajectory = shared / "3_CoordMovimento_CECT_4_aq1.parquet"
+        trajectory.write_bytes(b"x")
+        a = cls._entry(tmp_path / "Dia_1" / "CECT_4.mp4", shared)
+        b = cls._entry(tmp_path / "Dia_2" / "CECT_4.mp4", shared)
+        return shared, trajectory, a, b
+
+    @staticmethod
+    def _remove_video(manager, entry, entries):
+        return manager.remove_video_entry(
+            entry["path"],
+            entry,
+            True,
+            project_data={"batches": [{"videos": entries}]},
+            clear_zone_data_fn=lambda p: None,
+            refresh_last_zone_source_fn=lambda removed_path: None,
+        )
+
+    def test_removing_one_homonym_keeps_the_same_named_files_and_says_so(self, tmp_path):
+        shared, trajectory, a, b = self._homonyms(tmp_path)
+        manager = AssetManager()
+
+        self._remove_video(manager, a, [a, b])
+
+        assert trajectory.exists()
+        (notice,) = manager.removal_notices
+        assert trajectory.name in notice and str(shared) in notice
+
+    def test_a_trajectory_both_homonyms_register_is_not_deleted_by_path(self, tmp_path):
+        shared, trajectory, a, b = self._homonyms(tmp_path)
+        a["parquet_files"] = {"trajectory": str(trajectory)}
+        b["parquet_files"] = {"trajectory": str(trajectory)}
+        a["multi_aquarium_outputs"]["0"]["parquet_files"] = {"trajectory": str(trajectory)}
+
+        self._remove_video(AssetManager(), a, [a, b])
+
+        assert trajectory.exists()
+
+    def test_removing_one_aquarium_of_a_homonym_keeps_the_same_named_files(self, tmp_path):
+        shared, trajectory, a, b = self._homonyms(tmp_path)
+        a["multi_aquarium_outputs"]["0"]["parquet_files"] = {"trajectory": str(trajectory)}
+        manager = AssetManager()
+
+        manager.remove_aquarium_subject_data(a, 0, True, other_entries=[a, b])
+
+        assert trajectory.exists()
+        assert trajectory.name in manager.removal_notices[0]
+
+    def test_homonyms_in_separate_folders_still_remove_their_own_folder_whole(self, tmp_path):
+        folder_a = tmp_path / "Grupo_A" / "Dia_01" / "Sujeito_1"
+        folder_b = tmp_path / "Grupo_A" / "Dia_02" / "Sujeito_1"
+        for folder in (folder_a, folder_b):
+            folder.mkdir(parents=True)
+            (folder / "3_CoordMovimento_CECT_4_aq1.parquet").write_bytes(b"x")
+        a = self._entry(tmp_path / "Dia_1" / "CECT_4.mp4", folder_a)
+        b = self._entry(tmp_path / "Dia_2" / "CECT_4.mp4", folder_b)
+        a["parquet_files"] = {"trajectory": str(folder_a / "3_CoordMovimento_CECT_4_aq1.parquet")}
+        manager = AssetManager()
+
+        self._remove_video(manager, a, [a, b])
+
+        assert not folder_a.exists() and folder_b.exists()
+        assert manager.removal_notices == []
+
+    def test_a_registered_file_outside_any_shared_folder_is_deleted_as_always(self, tmp_path):
+        solo = tmp_path / "solo"
+        solo.mkdir()
+        report = solo / "custom_name.docx"
+        report.write_bytes(b"x")
+        entry = {"path": str(tmp_path / "A.mp4"), "parquet_files": {"report": str(report)}}
+
+        self._remove_video(AssetManager(), entry, [entry])
+
+        assert not report.exists()
+
+    def test_a_registered_file_the_name_rule_cannot_attribute_is_kept_in_a_shared_folder(
+        self, tmp_path
+    ):
+        shared = tmp_path / "Grupo_A" / "Dia_01" / "Sujeito_1"
+        shared.mkdir(parents=True)
+        custom = shared / "custom_name.docx"
+        custom.write_bytes(b"x")
+        (shared / "3_CoordMovimento_B_aq1.parquet").write_bytes(b"x")
+        a = self._entry(tmp_path / "A.mp4", shared, parquet_files={"report": str(custom)})
+        b = self._entry(tmp_path / "B.mp4", shared)
+
+        manager = AssetManager()
+
+        self._remove_video(manager, a, [a, b])
+
+        assert custom.exists()
+        assert custom.name in manager.removal_notices[0]
+
+    def test_a_folder_that_cannot_be_read_protects_the_registered_files(
+        self, tmp_path, monkeypatch
+    ):
+        from zebtrack.core.project import asset_manager
+
+        folder = tmp_path / "results"
+        folder.mkdir()
+        report = folder / "custom_name.docx"
+        report.write_bytes(b"x")
+
+        def unreadable(*args, **kwargs):
+            raise PermissionError("denied")
+
+        monkeypatch.setattr(asset_manager, "foreign_results", unreadable)
+        entry = {"path": str(tmp_path / "A.mp4"), "parquet_files": {"report": str(report)}}
+
+        self._remove_video(AssetManager(), entry, [entry])
+
+        assert report.exists()
+
+    def test_an_aquarium_removal_sees_the_other_videos_that_share_its_folder(self, tmp_path):
+        shared = tmp_path / "Grupo_A" / "Dia_01" / "Sujeito_1"
+        shared.mkdir(parents=True)
+        custom = shared / "custom_name.docx"
+        custom.write_bytes(b"x")
+        a = self._entry(tmp_path / "A.mp4", shared)
+        a["multi_aquarium_outputs"]["0"]["parquet_files"] = {"report": str(custom)}
+        b = self._entry(tmp_path / "B.mp4", shared)
+
+        AssetManager().remove_aquarium_subject_data(a, 0, True, other_entries=[a, b])
+
+        assert custom.exists()
+
+    def test_registered_files_of_a_custom_experiment_id_are_the_videos_own(self, tmp_path):
+        results = tmp_path / "results"
+        results.mkdir()
+        elsewhere = tmp_path / "elsewhere"
+        elsewhere.mkdir()
+        trajectory = elsewhere / "3_CoordMovimento_EXP7_aq1.parquet"
+        trajectory.write_bytes(b"x")
+        entry = self._entry(tmp_path / "A.mp4", results, metadata={"experiment_id": "EXP7"})
+        entry["multi_aquarium_outputs"]["0"]["parquet_files"] = {"trajectory": str(trajectory)}
+
+        AssetManager().remove_aquarium_subject_data(entry, 0, True)
+
+        assert not trajectory.exists()
+
+    def test_a_registered_file_kept_outside_the_results_folders_is_still_announced(self, tmp_path):
+        shared = tmp_path / "elsewhere"
+        shared.mkdir()
+        custom = shared / "custom_name.docx"
+        custom.write_bytes(b"x")
+        a = {"path": str(tmp_path / "A.mp4"), "parquet_files": {"report": str(custom)}}
+        b = self._entry(tmp_path / "B.mp4", shared)
+        manager = AssetManager()
+
+        self._remove_video(manager, a, [a, b])
+
+        assert custom.exists()
+        assert manager.removal_notices == [
+            manager._kept_notice(shared, [custom.name]),
+        ]

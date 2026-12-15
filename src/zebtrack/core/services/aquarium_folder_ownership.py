@@ -106,6 +106,7 @@ def own_video_output(
     aquarium_id: int | None = None,
     case_insensitive: bool | None = None,
     extra_stems: Iterable[str] = (),
+    bare_name: bool = True,
 ) -> re.Pattern[str]:
     """The name of ANY output THIS video wrote in an aquarium folder (``fullmatch``).
 
@@ -131,7 +132,7 @@ def own_video_output(
         which = r"(?:_aq\d+|_aquarium_\d+)"
         # The bare ``<stem>.ext`` of an older layout takes an extension only:
         # ``<stem>_x.parquet`` is another video.
-        bare = rf"|{_EXTENSION}"
+        bare = rf"|{_EXTENSION}" if bare_name else ""
     else:
         number = aquarium_id + 1
         which = rf"(?:_aq{number}|_aquarium_{number})"
@@ -166,10 +167,10 @@ def _same_folder(path: object, folder: Path) -> bool:
     )
 
 
-def other_videos_in_folder(
+def videos_in_folder(
     folder: Path | str, video_path: Path | str, entries: Iterable[dict[str, Any]]
-) -> list[str]:
-    """File names of the OTHER registered videos that record their results in ``folder``.
+) -> list[dict[str, Any]]:
+    """The OTHER registered video entries that record their results in ``folder``.
 
     Catches what the trajectory scan cannot: a homonym of another day (its
     trajectory has this video's own name) and a video whose results are
@@ -177,7 +178,7 @@ def other_videos_in_folder(
     """
     path = Path(str(folder))
     own_video = os.path.normcase(os.path.abspath(str(video_path)))
-    found: list[str] = []
+    found: list[dict[str, Any]] = []
     for other in entries or []:
         other_path = str(other.get("path") or "")
         if not other_path or os.path.normcase(os.path.abspath(other_path)) == own_video:
@@ -187,8 +188,64 @@ def other_videos_in_folder(
         if _same_folder(other.get("results_dir"), path) or any(
             _same_folder(each, path) for each in folders
         ):
-            found.append(os.path.basename(other_path))
+            found.append(other)
     return found
+
+
+def other_videos_in_folder(
+    folder: Path | str, video_path: Path | str, entries: Iterable[dict[str, Any]]
+) -> list[str]:
+    """File names of the OTHER registered videos that record their results in ``folder``."""
+    return [
+        os.path.basename(str(other["path"]))
+        for other in videos_in_folder(folder, video_path, entries)
+    ]
+
+
+def _same_video(first: Path | str, second: Path | str, case_insensitive: bool) -> bool:
+    def normal(path: Path | str) -> str:
+        text = os.path.normpath(str(path))
+        return text.lower() if case_insensitive else text
+
+    return normal(first) == normal(second)
+
+
+def unambiguous_video_output(
+    video_path: Path | str,
+    sharers: Iterable[dict[str, Any]],
+    *,
+    aquarium_id: int | None = None,
+    case_insensitive: bool | None = None,
+    extra_stems: Iterable[str] = (),
+) -> re.Pattern[str]:
+    """What only THIS video can have written: :func:`own_video_output` minus what a sharer could.
+
+    ``sharers`` are the other registered videos that record in the same folder
+    (:func:`videos_in_folder`). A name their own rule also claims (the same stem on
+    another day, or an ``experiment_id`` equal to this stem) cannot be attributed to
+    either video, so it is not claimed by any: callers keep it and say so. A sharer's
+    bare ``<prefix><stem>.<ext>`` form is not counted: a multi-aquarium video always
+    writes ``_aq<N>``. The video's own entry never counts as a sharer.
+    """
+    ignore = CASE_INSENSITIVE_NAMES if case_insensitive is None else case_insensitive
+    mine = own_video_output(
+        video_path, aquarium_id=aquarium_id, case_insensitive=ignore, extra_stems=extra_stems
+    )
+    rivals = [
+        own_video_output(
+            other_path,
+            case_insensitive=ignore,
+            extra_stems=entry_stems(other),
+            bare_name=False,
+        ).pattern
+        for other in sharers or []
+        if (other_path := str(other.get("path") or ""))
+        and not _same_video(other_path, video_path, ignore)
+    ]
+    if not rivals:
+        return mine
+    claimed = "|".join(f"(?:{pattern})" for pattern in rivals)
+    return re.compile(rf"(?!(?:{claimed})\Z)(?:{mine.pattern})", mine.flags)
 
 
 def foreign_results(

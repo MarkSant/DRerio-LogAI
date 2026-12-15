@@ -1675,3 +1675,58 @@ class TestBarnesLayoutApplyIsAllOrNothing:
             barnes_coordinator._on_barnes_layout_apply(payload)
         assert answers == [False]
         assert publish.call_args.args[0] is UIEvents.UI_SHOW_WARNING
+
+
+class TestRelocationRefusesNamesItCannotAttribute:
+    """TASK-089 S1b review: a homonym's files are never moved on a guess."""
+
+    _folder = staticmethod(TestRelocationIntoSharedFolders._folder)
+    _config = staticmethod(TestRelocationIntoSharedFolders._config)
+    _setup = staticmethod(TestRelocationIntoSharedFolders._setup)
+    _warnings = staticmethod(TestRelocationIntoSharedFolders._warnings)
+
+    def test_a_homonym_sharing_the_source_keeps_the_aquarium_where_it_is(
+        self, coordinator, tmp_path
+    ):
+        old_dir = self._folder(tmp_path, "Grupo_X", "Dia_01", "Sujeito_1")
+        trajectory = old_dir / "3_CoordMovimento_CECT_4_aq1.parquet"
+        trajectory.write_text("whose?")
+        new_dir = tmp_path / "Grupo_G" / "Dia_01" / "Sujeito_S"
+        outputs = {"0": {"results_dir": str(old_dir), "parquet_files": {}}}
+        entry = {"path": str(tmp_path / "Dia_1" / "CECT_4.mp4"), "multi_aquarium_outputs": outputs}
+        other = {"path": str(tmp_path / "Dia_2" / "CECT_4.mp4"), "multi_aquarium_outputs": outputs}
+        self._setup(coordinator, tmp_path, new_dir, [entry, other])
+
+        with patch.object(coordinator, "_publish_event") as publish:
+            stayed = coordinator._relocate_multi_aquarium_folders(
+                entry["path"], entry, [self._config()]
+            )
+
+        assert stayed == [0]
+        assert trajectory.read_text() == "whose?" and not new_dir.exists()
+        assert outputs["0"]["results_dir"] == str(old_dir)
+        (message,) = self._warnings(publish)
+        assert trajectory.name in message and "could belong to another video" in message
+        assert "were not applied" in message
+
+    def test_a_source_that_is_not_shared_still_moves_every_file(self, coordinator, tmp_path):
+        old_dir = self._folder(tmp_path, "Sujeito_Indefinido")
+        (old_dir / "3_CoordMovimento_CECT_4_aq1.parquet").write_text("A")
+        (old_dir / "4_Relatorio_G_S_Dia1.docx").write_text("no stem")
+        new_dir = tmp_path / "Grupo_G" / "Dia_01" / "Sujeito_S"
+        entry = {
+            "path": str(tmp_path / "Dia_1" / "CECT_4.mp4"),
+            "multi_aquarium_outputs": {"0": {"results_dir": str(old_dir), "parquet_files": {}}},
+        }
+        other = {"path": str(tmp_path / "Dia_2" / "CECT_4.mp4")}
+        self._setup(coordinator, tmp_path, new_dir, [entry, other])
+
+        stayed = coordinator._relocate_multi_aquarium_folders(
+            entry["path"], entry, [self._config()]
+        )
+
+        assert stayed == []
+        assert sorted(p.name for p in new_dir.iterdir()) == [
+            "3_CoordMovimento_CECT_4_aq1.parquet",
+            "4_Relatorio_G_S_Dia1.docx",
+        ]

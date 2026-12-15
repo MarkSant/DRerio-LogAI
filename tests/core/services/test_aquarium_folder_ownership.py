@@ -15,6 +15,7 @@ from zebtrack.core.services.aquarium_folder_ownership import (
     own_video_output,
     own_video_trajectory,
     split_by_ownership,
+    unambiguous_video_output,
 )
 
 
@@ -271,3 +272,78 @@ class TestEntryStems:
         assert entry_stems({"experiment_id": "", "metadata": {"experiment_id": None}}) == ()
         assert entry_stems({"metadata": "not a dict"}) == ()
         assert entry_stems({"experiment_id": "A", "metadata": {"experiment_id": "A"}}) == ("A",)
+
+
+class TestUnambiguousVideoOutput:
+    """A name another registered video could also claim is never attributed to either."""
+
+    @staticmethod
+    def _entry(path: str, **extra: Any) -> dict[str, Any]:
+        return {"path": path, **extra}
+
+    def test_a_homonym_in_another_day_leaves_no_name_to_attribute(self):
+        entries = [self._entry("/p/Dia_1/CECT_4.mp4"), self._entry("/p/Dia_2/CECT_4.mp4")]
+
+        rule = unambiguous_video_output("/p/Dia_1/CECT_4.mp4", entries)
+
+        assert rule.fullmatch("3_CoordMovimento_CECT_4_aq1.parquet") is None
+        assert own_video_output("/p/Dia_1/CECT_4.mp4").fullmatch(
+            "3_CoordMovimento_CECT_4_aq1.parquet"
+        )
+
+    def test_a_stem_that_extends_this_one_makes_no_name_ambiguous(self):
+        entries = [self._entry("/p/VID.mp4"), self._entry("/p/VID_aq1.mp4")]
+
+        rule = unambiguous_video_output("/p/VID.mp4", entries)
+
+        assert rule.fullmatch("3_CoordMovimento_VID_aq1.parquet")
+        assert rule.fullmatch("VID_aq1_summary.xlsx")
+        assert rule.fullmatch("3_CoordMovimento_VID_aq1_aq1.parquet") is None
+
+    def test_the_videos_own_entry_never_counts_as_another_video(self):
+        entries = [self._entry("/p/A.mp4"), self._entry("/p/./A.mp4")]
+
+        assert unambiguous_video_output("/p/A.mp4", entries).fullmatch(
+            "3_CoordMovimento_A_aq1.parquet"
+        )
+
+    def test_the_experiment_id_of_another_video_counts_too(self):
+        entries = [self._entry("/p/A.mp4"), self._entry("/p/B.mp4", experiment_id="A")]
+
+        assert (
+            unambiguous_video_output("/p/A.mp4", entries).fullmatch(
+                "3_CoordMovimento_A_aq1.parquet"
+            )
+            is None
+        )
+
+    def test_without_other_videos_it_is_the_plain_rule(self):
+        rule = unambiguous_video_output("/p/A.mp4", [self._entry("/p/A.mp4"), {}, {"path": ""}])
+
+        assert rule.fullmatch("3_CoordMovimento_A_aq1.parquet")
+        assert rule.fullmatch("3_CoordMovimento_B_aq1.parquet") is None
+
+    def test_one_aquarium_scope_and_case_are_kept(self):
+        entries = [self._entry("/p/A.mp4"), self._entry("/p/B.mp4")]
+
+        scoped = unambiguous_video_output("/p/A.mp4", entries, aquarium_id=0)
+        windows = unambiguous_video_output("/p/a.mp4", entries, case_insensitive=True)
+        posix = unambiguous_video_output("/p/a.mp4", entries, case_insensitive=False)
+
+        assert scoped.fullmatch("3_CoordMovimento_A_aq1.parquet")
+        assert scoped.fullmatch("3_CoordMovimento_A_aq2.parquet") is None
+        assert windows.fullmatch("3_CoordMovimento_A_aq1.parquet")
+        assert posix.fullmatch("3_CoordMovimento_A_aq1.parquet") is None
+
+    def test_another_videos_case_spelling_is_judged_by_the_same_flag(self):
+        entries = [self._entry("/p/x/A.mp4"), self._entry("/p/y/a.mp4")]
+
+        assert (
+            unambiguous_video_output("/p/x/A.mp4", entries, case_insensitive=True).fullmatch(
+                "3_CoordMovimento_A_aq1.parquet"
+            )
+            is None
+        )
+        assert unambiguous_video_output("/p/x/A.mp4", entries, case_insensitive=False).fullmatch(
+            "3_CoordMovimento_A_aq1.parquet"
+        )

@@ -9421,6 +9421,26 @@ _load_registry()"
     tests:
       - tests/core/services/test_aquarium_folder_ownership.py
     mutations:
+      - id: sharers-ignored
+        description: "a regra exclusiva deixa de considerar os outros videos da pasta"
+        find: "    if not rivals:\n        return mine\n"
+        replace: "    if True:\n        return mine\n"
+      - id: own-entry-is-a-rival
+        description: "a propria entry do video passa a contar como outro video"
+        find: "        and not _same_video(other_path, video_path, ignore)"
+        replace: "        and True"
+      - id: rival-bare-name-counted
+        description: "o nome sem aquario de um rival passa a tornar nomes ambiguos"
+        find: "            bare_name=False,\n"
+        replace: "            bare_name=True,\n"
+      - id: rival-experiment-id-ignored
+        description: "o experiment_id de um rival deixa de tornar nomes ambiguos"
+        find: "            extra_stems=entry_stems(other),\n"
+        replace: "            extra_stems=(),\n"
+      - id: exclusion-lookahead-dropped
+        description: "a regra exclusiva devolve a regra tolerante"
+        find: 'return re.compile(rf"(?!(?:{claimed})\Z)(?:{mine.pattern})", mine.flags)'
+        replace: 'return re.compile(rf"(?:{mine.pattern})", mine.flags)'
       - id: bare-name-takes-any-suffix
         description: "o nome sem aquario passa a reivindicar <stem>_x.parquet, de outro video"
         find: 'bare = rf"|{_EXTENSION}"'
@@ -9431,8 +9451,12 @@ _load_registry()"
         replace: 'rf"(?:{prefixes}){stem}(?:{which}'
       - id: case-flag-ignored
         description: "o argumento case_insensitive deixa de valer"
-        find: "ignore = CASE_INSENSITIVE_NAMES if case_insensitive is None else case_insensitive"
-        replace: "ignore = CASE_INSENSITIVE_NAMES"
+        find: "ignore = CASE_INSENSITIVE_NAMES if case_insensitive is None else case_insensitive\n    return re.IGNORECASE"
+        replace: "ignore = CASE_INSENSITIVE_NAMES\n    return re.IGNORECASE"
+      - id: exclusive-case-flag-ignored
+        description: "a regra exclusiva deixa de respeitar o argumento case_insensitive"
+        find: "ignore = CASE_INSENSITIVE_NAMES if case_insensitive is None else case_insensitive\n    mine = own_video_output("
+        replace: "ignore = CASE_INSENSITIVE_NAMES\n    mine = own_video_output("
       - id: every-parquet-is-a-trajectory
         description: "qualquer parquet (3c_, 3b_) passa a contar como trajetoria"
         find: "if entry.name.startswith(TRAJECTORY_PREFIX)"
@@ -9510,9 +9534,29 @@ _load_registry()"
         description: "uma pasta so do video deixa de ser apagada inteira"
         find: "            if not foreign:\n"
         replace: "            if False:\n"
+      - id: folder-removal-uses-tolerant-rule
+        description: "a remocao da pasta compartilhada volta a apagar os homonimos"
+        find: "mine = split_by_ownership(folder, exclusive)[0]"
+        replace: "mine = split_by_ownership(folder, own)[0]"
+      - id: registered-files-always-deleted
+        description: "um arquivo registrado numa pasta compartilhada e apagado sem a regra de nome"
+        find: "            if rule is not None and not rule.fullmatch(path.name):\n"
+        replace: "            if False:\n"
+      - id: registered-guard-never-shared
+        description: "nenhuma pasta conta como compartilhada para os arquivos registrados"
+        find: "            if not foreign_results(folder, video_path, registered, own=own):\n"
+        replace: "            if True:\n"
+      - id: unreadable-registered-folder-deletes
+        description: "uma pasta ilegivel deixa de proteger os arquivos registrados"
+        find: 'return re.compile(r"(?!)")'
+        replace: "return None"
+      - id: registered-rule-tolerant
+        description: "os arquivos registrados passam a seguir a regra tolerante (homonimos)"
+        find: "        return unambiguous_video_output(\n            video_path,\n            videos_in_folder(folder, video_path, registered),\n            aquarium_id=aquarium_id,"
+        replace: "        return own_video_output(\n            video_path,\n            aquarium_id=aquarium_id,"
       - id: every-file-is-own
         description: "todos os arquivos da pasta compartilhada passam a ser apagados"
-        find: "mine = split_by_ownership(folder, own)[0]"
+        find: "mine = split_by_ownership(folder, exclusive)[0]"
         replace: "mine = [path for path in folder.iterdir() if path.is_file()]"
       - id: emptied-folder-kept
         description: "a pasta que a remocao esvaziou deixa de ser removida"
@@ -9532,12 +9576,24 @@ _load_registry()"
         replace: "registered: list[dict[str, Any]] = []"
       - id: other-entries-ignored
         description: "other_entries da remocao de aquario deixa de valer"
-        find: "list(other_entries or []),"
-        replace: "[],"
+        find: "list(other_entries or []),\n                    aquarium_id=aquarium_id if shares_folder else None,"
+        replace: "[],\n                    aquarium_id=aquarium_id if shares_folder else None,"
+      - id: registered-files-other-entries-ignored
+        description: "os arquivos registrados do aquario deixam de ver os outros videos da pasta"
+        find: "                list(other_entries or []),\n                extra_stems=entry_stems(video_entry),"
+        replace: "                [],\n                extra_stems=entry_stems(video_entry),"
+      - id: registered-files-experiment-id-ignored
+        description: "os arquivos registrados do aquario deixam de usar o experiment_id"
+        find: "                list(other_entries or []),\n                extra_stems=entry_stems(video_entry),"
+        replace: "                list(other_entries or []),"
       - id: kept-files-unannounced
         description: "o que ficou na pasta compartilhada deixa de ser avisado"
-        find: "        self.removal_notices.append(\n            _(\n                \"Not deleted from"
-        replace: "        [].append(\n            _(\n                \"Not deleted from"
+        find: "self.removal_notices.append(self._kept_notice(folder, names))"
+        replace: "[].append(self._kept_notice(folder, names))"
+      - id: registered-kept-unannounced
+        description: "o que ficou de arquivos registrados deixa de ser avisado"
+        find: "self.removal_notices.append(self._kept_notice(folder, sorted(names)))"
+        replace: "[].append(self._kept_notice(folder, sorted(names)))"
 
       - id: experiment-id-ignored-in-removal
         description: "a remocao deixa de usar o experiment_id do entry como nome proprio"
@@ -9545,8 +9601,8 @@ _load_registry()"
         replace: "stems = ()"
       - id: aquarium-experiment-id-ignored
         description: "a remocao de um aquario deixa de usar o experiment_id da entry"
-        find: "            extra_stems=entry_stems(video_entry),\n"
-        replace: ""
+        find: "remove_tree=self._rmtree_safe,\n                    extra_stems=entry_stems(video_entry),\n"
+        replace: "remove_tree=self._rmtree_safe,\n"
       - id: results-dir-ignores-registered-videos
         description: "o results_dir do entry deixa de olhar os outros videos registrados"
         find: "                            results_path,\n                            video_path,\n                            registered,"
@@ -9560,6 +9616,10 @@ _load_registry()"
     tests:
       - tests/coordinators/test_multi_aquarium_coordinator.py
     mutations:
+      - id: ambiguous-source-moved
+        description: "arquivos que podem ser de um homonimo deixam de recusar a mudanca"
+        find: '                return [], ("ambiguous", ambiguous)'
+        replace: "                pass"
       - id: foreign-target-allowed
         description: "mover para uma pasta com resultados de outro video deixa de ser recusado"
         find: 'return [], ("foreign", foreign)'
@@ -9570,7 +9630,7 @@ _load_registry()"
         replace: "        if False:\n"
       - id: shared-source-moves-everything
         description: "uma origem compartilhada passa a levar os arquivos do outro video"
-        find: "names = [name for name in names if own.fullmatch(name)]"
+        find: "names = [name for name in names if exclusive.fullmatch(name)]"
         replace: "pass"
       - id: shared-source-undetected
         description: "a origem so e vista como compartilhada se nao houver outro video"

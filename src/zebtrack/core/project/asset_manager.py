@@ -32,6 +32,8 @@ from zebtrack.core.services.aquarium_folder_ownership import (
     foreign_results,
     own_video_output,
     split_by_ownership,
+    unambiguous_video_output,
+    videos_in_folder,
 )
 from zebtrack.i18n import _
 
@@ -934,10 +936,14 @@ class AssetManager:
         self.removal_notices = []
 
         parquet_files = dict(video_entry.get("parquet_files") or {})
+        registered = self._registered_videos(project_data)
+        stems = entry_stems(video_entry)
         if delete_files:
-            # Delete associated parquet/output files
-            for path in parquet_files.values():
-                self.delete_file_if_exists(path)
+            # Delete associated parquet/output files: the ones in a folder another video
+            # shares only when the name rule says they are this video's own.
+            self._delete_registered_files(
+                parquet_files.values(), video_path, registered, extra_stems=stems
+            )
             # Delete the video file itself
             if self.delete_file_if_exists(video_path):
                 changed = True
@@ -946,8 +952,6 @@ class AssetManager:
             # that another video shares, so it goes through the same ownership rule as
             # the aquarium folders below; a folder that is entirely this video's own is
             # removed whole, as always.
-            registered = self._registered_videos(project_data)
-            stems = entry_stems(video_entry)
             results_dir = video_entry.get("results_dir")
             if results_dir:
                 results_path = Path(results_dir)
@@ -1046,9 +1050,12 @@ class AssetManager:
                                     error=str(e),
                                 )
                     # Also delete individual parquet files
-                    for pq_path in (aq_data.get("parquet_files") or {}).values():
-                        if pq_path:
-                            self.delete_file_if_exists(pq_path)
+                    self._delete_registered_files(
+                        (aq_data.get("parquet_files") or {}).values(),
+                        video_path,
+                        registered,
+                        extra_stems=stems,
+                    )
 
         clear_zone_data_fn(str(video_path))
 
@@ -1143,9 +1150,12 @@ class AssetManager:
                     extra_stems=entry_stems(video_entry),
                 )
 
-            for pq_path in (aq_data.get("parquet_files") or {}).values():
-                if pq_path:
-                    self.delete_file_if_exists(pq_path)
+            self._delete_registered_files(
+                (aq_data.get("parquet_files") or {}).values(),
+                video_entry.get("path") or "",
+                list(other_entries or []),
+                extra_stems=entry_stems(video_entry),
+            )
 
         # Remove the aquarium key
         ma_outputs.pop(aq_key, None)
@@ -1173,6 +1183,80 @@ class AssetManager:
             for video in batch.get("videos", []) or []
             if isinstance(video, dict)
         ]
+
+    def _delete_registered_files(
+        self,
+        paths: Iterable[Any],
+        video_path: Path | str,
+        registered: list[dict[str, Any]],
+        *,
+        extra_stems: Iterable[str] = (),
+    ) -> None:
+        """Delete the files an entry registers; in a folder another video shares, only its own.
+
+        A registered path is no proof of ownership: two homonyms in one design folder
+        register the same trajectory. In a shared folder a file is deleted only when
+        the video's unambiguous name rule claims it; the rest is kept and named in
+        ``removal_notices``. A folder nobody else uses loses its registered files as
+        always.
+        """
+        rules: dict[str, re.Pattern[str] | None] = {}
+        kept: dict[str, list[str]] = {}
+        for raw in paths:
+            if not raw:
+                continue
+            path = Path(str(raw))
+            key = os.path.normcase(os.path.abspath(str(path.parent)))
+            if key not in rules:
+                rules[key] = self._shared_folder_rule(
+                    path.parent, video_path, registered, extra_stems=extra_stems
+                )
+            rule = rules[key]
+            if rule is not None and not rule.fullmatch(path.name):
+                kept.setdefault(str(path.parent), []).append(path.name)
+                continue
+            self.delete_file_if_exists(path)
+        for folder, names in kept.items():
+            log.warning(
+                "asset_manager.registered_file.shared_kept",
+                folder=folder,
+                video=str(video_path),
+                kept=names,
+            )
+            self.removal_notices.append(self._kept_notice(folder, sorted(names)))
+
+    @staticmethod
+    def _kept_notice(folder: Path | str, names: list[str]) -> str:
+        return _(
+            "Not deleted from '{folder}': {files}. The folder is shared with another "
+            "video's results, and these files cannot be attributed to the video that "
+            "was removed."
+        ).format(folder=folder, files=", ".join(names))
+
+    @staticmethod
+    def _shared_folder_rule(
+        folder: Path,
+        video_path: Path | str,
+        registered: list[dict[str, Any]],
+        *,
+        aquarium_id: int | None = None,
+        extra_stems: Iterable[str] = (),
+    ) -> re.Pattern[str] | None:
+        """``None`` for a folder only this video uses, else what only this video can claim."""
+        if not folder.is_dir():
+            return None
+        own = own_video_output(video_path, aquarium_id=aquarium_id, extra_stems=extra_stems)
+        try:
+            if not foreign_results(folder, video_path, registered, own=own):
+                return None
+        except OSError:
+            return re.compile(r"(?!)")
+        return unambiguous_video_output(
+            video_path,
+            videos_in_folder(folder, video_path, registered),
+            aquarium_id=aquarium_id,
+            extra_stems=extra_stems,
+        )
 
     def _remove_aquarium_folder(
         self,
@@ -1211,7 +1295,13 @@ class AssetManager:
             if not foreign:
                 remove_tree(folder)
                 return True
-            mine = split_by_ownership(folder, own)[0]
+            exclusive = unambiguous_video_output(
+                video_path,
+                videos_in_folder(folder, video_path, other_entries),
+                aquarium_id=aquarium_id,
+                extra_stems=extra_stems,
+            )
+            mine = split_by_ownership(folder, exclusive)[0]
         except OSError as exc:
             log.warning(
                 "asset_manager.aquarium_folder.unreadable", folder=str(folder), error=str(exc)
@@ -1242,13 +1332,7 @@ class AssetManager:
             foreign=foreign,
             kept=names,
         )
-        self.removal_notices.append(
-            _(
-                "Not deleted from '{folder}': {files}. The folder is shared with another "
-                "video's results, and these files cannot be attributed to the video that "
-                "was removed."
-            ).format(folder=folder, files=", ".join(names))
-        )
+        self.removal_notices.append(self._kept_notice(folder, names))
         return False
 
     def _refresh_multi_aquarium_flags(self, video_entry: dict) -> None:

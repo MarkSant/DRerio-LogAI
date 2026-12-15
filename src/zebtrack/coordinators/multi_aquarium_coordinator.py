@@ -23,6 +23,8 @@ from zebtrack.core.services.aquarium_folder_ownership import (
     entry_stems,
     foreign_results,
     own_video_output,
+    unambiguous_video_output,
+    videos_in_folder,
 )
 from zebtrack.core.services.single_subject_policy import (
     count_means_single,
@@ -858,11 +860,12 @@ class MultiAquariumCoordinator(BaseCoordinator):
         """What an aquarium's relocation moves, or why it must not happen.
 
         Returns ``(names to move, None)``, or ``([], (reason, names))`` with the
-        reason ``"foreign"`` (the target holds another video's results) or
-        ``"same_name"`` (a file there has the name of one to move). A source folder
-        that holds another video's results gives up only this video's own files;
-        otherwise every file goes, as it always did. Raises ``OSError`` for a
-        folder that cannot be read.
+        reason ``"foreign"`` (the target holds another video's results),
+        ``"ambiguous"`` (a source file could belong to another video that shares the
+        folder: the same stem on another day) or ``"same_name"`` (a file there has the
+        name of one to move). A source folder that holds another video's results gives
+        up only this video's own files; otherwise every file goes, as it always did.
+        Raises ``OSError`` for a folder that cannot be read.
         """
         own = own_video_output(video_path, extra_stems=extra_stems)
         registered = self.project_manager.get_all_videos() or []
@@ -875,7 +878,17 @@ class MultiAquariumCoordinator(BaseCoordinator):
             name for name in os.listdir(old_dir) if os.path.isfile(os.path.join(old_dir, name))
         )
         if foreign_results(old_dir, video_path, registered, own=own):
-            names = [name for name in names if own.fullmatch(name)]
+            exclusive = unambiguous_video_output(
+                video_path,
+                videos_in_folder(old_dir, video_path, registered),
+                extra_stems=extra_stems,
+            )
+            ambiguous = [
+                name for name in names if own.fullmatch(name) and not exclusive.fullmatch(name)
+            ]
+            if ambiguous:
+                return [], ("ambiguous", ambiguous)
+            names = [name for name in names if exclusive.fullmatch(name)]
 
         clashes = [name for name in names if os.path.lexists(os.path.join(new_dir, name))]
         if clashes:
@@ -900,6 +913,12 @@ class MultiAquariumCoordinator(BaseCoordinator):
             "new": new_dir,
             "files": shown,
         }
+        if reason == "ambiguous":
+            return _(
+                "Aquarium {number} of {video} stays in '{old}': {files} could belong to "
+                "another video that shares the folder, so nothing was moved. "
+                "The group, subject and day you chose for it were not applied."
+            ).format(**fields)
         if reason == "foreign":
             return _(
                 "Aquarium {number} of {video} stays in '{old}': the folder '{new}' already "
