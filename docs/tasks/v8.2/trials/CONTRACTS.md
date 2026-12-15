@@ -410,6 +410,24 @@ after S0. `models.py` is the one shared file: S2 first, then S5.
   removed (the folder only if it ends up empty), and refuses with a warning, instead of moving,
   when `_relocate_multi_aquarium_folders` would move files into a folder that holds another
   video's results or would overwrite a same-name file.
+- **User decisions on report content (2026-12-15):**
+  - Two videos in the same (group, subject, day, trial) cell: the MOST RECENT one replaces the
+    earlier one in every statistic; the earlier stays recorded, is marked superseded in the raw
+    `Data` sheet and is listed in the Notes/`.docx`. Recency: a live session's capture timestamp,
+    else the video file's modification time, ties by path. One helper in `trial_policy` (S3);
+    the block report (S4) and Barnes aggregates (S6) reuse it.
+  - An animal missing some trials enters the partial report and "Mark block complete", named
+    in a note ("2 of 3").
+  - The `Data` sheet always exists; turning the `raw` level off only drops its note.
+  - Generic ROI latencies (`latency_to_<roi>_s`) have no "best" direction.
+  - Wizard-detected subjects keep today's `S01` labels (`Sujeito_S01/`); changing them would
+    move existing projects' folders.
+  - A wizard template without trial fields is saved exactly as today (schema 5); schema 6 only
+    when it carries `trial_pattern` or `report_aggregation`.
+- **S5 also owns:** "Start Trial N" in the block dialog (coordinator `trial: int | None = None`,
+  sent only when not None; `BlockDetailDialog._next_trial_for`); `get_completed_sessions`
+  counting `Sujeito_Indefinido/` (B8 side effect, Progress grid can exceed `subjects_per_group`);
+  planned vs recorded subject spelling (`"01"` vs `"1"`) in the live planned-session hierarchy.
 - **Vocabulary (decided by the user, 2026-12-15): "Tentativa" everywhere in pt_BR.** Folders,
   wizard, columns and the Barnes texts say "tentativa"; `reporter.po` `msgid "Trial"` becomes
   "Tentativa" and the ~12 Barnes msgstrs that say "ensaio" are re-translated (msgstr only, no
