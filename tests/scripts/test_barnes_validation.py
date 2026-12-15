@@ -3536,3 +3536,47 @@ def test_without_censor_at_the_analysis_ceiling_is_the_mappings(tmp_path):
         assert explicit.base_params["max_trial_s"] == 200.0
         # no mapping, no flag: the project's own max_trial_s is left alone
         assert no_mapping.base_params["max_trial_s"] == BarnesParams().max_trial_s
+
+
+# --- a unified report that mixes v2 and 8.1 summaries --------------------------------------------
+
+
+def test_a_mixed_report_fills_each_renamed_metric_row_by_row_from_the_8_1_column(tmp_path):
+    frame = _unified_frame().assign(
+        # row 0 was written by a v2 app, row 1 by an 8.1 one
+        barnes_first_hole_score=[4.0, None],
+        barnes_probe_first_hole_score=[None, 7.0],
+        barnes_first_error_latency_s=[6.0, None],
+        barnes_probe_first_error_latency_s=[None, 9.0],
+        barnes_attempts_to_target=[2.0, None],
+        barnes_probe_attempts_to_target=[None, 5.0],
+        barnes_trial_path_length_cm=[500.0, None],
+        barnes_entry_path_cm=[None, 400.0],
+    )
+    path = tmp_path / "unified_summary_20260101_000000_000003.parquet"
+    frame.to_parquet(path)
+
+    app, notes = bv.read_unified(path)
+
+    assert app["first_hole_score"].tolist() == [4.0, 7.0]
+    assert app["first_error_latency_s"].tolist() == [6.0, 9.0]
+    assert app["attempts_to_target"].tolist() == [2.0, 5.0]
+    assert app["path_length_cm"].tolist() == [500.0, 400.0]
+    text = "\n".join(notes)
+    assert "first_hole_score: 1 row(s) filled from 'barnes_probe_first_hole_score'" in text
+    assert "attempts_to_target: 1 row(s) filled from 'barnes_probe_attempts_to_target'" in text
+    # the path length is a different span in the 8.1 column: counted and said so
+    assert "path_length_cm: 1 row(s) have only 'barnes_entry_path_cm' (START -> entry)" in text
+
+
+def test_a_v2_value_is_never_replaced_by_the_8_1_one(tmp_path):
+    frame = _unified_frame().assign(
+        barnes_first_hole_score=[4.0, 6.0], barnes_probe_first_hole_score=[9.0, 9.0]
+    )
+    path = tmp_path / "unified_summary_20260101_000000_000004.parquet"
+    frame.to_parquet(path)
+
+    app, notes = bv.read_unified(path)
+
+    assert app["first_hole_score"].tolist() == [4.0, 6.0]
+    assert not any("first_hole_score:" in n and "filled from" in n for n in notes)

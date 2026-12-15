@@ -1848,22 +1848,42 @@ def read_unified(
     }
     out = pd.DataFrame(index=frame.index)
     for canonical in APP_COLUMNS:
-        header = next((h for h in names[canonical] if h in frame.columns), None)
-        if header is None:
+        present = [h for h in names[canonical] if h in frame.columns]
+        if not present:
             out[canonical] = np.nan if canonical in _APP_NUMERIC else None
             notes.append(f"{target.name}: column {names[canonical]} not found ({canonical} blank)")
             continue
-        out[canonical] = frame[header]
-        if canonical == "path_length_cm" and header != names[canonical][0]:
+        # The v2 name first; a row where it is empty takes the 8.1 name's value (a report that
+        # mixes summaries written by both versions has each metric in one column or the other).
+        values = frame[present[0]].copy()
+        for header in present[1:]:
+            empty = values.map(_is_missing)
+            usable = empty & ~frame[header].map(_is_missing)
+            if usable.any():
+                values = values.where(~usable, frame[header])
+                notes.append(_fallback_note(target.name, canonical, header, int(usable.sum())))
+        out[canonical] = values
+        if canonical == "path_length_cm" and present[0] != names[canonical][0]:
             notes.append(
-                f"{target.name}: the path length is '{header}' (START -> entry), not the whole "
-                "trial's: the lab's distance may cover more (a v2 report has "
-                "barnes_trial_path_length_cm)."
+                _fallback_note(target.name, canonical, present[0], int(values.notna().sum()))
             )
     app = coerce_app_frame(out)
     app, trial_notes = derive_identity(app, match, label=target.name)
     app, censor_notes = derive_censoring(app, ceiling_s=max_trial_s, label=target.name)
     return app, [*notes, *trial_notes, *censor_notes]
+
+
+def _fallback_note(file_name: str, canonical: str, header: str, rows: int) -> str:
+    """How many rows of ``canonical`` came from the 8.1 column ``header`` instead of the v2 one."""
+    if canonical == "path_length_cm":
+        return (
+            f"{file_name}: {canonical}: {rows} row(s) have only '{header}' (START -> entry), not "
+            "the whole trial's path; a v2 report has barnes_trial_path_length_cm."
+        )
+    return (
+        f"{file_name}: {canonical}: {rows} row(s) filled from '{header}' "
+        "(the 8.1 name; the v2 column was empty there)."
+    )
 
 
 def coerce_app_frame(frame: pd.DataFrame) -> pd.DataFrame:
