@@ -9216,6 +9216,10 @@ _load_registry()"
     tests:
       - tests/coordinators/test_sequential_processing_coordinator.py
     mutations:
+      - id: case-sensitive-on-windows
+        description: "no Windows, a trajetoria do proprio video com outra caixa vira de outro video"
+        find: "flags = re.IGNORECASE if _CASE_INSENSITIVE_NAMES else 0"
+        replace: "flags = 0"
       - id: shared-folder-processed
         description: "um aquario numa pasta de outro video volta a ser processado (e sobrescreve o relatorio)"
         find: |-

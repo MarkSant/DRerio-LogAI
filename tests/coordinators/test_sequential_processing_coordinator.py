@@ -517,3 +517,25 @@ def test_the_summary_numbers_failed_aquariums_from_one(coordinator):
         if call.args[0].type.name == "UI_SHOW_WARNING"
     ]
     assert "Failures: 1, 3" in event.data["message"]
+
+
+@pytest.mark.parametrize("windows", [True, False])
+def test_the_own_video_name_ignores_case_only_on_windows(monkeypatch, windows):
+    """Re-review #3: Windows file names are case-insensitive, and the registry check
+    beside it compares with ``normcase``; the name rule must agree."""
+    from zebtrack.coordinators import sequential_processing_coordinator as module
+
+    monkeypatch.setattr(module, "_CASE_INSENSITIVE_NAMES", windows)
+    own = SequentialProcessingCoordinator._own_video_trajectory("/in/vid.MP4")
+
+    assert own.fullmatch("3_CoordMovimento_vid_aq2.parquet")
+    assert bool(own.fullmatch("3_CoordMovimento_VID_aq1.parquet")) is windows
+    assert own.fullmatch("3_CoordMovimento_VID-2_aq1.parquet") is None
+
+
+def test_the_case_rule_is_the_platforms():
+    import os
+
+    from zebtrack.coordinators import sequential_processing_coordinator as module
+
+    assert module._CASE_INSENSITIVE_NAMES is (os.name == "nt")

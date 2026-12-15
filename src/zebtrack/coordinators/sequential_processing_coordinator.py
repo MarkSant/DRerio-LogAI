@@ -35,6 +35,10 @@ if TYPE_CHECKING:
 
 log = structlog.get_logger()
 
+#: Windows file names are case-insensitive: the own-video trajectory rule then
+#: ignores case too, agreeing with the ``normcase`` path comparison beside it.
+_CASE_INSENSITIVE_NAMES = os.name == "nt"
+
 
 class SequentialProcessingCoordinator(BaseCoordinator):
     """Coordinator for sequential multi-aquarium processing.
@@ -495,7 +499,8 @@ class SequentialProcessingCoordinator(BaseCoordinator):
         """The name of a trajectory THIS video wrote, whichever aquarium:
         ``3_CoordMovimento_<stem>_aq<N>.parquet`` (use with ``fullmatch``)."""
         stem = re.escape(Path(str(video_path)).stem)
-        return re.compile(rf"3_CoordMovimento_{stem}_aq\d+\.parquet")
+        flags = re.IGNORECASE if _CASE_INSENSITIVE_NAMES else 0
+        return re.compile(rf"3_CoordMovimento_{stem}_aq\d+\.parquet", flags)
 
     @staticmethod
     def _own_aquarium_trajectory(
