@@ -23,6 +23,8 @@ import pytest
 import yaml
 from tests.analysis.protocols.barnes.barnes_builders import FPS, BarnesTable, RatScript
 
+from zebtrack.analysis.protocols.barnes.contract import BarnesParams
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS_DIR = REPO_ROOT / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
@@ -3496,3 +3498,41 @@ def test_rows_where_toca_plus_fora_is_not_the_entry_latency_are_flagged_by_row(t
     assert "row 5 (day 1, trial 1)" in report
     for value in ("200", "90.0"):
         assert f" {value} " not in report.split("Rows where Toca")[1]
+
+
+# --- the analysis ceiling follows the mapping when --censor-at is not given ----------------------
+
+
+def _ceiling_mapping(tmp_path: Path, censor_at: float) -> bv.ValidationMapping:
+    csv = tmp_path / "lat.csv"
+    pd.DataFrame({"g": ["A"], "d": [1], "s": [1], "e": [30.0]}).to_csv(csv, index=False)
+    path = tmp_path / "m.yaml"
+    path.write_text(
+        "sheets:\n  latencies:\n    file: lat.csv\n"
+        f"    censor_at_s: {censor_at}\n"
+        "    columns: {group: g, day: d, subject: s, encounter_latency_s: e}\n",
+        encoding="utf-8",
+    )
+    return bv.load_mapping(path)
+
+
+def test_without_censor_at_the_analysis_ceiling_is_the_mappings(tmp_path):
+    root = tmp_path / "r"
+    _write_case(root)
+    mapping = _ceiling_mapping(tmp_path, 180.0)
+    parser = bv._build_parser()
+    base = ["--mapping", "m.yaml", "--results-root", str(root), "--out", "o"]
+
+    from_mapping = bv._recomputer_from(parser.parse_args(["recompute", *base]), mapping)
+    explicit = bv._recomputer_from(
+        parser.parse_args(["recompute", *base, "--censor-at", "200"]),
+        bv._with_ceiling(mapping, 200.0),
+    )
+    no_mapping = bv._recomputer_from(parser.parse_args(["recompute", *base]), None)
+
+    with from_mapping, explicit, no_mapping:
+        assert from_mapping.base_params["max_trial_s"] == 180.0
+        assert any("closes at 180 s" in n for n in from_mapping.notes)
+        assert explicit.base_params["max_trial_s"] == 200.0
+        # no mapping, no flag: the project's own max_trial_s is left alone
+        assert no_mapping.base_params["max_trial_s"] == BarnesParams().max_trial_s

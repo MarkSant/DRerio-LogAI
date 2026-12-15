@@ -4185,6 +4185,10 @@ def _recomputer_from(
     if not cases:
         raise ValidationInputError(f"no 3_CoordMovimento_* trajectories under {args.results_root}")
     ceiling = args.censor_at
+    if ceiling is None and mapping is not None and "latencies" in mapping.sheets:
+        # the lab's own ceiling (the mapping's, already replaced by --censor-at when given) is
+        # where the trial ends: errors, strategy and quadrant times must stop there too
+        ceiling = mapping.sheets["latencies"].censor_at_s
     recomputer = Recomputer(
         cases,
         project_data=_load_project(args.project),
