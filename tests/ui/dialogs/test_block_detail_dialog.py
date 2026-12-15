@@ -1072,14 +1072,25 @@ def test_a_gap_in_the_recorded_trials_is_filled_first(tmp_path):
     assert dialog._next_trial_for("1") == 2
 
 
-def test_start_session_asks_for_the_next_trial_of_the_subject(tmp_path):
+def test_start_session_does_not_send_a_trial_the_coordinator_cannot_take(tmp_path):
+    """The live start path has no ``trial`` parameter until S5 adds it with the call."""
+    import inspect
+
+    from zebtrack.coordinators.live_camera_session_coordinator import (
+        LiveCameraSessionCoordinator,
+    )
+
     dialog = _lab_block(tmp_path, trials=True, subjects=3)
     coordinator = _started(dialog)
 
     with patch("zebtrack.ui.dialogs.block_detail_dialog.messagebox.showerror"):
         dialog.start_session("2")
 
-    assert coordinator.start_live_project_session.call_args.kwargs["trial"] == 3
+    sent = set(coordinator.start_live_project_session.call_args.kwargs)
+    accepted = set(
+        inspect.signature(LiveCameraSessionCoordinator.start_live_project_session).parameters
+    )
+    assert sent <= accepted
 
 
 def test_start_session_without_trials_has_no_trial_argument(tmp_path):

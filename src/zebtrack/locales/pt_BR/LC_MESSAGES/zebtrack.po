@@ -17097,11 +17097,6 @@ msgid "Partially recorded"
 msgstr "Parcialmente gravado"
 
 #: src/zebtrack/ui/dialogs/block_detail_dialog.py
-#, python-brace-format
-msgid "▶️ Start {trial}"
-msgstr "▶️ Iniciar {trial}"
-
-#: src/zebtrack/ui/dialogs/block_detail_dialog.py
 msgid "Trial"
 msgstr "Tentativa"
 

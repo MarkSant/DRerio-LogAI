@@ -9566,10 +9566,6 @@ _load_registry()"
         description: "a pasta Tentativa_N deixa de dizer a tentativa de uma sessao antiga"
         find: "from_folder = trial_policy.parse_trial_dirname(part)"
         replace: "from_folder = None"
-      - id: trial-argument-sent-without-trials
-        description: "a gravacao de um projeto sem tentativas passa a mandar trial=None"
-        find: 'trial_kwargs: dict[str, Any] = {} if next_trial is None else {"trial": next_trial}'
-        replace: 'trial_kwargs: dict[str, Any] = {"trial": next_trial}'
       - id: trial-column-always-added
         description: "o conjunto de dados sem tentativas ganha uma coluna trial vazia"
         find: |-

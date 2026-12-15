@@ -765,14 +765,9 @@ class BlockDetailDialog(Toplevel):
                 command=lambda: self.view_results(subject),
             ).pack(side="right", padx=5, pady=10)
         if not is_completed:
-            next_trial = self._next_trial_for(subject)
             Button(
                 row,
-                text=(
-                    _("▶️ Start {trial}").format(trial=trial_view.trial_title(next_trial))
-                    if next_trial is not None
-                    else _("▶️ Start")
-                ),
+                text=_("▶️ Start"),
                 command=lambda: self.start_session(subject),
             ).pack(side="right", padx=5, pady=10)
             Button(
@@ -1267,8 +1262,7 @@ class BlockDetailDialog(Toplevel):
         duration_s = resolve_session_duration(
             self._project_data(), self.day_num, self.group_name, subject
         )
-        # The next trial of this subject, only in a project that declares trials; without
-        # them the call below has exactly the arguments it always had.
+        # The trial this start would record, for the log only (see the call below).
         next_trial = self._next_trial_for(subject)
 
         log.info(
@@ -1290,10 +1284,8 @@ class BlockDetailDialog(Toplevel):
             # Close dialog first so it doesn't block
             self.destroy()
 
-            # Start the live project session
-            # ``trial`` is passed only when there is one: the start path of a project
-            # without trials keeps the call it always had.
-            trial_kwargs: dict[str, Any] = {} if next_trial is None else {"trial": next_trial}
+            # Start the live project session. The trial is NOT passed yet: the live start
+            # path takes no ``trial`` argument until S5 adds it together with this call.
             success = self.session_coordinator.start_live_project_session(
                 day=self.day_num,
                 group=str(self.group_name),
@@ -1301,7 +1293,6 @@ class BlockDetailDialog(Toplevel):
                 duration_s=duration_s,
                 camera_index_override=override_index,
                 camera_friendly_name_override=override_name,
-                **trial_kwargs,
             )
 
             if not success:
