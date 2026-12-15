@@ -8,7 +8,8 @@ here stops, reports it and waits. Decision record:
 **The rule above every other one: a project that declares no trials produces byte-identical
 output to today's.** The characterisation net (§11) is how that is checked; a difference on a
 no-trial golden blocks the merge. The only golden that changes on purpose is
-`barnes_project.json`, in S6.
+`barnes_project.json`, in S6. The goldens are the ones at the end of S0 (`fb0c5f19`), which
+already include the S0 fixes of the existing bugs (INVENTORY §9).
 
 ## 1. Vocabulary
 
@@ -20,8 +21,8 @@ no-trial golden blocks the merge. The only golden that changes on purpose is
 | Report aggregation choices | report aggregation | `report_aggregation` | "Agregação dos relatórios" |
 
 The Barnes "attempts to the target" metric (§6) is a different thing (holes visited before the
-target, within ONE trial). Its pt_BR label must not say "Tentativa" (see open question Q3 in
-the S0 report); its key stays `attempts_to_target`.
+target, within ONE trial). Its pt_BR label is "Buracos até o alvo" (decided in S0, Q3,
+`01505484`), never "Tentativa"; its key stays `attempts_to_target`.
 
 A trial is a property of the **video** (of the recording session), not of the aquarium: in a
 multi-aquarium video every aquarium has the same trial number.
@@ -196,13 +197,14 @@ trajectory parent > resolver); only the resolver branch learns the trial.
 The trial is the video's; each aquarium's own `Sujeito_*` folder gets it:
 
 ```text
-<project>/<stem>/Grupo_CTRL/Dia_01/Sujeito_1/Tentativa_2/3_CoordMovimento_<stem>_aquarium_1.parquet
+<project>/Grupo_CTRL/Dia_01/Sujeito_01/Tentativa_2/3_CoordMovimento_<stem>_aquarium_1.parquet
 ```
 
 The worker's rule (`processing_worker.py:1297-1320`) and the sequential path
 (`sequential_processing_coordinator.py:240`) append `trial_dirname(trial)` when the task carries a
-trial. Their existing quirks (`Sujeito_1` unpadded, nested under `<stem>/`, INVENTORY B7) are
-**not** fixed in passing: that would change the no-trial golden.
+trial. Since S0 (INVENTORY B1/B7, `82ef7fd2`) both modes take the aquarium folders from one
+rule, `_WorkerProcess._aquarium_output_folders` (the project's `Grupo_X/Dia_YY/Sujeito_Z`); the
+trial is appended there, nowhere else.
 
 ### 3.5 Live project
 
@@ -257,14 +259,14 @@ override exists in this task.
   columns back (the app only opens `latest_unified_run.json`), but the lab's R / GraphPad
   scripts and the characterisation goldens pin the column set, and the plan says "if in doubt,
   only with trials on".
-- Position: right after `day` in the priority order (S3 also states, in code, the order it
-  really wants; INVENTORY B12).
+- Position: right after `day` in `_unified_report_mixin._IDENTITY_LEAD`, the order the table
+  has led with since S0 (`group_id, subject, day, experiment_id, aquarium_id,
+  is_multi_aquarium`; INVENTORY B12).
 - Display name: through the existing display mapping, like `subject` (English "Trial", pt_BR
   "Tentativa").
-- `Descriptive Stats` (today's sheet) excludes identity columns explicitly — `group_id`,
-  `subject`, `day`, `trial`, `aquarium_id`, `experiment_id` — **only in the trials branch**. In a
-  no-trial project the sheet stays as it is today, quirks included (INVENTORY B5): fixing them is
-  a separate, deliberate golden change.
+- `Descriptive Stats` already excludes identity columns in every project since S0
+  (`_NON_METRIC_COLUMNS`, INVENTORY B5); `trial` joins that set, so the no-trial sheet does not
+  change.
 
 ### 5.2 `project_data["report_aggregation"]`
 
@@ -291,7 +293,8 @@ override exists in this task.
   that field, never raises (same contract as `session_duration_resolver`).
 - `per_animal_statistic` ∈ `mean | median | best | first | last`. `first` / `last` follow the
   trial number. `best` needs a direction per metric: `aggregation_policy.METRIC_DIRECTIONS`
-  (latencies, errors, path length: lower is better; time in the target quadrant: higher). A
+  (latencies, errors, path length: lower is better; time in the target quadrant: higher;
+  confirmed by the user in S0, Q2). A
   metric without a direction gets no "best" value, and a note in the `Notes` sheet says which.
 - `ci95` is the t-based interval of the mean over animals (`scipy.stats.t`, already a
   dependency); with n < 2 the interval is empty.
