@@ -17042,6 +17042,19 @@ msgstr ""
 "{folder}\n"
 "Dois vídeos com o mesmo grupo, dia e sujeito sobrescreveriam ali o relatório um do outro. Dê a este aquário um grupo, dia ou sujeito próprio nas zonas, ou processe o vídeo no modo paralelo."
 
+#: src/zebtrack/coordinators/sequential_processing_coordinator.py
+#, python-brace-format
+msgid ""
+"\n"
+"\n"
+"Aquarium {number} was not processed: its folder could not be read ({error}):\n"
+"{folder}"
+msgstr ""
+"\n"
+"\n"
+"O aquário {number} não foi processado: a pasta dele não pôde ser lida ({error}):\n"
+"{folder}"
+
 #~ msgid "Detector parameters updated."
 #~ msgstr "Parâmetros do detector atualizados."
 

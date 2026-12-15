@@ -317,7 +317,7 @@ def test_an_aquarium_whose_folder_holds_another_videos_results_is_refused(
     coordinator.detector_service.configure_zones.assert_not_called()
     assert ctx["failed"] == [0]
     assert ctx["current_index"] == 1
-    assert ctx["refused"] == [(0, str(folder), ["3_CoordMovimento_DAY1_aq1.parquet"])]
+    assert ctx["refused"] == [(0, str(folder), ["3_CoordMovimento_DAY1_aq1.parquet"], None)]
     mock_next.assert_called_once()
     assert (folder / "4_Relatorio_CTRL_1_Dia1.docx").read_bytes() == b"r"
 
@@ -373,7 +373,7 @@ def test_the_summary_says_why_an_aquarium_was_refused(coordinator):
         "video_path": "DAY2.mp4",
         "completed": [1],
         "failed": [0],
-        "refused": [(0, "/p/Grupo_CTRL/Dia_01/Sujeito_01", ["DAY1.mp4"])],
+        "refused": [(0, "/p/Grupo_CTRL/Dia_01/Sujeito_01", ["DAY1.mp4"], None)],
     }
 
     coordinator._finalize_sequential_processing()
@@ -441,3 +441,60 @@ def test_a_video_whose_stem_only_starts_like_this_one_is_still_foreign(coordinat
         "3_CoordMovimento_VID-2_aq1.parquet",
         "3_CoordMovimento_VID_aq1_extra.parquet",
     ]
+
+
+@patch(
+    "zebtrack.coordinators.sequential_processing_coordinator.SequentialProcessingCoordinator._process_next_aquarium_in_sequence"
+)
+@patch("zebtrack.core.video.processing_worker.ProcessingWorker")
+def test_an_unreadable_aquarium_folder_fails_that_aquarium_and_the_run_goes_on(
+    mock_worker_class, mock_next, coordinator, tmp_path, monkeypatch
+):
+    """Hub review #8: an OSError while checking the folder escaped, so the next
+    aquarium never started and ``_finalize_sequential_processing`` never ran
+    (``is_processing`` stayed True)."""
+    from pathlib import Path
+
+    folder = tmp_path / "Sujeito_01"
+    folder.mkdir()
+    real_iterdir = Path.iterdir
+
+    def iterdir(self):
+        if self == folder:
+            raise PermissionError("denied")
+        return real_iterdir(self)
+
+    monkeypatch.setattr(Path, "iterdir", iterdir)
+    coordinator.project_manager.resolve_results_directory.return_value = folder
+    coordinator.project_manager.get_all_videos.return_value = []
+    coordinator.root = None
+    aquarium, ctx = _aquarium_ctx("/in/VID.mp4")
+
+    with patch("cv2.VideoCapture"):
+        coordinator._start_single_aquarium_for_sequential(aquarium, ctx)
+
+    mock_worker_class.assert_not_called()
+    assert ctx["failed"] == [0] and ctx["current_index"] == 1
+    assert ctx["refused"] == [(0, str(folder), [], "denied")]
+    mock_next.assert_called_once()
+
+
+def test_the_summary_says_an_aquarium_folder_could_not_be_read(coordinator):
+    coordinator._sequential_context = {
+        "video_path": "VID.mp4",
+        "completed": [],
+        "failed": [0],
+        "refused": [(0, "/p/Sujeito_01", [], "denied")],
+    }
+
+    coordinator._finalize_sequential_processing()
+
+    (event,) = [
+        call.args[0]
+        for call in coordinator.event_bus.publish.call_args_list
+        if call.args[0].type.name == "UI_SHOW_WARNING"
+    ]
+    message = event.data["message"]
+    assert "Aquarium 1 was not processed: its folder could not be read (denied)" in message
+    assert "/p/Sujeito_01" in message
+    assert "another video" not in message

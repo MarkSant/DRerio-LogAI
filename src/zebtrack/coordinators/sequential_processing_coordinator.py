@@ -251,7 +251,16 @@ class SequentialProcessingCoordinator(BaseCoordinator):
                 metadata=aq_metadata,
             )
         )
-        foreign = self._foreign_aquarium_results(video_path, aq_id, results_dir)
+        try:
+            foreign = self._foreign_aquarium_results(video_path, aq_id, results_dir)
+        except OSError as exc:
+            # Unreadable folder: this aquarium fails with the reason, and the run
+            # goes on (an escaping error never reached the finalizer, which left
+            # ``is_processing`` True).
+            self._refuse_shared_aquarium_folder(
+                aq_id, video_path, results_dir, [], ctx, error=str(exc) or type(exc).__name__
+            )
+            return
         if foreign:
             self._refuse_shared_aquarium_folder(aq_id, video_path, results_dir, foreign, ctx)
             return
@@ -455,22 +464,28 @@ class SequentialProcessingCoordinator(BaseCoordinator):
         results_dir: Path | str,
         foreign: list[str],
         ctx: dict[str, Any],
+        *,
+        error: str | None = None,
     ) -> None:
         """Skip an aquarium whose folder belongs to another video, and move on.
 
         Nothing is written: processing it would overwrite the other video's
-        report. The aquarium counts as failed, and the end-of-run summary says
-        why and how to fix it.
+        report. The same happens when the folder cannot be read (``error``): it
+        cannot be told free. The aquarium counts as failed, and the end-of-run
+        summary says why and how to fix it.
         """
         log.warning(
-            "processing_coordinator.sequential.shared_aquarium_folder_refused",
+            "processing_coordinator.sequential.shared_aquarium_folder_refused"
+            if error is None
+            else "processing_coordinator.sequential.aquarium_folder_unreadable",
             aquarium_id=aq_id,
             video=str(video_path),
             results_dir=str(results_dir),
             foreign=foreign,
+            error=error,
         )
         ctx["failed"].append(aq_id)
-        ctx.setdefault("refused", []).append((aq_id, str(results_dir), list(foreign)))
+        ctx.setdefault("refused", []).append((aq_id, str(results_dir), list(foreign), error))
         ctx["current_index"] += 1
         if self.root:
             self.root.after(100, self._process_next_aquarium_in_sequence)
@@ -674,7 +689,13 @@ class SequentialProcessingCoordinator(BaseCoordinator):
         )
         if failed:
             msg += _("\n\n❌ Failures: {names}").format(names=", ".join(str(f) for f in failed))
-        for aq_id, folder, foreign in ctx.get("refused", []):
+        for aq_id, folder, foreign, error in ctx.get("refused", []):
+            if error is not None:
+                msg += _(
+                    "\n\nAquarium {number} was not processed: its folder could not be "
+                    "read ({error}):\n{folder}"
+                ).format(number=aq_id + 1, error=error, folder=folder)
+                continue
             msg += _(
                 "\n\nAquarium {number} was not processed: its folder already holds the "
                 "results of another video ({others}):\n{folder}\nTwo videos with the same "

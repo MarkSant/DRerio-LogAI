@@ -9212,10 +9212,22 @@ _load_registry()"
         description: "um homonimo de outro dia registrado na pasta deixa de ser visto"
         find: "if _same(other.get(\"results_dir\")) or any(_same(f) for f in folders):"
         replace: "if _same(other.get(\"results_dir\")):"
+      - id: unreadable-folder-escapes
+        description: "uma pasta de aquario ilegivel volta a escapar e trava a corrida sequencial"
+        find: "        except OSError as exc:\n            # Unreadable folder"
+        replace: "        except ValueError as exc:\n            # Unreadable folder"
+      - id: unreadable-reason-hidden
+        description: "o resumo diz que a pasta e de outro video quando ela so nao pode ser lida"
+        find: |-
+          if error is not None:
+                          msg += _(
+        replace: |-
+          if False:
+                          msg += _(
       - id: reason-not-shown
         description: "o resumo final deixa de dizer por que o aquario foi recusado"
-        find: 'for aq_id, folder, foreign in ctx.get("refused", []):'
-        replace: "for aq_id, folder, foreign in []:"
+        find: 'for aq_id, folder, foreign, error in ctx.get("refused", []):'
+        replace: "for aq_id, folder, foreign, error in []:"
   batch_sequential_explosion_trial:
     source: src/zebtrack/coordinators/video_processing_coordinator.py
     tests:
