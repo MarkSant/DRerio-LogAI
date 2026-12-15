@@ -1707,6 +1707,23 @@ class BlockDetailDialog(Toplevel):
                     )
                 )
 
+        planned_trials = self._trials_per_day()
+        missing = self._subjects_missing_trials(parsed_summary_files, planned_trials)
+        if missing and planned_trials is not None:
+            document.add_paragraph(
+                _(
+                    "NOTE — these animals have not recorded every trial, so their "
+                    "per-animal means cover fewer trials than the others: {animals}."
+                ).format(
+                    animals=", ".join(
+                        _("{animal} ({done} of {total})").format(
+                            animal=subject, done=done, total=planned_trials
+                        )
+                        for subject, done in missing
+                    )
+                )
+            )
+
         document.add_heading(_("Sessions included"), level=2)
         with_trial = any(len(item) > 2 for item in parsed_summary_files)
         session_table = document.add_table(rows=1, cols=3 if with_trial else 2)
@@ -1741,6 +1758,29 @@ class BlockDetailDialog(Toplevel):
         self._render_block_notes_section(document, subjects_in_report)
 
         document.save(str(path))
+
+    @staticmethod
+    def _subjects_missing_trials(
+        parsed_summary_files: list[tuple], planned_trials: int | None
+    ) -> list[tuple[str, int]]:
+        """``(animal, trials recorded)`` for each animal with fewer than the planned trials.
+
+        Counted by DISTINCT trial (two sessions of trial 1 are one trial). Empty without a
+        declared number of trials, and a session without a trial number counts for none.
+        """
+        # Without a declared plan, or when no session carries a trial, there is nothing to miss.
+        if planned_trials is None or not any(len(item) > 2 for item in parsed_summary_files):
+            return []
+        done: dict[str, set[int]] = {}
+        for item in parsed_summary_files:
+            trials = done.setdefault(str(item[0]), set())
+            if len(item) > 2 and item[2] is not None:
+                trials.add(item[2])
+        return [
+            (subject, len(trials))
+            for subject, trials in done.items()
+            if len(trials) < planned_trials
+        ]
 
     @staticmethod
     def _subjects_with_repeated_sessions(parsed_summary_files: list[tuple]) -> list[str]:

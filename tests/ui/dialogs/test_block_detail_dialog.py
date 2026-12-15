@@ -1185,3 +1185,45 @@ def test_a_generic_block_note_does_not_talk_about_barnes(tmp_path):
     assert "more than one session in the same trial" in text
     assert "summary table averages them per animal" in text
     assert "Barnes" not in text
+
+
+def _word_of(dialog, tmp_path):
+    files = dialog._collect_partial_report_summary_files(
+        dialog._get_completed_subjects_for_partial_report()
+    )
+    all_data, unified, parsed = dialog._build_partial_report_dataset(files)
+    out = tmp_path / "partial.docx"
+    dialog._write_partial_report_word(out, "partial.xlsx", parsed, all_data, unified)
+    return _word_text(out)
+
+
+def test_the_report_names_the_animals_that_are_missing_trials(tmp_path):
+    dialog = _lab_block(tmp_path, trials=True, subjects=3, recorded={"1": [1, 2, 3], "2": [1, 2]})
+
+    text = _word_of(dialog, tmp_path)
+
+    note = next(line for line in text.splitlines() if "have not recorded every trial" in line)
+    assert "2 (2 of 3)" in note
+    assert "1 (" not in note  # the complete animal is not named
+
+
+def test_a_block_with_every_trial_recorded_has_no_incomplete_note(tmp_path):
+    dialog = _lab_block(
+        tmp_path, trials=True, subjects=2, recorded={"1": [1, 2, 3], "2": [1, 2, 3]}
+    )
+
+    assert "have not recorded every trial" not in _word_of(dialog, tmp_path)
+
+
+def test_a_block_without_trials_has_no_incomplete_note(tmp_path):
+    dialog = _lab_block(tmp_path, trials=False, subjects=2)
+
+    assert "have not recorded every trial" not in _word_of(dialog, tmp_path)
+
+
+def test_missing_trials_are_counted_by_distinct_trial_not_by_session(tmp_path):
+    parsed = [("2", tmp_path / "a.xlsx", 1), ("2", tmp_path / "b.xlsx", 1)]  # trial 1 twice
+
+    assert BlockDetailDialog._subjects_missing_trials(parsed, 3) == [("2", 1)]
+    assert BlockDetailDialog._subjects_missing_trials(parsed, None) == []
+    assert BlockDetailDialog._subjects_missing_trials([("2", tmp_path / "a.xlsx")], 3) == []

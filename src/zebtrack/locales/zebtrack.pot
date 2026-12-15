@@ -14581,3 +14581,13 @@ msgstr ""
 #: src/zebtrack/ui/dialogs/block_detail_dialog.py
 msgid "In the Barnes Maze tables each of these sessions is listed on its own line, and the block means, standard errors and sheets count every session as a separate observation, so these animals weigh more than the others."
 msgstr ""
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+#, python-brace-format
+msgid "NOTE — these animals have not recorded every trial, so their per-animal means cover fewer trials than the others: {animals}."
+msgstr ""
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+#, python-brace-format
+msgid "{animal} ({done} of {total})"
+msgstr ""

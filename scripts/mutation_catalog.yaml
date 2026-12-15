@@ -9590,6 +9590,14 @@ _load_registry()"
         description: "um bloco generico passa a receber a nota sobre as tabelas do Barnes"
         find: "if is_barnes_frame(unified_df):"
         replace: "if True:"
+      - id: missing-trials-counted-by-session
+        description: "dois videos da mesma tentativa passam a contar como duas tentativas gravadas"
+        find: "            (subject, len(trials))\n"
+        replace: "            (subject, len(trials) + 1)\n"
+      - id: complete-animal-named-as-incomplete
+        description: "o animal com todas as tentativas passa a ser listado como incompleto"
+        find: "            if len(trials) < planned_trials\n"
+        replace: "            if len(trials) <= planned_trials\n"
       - id: view-results-opens-the-trial-folder
         description: "Ver resultados abre a pasta de uma tentativa em vez da do sujeito"
         find: "parent.parent\n"
