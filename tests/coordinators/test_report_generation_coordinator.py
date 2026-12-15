@@ -1287,6 +1287,54 @@ class TestOneCoordinateSpace:
         summary = pd.read_parquet(video["parquet_files"]["summary"]).iloc[0]
         assert summary["time_in_Canto_s"] == pytest.approx(10.0, abs=0.2)
 
+    @pytest.mark.parametrize(
+        ("video_extra", "expected"),
+        [
+            # Live session: the coordinator's ``day{d}_{g}_{s}`` id lives in the metadata.
+            ({"metadata": {"group": "CTRL", "experiment_id": "day1_CTRL_1"}}, "day1_CTRL_1"),
+            ({"experiment_id": "stored_id", "metadata": {"group": "CTRL"}}, "stored_id"),
+            ({"metadata": {"group": "CTRL"}}, "exp1"),
+        ],
+    )
+    def test_the_summary_names_its_experiment(
+        self, mock_project_manager, tmp_path, video_extra, expected
+    ):
+        """The metadata lookup returns group/day/subject but no ``experiment_id``,
+        so every summary said ``unknown`` (INVENTORY B4)."""
+        df = _animal_in_the_corner()
+        trajectory = tmp_path / "3_CoordMovimento_exp1.parquet"
+        df.to_parquet(trajectory)
+        mock_project_manager.project_data = {
+            "calibration": {"aquarium_width_cm": 20, "aquarium_height_cm": 20}
+        }
+        mock_project_manager.resolve_results_directory.return_value = str(tmp_path)
+        mock_project_manager.get_metadata_for_experiment.return_value = {
+            "group": "CTRL",
+            "day": 1,
+            "subject": "1",
+        }
+        coordinator = _real_coordinator(mock_project_manager)
+        coordinator._resolve_summary_zone_data = MagicMock(
+            return_value=SimpleNamespace(
+                polygon=_OFFSET_ARENA,
+                roi_polygons=[_CORNER_ROI],
+                roi_names=["Canto"],
+                roi_colors=[],
+            )
+        )
+        video: dict[str, Any] = {"parquet_files": {"trajectory": str(trajectory)}, **video_extra}
+
+        status, *_rest = coordinator._process_standard_summary_video(
+            video, "exp1", str(tmp_path / "v.mp4"), coordinator.settings, ["Canto"]
+        )
+
+        assert status == "completed"
+        summary = pd.read_parquet(video["parquet_files"]["summary"])
+        assert summary["experiment_id"].tolist() == [expected]
+        # One vocabulary: no legacy Portuguese ROI column next to the English one (B6).
+        assert not [c for c in summary.columns if c.startswith(("tempo_no_", "entradas_no_"))]
+        assert summary["entries_in_Canto"].notna().all()
+
     def test_the_window_gets_the_masks_in_the_space_of_its_df(self, coordinator, tmp_path):
         """``RoiInside`` with ``seg_overlap`` must compare like the report does (#640)."""
         from shapely import wkb

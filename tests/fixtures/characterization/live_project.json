@@ -248,6 +248,7 @@
      "group_display_name",
      "subject",
      "subject_id",
+     "experiment_id",
      "total_distance_cm",
      "mean_speed_cm_s",
      "median_speed_cm_s",
@@ -307,18 +308,7 @@
      "window_start_s",
      "window_stop_s",
      "window_duration_s",
-     "window_reason",
-     "experiment_id",
-     "tempo_no_Esquerda_s",
-     "percentual_tempo_no_Esquerda",
-     "entradas_no_Esquerda",
-     "saidas_do_Esquerda",
-     "latencia_para_Esquerda_s",
-     "distancia_no_Esquerda_cm",
-     "velocidade_media_no_Esquerda_cm_s",
-     "episodios_congelamento_no_Esquerda",
-     "duracao_total_congelamento_no_Esquerda_s",
-     "cor_roi_Esquerda"
+     "window_reason"
     ],
     "rows": 1,
     "values": {
@@ -326,7 +316,7 @@
       "Dia_1"
      ],
      "experiment_id": [
-      "unknown"
+      "day1_CTRL_1"
      ],
      "group": [
       "CTRL"
@@ -424,6 +414,7 @@
      "group_display_name",
      "Subject",
      "subject_id",
+     "Experiment ID",
      "Total Distance (cm)",
      "Mean Speed (cm/s)",
      "Median Speed (cm/s)",
@@ -483,18 +474,7 @@
      "Analysis Window Start (s)",
      "Analysis Window Stop (s)",
      "Analysis Window Duration (s)",
-     "Analysis Window End Reason",
-     "Experiment ID",
-     "tempo_no_Esquerda_s",
-     "percentual_tempo_no_Esquerda",
-     "entradas_no_Esquerda",
-     "saidas_do_Esquerda",
-     "Latency to latencia_para_Esquerda (s)",
-     "distancia_no_Esquerda_cm",
-     "velocidade_media_no_Esquerda_cm_s",
-     "episodios_congelamento_no_Esquerda",
-     "duracao_total_congelamento_no_Esquerda_s",
-     "cor_roi_Esquerda"
+     "Analysis Window End Reason"
     ],
     "rows": 1,
     "values": {
@@ -502,7 +482,7 @@
       "Dia_1"
      ],
      "Experiment ID": [
-      "live_<TS>"
+      "day1_CTRL_1"
      ],
      "Group": [
       "CTRL"
@@ -524,6 +504,7 @@
      "group_display_name",
      "subject",
      "subject_id",
+     "experiment_id",
      "total_distance_cm",
      "mean_speed_cm_s",
      "median_speed_cm_s",
@@ -583,18 +564,7 @@
      "window_start_s",
      "window_stop_s",
      "window_duration_s",
-     "window_reason",
-     "experiment_id",
-     "tempo_no_Esquerda_s",
-     "percentual_tempo_no_Esquerda",
-     "entradas_no_Esquerda",
-     "saidas_do_Esquerda",
-     "latencia_para_Esquerda_s",
-     "distancia_no_Esquerda_cm",
-     "velocidade_media_no_Esquerda_cm_s",
-     "episodios_congelamento_no_Esquerda",
-     "duracao_total_congelamento_no_Esquerda_s",
-     "cor_roi_Esquerda"
+     "window_reason"
     ],
     "rows": 1,
     "values": {
@@ -602,7 +572,7 @@
       "Dia_1"
      ],
      "experiment_id": [
-      "live_<TS>"
+      "day1_CTRL_1"
      ],
      "group_display_name": [
       "CTRL"
@@ -630,6 +600,7 @@
        "group_display_name",
        "Subject",
        "subject_id",
+       "Experiment ID",
        "Total Distance (cm)",
        "Mean Speed (cm/s)",
        "Median Speed (cm/s)",
@@ -689,18 +660,7 @@
        "Analysis Window Start (s)",
        "Analysis Window Stop (s)",
        "Analysis Window Duration (s)",
-       "Analysis Window End Reason",
-       "Experiment ID",
-       "tempo_no_Esquerda_s",
-       "percentual_tempo_no_Esquerda",
-       "entradas_no_Esquerda",
-       "saidas_do_Esquerda",
-       "Latency to latencia_para_Esquerda (s)",
-       "distancia_no_Esquerda_cm",
-       "velocidade_media_no_Esquerda_cm_s",
-       "episodios_congelamento_no_Esquerda",
-       "duracao_total_congelamento_no_Esquerda_s",
-       "cor_roi_Esquerda"
+       "Analysis Window End Reason"
       ],
       "rows": 2
      },
@@ -912,22 +872,7 @@
        "unobserved_time_s_std",
        "unobserved_time_s_count",
        "unobserved_time_s_min",
-       "unobserved_time_s_max",
-       "entradas_no_Esquerda_mean",
-       "entradas_no_Esquerda_std",
-       "entradas_no_Esquerda_count",
-       "entradas_no_Esquerda_min",
-       "entradas_no_Esquerda_max",
-       "saidas_do_Esquerda_mean",
-       "saidas_do_Esquerda_std",
-       "saidas_do_Esquerda_count",
-       "saidas_do_Esquerda_min",
-       "saidas_do_Esquerda_max",
-       "episodios_congelamento_no_Esquerda_mean",
-       "episodios_congelamento_no_Esquerda_std",
-       "episodios_congelamento_no_Esquerda_count",
-       "episodios_congelamento_no_Esquerda_min",
-       "episodios_congelamento_no_Esquerda_max"
+       "unobserved_time_s_max"
       ],
       "rows": 2
      }

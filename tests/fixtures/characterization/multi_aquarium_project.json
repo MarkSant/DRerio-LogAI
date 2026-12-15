@@ -565,17 +565,7 @@
      "window_start_s",
      "window_stop_s",
      "window_duration_s",
-     "window_reason",
-     "tempo_no_Esquerda_s",
-     "percentual_tempo_no_Esquerda",
-     "entradas_no_Esquerda",
-     "saidas_do_Esquerda",
-     "latencia_para_Esquerda_s",
-     "distancia_no_Esquerda_cm",
-     "velocidade_media_no_Esquerda_cm_s",
-     "episodios_congelamento_no_Esquerda",
-     "duracao_total_congelamento_no_Esquerda_s",
-     "cor_roi_Esquerda"
+     "window_reason"
     ],
     "rows": 1
    },
@@ -1044,17 +1034,7 @@
      "window_start_s",
      "window_stop_s",
      "window_duration_s",
-     "window_reason",
-     "tempo_no_Esquerda_s",
-     "percentual_tempo_no_Esquerda",
-     "entradas_no_Esquerda",
-     "saidas_do_Esquerda",
-     "latencia_para_Esquerda_s",
-     "distancia_no_Esquerda_cm",
-     "velocidade_media_no_Esquerda_cm_s",
-     "episodios_congelamento_no_Esquerda",
-     "duracao_total_congelamento_no_Esquerda_s",
-     "cor_roi_Esquerda"
+     "window_reason"
     ],
     "rows": 1
    },

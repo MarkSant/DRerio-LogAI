@@ -154,9 +154,16 @@ class UnifiedReportMixin:
                     )
             else:
                 exp_id = entry.get("experiment_id") or os.path.splitext(os.path.basename(path))[0]
-                fresh_meta = self.project_manager.get_metadata_for_experiment(
-                    exp_id, video_path=path
+                fresh_meta = dict(
+                    self.project_manager.get_metadata_for_experiment(exp_id, video_path=path) or {}
                 )
+                # The id SHOWN in the report: a live session keeps the
+                # coordinator's ``day{d}_{g}_{s}`` in its metadata, and the
+                # report used to show the folder name ``live_<ts>`` (B4).
+                # ``exp_id`` stays the stem: it names the files on disk.
+                shown_id = (entry.get("metadata") or {}).get("experiment_id")
+                if shown_id and not fresh_meta.get("experiment_id"):
+                    fresh_meta["experiment_id"] = shown_id
                 entries_to_process.append(
                     {
                         "parquet_files": entry.get("parquet_files", {}),
@@ -447,9 +454,6 @@ class UnifiedReportMixin:
         if not dfs:
             return pd.DataFrame(), False, []
 
-        if len(dfs) == 1:
-            return dfs[0], False, list(dfs[0].columns)
-
         from zebtrack.analysis.data_transformer import DataTransformer
 
         standardized_dfs = []
@@ -466,6 +470,13 @@ class UnifiedReportMixin:
             standardized_dfs.append(df)
 
         dfs = standardized_dfs
+
+        # One summary keeps its own column order (a contract for scripts reading
+        # by position); it still gets the translation and the dedup above, which
+        # it used to skip: an older summary's empty Portuguese duplicates then
+        # reached the report, one as ``Latency to latencia_para_X (s)`` (B6).
+        if len(dfs) == 1:
+            return dfs[0], False, list(dfs[0].columns)
 
         all_columns_set: set[str] = set()
         for df in dfs:

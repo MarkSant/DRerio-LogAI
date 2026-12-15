@@ -953,9 +953,18 @@ class ReportGenerationCoordinator(BaseCoordinator, UnifiedReportMixin):
                 metadata=_entry_metadata(video),
             )
 
-            meta = self.project_manager.get_metadata_for_experiment(
-                exp_id, video_path=str(path)
-            ) or {"experiment_id": exp_id}
+            meta = dict(
+                self.project_manager.get_metadata_for_experiment(exp_id, video_path=str(path)) or {}
+            )
+            # The lookup returns the design (group/day/subject) but never the id,
+            # so every summary recorded ``experiment_id = "unknown"`` (B4). A live
+            # session keeps the coordinator's ``day{d}_{g}_{s}`` in its metadata.
+            if not meta.get("experiment_id"):
+                meta["experiment_id"] = (
+                    (_entry_metadata(video) or {}).get("experiment_id")
+                    or (video.get("experiment_id") if isinstance(video, dict) else None)
+                    or exp_id
+                )
             behavioral_config = {}
             service = self.analysis_service
             if service:

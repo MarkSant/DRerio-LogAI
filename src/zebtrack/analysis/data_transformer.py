@@ -852,12 +852,25 @@ class DataTransformer:
             ("cor_roi_{}", pd.NA),
         ]
 
+        # The templates are the legacy Portuguese keys, but the tidy summary is
+        # translated to English before it is exported. Padding an English frame
+        # with them appended an empty Portuguese duplicate of every ROI column it
+        # already had (INVENTORY B6), so a column counts as present in either
+        # language, and a missing one is added in the frame's own language.
+        english = any(
+            column.startswith(prefix)
+            for column in standardized_df.columns
+            for _pt, prefix in DYNAMIC_PREFIX_MAPPINGS
+        )
+
         # Add missing columns for each expected ROI
         for roi_name in expected_roi_names:
             for template, default_value in roi_column_templates:
                 col_name = template.format(roi_name)
-                if col_name not in standardized_df.columns:
-                    standardized_df[col_name] = default_value
+                translated = self.translate_column_name(col_name)
+                if col_name in standardized_df.columns or translated in standardized_df.columns:
+                    continue
+                standardized_df[translated if english else col_name] = default_value
 
         return standardized_df
 

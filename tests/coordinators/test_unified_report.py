@@ -254,6 +254,38 @@ def test_metadata_enrichment_updates_unknown_experiment_id(
             assert "exp002" in result_df["experiment_id"].values
 
 
+def test_a_live_session_is_shown_by_its_session_id(coordinator, sample_summary_df, tmp_path):
+    """A live entry has no top-level id; ``day{d}_{g}_{s}`` lives in its metadata.
+
+    The report showed the folder name ``live_<ts>`` instead (INVENTORY B4),
+    while the summary file must still be found by that folder name.
+    """
+    session = tmp_path / "live_20261214_101014"
+    session.mkdir()
+    summary = session / "live_20261214_101014_summary.parquet"
+    sample_summary_df.to_parquet(summary, index=False)
+    coordinator.project_manager.find_video_entry = Mock(
+        return_value={
+            "path": str(session / "live_20261214_101014.mp4"),
+            "parquet_files": {"summary": str(summary)},
+            "metadata": {"group": "CTRL", "subject": "1", "experiment_id": "day1_CTRL_1"},
+        }
+    )
+    coordinator.project_manager.get_metadata_for_experiment = Mock(
+        return_value={"group": "CTRL", "subject": "1", "day": "Dia_1"}
+    )
+
+    with patch.object(coordinator.project_manager, "project_path", tmp_path):
+        coordinator.generate_unified_report([str(session / "live_20261214_101014.mp4")])
+
+    [unified] = list((tmp_path / "unified_reports").rglob("unified_summary_*.parquet"))
+    assert pd.read_parquet(unified)["experiment_id"].unique().tolist() == ["day1_CTRL_1"]
+    # The lookup itself still asks for the file-name id.
+    assert coordinator.project_manager.get_metadata_for_experiment.call_args.args[0] == (
+        "live_20261214_101014"
+    )
+
+
 def test_metadata_enrichment_preserves_existing_values(coordinator, sample_summary_df, tmp_path):
     """Test that metadata enrichment doesn't overwrite existing valid values."""
     # Setup
@@ -1112,6 +1144,28 @@ class TestLongitudinalSubjectCollisions:
         final_df, _mismatch, _cols = coordinator._align_and_concatenate_unified_dfs([a, a.copy()])
 
         assert len(final_df) == 2
+
+    def test_a_single_summary_gets_the_same_column_cleanup(self, coordinator):
+        """One summary skipped translation and dedup, so a summary written before
+        the B6 fix kept its empty Portuguese duplicates in the unified report,
+        one of them shown as ``Latency to latencia_para_X (s)``."""
+        summary = pd.DataFrame(
+            {
+                "experiment_id": ["e"],
+                "latency_to_Esq_s": [4.0],
+                "entries_in_Esq": [2],
+                "latencia_para_Esq_s": [None],
+                "entradas_no_Esq": [0],
+            }
+        )
+
+        final_df, mismatch, cols = coordinator._align_and_concatenate_unified_dfs([summary])
+
+        assert list(final_df.columns) == ["experiment_id", "latency_to_Esq_s", "entries_in_Esq"]
+        assert final_df["latency_to_Esq_s"].tolist() == [4.0]
+        assert final_df["entries_in_Esq"].tolist() == [2]
+        assert mismatch is False
+        assert cols == list(final_df.columns)
 
 
 class TestExperimentNotes:
