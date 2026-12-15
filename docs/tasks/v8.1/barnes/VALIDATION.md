@@ -137,6 +137,16 @@ sheets:
       probe_score: "Score 1º buraco"
       first_error_latency_s: "Latência 1º erro (s)"
       attempts: "Tentativas"
+  spatial:                         # where the rat spent the trial (optional)
+    file: espacial.xlsx
+    columns:
+      group: Grupo
+      day: Dia
+      subject: Animal
+      trial: Tentativa
+      target_quadrant_time_s: "Tempo Quadrante (Toca)"
+      outside_quadrant_time_s: "Tempo Quadrante (Fora)"
+      path_length_cm: "Distância (cm)"
 
 app:
   columns: {}                      # only if the unified file's headers differ (see §3.1)
@@ -151,6 +161,7 @@ app:
 | `primary_errors`, `total_errors` | Error counts (latencies sheet). |
 | `strategy` | Strategy label (strategy sheet). |
 | `probe_score`, `first_error_latency_s`, `attempts` | Probe sheet. |
+| `target_quadrant_time_s`, `outside_quadrant_time_s`, `path_length_cm` | Spatial sheet (§4.3). |
 
 Optional per sheet: `encoding`, `delimiter` (csv), `header_row`, `censor_at_s`. A mistake in the file
 (unknown sheet or field, a column the sheet does not have, a label the map cannot place) stops the
@@ -176,11 +187,30 @@ that finds a candidate decides:
 
 **Trial numbers on the app side.** The app does not always know which trial a video was. In this
 order, and with every count written into the report notes: an explicit value (a `trial` column in
-the unified file, a `Tentativa_N`/`Trial_N` folder in the results), a number in the experiment id
-or video path (`..._Trial_2`, `Tentativa 3`), and finally the **order** of the videos within their
-group/day/subject (by experiment id, numbered from 1; only where that group/day/subject repeats).
-The order is a guess at the lab's numbering — check the note and the `pairs_*` tab before trusting
-it, and prefer naming the trial in the video or folder.
+the unified file, a `Tentativa_N`/`Trial_N` folder in the results, or the project entry's
+`metadata.trial`), the **video's own name** through `match.name_pattern` (below), a number in the
+experiment id or video path (`..._Trial_2`, `Tentativa 3`, a live session's `_t2` suffix). The trial
+is never taken from the **order** of the rows unless `match.trial_from_order: true`: since TASK-089
+S0 the live ids of a project with trials share `day{d}_{g}_{s}`, so numbering by id order pairs the
+wrong rows as soon as the ids stop sorting like the sessions. Videos that repeat a
+group/day/subject with no trial number are **counted in the notes and match nothing** when `trial`
+is a match key — name the trial in the video or folder.
+
+**Identity from the video's name** (`match.name_pattern`). The lab names its files `GC<animal>-<trial>.mp4`
+and the unified file knows only the file stem, so the pattern reads group/subject/trial out of it:
+
+```yaml
+match:
+  keys: [group, subject, trial]
+  name_pattern: '^(?P<group>[A-Za-z]+)(?P<subject>\d+)-(?P<trial>\d+)$'   # GC12-3 -> gc, 12, 3
+  app_defaults: {day: "1"}          # the fields the name does not carry (a Dia1 folder)
+  trial_from_order: false           # the default; true numbers repeats by experiment id (a guess)
+```
+
+The pattern needs at least one named group of `group`/`day`/`subject`/`trial`; it is searched
+(case-insensitively) in the video's file stem, else in the experiment id. It only **fills blank**
+fields: a `Grupo_*/Dia_*/Sujeito_*` folder or a unified-file column always wins, and `app_defaults`
+apply only to rows whose name matched. `import-wide` (§3.1) writes all of this for you.
 
 A row with several candidates, or two lab rows claiming one app row, is **ambiguous and matched to
 nothing** (two trials of one animal on one day are ambiguous unless `trial` is a key). Rows without a counterpart are listed on both sides (report and workbook): read that list
@@ -190,6 +220,53 @@ first, it is the usual reason numbers look wrong.
 
 Everything is read-only. In a git worktree run `source scripts/wt-env.sh` first
 (`. .\scripts\wt-env.ps1` in PowerShell); in the main checkout `poetry run python …` works too.
+
+### 3.0 `import-wide` — read the lab's WIDE sheet (one animal per row)
+
+The lab's spreadsheet is not one row per trial: it has **one row per animal** and, side by side,
+one block of columns per day and trial (`Dia 1 -Treino 1`, `Dia 1 -Treino 2`, … merged over their
+columns, with the titles of the columns below). `import-wide` turns it into the long format the
+other modes read, and writes the mapping for it:
+
+```powershell
+python scripts/barnes_validation.py import-wide `
+  --lab-file "C:\lab\Treinos - Barnes.xlsx" `
+  --group GC --days 1 --censor-at 180 `
+  --video-dir C:\lab\VideosGC-Dia1 `
+  --out C:\lab\import
+```
+
+| Output | Content |
+|---|---|
+| `lab_long.csv` | One row per (group, animal, day, trial): the identity, the video name and every value the sheet had. |
+| `lab_mapping.yaml` | A complete mapping over `lab_long.csv` (all four sheets), with `match.keys`, `name_pattern`, the ceiling and — with a single day — `app_defaults`. Pass it to `validate`/`calibrate`. |
+| `import_report.md` | Counts and **cell addresses only**: blocks found, blank blocks skipped, the columns that matched no field, the cells that could not be read, the check that the videos exist. It repeats no value of the sheet, so it can leave the lab. |
+
+How the sheet is read, so a wrong guess is visible rather than silent:
+
+* **Blocks** are found from the merged label row (`Dia N … Treino M`); the first rows are searched
+  for it. The titles are the next row and the animals start under it. `--block-row`, `--header-row`,
+  `--first-data-row` and `--animal-column` (a letter or a title) override each position.
+* **Columns** are mapped by title, **first rule wins**, on the title folded to lower-case letters and
+  digits (accents, spaces and punctuation ignored): *Latência (Entrada)* → entry latency (this rule is
+  tried before the next one, which would also take it); any other *Latência* → encounter latency;
+  *Estratégia*; *Tempo Quadrante (Toca)* → target quadrant; *(Fora)* → outside quadrant; *Score* →
+  probe score; *Distância* → path length (cm). `--column-map file.json|yaml` (`field: [regex, …]`)
+  adds rules that are tried **first**. A title that matches nothing, or a second title for the same
+  field in one block, is **listed with its cell address** and ignored.
+* **Cells** accept seconds (`83.5`, `83,5`), clock times (`1:05`, an Excel time) and blanks. A blank
+  cell stays blank; a cell with other text is blank **and listed**. A block with no value at all (a
+  day that was not run, a trial an animal did not do) is skipped and counted.
+* **Animal** cells are read with `--animal-pattern` (default `GC-1` → group `GC`, subject `1`); a
+  group the cell does not give comes from `--group`. A cell that gives neither is listed, not guessed.
+* **Video name**: `--video-template` (default `{group}{subject}-{trial}.mp4`, fields `group`,
+  `subject`, `trial`, `day`), built from the identity — never from the row order. With `--video-dir`
+  the report says how many of those files exist. The matching reads the same fields back from the
+  app's file names (§2).
+* **Checks that cost nothing**: the entry latency should equal *Toca + Fora* (the lab's rule) — the
+  report counts the trials where it does; and an entry before the encounter is flagged.
+
+`--censor-at` (default 240) goes into the mapping as the ceiling of the latencies sheet.
 
 ### 3.1 `validate` — the lab's sheets against the app's unified report
 
@@ -307,6 +384,36 @@ python scripts/barnes_validation.py calibrate `
    **Only the held-out result counts**; the calibration-subset numbers are optimistic by
    construction.
 
+#### Calibration / test / validation, split by animal
+
+For a result that is going to be quoted, split the animals three ways instead of two:
+
+```powershell
+python scripts/barnes_validation.py calibrate `
+  --mapping C:\lab\import\lab_mapping.yaml `
+  --results-root C:\Projetos\Barnes --project C:\Projetos\Barnes `
+  --split-by subject --test-subjects 1 --validation-subjects 1 --seed 1 `
+  --censor-at 180 `
+  --out C:\lab\calibration_run1
+```
+
+* The unit is the **animal** (group + subject): the trials of one rat are never divided between sets,
+  so a threshold tuned on a rat is never "confirmed" on it. With 15 animals and 3 trials each, the
+  numbers above give 13 / 1 / 1 animals — 39 / 3 / 3 videos.
+* The split is **deterministic**: the animals are sorted, shuffled with `--seed` and cut — the first
+  `--validation-subjects`, then `--test-subjects`, the rest calibrate. It is **not** stratified.
+* The thresholds are searched on the **calibration** set only. The **test** set is the held-out
+  evaluation of §3.3 item 5. The **validation** set is **never analysed** — not while searching and
+  not for the report, which says "Validation set - untouched" — until the run is repeated with
+  `--reveal-validation`, which then judges the chosen values on it once. Use it for the final
+  confirmation, not to choose between candidates.
+* `split.json` is written to the output folder: version, unit, seed and the animals of each set (never
+  the lab's values). A later stage reuses **exactly** these animals with `--split-file split.json`
+  (the seed and the counts are then ignored; an animal the file does not know, or one named in two
+  sets, stops the run). A split file also works on a subset of the videos.
+* Without `--split-by` the original two-way, seeded, group-stratified split of §3.3 item 1 applies,
+  and `split.json` is still written.
+
 Options: `--grid grid.yaml` (a map `parameter: [values…]`, replacing or adding axes — only the
 parameters above are accepted), `--max-candidates N` (default 500 per group; the run refuses a larger
 grid instead of starting something that takes a day), `--seed`. Every candidate re-runs the analysis
@@ -334,6 +441,7 @@ In the `--out` folder:
 | `report.md` | The reading below, per sheet, plus the calibration section. |
 | `comparison.xlsx` | `Summary` (every statistic as `sheet / metric / statistic / value`), one `pairs_<sheet>` tab per sheet (the lab row and the app row side by side, for finding the trials that disagree), `unmatched_<sheet>`, `app_results` (recompute/calibrate) and `calibration`. |
 | `summary.json` | The same numbers, machine-readable. |
+| `split.json` | `calibrate` only: the animals of each set (§3.3), for the next stage to reuse. |
 
 ## 4. Reading the results
 
@@ -343,6 +451,23 @@ In the `--out` folder:
 * Counts of what was compared are always shown: pairs, lab blanks, app blanks, and the app's
   `status` of the matched rows (`ok`, or e.g. `unavailable:layout_unresolved` — a row the app could
   not compute is *visible*, not dropped).
+* **`--censor-at`** (validate / recompute / calibrate; the mapping's value, else 240) is applied to
+  **both** sides before anything is compared. The lab's 180 s sheet and the protocol's 240 s differ,
+  and the app may have run with a different `max_trial_s`: every app latency at or above the ceiling
+  is flagged censored (a flag the app already set is never lowered) and values above it are set to
+  it, so a 200 s measurement is, by the lab's rule, a rat that had not found the hole. In `recompute`
+  and `calibrate` the same number is also the analysis' own `max_trial_s`. The report prints how many
+  values the ceiling changed.
+* **Trials are matched by (group, animal, day, trial)** and the trial comes from the file name or the
+  project metadata, never from the row order (§2).
+* **Both metric vocabularies are read.** The 8.1 names (`barnes_probe_first_hole_score`,
+  `barnes_probe_first_error_latency_s`, `barnes_probe_attempts_to_target`, `barnes_entry_path_cm`) and
+  the v2 names (`barnes_first_hole_score`, `barnes_first_error_latency_s`,
+  `barnes_attempts_to_target`, `barnes_trial_path_length_cm`, `barnes_target_quadrant_time_s`,
+  `barnes_outside_quadrant_time_s`) — the same for `protocol_metrics`. The v2 name is read first and
+  a v2 key that exists but is blank is **not** replaced by the older one. The 8.1 distance stops at
+  the **entry**, not at the end of the trial; the notes say so when it is the one used. Scores and
+  strategy are compared for **every** trial the sheets cover, not only probes.
 * **Strategy is compared with the app's automatic result** (`barnes_strategy_auto`), never with a
   manually corrected `barnes_strategy`: a correction made while looking at the lab's answer would
   leak it into the comparison.
@@ -385,6 +510,11 @@ Three blocks per latency, in this order of importance:
 * **Probe**: exact-agreement rate of the first-hole score (and of attempts, with MAD and Spearman);
   for the first-error latency, how many trials have both, neither, or only one side present, then
   the usual Bland–Altman/ICC on the trials with both.
+* **Spatial** (the `spatial` sheet): bias, limits of agreement, MAD, ICC(2,1) and Spearman ρ of the
+  time in the target quadrant (*Tempo Quadrante (Toca)*), the time **outside** it (*(Fora)*, once the
+  app writes `outside_quadrant_time_s`) and the path length in cm. The lab's rule is *Toca + Fora =
+  entry latency*: if the lab measures them up to the entry, compare with the app's values up to the
+  entry (the 8.1 `barnes_entry_path_cm`), not with a whole-trial value.
 * **START offset** (app START − manual START, seconds): mean, median, SD, extremes, 5th/95th
   percentiles and the share of trials within ±0.5, ±1 and ±2 s. A systematic offset of a second or
   more inflates every latency by the same amount and is the first thing to rule out; a large spread
@@ -424,3 +554,75 @@ These are not statistics the tool can settle; the `pairs_*` tabs tell you which 
 * Seeded splits are reproducible (same seed, same files); a different seed will pick different
   animals — a result that depends heavily on the seed means the sample is too small.
 * No real lab data is in the repository: every number in the tests is synthetic.
+
+## 7. The baseline on the lab's 45 videos (TASK-089 S7)
+
+**Status: not produced.** The app has **no outputs** for these videos yet — no
+`3_CoordMovimento_*`, `3c_Objetos_*`, unified report or project exist for them on the machine that
+holds the lab data — and the tool only reads the app's results, so there is nothing to compare with
+the lab's sheet. Producing them means running detection with the rat weight over all 45 videos,
+which takes hours and was **not started** (it is the maintainer's decision, §7.3). No lab value is
+quoted anywhere in this repository; the numbers below describe the *corpus*, not any animal.
+
+### 7.1 The corpus (aggregate facts)
+
+| | |
+|---|---|
+| Videos | 45 = 15 animals × 3 trials, day 1, group GC (the GS and GL sheets are empty) |
+| Names | `GC<animal>-<trial>.mp4` |
+| Resolution | 640 × 428, one size for all of them |
+| Frame rate | 9.89–9.93 fps (a variable frame rate: never use `settings.video_processing.fps`, §3.2) |
+| Frames | 48 877 in total; 199–1 937 per video (median 913) |
+| Duration | 82 minutes in total; 20–196 s per video (median 92 s) |
+| Size | 0.25 GB |
+| Lab ceiling | 180 s on this sheet (`--censor-at 180`); the tool's default stays 240 |
+| Weight | `best_det_topdown_rat_v1` / `_v2`, classes `arena, experimenter, rat, start_box` (roles: `rat` is the subject) |
+
+The split the user chose is 39 / 3 / 3 videos = **13 calibration animals, 1 test animal, 1
+validation animal**, seeded: `--split-by subject --test-subjects 1 --validation-subjects 1 --seed 1`.
+It is written to `split.json` so TASK-089 S8 (the nose-poke rule) reuses the same animals.
+
+### 7.2 How to produce the baseline
+
+1. **Import the sheet** (seconds): `import-wide` (§3.0) with `--group GC --days 1 --censor-at 180
+   --video-dir <the 45 videos>`. Read `import_report.md`: the unmapped columns and the unreadable
+   cells are listed by address; "Videos in …: 45 of 45" confirms the names.
+2. **Create the project in the app** (manual, once): a *pre-recorded* project over the 45 videos with
+   the rat weight, the Barnes protocol and the 18-hole table, and the arena and ROIs named as in
+   `CONTRACTS.md` (`toca`, `quadrante_alvo`, `buraco_±NN`, …). The ROIs are the contract — the tool
+   takes the number of holes from their names.
+3. **Process the batch** in the app (detection + tracking + recorder + analysis), then generate the
+   unified report. This is the long step.
+4. **Baseline with the current rule**, calibration and test sets only — the validation animal stays
+   untouched (no `--reveal-validation`):
+
+   ```powershell
+   python scripts/barnes_validation.py calibrate `
+     --mapping C:\lab\import\lab_mapping.yaml `
+     --results-root C:\Projetos\Barnes --project C:\Projetos\Barnes `
+     --split-by subject --test-subjects 1 --validation-subjects 1 --seed 1 `
+     --censor-at 180 --grid pinned.yaml --out C:\lab\baseline
+   ```
+
+   `pinned.yaml` lists each searched parameter with **one** value, its current one (the table in
+   §3.3: `visit_min_cover: [0.3]`, `visit_enter_frames: [2]`, …): a file you give is *merged over*
+   the default grid, so an empty file would still search everything. With one candidate per group
+   nothing is searched, and `report.md` holds the **default-parameter** numbers on the calibration
+   and the test animals, with `split.json` the three sets. `validate` reads the same lab sheets
+   straight from an existing unified report, without recomputing.
+5. Copy only the **aggregate** figures (bias, limits of agreement, MAD, ICC, kappa, agreement rates)
+   into this section — never a per-animal row of `pairs_*`.
+
+### 7.3 Estimated time (not measured)
+
+* **Step 3 (machine time).** 48 877 frames through the rat detector on OpenVINO plus tracking
+  and recording. At 50–150 ms per processed frame that is **≈ 40–120 minutes**, so plan for **1–2
+  hours**, less when two videos run in parallel (`performance.max_parallel_videos`, default 2).
+  The estimate comes from the frame count above; the per-frame cost depends on the machine and has
+  not been measured on it.
+* **Step 2 (manual).** Drawing/placing the arena and ROIs for one table, then reusing them: a few
+  tens of minutes.
+* **Step 4.** `validate` takes seconds. `calibrate` re-runs the analysis for every candidate of
+  every calibration video: with the default grid (36 + 81 + 81 candidates) and 39 calibration
+  videos that is ~7 700 analyses — hours at a few seconds each. For the baseline use the pinned
+  grid above; for S8, time a `recompute` on a handful of videos first and shrink the grid (§3.3).

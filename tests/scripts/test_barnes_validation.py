@@ -9,6 +9,7 @@ recompute mode runs the REAL analysis on a scripted rat (``barnes_builders``).
 from __future__ import annotations
 
 import hashlib
+import importlib
 import json
 import math
 import sys
@@ -829,31 +830,31 @@ def test_probe_sheet_score_attempts_and_first_error_presence():
             "group": "A",
             "day": 1,
             "subject": 1,
-            "probe_first_hole_score": 1,
-            "probe_attempts_to_target": 1,
+            "first_hole_score": 1,
+            "attempts_to_target": 1,
         },
         {
             "group": "A",
             "day": 1,
             "subject": 2,
-            "probe_first_hole_score": 4,
-            "probe_first_error_latency_s": 14.0,
-            "probe_attempts_to_target": 3,
+            "first_hole_score": 4,
+            "first_error_latency_s": 14.0,
+            "attempts_to_target": 3,
         },
         {
             "group": "A",
             "day": 1,
             "subject": 3,
-            "probe_first_hole_score": 9,
-            "probe_first_error_latency_s": 5.0,
-            "probe_attempts_to_target": 7,
+            "first_hole_score": 9,
+            "first_error_latency_s": 5.0,
+            "attempts_to_target": 7,
         },
         {
             "group": "A",
             "day": 1,
             "subject": 4,
-            "probe_first_hole_score": 2,
-            "probe_attempts_to_target": 2,
+            "first_hole_score": 2,
+            "attempts_to_target": 2,
         },
     )
     tables = {"probe": lab}
@@ -932,7 +933,7 @@ def test_read_unified_maps_the_raw_columns_and_notes_the_missing_ones(tmp_path):
     assert app.loc[1, "encounter_censored"] is None
     assert app.loc[0, "t_start_s"] == 10.0
     assert app.loc[0, "strategy_auto"] == "serial"
-    assert any("barnes_probe_first_hole_score" in n for n in notes)
+    assert any("barnes_first_hole_score" in n for n in notes)
     assert any("video_path" in n for n in notes)
 
 
@@ -1967,7 +1968,7 @@ def test_trials_come_from_a_column_then_the_name_then_the_order_and_are_reported
         {"group": "A", "day": "3", "subject": "1", "experiment_id": "c"},
     )
 
-    out, notes = bv.derive_trials(app, label="x")
+    out, notes = bv.derive_trials(app, label="x", trial_from_order=True)
 
     assert out["trial"].tolist() == ["2", "3", "2", "1", None]
     assert notes == [
@@ -2010,13 +2011,15 @@ def test_the_trial_comes_from_a_tentativa_folder(tmp_path):
     assert recomputer.notes == []  # explicit: nothing to report
 
 
-def test_without_a_trial_folder_the_trial_is_the_order_and_the_run_says_so(tmp_path):
+def test_the_trial_is_numbered_by_order_only_when_asked_and_the_run_says_so(tmp_path):
     root = tmp_path / "r"
     _write_case(root / "a", base="b1")
     _write_case(root / "b", base="a1")
 
     cases, _ = bv.discover_cases(root)
-    with bv.Recomputer(cases, project_data=PROJECT) as recomputer:
+    with bv.Recomputer(
+        cases, project_data=PROJECT, match=bv.MatchSpec(trial_from_order=True)
+    ) as recomputer:
         identity = recomputer.identity_table()
 
     assert dict(zip(identity["experiment_id"], identity["trial"], strict=True)) == {
@@ -2261,3 +2264,1185 @@ def test_the_cli_warns_on_stderr_when_calibration_had_nothing_to_hold_out(
 
     assert code == 0
     assert "no held-out videos; nothing was evaluated" in capsys.readouterr().err
+
+
+# === TASK-089 S7: the lab's wide sheet, the ceiling, trial-aware matching, the three-way split ===
+
+
+def _wide_workbook(tmp_path: Path, *, name: str = "wide.xlsx", **overrides: Any) -> Path:
+    """A SYNTHETIC copy of the lab sheet's shape: a title row, a merged block-label row, a row
+    of column titles (irregular spacing and accents), one animal per row. No real value."""
+    openpyxl = importlib.import_module("openpyxl")  # no type stubs installed
+
+    book = openpyxl.Workbook()
+    sheet = book.active
+    sheet.title = "Grupo Teste (TG)"
+    sheet["B1"] = "Latências Barnes"
+    sheet.merge_cells("B1:P1")
+    sheet["B2"] = "Treino-Dia"
+    titles = [
+        "Latência (nose poke - s)",
+        "Latência ( Entrada )",
+        "Estratégia",
+        "Tempo  Quadrante (Toca)",
+        "TEMPO QUADRANTE (Fora)",
+        "Score Erro (1 - 10)",
+        "Distância (cm)",
+    ]
+    sheet["B3"] = "Animal"
+    col = 3
+    for label in ("Dia 1 -Treino 1", "Dia 1 -Treino 2", "Dia 2 - Treino 1"):
+        sheet.cell(2, col, label)
+        sheet.merge_cells(start_row=2, start_column=col, end_row=2, end_column=col + 6)
+        for offset, title in enumerate(titles):
+            sheet.cell(3, col + offset, title)
+        col += 7
+    # the last title of day 2 is a column the importer has no field for (column W)
+    sheet.cell(3, 23, "Observação")
+    rows = overrides.get(
+        "rows",
+        [
+            [
+                "TG-1",
+                33,
+                44,
+                "Direta",
+                33.5,
+                10.5,
+                2,
+                915.25,
+                34,
+                37,
+                "Seriada",
+                34.5,
+                2.5,
+                3,
+                1010.5,
+            ],
+            [
+                "TG-2",
+                "1:05",
+                70,
+                "Aleatória",
+                None,
+                None,
+                9,
+                800.0,
+                180,
+                180,
+                "Aleatória",
+                90,
+                90,
+                10,
+                1500.0,
+            ],
+            ["TG-3", 20, 25, "Direta", 20, 5, 1, "x", *[None] * 7],
+        ],
+    )
+    for r, row in enumerate(rows, start=4):
+        for c, value in enumerate(row, start=2):
+            sheet.cell(r, c, value)
+    target = tmp_path / name
+    book.save(target)
+    return target
+
+
+def test_import_wide_gives_one_row_per_animal_day_and_trial(tmp_path):
+    wide = bv.read_wide_sheet(bv.WideSpec(file=_wide_workbook(tmp_path), group="TG"))
+
+    table = wide.table
+    assert list(table.columns[:5]) == ["group", "day", "subject", "trial", "video"]
+    # 3 animals x 3 blocks = 9 cells; 4 are blank (day 2 for everyone, TG-3's second trial)
+    assert len(table) == 5 and wide.empty_blocks == 4
+    assert wide.blocks == [(1, 1), (1, 2), (2, 1)]
+    first = table[(table.subject == "1") & (table.trial == 1)].iloc[0]
+    assert (first.group, first.day, first.video) == ("TG", 1, "TG1-1.mp4")
+    assert first.encounter_latency_s == 33 and first.entry_latency_s == 44
+    assert first.strategy == "Direta"
+    assert (first.target_quadrant_time_s, first.outside_quadrant_time_s) == (33.5, 10.5)
+    assert (first.probe_score, first.path_length_cm) == (2, 915.25)
+    second = table[(table.subject == "1") & (table.trial == 2)].iloc[0]
+    assert (second.video, second.encounter_latency_s) == ("TG1-2.mp4", 34)
+
+
+def test_import_wide_numbers_the_trial_from_the_block_not_from_the_row(tmp_path):
+    wide = bv.read_wide_sheet(bv.WideSpec(file=_wide_workbook(tmp_path), group="TG"))
+
+    by_animal = wide.table.groupby("subject")["trial"].apply(sorted).to_dict()
+    assert by_animal == {"1": [1, 2], "2": [1, 2], "3": [1]}
+    assert set(wide.table["day"]) == {1}
+
+
+def test_import_wide_reads_clock_times_and_leaves_blank_cells_blank(tmp_path):
+    table = bv.read_wide_sheet(bv.WideSpec(file=_wide_workbook(tmp_path), group="TG")).table
+
+    two = table[(table.subject == "2") & (table.trial == 1)].iloc[0]
+    assert two.encounter_latency_s == 65.0  # "1:05"
+    assert math.isnan(two.target_quadrant_time_s)  # an empty cell stays empty
+
+
+def test_import_wide_reports_what_it_could_not_map_by_address(tmp_path):
+    wide = bv.read_wide_sheet(bv.WideSpec(file=_wide_workbook(tmp_path), group="TG"))
+
+    assert len(wide.unmapped_headers) == 1
+    assert "Observa" in wide.unmapped_headers[0] and "W3" in wide.unmapped_headers[0]
+    # TG-3's distance is the text "x": left blank, and listed by its cell
+    assert wide.unreadable_cells == ["I6 (path_length_cm): not a number or time"]
+    assert math.isnan(wide.table.query("subject == '3'").iloc[0].path_length_cm)
+
+
+def test_import_wide_tolerates_irregular_headers_and_maps_each_one(tmp_path):
+    wide = bv.read_wide_sheet(bv.WideSpec(file=_wide_workbook(tmp_path), group="TG"))
+
+    assert {k: v[:2] for k, v in wide.mapped.items()} == {
+        "encounter_latency_s": ["C", "J"],
+        "entry_latency_s": ["D", "K"],
+        "strategy": ["E", "L"],
+        "target_quadrant_time_s": ["F", "M"],
+        "outside_quadrant_time_s": ["G", "N"],
+        "probe_score": ["H", "O"],
+        "path_length_cm": ["I", "P"],
+    }
+
+
+def test_the_entry_title_is_never_read_as_the_encounter(tmp_path):
+    # "Latencia ( Entrada )" contains the word of the encounter rule too: the entry rule goes first
+    wide = bv.read_wide_sheet(bv.WideSpec(file=_wide_workbook(tmp_path), group="TG"))
+
+    row = wide.table[(wide.table.subject == "1") & (wide.table.trial == 1)].iloc[0]
+    assert row.encounter_latency_s == 33 and row.entry_latency_s == 44
+
+
+def test_import_wide_column_map_rules_win_over_the_built_in_ones(tmp_path):
+    spec = bv.WideSpec(
+        file=_wide_workbook(tmp_path),
+        group="TG",
+        # the lab's "Toca" column is, for this analysis, the time OUTSIDE: the custom rule is
+        # tried first, so the built-in "target quadrant" rule never sees the title
+        column_rules=(("outside_quadrant_time_s", r"toca"),),
+    )
+
+    wide = bv.read_wide_sheet(spec)
+
+    assert "target_quadrant_time_s" not in wide.mapped
+    assert wide.mapped["outside_quadrant_time_s"][:2] == ["F", "M"]
+    # the real "Fora" title is then a second outside column in each block: listed, not used
+    assert any("second 'outside_quadrant_time_s'" in item for item in wide.unmapped_headers)
+
+
+def test_import_wide_rejects_a_bad_column_map(tmp_path):
+    book = _wide_workbook(tmp_path)
+
+    with pytest.raises(bv.ValidationInputError, match="unknown field"):
+        bv.read_wide_sheet(bv.WideSpec(file=book, group="TG", column_rules=(("nope", "x"),)))
+    with pytest.raises(bv.ValidationInputError, match="not a regex"):
+        bv.read_wide_sheet(
+            bv.WideSpec(file=book, group="TG", column_rules=(("strategy", "(unclosed"),))
+        )
+
+
+def test_import_wide_group_comes_from_the_animal_cell_before_the_option(tmp_path):
+    book = _wide_workbook(tmp_path, rows=[["7", 10, 20, "Direta"], ["X-8", 11, 21, "Seriada"]])
+
+    wide = bv.read_wide_sheet(bv.WideSpec(file=book, group="ZZ"))
+
+    # "7" has no group in its cell: the option supplies it; "X-8" keeps its own
+    assert sorted(zip(wide.table["group"], wide.table["subject"], strict=True)) == [
+        ("X", "8"),
+        ("ZZ", "7"),
+    ]
+
+
+def test_an_animal_without_a_group_and_no_option_is_listed_not_guessed(tmp_path):
+    book = _wide_workbook(tmp_path, rows=[["7", 10, 20, "Direta"], ["TG-8", 11, 21, "Seriada"]])
+
+    wide = bv.read_wide_sheet(bv.WideSpec(file=book))
+
+    assert list(wide.table["subject"]) == ["8"]
+    assert len(wide.unreadable_animals) == 1 and wide.unreadable_animals[0].startswith("B4")
+
+
+def test_import_wide_keeps_only_the_requested_days(tmp_path):
+    row = ["TG-1", *[1, 2, "Direta", 1, 1, 1, 1] * 2, 5, 6, "Direta", 2, 2, 2, 2]
+    book = _wide_workbook(tmp_path, rows=[row])
+
+    wide = bv.read_wide_sheet(bv.WideSpec(file=book, group="TG", days=(2,)))
+
+    assert wide.blocks == [(2, 1)] and list(wide.table["day"]) == [2]
+
+
+def test_import_wide_finds_the_rows_by_position_when_told(tmp_path):
+    wide = bv.read_wide_sheet(
+        bv.WideSpec(
+            file=_wide_workbook(tmp_path), group="TG", block_row=2, header_row=3, first_data_row=5
+        )
+    )
+
+    assert sorted(set(wide.table["subject"])) == ["2", "3"]  # row 4 (animal 1) is skipped
+
+
+def test_import_wide_says_what_is_missing(tmp_path):
+    openpyxl = importlib.import_module("openpyxl")  # no type stubs installed
+
+    empty = tmp_path / "empty.xlsx"
+    book = openpyxl.Workbook()
+    book.active["A1"] = "nothing here"
+    book.save(empty)
+
+    with pytest.raises(bv.ValidationInputError, match="no block labels"):
+        bv.read_wide_sheet(bv.WideSpec(file=empty))
+    with pytest.raises(bv.ValidationInputError, match="neither a column letter"):
+        bv.read_wide_sheet(
+            bv.WideSpec(file=_wide_workbook(tmp_path), group="TG", animal_column="Nope")
+        )
+    with pytest.raises(bv.ValidationInputError, match="file not found"):
+        bv.read_wide_sheet(bv.WideSpec(file=tmp_path / "missing.xlsx"))
+    with pytest.raises(bv.ValidationInputError, match="outside the sheet"):
+        bv.read_wide_sheet(bv.WideSpec(file=_wide_workbook(tmp_path), block_row=99))
+
+
+def test_import_wide_reads_a_csv_and_a_sheet_by_name_or_index(tmp_path):
+    book = _wide_workbook(tmp_path)
+
+    by_name = bv.read_wide_sheet(bv.WideSpec(file=book, sheet="Grupo Teste (TG)", group="TG"))
+    by_index = bv.read_wide_sheet(bv.WideSpec(file=book, sheet=0, group="TG"))
+    csv = tmp_path / "wide.csv"
+    pd.read_excel(book, header=None).to_csv(csv, index=False, header=False)
+    from_csv = bv.read_wide_sheet(bv.WideSpec(file=csv, group="TG"))
+
+    assert len(by_name.table) == len(by_index.table) == len(from_csv.table) == 5
+
+
+def test_import_wide_checks_the_quadrant_times_add_up_to_the_entry(tmp_path):
+    wide = bv.read_wide_sheet(bv.WideSpec(file=_wide_workbook(tmp_path), group="TG"))
+
+    sums = next(n for n in wide.notes if n.startswith("Quadrant times"))
+    # the four trials that have entry, Toca and Fora: 44, 37, 180 and 25 are all "Toca + Fora"
+    assert "in 4 of 4" in sums
+
+
+def test_import_wide_flags_an_entry_before_the_encounter(tmp_path):
+    book = _wide_workbook(tmp_path, rows=[["TG-1", 50, 40, "Direta"]])
+
+    wide = bv.read_wide_sheet(bv.WideSpec(file=book, group="TG"))
+
+    assert any("entry before the encounter" in n for n in wide.notes)
+
+
+def test_import_wide_checks_the_videos_exist(tmp_path):
+    videos = tmp_path / "videos"
+    videos.mkdir()
+    (videos / "TG1-1.mp4").write_bytes(b"")
+
+    wide = bv.read_wide_sheet(
+        bv.WideSpec(file=_wide_workbook(tmp_path), group="TG", video_dir=videos)
+    )
+
+    note = next(n for n in wide.notes if n.startswith("Videos in"))
+    assert "1 of 5" in note and "TG2-1.mp4" in note
+
+
+def test_the_video_template_names_the_lab_files_and_rejects_unknown_fields():
+    name = bv.video_name(bv.DEFAULT_VIDEO_TEMPLATE, group="GC", subject="12", trial=3, day=1)
+    other = bv.video_name(
+        "D{day}_{group}{subject}_T{trial}.avi", group="G", subject="1", trial=2, day=4
+    )
+
+    assert (name, other) == ("GC12-3.mp4", "D4_G1_T2.avi")
+    with pytest.raises(bv.ValidationInputError, match="fields are"):
+        bv.video_name("{rat}.mp4", group="G", subject="1", trial=1, day=1)
+
+
+def test_the_name_pattern_of_a_template_reads_its_own_names_back():
+    import re
+
+    pattern = bv._template_pattern(bv.DEFAULT_VIDEO_TEMPLATE)
+    assert pattern is not None
+
+    found = re.search(pattern, "GC12-3")
+    assert found is not None and found.groupdict() == {"group": "GC", "subject": "12", "trial": "3"}
+    assert re.search(pattern, "GC12-3-extra") is None  # anchored: not a prefix match
+    assert bv._template_pattern("{rat}.mp4") is None
+    assert bv._template_pattern("fixed.mp4") is None
+
+
+def test_the_written_mapping_reads_the_long_file_back_and_matches_the_app_by_name(tmp_path):
+    spec = bv.WideSpec(file=_wide_workbook(tmp_path), group="TG")
+    wide = bv.read_wide_sheet(spec)
+    paths = bv.write_wide_import(tmp_path / "out", wide, spec, censor_at_s=180.0)
+
+    mapping = bv.load_mapping(paths["mapping"])
+    lab, notes = bv.load_lab_tables(mapping)
+
+    assert set(mapping.sheets) == {"latencies", "strategy", "probe", "spatial"}
+    assert mapping.match.keys == ("group", "subject", "trial")
+    assert mapping.match.app_defaults == {"day": "1"}
+    assert mapping.sheets["latencies"].censor_at_s == 180.0
+    assert notes == []
+    # the app's results know only the file stem: group, subject and trial come from the name
+    app = app_frame(
+        {"experiment_id": "TG1-1"},
+        {"experiment_id": "TG1-2"},
+        {"experiment_id": "TG2-1"},
+        {"experiment_id": "TG9-1"},
+    )
+    app, id_notes = bv.derive_identity(app, mapping.match, label="app")
+    result = bv.match_rows(lab["latencies"], app, mapping.match)
+
+    assert app.loc[1, ["group", "day", "subject", "trial"]].tolist() == ["tg", "1", "1", "2"]
+    assert len(result.pairs) == 3
+    assert [str(lab["latencies"].loc[li, "subject"]) for li, _ in result.pairs] == ["1", "1", "2"]
+    assert len(result.app_unmatched) == 1  # TG9-1: no such animal in the sheet
+    assert any("video name" in n for n in id_notes)
+
+
+def test_the_written_report_lists_what_was_not_mapped_and_repeats_no_value(tmp_path):
+    spec = bv.WideSpec(file=_wide_workbook(tmp_path), group="TG")
+    wide = bv.read_wide_sheet(spec)
+
+    paths = bv.write_wide_import(tmp_path / "out", wide, spec, censor_at_s=240.0)
+
+    report = paths["report"].read_text(encoding="utf-8")
+    assert "Columns that matched no field (1)" in report and "Observa" in report
+    assert "Cells that could not be read (1)" in report and "I6" in report
+    for value in ("915.25", "1010.5", "33.5"):
+        assert value not in report
+    long = pd.read_csv(paths["long"], encoding="utf-8-sig")
+    assert list(long.columns[:5]) == ["group", "day", "subject", "trial", "video"]
+
+
+def test_a_two_day_import_keeps_the_day_in_the_key_and_does_not_match_by_basename(tmp_path):
+    row = ["TG-1", *[1, 2, "Direta", 1, 1, 1, 1] * 2, 5, 6, "Direta", 2, 2, 2, 2]
+    spec = bv.WideSpec(file=_wide_workbook(tmp_path, rows=[row]), group="TG")
+    wide = bv.read_wide_sheet(spec)
+
+    block = bv.wide_mapping(wide, spec, long_file="lab_long.csv", censor_at_s=240.0)["match"]
+
+    assert block["keys"] == ["group", "day", "subject", "trial"]
+    assert block["allow_unique_basename"] is False
+    assert "app_defaults" not in block
+
+
+def test_cli_import_wide_writes_the_three_files_and_prints_them(tmp_path, capsys):
+    out = tmp_path / "imp"
+
+    code = bv.run(
+        [
+            "import-wide",
+            "--lab-file",
+            str(_wide_workbook(tmp_path)),
+            "--group",
+            "TG",
+            "--censor-at",
+            "180",
+            "--out",
+            str(out),
+        ]
+    )
+
+    assert code == 0
+    assert {p.name for p in out.iterdir()} == {
+        "lab_long.csv",
+        "lab_mapping.yaml",
+        "import_report.md",
+    }
+    assert "lab_mapping.yaml" in capsys.readouterr().out
+    written = yaml.safe_load((out / "lab_mapping.yaml").read_text(encoding="utf-8"))
+    assert written["sheets"]["latencies"]["censor_at_s"] == 180.0
+
+
+def test_cli_import_wide_applies_a_column_map_and_a_block_position(tmp_path):
+    column_map = tmp_path / "map.json"
+    column_map.write_text(json.dumps({"strategy": ["^estrategia$"]}), encoding="utf-8")
+
+    code = bv.run(
+        [
+            "import-wide",
+            "--lab-file", str(_wide_workbook(tmp_path)),
+            "--sheet", "0",
+            "--group", "TG",
+            "--days", "1",
+            "--column-map", str(column_map),
+            "--block-row", "2",
+            "--header-row", "3",
+            "--first-data-row", "4",
+            "--animal-column", "B",
+            "--video-template", "{group}_{subject}_{trial}.mp4",
+            "--out", str(tmp_path / "o"),
+        ]
+    )  # fmt: skip
+
+    long = pd.read_csv(tmp_path / "o" / "lab_long.csv", encoding="utf-8-sig")
+    assert code == 0 and set(long["day"]) == {1}
+    assert "TG_1_1.mp4" in set(long["video"])
+
+
+def test_cli_import_wide_reports_an_unusable_sheet_with_exit_code_two(tmp_path, capsys):
+    code = bv.run(
+        ["import-wide", "--lab-file", str(tmp_path / "nope.xlsx"), "--out", str(tmp_path / "o")]
+    )
+
+    assert code == 2 and "file not found" in capsys.readouterr().err
+
+
+def test_a_column_map_file_must_name_known_fields(tmp_path):
+    bad = tmp_path / "map.yaml"
+    bad.write_text("nonsense: x\n", encoding="utf-8")
+
+    with pytest.raises(bv.ValidationInputError, match="unknown field"):
+        bv._load_column_map(str(bad))
+    assert bv._load_column_map(None) == ()
+
+
+# --- the ceiling is applied on both sides ----------------------------------------------------
+
+
+def test_the_app_is_censored_at_the_labs_ceiling_even_when_it_ran_with_a_longer_one():
+    app = app_frame(
+        {"encounter_latency_s": 200.0, "encounter_censored": False, "entry_latency_s": 150.0},
+        {"encounter_latency_s": 180.0, "encounter_censored": False},
+        {"encounter_latency_s": 90.0, "encounter_censored": False},
+        {"encounter_latency_s": 60.0, "encounter_censored": True},
+    )
+
+    out, counts = bv.apply_ceiling(app, 180.0)
+
+    assert out["encounter_censored"].tolist() == [True, True, False, True]
+    assert out["encounter_latency_s"].tolist() == [180.0, 180.0, 90.0, 60.0]
+    assert out["entry_censored"].tolist()[0] is None  # 150 < 180: not decided here
+    assert counts["encounter"] == {"newly_censored": 2, "clamped_to_ceiling": 1}
+    assert app["encounter_latency_s"].tolist()[0] == 200.0  # the input is untouched
+
+
+def test_the_ceiling_never_lowers_an_existing_flag_and_ignores_blanks():
+    app = app_frame(
+        {"entry_latency_s": 30.0, "entry_censored": True},
+        {"entry_latency_s": float("nan")},
+    )
+
+    out, counts = bv.apply_ceiling(app, 180.0)
+
+    assert out["entry_censored"].tolist()[0] is True
+    assert out["entry_censored"].tolist()[1] is None
+    assert counts["entry"] == {"newly_censored": 0, "clamped_to_ceiling": 0}
+
+
+def test_the_ceiling_counts_only_the_rows_it_is_asked_about():
+    app = app_frame({"encounter_latency_s": 200.0}, {"encounter_latency_s": 210.0})
+
+    _, counts = bv.apply_ceiling(app, 180.0, rows=[1])
+
+    assert counts["encounter"] == {"newly_censored": 1, "clamped_to_ceiling": 1}
+
+
+def test_a_180_s_lab_ceiling_turns_a_200_s_app_latency_into_agreement_on_censoring():
+    lab = lab_frame(
+        {"group": "A", "day": 1, "subject": 1, "encounter_latency_s": 180.0},
+        {"group": "A", "day": 1, "subject": 2, "encounter_latency_s": 100.0},
+    )
+    lab["encounter_censored"] = [True, False]
+    lab.attrs["censor_at_s"] = 180.0
+    app = app_frame(
+        {"group": "A", "day": 1, "subject": 1, "encounter_latency_s": 200.0},
+        {"group": "A", "day": 1, "subject": 2, "encounter_latency_s": 110.0},
+    )
+    app["encounter_censored"] = pd.Series([False, False], dtype=object)
+
+    def run(ceiling: float) -> dict[str, Any]:
+        lab.attrs["censor_at_s"] = ceiling
+        matches = bv.match_all({"latencies": lab}, app, bv.MatchSpec())
+        return bv.evaluate({"latencies": lab}, app, matches).summary["latencies"]
+
+    block = run(180.0)
+    assert block["encounter"]["censoring"]["both_censored"] == 1
+    assert block["encounter"]["observed"]["n"] == 1
+    assert block["encounter"]["observed"]["bland_altman"]["bias"] == pytest.approx(10.0)
+    assert block["ceiling"]["censor_at_s"] == 180.0
+    assert block["ceiling"]["encounter"] == {"newly_censored": 1, "clamped_to_ceiling": 1}
+    # at the protocol's 240 s the same 200 s is an observation the lab did not make
+    assert run(240.0)["encounter"]["censoring"]["lab_only_censored"] == 1
+
+
+def _write_example_mapping(tmp_path: Path) -> Path:
+    target = tmp_path / "mapping.yaml"
+    target.write_text(bv.EXAMPLE_MAPPING, encoding="utf-8")
+    return target
+
+
+def test_censor_at_replaces_every_sheets_ceiling_and_must_be_positive(tmp_path):
+    mapping = bv.load_mapping(_write_example_mapping(tmp_path))
+
+    changed = bv._with_ceiling(mapping, 180.0)
+    assert changed is not None
+
+    assert {s.censor_at_s for s in changed.sheets.values()} == {180.0}
+    assert bv._with_ceiling(mapping, None) is mapping
+    assert bv._with_ceiling(None, 180.0) is None
+    for bad in (0.0, -5.0, float("nan")):
+        with pytest.raises(bv.ValidationInputError, match="positive"):
+            bv._with_ceiling(mapping, bad)
+
+
+def test_the_report_states_the_ceiling_that_was_applied():
+    summary = {
+        "latencies": {
+            "matching": {"lab_rows": 1, "matched": 1},
+            "ceiling": {
+                "censor_at_s": 180.0,
+                "encounter": {"newly_censored": 3, "clamped_to_ceiling": 2},
+                "entry": {"newly_censored": 4, "clamped_to_ceiling": 1},
+            },
+        }
+    }
+
+    text = bv.render_markdown(summary, title="t")
+
+    assert "Ceiling 180 s applied to BOTH sides" in text
+    assert "encounter 3, entry 4 newly flagged" in text
+
+
+# --- trial-aware matching -----------------------------------------------------------------------
+
+GC_NAME = r"^(?P<group>[A-Za-z]+)(?P<subject>\d+)-(?P<trial>\d+)$"
+
+
+def test_the_name_fills_only_the_blank_identity_fields():
+    app = app_frame(
+        {"experiment_id": "GC1-2"},
+        {"experiment_id": "GC3-1", "group": "Z", "subject": "9"},
+        {"experiment_id": "something else"},
+    )
+
+    out, notes = bv.fill_identity_from_name(app, GC_NAME, {"day": "1"}, label="app")
+
+    # row 0 has nothing: everything comes from the name (normalised: lower case), day by default
+    assert out.loc[0, ["group", "day", "subject", "trial"]].tolist() == ["gc", "1", "1", "2"]
+    # row 1 keeps the group and subject a folder or column already gave it
+    assert out.loc[1, ["group", "day", "subject", "trial"]].tolist() == ["Z", "1", "9", "1"]
+    # row 2's name does not fit: not even the default day is applied
+    assert out.loc[2, ["group", "day", "subject", "trial"]].isna().all()
+    assert "2 row(s)" in notes[0] and "1 row(s) whose name does not fit" in notes[0]
+    assert pd.isna(app.loc[0, "group"])  # the input is untouched
+
+
+def test_without_a_name_pattern_the_identity_is_left_alone():
+    app = app_frame({"experiment_id": "GC1-2"})
+
+    out, notes = bv.fill_identity_from_name(app, None, {"day": "1"})
+
+    assert out is app and notes == []
+
+
+def test_the_video_stem_is_read_before_the_experiment_id():
+    app = app_frame({"experiment_id": "ignored", "video_path": "D:/videos/GC5-3.mp4"})
+
+    out, _ = bv.fill_identity_from_name(app, GC_NAME)
+
+    assert out.loc[0, ["group", "subject", "trial"]].tolist() == ["gc", "5", "3"]
+
+
+def test_rows_that_repeat_a_subject_get_no_trial_from_their_order_by_default():
+    app = app_frame(
+        {"group": "A", "day": "1", "subject": "1", "experiment_id": "b"},
+        {"group": "A", "day": "1", "subject": "1", "experiment_id": "a"},
+    )
+
+    out, notes = bv.derive_trials(app, label="app")
+
+    assert out["trial"].isna().all()
+    assert any("2 video(s) share a group/day/subject" in n for n in notes)
+
+
+def test_the_order_is_a_guess_taken_only_when_asked_for_and_the_report_says_so():
+    app = app_frame(
+        {"group": "A", "day": "1", "subject": "1", "experiment_id": "b"},
+        {"group": "A", "day": "1", "subject": "1", "experiment_id": "a"},
+        {"group": "A", "day": "1", "subject": "2", "experiment_id": "c"},
+    )
+
+    out, notes = bv.derive_trials(app, label="app", trial_from_order=True)
+
+    assert out["trial"].tolist() == ["2", "1", None]  # a lone video is not numbered
+    assert any("assigned by order" in n for n in notes)
+
+
+def test_a_live_session_suffix_names_the_trial():
+    app = app_frame(
+        {"group": "A", "day": "1", "subject": "1", "experiment_id": "day1_A_1_t2"},
+        {"group": "A", "day": "1", "subject": "1", "experiment_id": "day1_A_1_t3"},
+        {"group": "A", "day": "1", "subject": "1", "experiment_id": "plain_t"},
+    )
+
+    out, notes = bv.derive_trials(app, label="app")
+
+    assert out["trial"].tolist() == ["2", "3", None]
+    assert any("2 from the experiment id" in n for n in notes)
+
+
+def test_an_explicit_trial_always_wins_over_the_name():
+    app = app_frame({"experiment_id": "x_t5", "trial": "2", "group": "A", "subject": "1"})
+
+    out, _ = bv.derive_trials(app, label="app")
+
+    assert out.loc[0, "trial"] == "2"
+
+
+def test_derive_identity_chains_the_name_and_the_trial_rules():
+    app = app_frame({"experiment_id": "GC1-2"}, {"experiment_id": "GC1-3"})
+    spec = bv.MatchSpec(name_pattern=GC_NAME, app_defaults={"day": "1"})
+
+    out, notes = bv.derive_identity(app, spec, label="app")
+
+    assert out["trial"].tolist() == ["2", "3"]
+    assert len(notes) == 1 and "video name" in notes[0]
+    plain, _ = bv.derive_identity(app, None, label="app")
+    assert plain["trial"].isna().all()
+
+
+def test_videos_are_paired_by_trial_whatever_the_order_of_the_rows():
+    lab = lab_frame(
+        *[
+            {"group": "gc", "subject": "1", "trial": str(t), "encounter_latency_s": 10.0 * t}
+            for t in (1, 2, 3)
+        ]
+    )
+    app = app_frame(
+        {"experiment_id": "GC1-3"}, {"experiment_id": "GC1-1"}, {"experiment_id": "GC1-2"}
+    )
+    spec = bv.MatchSpec(keys=("group", "subject", "trial"), name_pattern=GC_NAME)
+    app, _ = bv.derive_identity(app, spec, label="app")
+
+    result = bv.match_rows(lab, app, spec)
+
+    # lab trial 1 <-> the app row named -1 (row 1), trial 2 <-> row 2, trial 3 <-> row 0
+    assert sorted(result.pairs) == [(0, 1), (1, 2), (2, 0)]
+    assert result.lab_unmatched == [] and result.app_unmatched == []
+
+
+def test_a_video_whose_trial_is_unknown_matches_nothing_instead_of_being_guessed():
+    lab = lab_frame(
+        {"group": "gc", "subject": "1", "trial": "1", "encounter_latency_s": 10.0},
+        {"group": "gc", "subject": "1", "trial": "2", "encounter_latency_s": 20.0},
+    )
+    app = app_frame(
+        {"group": "gc", "subject": "1", "experiment_id": "a"},
+        {"group": "gc", "subject": "1", "experiment_id": "b"},
+    )
+    spec = bv.MatchSpec(keys=("group", "subject", "trial"))
+    app, _ = bv.derive_identity(app, spec, label="app")
+
+    result = bv.match_rows(lab, app, spec)
+
+    assert result.pairs == []
+    assert len(result.lab_unmatched) == 2 and len(result.app_unmatched) == 2
+
+
+def test_the_recomputer_reads_the_identity_from_the_name_and_the_project_entry(tmp_path):
+    root = tmp_path / "r"
+    _write_case(root, group="GC", day="1", subject="4", base="GC4-3")
+    _write_case(root, group="GC", day="1", subject="5", base="clip5")
+    cases, _ = bv.discover_cases(root)
+    project = {
+        **PROJECT,
+        "batches": [
+            {
+                "videos": [
+                    {
+                        "path": "D:/v/clip5.mp4",
+                        "experiment_id": "clip5",
+                        "metadata": {"group": "GC", "day": "1", "subject": "5", "trial": "2"},
+                    }
+                ]
+            }
+        ],
+    }
+    spec = bv.MatchSpec(
+        keys=("group", "subject", "trial"), name_pattern=GC_NAME, app_defaults={"day": "1"}
+    )
+
+    with bv.Recomputer(cases, project_data=project, match=spec) as recomputer:
+        table = recomputer.identity_table()
+
+    by_base = table.set_index("experiment_id")
+    assert by_base.loc["GC4-3", ["group", "day", "subject", "trial"]].tolist() == [
+        "gc",
+        "1",
+        "4",
+        "3",
+    ]
+    # clip5 does not fit the name: its trial is the one the project entry stores
+    assert by_base.loc["clip5", "trial"] == "2"
+
+
+def test_the_project_entry_of_a_repeated_experiment_id_is_told_apart_by_its_trial(tmp_path):
+    import dataclasses
+
+    root = tmp_path / "r"
+    _write_case(root, group="A", day="1", subject="1", base="same")
+    cases, _ = bv.discover_cases(root)
+    entries = [
+        {
+            "path": f"D:/v/t{n}/same.mp4",
+            "experiment_id": "same",
+            "metadata": {"group": "A", "day": "1", "subject": "1", "trial": str(n)},
+        }
+        for n in (1, 2)
+    ]
+    project = {**PROJECT, "batches": [{"videos": entries}]}
+    with bv.Recomputer(cases, project_data=project) as recomputer:
+        ambiguous = recomputer._project_entry(cases[0])
+        narrowed = recomputer._project_entry(dataclasses.replace(cases[0], trial="2"))
+
+    assert ambiguous is None  # two entries and no trial: not guessed
+    assert narrowed is not None and narrowed["path"].endswith("t2/same.mp4")
+
+
+def test_a_ceiling_override_goes_to_the_analysis_and_unknown_overrides_are_refused(tmp_path):
+    root = tmp_path / "r"
+    _write_case(root)
+    cases, _ = bv.discover_cases(root)
+
+    with bv.Recomputer(cases, project_data=PROJECT, base_overrides={"max_trial_s": 180.0}) as r:
+        assert r.base_params["max_trial_s"] == 180.0
+    with pytest.raises(bv.ValidationInputError):
+        bv.Recomputer(cases, project_data=PROJECT, base_overrides={"nonsense": 1})
+
+
+def test_the_mapping_parses_the_name_pattern_and_the_defaults(tmp_path):
+    text = bv.EXAMPLE_MAPPING.replace(
+        "match:",
+        "match:\n"
+        f"  name_pattern: '{GC_NAME}'\n"
+        "  app_defaults: {day: '1'}\n"
+        "  trial_from_order: true",
+        1,
+    )
+    path = tmp_path / "m.yaml"
+    path.write_text(text, encoding="utf-8")
+
+    mapping = bv.load_mapping(path)
+
+    assert mapping.match.name_pattern == GC_NAME
+    assert mapping.match.app_defaults == {"day": "1"}
+    assert mapping.match.trial_from_order is True
+
+
+def test_a_bad_name_pattern_is_refused_when_the_mapping_is_read(tmp_path):
+    base = bv.EXAMPLE_MAPPING
+    for block, message in (
+        ("  name_pattern: '(unclosed'", "not a regex"),
+        ("  name_pattern: '^(?P<rat>\\d+)$'", "named group"),
+    ):
+        path = tmp_path / "m.yaml"
+        path.write_text(base.replace("match:", f"match:\n{block}", 1), encoding="utf-8")
+        with pytest.raises(bv.ValidationInputError, match=message):
+            bv.load_mapping(path)
+
+
+# --- the metric names: 8.1 and v2 ---------------------------------------------------------------
+
+
+def test_metrics_row_reads_the_v2_names_and_the_8_1_names():
+    v2 = bv.metrics_row(
+        {
+            "status": "ok",
+            "first_hole_score": 4,
+            "first_error_latency_s": 7.5,
+            "attempts_to_target": 3,
+            "trial_path_length_cm": 812.0,
+            "outside_quadrant_time_s": 20.0,
+            "target_quadrant_time_s": 30.0,
+        }
+    )
+    old = bv.metrics_row(
+        {
+            "status": "ok",
+            "probe_first_hole_score": 5,
+            "probe_first_error_latency_s": 8.5,
+            "probe_attempts_to_target": 2,
+            "primary_path_length_cm": 99.0,
+        }
+    )
+
+    assert (v2["first_hole_score"], v2["first_error_latency_s"], v2["attempts_to_target"]) == (
+        4,
+        7.5,
+        3,
+    )
+    assert (v2["path_length_cm"], v2["outside_quadrant_time_s"]) == (812.0, 20.0)
+    assert (old["first_hole_score"], old["first_error_latency_s"], old["attempts_to_target"]) == (
+        5,
+        8.5,
+        2,
+    )
+
+
+def test_a_blank_v2_key_is_not_replaced_by_the_older_name():
+    assert (
+        bv._metric({"first_hole_score": None, "probe_first_hole_score": 6}, "first_hole_score")
+        is None
+    )
+    assert bv._metric({"probe_first_hole_score": 6}, "first_hole_score") == 6
+    assert bv._metric({}, "first_hole_score") is None
+
+
+def test_the_unified_file_serves_the_v2_columns_and_the_8_1_ones(tmp_path):
+    v2 = _unified_frame().assign(
+        barnes_first_hole_score=[4, None],
+        barnes_first_error_latency_s=[6.0, None],
+        barnes_attempts_to_target=[2, None],
+        barnes_target_quadrant_time_s=[30.0, None],
+        barnes_outside_quadrant_time_s=[10.0, None],
+        barnes_trial_path_length_cm=[500.0, None],
+    )
+    old = _unified_frame().assign(
+        barnes_probe_first_hole_score=[3, None],
+        barnes_probe_first_error_latency_s=[5.0, None],
+        barnes_probe_attempts_to_target=[1, None],
+        barnes_entry_path_cm=[400.0, None],
+    )
+    v2.to_parquet(tmp_path / "unified_summary_20260101_000000_000001.parquet")
+    (tmp_path / "old").mkdir()
+    old.to_parquet(tmp_path / "old" / "unified_summary_20260101_000000_000002.parquet")
+
+    new_app, new_notes = bv.read_unified(
+        tmp_path / "unified_summary_20260101_000000_000001.parquet"
+    )
+    old_app, old_notes = bv.read_unified(
+        tmp_path / "old" / "unified_summary_20260101_000000_000002.parquet"
+    )
+
+    assert new_app.loc[
+        0, ["first_hole_score", "attempts_to_target", "path_length_cm"]
+    ].tolist() == [
+        4,
+        2,
+        500.0,
+    ]
+    assert new_app.loc[0, "outside_quadrant_time_s"] == 10.0
+    assert not any("START -> entry" in n for n in new_notes)
+    assert old_app.loc[0, ["first_hole_score", "first_error_latency_s"]].tolist() == [3, 5.0]
+    # the 8.1 distance stops at the entry: the report says it is not the whole-trial path
+    assert old_app.loc[0, "path_length_cm"] == 400.0
+    assert any("START -> entry" in n for n in old_notes)
+
+
+def test_numbers_are_read_from_cells_with_a_decimal_comma_or_text():
+    assert bv.parse_number("915,25") == 915.25
+    assert bv.parse_number(" 12 ") == 12.0
+    assert bv.parse_number(7) == 7.0
+    for blank in (None, "", "abc", float("nan"), float("inf"), True):
+        assert math.isnan(bv.parse_number(blank))
+
+
+def _spatial_pair(extra: dict[str, Any] | None = None) -> tuple[dict[str, Any], pd.DataFrame]:
+    rows = [(i, 100.0 + 10 * i) for i in range(6)]
+    lab = lab_frame(
+        *[
+            {
+                "group": "A",
+                "day": "1",
+                "subject": str(i),
+                "target_quadrant_time_s": 20.0 + i,
+                "outside_quadrant_time_s": 30.0 - i,
+                "path_length_cm": length,
+                **(extra or {}),
+            }
+            for i, length in rows
+        ]
+    )
+    app = app_frame(
+        *[
+            {
+                "group": "A",
+                "day": "1",
+                "subject": str(i),
+                "target_quadrant_time_s": 20.0 + i,
+                "outside_quadrant_time_s": 31.0 - i,
+                "path_length_cm": length + 5.0,
+            }
+            for i, length in rows
+        ]
+    )
+    return {"spatial": lab}, app
+
+
+def test_the_spatial_sheet_compares_the_quadrant_times_and_the_path_length():
+    tables, app = _spatial_pair()
+    matches = bv.match_all(tables, app, bv.MatchSpec())
+
+    block = bv.evaluate(tables, app, matches).summary["spatial"]
+
+    assert block["target_quadrant_time_s"]["bland_altman"]["bias"] == pytest.approx(0.0)
+    assert block["outside_quadrant_time_s"]["bland_altman"]["bias"] == pytest.approx(1.0)
+    assert block["path_length_cm"]["bland_altman"]["bias"] == pytest.approx(5.0)
+    assert block["path_length_cm"]["n"] == 6
+    text = bv.render_markdown({"spatial": block}, title="t")
+    assert "Outside quadrant time s" in text and "Path length cm" in text
+
+
+def test_the_spatial_sheet_accepts_only_its_own_fields(tmp_path):
+    csv = tmp_path / "s.csv"
+    pd.DataFrame({"v": ["a.mp4"], "bogus": [1]}).to_csv(csv, index=False)
+    mapping = tmp_path / "m.yaml"
+    mapping.write_text(
+        "sheets:\n  spatial:\n    file: s.csv\n    columns: {video: v, bogus: bogus}\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(bv.ValidationInputError, match="unknown fields"):
+        bv.load_mapping(mapping)
+
+
+# --- the three-way split ------------------------------------------------------------------------
+
+
+def _fifteen_by_three() -> pd.DataFrame:
+    rows = [
+        {"group": "GC", "day": "1", "subject": str(animal), "trial": str(trial)}
+        for animal in range(1, 16)
+        for trial in (1, 2, 3)
+    ]
+    return app_frame(*rows)
+
+
+def test_the_split_never_separates_the_trials_of_one_animal():
+    identities = _fifteen_by_three()
+
+    split = bv.split_by_subject(
+        identities,
+        list(identities.index),
+        bv.SplitSpec(test_subjects=1, validation_subjects=1, seed=7),
+    )
+
+    assert (len(split.calibration), len(split.test), len(split.validation)) == (39, 3, 3)
+    assert sorted(split.calibration + split.test + split.validation) == list(identities.index)
+    for name in bv.SPLIT_SETS:
+        subjects = {identities.loc[i, "subject"] for i in getattr(split, name)}
+        assert len(subjects) == len(split.animals[name])
+    holders = [
+        {identities.loc[i, "subject"] for i in getattr(split, name)} for name in bv.SPLIT_SETS
+    ]
+    assert holders[0].isdisjoint(holders[1]) and holders[1].isdisjoint(holders[2])
+    assert holders[0].isdisjoint(holders[2])
+    assert (len(split.animals["calibration"]), len(split.animals["test"])) == (13, 1)
+
+
+def test_the_split_is_reproducible_and_the_seed_changes_it():
+    identities = _fifteen_by_three()
+    spec = bv.SplitSpec(test_subjects=2, validation_subjects=2, seed=11)
+
+    first = bv.split_by_subject(identities, list(identities.index), spec)
+    again = bv.split_by_subject(identities, list(identities.index), spec)
+    other = bv.split_by_subject(
+        identities,
+        list(identities.index),
+        bv.SplitSpec(test_subjects=2, validation_subjects=2, seed=12),
+    )
+
+    assert first.to_json() == again.to_json()
+    assert first.to_json()["sets"] != other.to_json()["sets"]
+
+
+def test_the_split_is_pinned_so_a_later_stage_can_rely_on_it():
+    identities = _fifteen_by_three()
+
+    split = bv.split_by_subject(
+        identities,
+        list(identities.index),
+        bv.SplitSpec(test_subjects=1, validation_subjects=1, seed=1),
+    )
+
+    # a fixed seed over the sorted animals: the same two animals on every machine and Python
+    expected = np.random.default_rng(1).permutation(15).tolist()
+    keys = sorted({("gc", str(a)) for a in range(1, 16)})
+    assert split.animals["validation"] == [keys[expected[0]]]
+    assert split.animals["test"] == [keys[expected[1]]]
+
+
+def test_the_split_refuses_what_leaves_nothing_to_calibrate_on():
+    identities = _fifteen_by_three()
+    few = list(identities.index[:9])  # three animals
+
+    with pytest.raises(bv.ValidationInputError, match="none to calibrate on"):
+        bv.split_by_subject(identities, few, bv.SplitSpec(test_subjects=2, validation_subjects=1))
+    with pytest.raises(bv.ValidationInputError, match="cannot be negative"):
+        bv.split_by_subject(identities, few, bv.SplitSpec(test_subjects=-1))
+
+
+def test_a_split_with_no_validation_animals_is_a_plain_two_way_split():
+    identities = _fifteen_by_three()
+
+    split = bv.split_by_subject(
+        identities, list(identities.index), bv.SplitSpec(test_subjects=3, validation_subjects=0)
+    )
+
+    assert split.validation == [] and len(split.test) == 9
+
+
+def test_the_split_file_round_trips_and_is_reused_on_fewer_videos():
+    identities = _fifteen_by_three()
+    split = bv.split_by_subject(
+        identities,
+        list(identities.index),
+        bv.SplitSpec(test_subjects=1, validation_subjects=1, seed=5),
+    )
+    written = json.loads(json.dumps(split.to_json()))
+
+    reused = bv.split_by_subject(
+        identities, list(identities.index), bv.SplitSpec(from_file=written)
+    )
+    # a later stage that has only some of the videos still puts each animal where it was
+    subset = [i for i in identities.index if identities.loc[i, "subject"] != "9"]
+    partial = bv.split_by_subject(identities, subset, bv.SplitSpec(from_file=written))
+
+    assert reused.calibration == split.calibration and reused.test == split.test
+    assert reused.validation == split.validation and reused.source == "file"
+    assert reused.seed == 5
+    for name in bv.SPLIT_SETS:
+        assert set(getattr(partial, name)) <= set(getattr(split, name))
+    assert written["videos"] == {"calibration": 39, "test": 3, "validation": 3}
+    assert "subject" not in json.dumps(written["videos"])
+
+
+def test_a_split_file_that_does_not_fit_is_refused():
+    identities = _fifteen_by_three()
+    good = bv.split_by_subject(
+        identities, list(identities.index), bv.SplitSpec(test_subjects=1, validation_subjects=1)
+    ).to_json()
+
+    wrong_version = {**good, "version": 99}
+    wrong_sets = {**good, "sets": {"calibration": [], "test": []}}
+    twice = json.loads(json.dumps(good))
+    twice["sets"]["test"].append(twice["sets"]["calibration"][0])
+    missing_animal = json.loads(json.dumps(good))
+    missing_animal["sets"]["calibration"] = missing_animal["sets"]["calibration"][1:]
+
+    with pytest.raises(bv.ValidationInputError, match="version 1"):
+        bv.split_by_subject(
+            identities, list(identities.index), bv.SplitSpec(from_file=wrong_version)
+        )
+    with pytest.raises(bv.ValidationInputError, match="needs the sets"):
+        bv.split_by_subject(identities, list(identities.index), bv.SplitSpec(from_file=wrong_sets))
+    with pytest.raises(bv.ValidationInputError, match="in two sets"):
+        bv.split_by_subject(identities, list(identities.index), bv.SplitSpec(from_file=twice))
+    with pytest.raises(bv.ValidationInputError, match="not in the split file"):
+        bv.split_by_subject(
+            identities, list(identities.index), bv.SplitSpec(from_file=missing_animal)
+        )
+
+
+GRID = {"visit_min_cover": [0.3, 0.4]}
+
+
+def test_the_validation_videos_are_not_analysed_unless_the_run_reveals_them():
+    runner = FakeRunner()
+
+    outcome = bv.calibrate(
+        runner,
+        _fake_lab(),
+        bv.MatchSpec(),
+        grid=GRID,
+        split_spec=bv.SplitSpec(test_subjects=2, validation_subjects=1, seed=4),
+    )
+
+    assert len(outcome.validation_cases) == 1 and outcome.validation_revealed is False
+    assert {c for c, _ in runner.calls}.isdisjoint(outcome.validation_cases)
+    assert outcome.validation_default == {} and outcome.validation_calibrated == {}
+    assert outcome.validation_verdict == {}
+    assert (len(outcome.calibration_cases), len(outcome.held_out_cases)) == (5, 2)
+    assert outcome.split["sets"]["validation"] and outcome.split["seed"] == 4
+
+
+def test_revealing_the_validation_set_computes_it_and_judges_the_chosen_values_on_it():
+    runner = FakeRunner()
+
+    outcome = bv.calibrate(
+        runner,
+        _fake_lab(),
+        bv.MatchSpec(),
+        grid=GRID,
+        split_spec=bv.SplitSpec(test_subjects=2, validation_subjects=1, seed=4),
+        reveal_validation=True,
+    )
+
+    assert outcome.validation_revealed is True
+    assert {c for c, _ in runner.calls} >= set(outcome.validation_cases)
+    assert outcome.validation_verdict["visits"]["improves"] is True
+    default_mad = outcome.validation_default["latencies"]["encounter"]["observed"]["mad"]
+    new_mad = outcome.validation_calibrated["latencies"]["encounter"]["observed"]["mad"]
+    assert default_mad == pytest.approx(3.0) and new_mad == pytest.approx(0.0)
+
+
+def test_asking_to_reveal_a_set_that_does_not_exist_reveals_nothing():
+    outcome = bv.calibrate(
+        FakeRunner(),
+        _fake_lab(),
+        bv.MatchSpec(),
+        grid=GRID,
+        split_spec=bv.SplitSpec(test_subjects=2, validation_subjects=0),
+        reveal_validation=True,
+    )
+
+    assert outcome.validation_cases == [] and outcome.validation_revealed is False
+
+
+def test_the_two_way_calibration_still_writes_its_split():
+    outcome = bv.calibrate(
+        FakeRunner(), _fake_lab(), bv.MatchSpec(), grid=GRID, seed=3, calibration_fraction=0.5
+    )
+
+    assert outcome.validation_cases == []
+    assert outcome.split["sets"]["validation"] == [] and outcome.split["seed"] == 3
+    assert len(outcome.split["sets"]["test"]) == len(outcome.held_out_cases)
+
+
+def test_the_run_writes_split_json_and_the_report_says_what_stayed_untouched(tmp_path):
+    spec = bv.SplitSpec(test_subjects=2, validation_subjects=1, seed=4)
+    hidden = bv.calibrate(FakeRunner(), _fake_lab(), bv.MatchSpec(), grid=GRID, split_spec=spec)
+    shown = bv.calibrate(
+        FakeRunner(),
+        _fake_lab(),
+        bv.MatchSpec(),
+        grid=GRID,
+        split_spec=spec,
+        reveal_validation=True,
+    )
+    result = bv.ValidationResult(summary=hidden.held_out_calibrated, pair_tables={})
+
+    paths = bv.write_outputs(tmp_path / "a", result, title="C", calibration=hidden)
+    revealed = bv.write_outputs(tmp_path / "b", result, title="C", calibration=shown)
+
+    split = json.loads(paths["split"].read_text(encoding="utf-8"))
+    assert split["unit"] == "subject" and split["version"] == bv.SPLIT_FILE_VERSION
+    assert "Validation set - untouched" in paths["report"].read_text(encoding="utf-8")
+    assert "Validation (revealed" in revealed["report"].read_text(encoding="utf-8")
+
+
+def test_cli_split_options_build_a_three_way_split_and_refuse_half_given_ones(tmp_path):
+    parser = bv._build_parser()
+    base = ["calibrate", "--mapping", "m.yaml", "--results-root", "r", "--out", "o"]
+
+    default = bv._split_spec_from(parser.parse_args([*base, "--split-by", "subject"]))
+    explicit = bv._split_spec_from(
+        parser.parse_args(
+            [
+                *base,
+                *("--split-by", "subject", "--test-subjects", "2"),
+                *("--validation-subjects", "0", "--seed", "9"),
+            ]
+        )
+    )
+    legacy = bv._split_spec_from(parser.parse_args(base))
+    split_file = tmp_path / "split.json"
+    split_file.write_text(json.dumps({"version": 1}), encoding="utf-8")
+    reused = bv._split_spec_from(parser.parse_args([*base, "--split-file", str(split_file)]))
+
+    assert default == bv.SplitSpec(test_subjects=1, validation_subjects=1, seed=1)
+    assert explicit == bv.SplitSpec(test_subjects=2, validation_subjects=0, seed=9)
+    assert legacy is None
+    assert reused is not None and reused.from_file == {"version": 1}
+    with pytest.raises(bv.ValidationInputError, match="need --split-by"):
+        bv._split_spec_from(parser.parse_args([*base, "--test-subjects", "1"]))
+    with pytest.raises(bv.ValidationInputError, match="cannot read the split file"):
+        bv._split_spec_from(parser.parse_args([*base, "--split-file", str(tmp_path / "no.json")]))
