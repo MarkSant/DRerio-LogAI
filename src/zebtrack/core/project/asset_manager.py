@@ -28,6 +28,7 @@ from zebtrack.core.detection import ZoneData
 from zebtrack.core.project.roi_template_manager import ROITemplateManager
 from zebtrack.core.project.types import AssetType
 from zebtrack.core.services.aquarium_folder_ownership import (
+    entry_stems,
     foreign_results,
     own_video_output,
     split_by_ownership,
@@ -946,7 +947,7 @@ class AssetManager:
             # the aquarium folders below; a folder that is entirely this video's own is
             # removed whole, as always.
             registered = self._registered_videos(project_data)
-            stems = self._entry_stems(video_entry)
+            stems = entry_stems(video_entry)
             results_dir = video_entry.get("results_dir")
             if results_dir:
                 results_path = Path(results_dir)
@@ -1139,7 +1140,7 @@ class AssetManager:
                     list(other_entries or []),
                     aquarium_id=aquarium_id if shares_folder else None,
                     remove_tree=self._rmtree_safe,
-                    extra_stems=self._entry_stems(video_entry),
+                    extra_stems=entry_stems(video_entry),
                 )
 
             for pq_path in (aq_data.get("parquet_files") or {}).values():
@@ -1172,15 +1173,6 @@ class AssetManager:
             for video in batch.get("videos", []) or []
             if isinstance(video, dict)
         ]
-
-    @staticmethod
-    def _entry_stems(video_entry: dict[str, Any]) -> tuple[str, ...]:
-        """The names, besides the file stem, a video's outputs can carry.
-
-        The ``experiment_id`` names the trajectory when it is not the file stem.
-        """
-        experiment_id = video_entry.get("experiment_id")
-        return (str(experiment_id),) if experiment_id else ()
 
     def _remove_aquarium_folder(
         self,

@@ -594,6 +594,80 @@ class TestRelocationIntoSharedFolders:
         assert self._warnings(publish) == []
 
 
+class TestRelocationNamesTheOwnerExactly:
+    """TASK-089 S1b review: ``VID`` never moves what ``VID_aq1`` wrote; ``experiment_id`` counts."""
+
+    _folder = staticmethod(TestRelocationIntoSharedFolders._folder)
+    _config = staticmethod(TestRelocationIntoSharedFolders._config)
+    _setup = staticmethod(TestRelocationIntoSharedFolders._setup)
+
+    @staticmethod
+    def _entry(path, old_dir, **extra):
+        return {
+            "path": str(path),
+            "multi_aquarium_outputs": {"0": {"results_dir": str(old_dir), "parquet_files": {}}},
+            **extra,
+        }
+
+    def test_vid_leaves_the_files_of_vid_aq1_in_the_shared_source(self, coordinator, tmp_path):
+        old_dir = self._folder(tmp_path, "Grupo_X", "Dia_01", "Sujeito_1")
+        (old_dir / "3_CoordMovimento_VID_aq1.parquet").write_text("VID")
+        theirs = old_dir / "3_CoordMovimento_VID_aq1_aq1.parquet"
+        theirs.write_text("VID_aq1")
+        arena = old_dir / "1_ProcessingArea_VID_aq1_aq1.parquet"
+        arena.write_text("arena of VID_aq1")
+        new_dir = tmp_path / "Grupo_G" / "Dia_01" / "Sujeito_S"
+        entry = self._entry(tmp_path / "VID.mp4", old_dir)
+        other = self._entry(tmp_path / "VID_aq1.mp4", old_dir)
+        self._setup(coordinator, tmp_path, new_dir, [entry, other])
+
+        with patch.object(coordinator, "_publish_event"):
+            coordinator._relocate_multi_aquarium_folders(
+                str(tmp_path / "VID.mp4"), entry, [self._config()]
+            )
+
+        assert [p.name for p in new_dir.iterdir()] == ["3_CoordMovimento_VID_aq1.parquet"]
+        assert sorted(p.name for p in old_dir.iterdir()) == sorted([theirs.name, arena.name])
+
+    def test_vid_aq1_does_not_take_the_files_of_vid(self, coordinator, tmp_path):
+        old_dir = self._folder(tmp_path, "Grupo_X", "Dia_01", "Sujeito_1")
+        mine = old_dir / "3_CoordMovimento_VID_aq1_aq1.parquet"
+        mine.write_text("VID_aq1")
+        theirs = old_dir / "3_CoordMovimento_VID_aq2.parquet"
+        theirs.write_text("VID aquarium 2")
+        new_dir = tmp_path / "Grupo_G" / "Dia_01" / "Sujeito_S"
+        entry = self._entry(tmp_path / "VID_aq1.mp4", old_dir)
+        other = self._entry(tmp_path / "VID.mp4", old_dir)
+        self._setup(coordinator, tmp_path, new_dir, [entry, other])
+
+        with patch.object(coordinator, "_publish_event"):
+            coordinator._relocate_multi_aquarium_folders(
+                str(tmp_path / "VID_aq1.mp4"), entry, [self._config()]
+            )
+
+        assert [p.name for p in new_dir.iterdir()] == [mine.name]
+        assert [p.name for p in old_dir.iterdir()] == [theirs.name]
+
+    def test_an_experiment_id_kept_in_the_metadata_names_the_videos_files(
+        self, coordinator, tmp_path
+    ):
+        old_dir = self._folder(tmp_path, "Grupo_X", "Dia_01", "Sujeito_1")
+        (old_dir / "3_CoordMovimento_EXP7_aq1.parquet").write_text("mine")
+        theirs = old_dir / "3_CoordMovimento_B_aq1.parquet"
+        theirs.write_text("B")
+        new_dir = tmp_path / "Grupo_G" / "Dia_01" / "Sujeito_S"
+        entry = self._entry(tmp_path / "A.mp4", old_dir, metadata={"experiment_id": "EXP7"})
+        self._setup(coordinator, tmp_path, new_dir, [entry])
+
+        with patch.object(coordinator, "_publish_event"):
+            coordinator._relocate_multi_aquarium_folders(
+                str(tmp_path / "A.mp4"), entry, [self._config()]
+            )
+
+        assert [p.name for p in new_dir.iterdir()] == ["3_CoordMovimento_EXP7_aq1.parquet"]
+        assert [p.name for p in old_dir.iterdir()] == [theirs.name]
+
+
 class TestRelocationReportsWhatItRefused:
     """TASK-089 S1b: the relocation returns the aquariums it left in place."""
 

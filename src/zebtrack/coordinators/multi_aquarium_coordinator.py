@@ -12,6 +12,7 @@ from __future__ import annotations
 import copy
 import os
 import shutil
+from collections.abc import Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -19,6 +20,7 @@ import structlog
 
 from zebtrack.coordinators.base_coordinator import BaseCoordinator
 from zebtrack.core.services.aquarium_folder_ownership import (
+    entry_stems,
     foreign_results,
     own_video_output,
 )
@@ -770,7 +772,7 @@ class MultiAquariumCoordinator(BaseCoordinator):
             # Move files
             try:
                 to_move, blocked = self._plan_folder_move(
-                    video_path, old_results_dir, new_results_dir
+                    video_path, old_results_dir, new_results_dir, entry_stems(entry)
                 )
                 if blocked is not None:
                     stayed.append(aq_id)
@@ -847,7 +849,11 @@ class MultiAquariumCoordinator(BaseCoordinator):
         return stayed
 
     def _plan_folder_move(
-        self, video_path: Path | str, old_dir: Path | str, new_dir: Path | str
+        self,
+        video_path: Path | str,
+        old_dir: Path | str,
+        new_dir: Path | str,
+        extra_stems: Iterable[str] = (),
     ) -> tuple[list[str], tuple[str, list[str]] | None]:
         """What an aquarium's relocation moves, or why it must not happen.
 
@@ -858,7 +864,7 @@ class MultiAquariumCoordinator(BaseCoordinator):
         otherwise every file goes, as it always did. Raises ``OSError`` for a
         folder that cannot be read.
         """
-        own = own_video_output(video_path)
+        own = own_video_output(video_path, extra_stems=extra_stems)
         registered = self.project_manager.get_all_videos() or []
 
         foreign = foreign_results(new_dir, video_path, registered, own=own)

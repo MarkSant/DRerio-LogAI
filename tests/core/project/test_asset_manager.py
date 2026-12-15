@@ -1462,3 +1462,70 @@ class TestEntryResultsDirAndCustomExperimentId:
         AssetManager.__new__(AssetManager).remove_aquarium_subject_data(entry, 0, True)
 
         assert not mine.exists() and theirs.exists()
+
+
+class TestPrefixCollisionBetweenStems:
+    """TASK-089 S1b review: video ``VID`` never deletes what video ``VID_aq1`` wrote."""
+
+    @staticmethod
+    def _entry(path, folder, **extra):
+        return {
+            "path": str(path),
+            "multi_aquarium_outputs": {"0": {"results_dir": str(folder), "parquet_files": {}}},
+            **extra,
+        }
+
+    def test_removing_vid_keeps_the_files_of_vid_aq1_and_says_so(self, tmp_path):
+        shared = tmp_path / "Grupo_A" / "Dia_01" / "Sujeito_1"
+        shared.mkdir(parents=True)
+        theirs = [
+            shared / "3_CoordMovimento_VID_aq1_aq1.parquet",
+            shared / "1_ProcessingArea_VID_aq1_aq1.parquet",
+        ]
+        mine = shared / "3_CoordMovimento_VID_aq1.parquet"
+        for path in [*theirs, mine]:
+            path.write_bytes(b"x")
+        entry_a = self._entry(tmp_path / "VID.mp4", shared)
+        entry_b = self._entry(tmp_path / "VID_aq1.mp4", shared)
+        manager = AssetManager()
+
+        manager.remove_video_entry(
+            str(tmp_path / "VID.mp4"),
+            entry_a,
+            True,
+            project_data={"batches": [{"videos": [entry_a, entry_b]}]},
+            clear_zone_data_fn=lambda p: None,
+            refresh_last_zone_source_fn=lambda removed_path: None,
+        )
+
+        assert all(path.exists() for path in theirs)
+        assert manager.removal_notices and "VID_aq1_aq1" in manager.removal_notices[0]
+
+    def test_removing_vid_aq1_leaves_vid_alone(self, tmp_path):
+        shared = tmp_path / "Grupo_A" / "Dia_01" / "Sujeito_1"
+        shared.mkdir(parents=True)
+        vid = shared / "3_CoordMovimento_VID_aq1.parquet"
+        theirs = shared / "3_CoordMovimento_VID_aq1_aq1.parquet"
+        vid.write_bytes(b"x")
+        theirs.write_bytes(b"x")
+        entry_a = self._entry(tmp_path / "VID.mp4", shared)
+        entry_b = self._entry(tmp_path / "VID_aq1.mp4", shared)
+
+        AssetManager().remove_aquarium_subject_data(
+            entry_b, 0, True, other_entries=[entry_a, entry_b]
+        )
+
+        assert not theirs.exists()
+
+    def test_a_custom_experiment_id_kept_only_in_the_metadata_is_the_videos_own(self, tmp_path):
+        folder = tmp_path / "results"
+        folder.mkdir()
+        mine = folder / "3_CoordMovimento_EXP7_aq1.parquet"
+        theirs = folder / "3_CoordMovimento_B_aq1.parquet"
+        mine.write_bytes(b"x")
+        theirs.write_bytes(b"x")
+        entry = self._entry(tmp_path / "A.mp4", folder, metadata={"experiment_id": "EXP7"})
+
+        AssetManager().remove_aquarium_subject_data(entry, 0, True)
+
+        assert not mine.exists() and theirs.exists()

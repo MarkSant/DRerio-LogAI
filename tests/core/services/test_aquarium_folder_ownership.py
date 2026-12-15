@@ -8,6 +8,7 @@ import pytest
 
 from zebtrack.core.services.aquarium_folder_ownership import (
     PER_VIDEO_PREFIXES,
+    entry_stems,
     foreign_results,
     foreign_trajectories,
     other_videos_in_folder,
@@ -169,15 +170,15 @@ class TestFolderScans:
         (tmp_path / "3_CoordMovimento_vid_aq1.parquet").write_bytes(b"x")
         (tmp_path / "3_CoordMovimento_b_aq1.parquet").write_bytes(b"x")
         (tmp_path / "4_Relatorio_G_S_Dia1.docx").write_bytes(b"x")
-        (tmp_path / "vid_aq1").mkdir()
+        (tmp_path / "3_CoordMovimento_vid_aq2.parquet").mkdir()
 
         mine, rest = split_by_ownership(tmp_path, own_video_output("/in/vid.mp4"))
 
         assert [p.name for p in mine] == ["3_CoordMovimento_vid_aq1.parquet"]
         assert [p.name for p in rest] == [
             "3_CoordMovimento_b_aq1.parquet",
+            "3_CoordMovimento_vid_aq2.parquet",
             "4_Relatorio_G_S_Dia1.docx",
-            "vid_aq1",
         ]
 
 
@@ -204,3 +205,69 @@ class TestExtraStems:
 
         assert own.fullmatch("3_CoordMovimento_a.b.parquet")
         assert own.fullmatch("3_CoordMovimento_aXb.parquet") is None
+
+
+class TestKnownSuffixesOnly:
+    """After ``_aq<N>`` only what the writers really produce: ``VID`` never claims ``VID_aq1``."""
+
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "3_CoordMovimento_vid_aq1_aq1.parquet",
+            "1_ProcessingArea_vid_aq1_aq1.parquet",
+            "vid_aq1_aq1_summary.xlsx",
+            "3_CoordMovimento_vid_aquarium_1_aq1.parquet",
+            "4_Relatorio_vid_aq1_aq1.docx",
+            "3_CoordMovimento_vid_aq1_x.parquet",
+            "vid_aq1_extra.parquet",
+            "3_CoordMovimento_vid_aq1.parquet.bak",
+            "3_CoordMovimento_vid_aq1",
+        ],
+    )
+    def test_a_longer_stem_that_starts_like_this_one_is_another_video(self, name):
+        assert own_video_output("/in/vid.mp4").fullmatch(name) is None
+        assert own_video_output("/in/vid.mp4", aquarium_id=0).fullmatch(name) is None
+
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "3_CoordMovimento_vid_aq1.parquet",
+            "3b_Mascaras_vid_aq1.parquet",
+            "3c_Objetos_vid_aq1.parquet",
+            "5_ClosedLoop_vid_aq1.csv",
+            "6_FrameLedger_vid_aq1.parquet",
+            "6_FrameLedger_vid_aq1_anchor.json",
+            "7_AnalysisWindow_vid_aquarium_1.json",
+            "vid_aq1_summary.parquet",
+            "vid_aq1_summary.xlsx",
+            "vid_aq1_report.docx",
+            "vid_aq1.mp4",
+            "4_Relatorio_vid_aq1_G_S1_Dia1.docx",
+            "4_Relatorio_vid_aq1_G_S1_Dia12_Tentativa2.xlsx",
+        ],
+    )
+    def test_what_the_writers_produce_is_claimed(self, name):
+        assert own_video_output("/in/vid.mp4").fullmatch(name)
+        assert own_video_output("/in/vid.mp4", aquarium_id=0).fullmatch(name)
+
+    def test_the_report_naming_belongs_to_the_report_prefix_only(self):
+        own = own_video_output("/in/vid.mp4")
+
+        assert own.fullmatch("3_CoordMovimento_vid_aq1_G_S1_Dia1.parquet") is None
+        assert own.fullmatch("4_Relatorio_vid_aq1_G_S1.docx") is None
+
+
+class TestEntryStems:
+    def test_the_experiment_id_comes_from_the_entry_or_from_its_metadata(self):
+        assert entry_stems({"experiment_id": "A"}) == ("A",)
+        assert entry_stems({"metadata": {"experiment_id": "B"}}) == ("B",)
+        assert entry_stems({"experiment_id": "A", "metadata": {"experiment_id": "B"}}) == (
+            "A",
+            "B",
+        )
+
+    def test_blank_missing_and_malformed_values_give_nothing(self):
+        assert entry_stems({}) == ()
+        assert entry_stems({"experiment_id": "", "metadata": {"experiment_id": None}}) == ()
+        assert entry_stems({"metadata": "not a dict"}) == ()
+        assert entry_stems({"experiment_id": "A", "metadata": {"experiment_id": "A"}}) == ("A",)

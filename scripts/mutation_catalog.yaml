@@ -9423,12 +9423,12 @@ _load_registry()"
     mutations:
       - id: bare-name-takes-any-suffix
         description: "o nome sem aquario passa a reivindicar <stem>_x.parquet, de outro video"
-        find: 'tail = r"(?:(?:_aq\d+|_aquarium_\d+)(?:[._].*)?|\.[^.]+)"'
-        replace: 'tail = r"(?:(?:_aq\d+|_aquarium_\d+)(?:[._].*)?|[._].*)"'
+        find: 'bare = rf"|{_EXTENSION}"'
+        replace: 'bare = r"|[._].+"'
       - id: prefix-required
         description: "o arquivo sem prefixo (<stem>_aq1.mp4) deixa de ser do video"
-        find: "rf\"(?:{prefixes})?{stem}{tail}\""
-        replace: "rf\"(?:{prefixes}){stem}{tail}\""
+        find: 'rf"(?:{prefixes})?{stem}(?:{which}'
+        replace: 'rf"(?:{prefixes}){stem}(?:{which}'
       - id: case-flag-ignored
         description: "o argumento case_insensitive deixa de valer"
         find: "ignore = CASE_INSENSITIVE_NAMES if case_insensitive is None else case_insensitive"
@@ -9461,6 +9461,42 @@ _load_registry()"
         description: "um nome em branco passa a casar qualquer arquivo"
         find: "if name and name.strip()"
         replace: "if True"
+      - id: suffix-wide-open
+        description: "qualquer coisa depois de _aq<N> volta a ser do video (VID leva VID_aq1)"
+        find: "{which}{_KNOWN_TAIL}{bare}"
+        replace: "{which}(?:[._].*)?{bare}"
+      - id: report-tail-wide
+        description: "o relatorio por aquario deixa de exigir _Dia<d>"
+        find: '_REPORT_TAIL = rf"_.+_Dia\d+(?:_Tentativa\d+)?{_EXTENSION}"'
+        replace: '_REPORT_TAIL = rf"_.+{_EXTENSION}"'
+      - id: report-naming-on-any-prefix
+        description: "a nomeacao do relatorio passa a valer para qualquer prefixo"
+        find: "|{report}{stem}{which}{_REPORT_TAIL}"
+        replace: "|(?:{prefixes}){stem}{which}{_REPORT_TAIL}"
+      - id: summary-suffix-dropped
+        description: "_summary deixa de ser um sufixo conhecido"
+        find: 'KNOWN_SUFFIXES: tuple[str, ...] = ("_summary", "_report", "_anchor")'
+        replace: 'KNOWN_SUFFIXES: tuple[str, ...] = ("_report", "_anchor")'
+      - id: anchor-suffix-dropped
+        description: "_anchor deixa de ser um sufixo conhecido"
+        find: 'KNOWN_SUFFIXES: tuple[str, ...] = ("_summary", "_report", "_anchor")'
+        replace: 'KNOWN_SUFFIXES: tuple[str, ...] = ("_summary", "_report")'
+      - id: report-suffix-dropped
+        description: "_report deixa de ser um sufixo conhecido"
+        find: 'KNOWN_SUFFIXES: tuple[str, ...] = ("_summary", "_report", "_anchor")'
+        replace: 'KNOWN_SUFFIXES: tuple[str, ...] = ("_summary", "_anchor")'
+      - id: metadata-experiment-id-ignored
+        description: "o experiment_id guardado em metadata deixa de ser lido"
+        find: "    if isinstance(metadata, dict):\n        found.append"
+        replace: "    if False:\n        found.append"
+      - id: top-level-experiment-id-ignored
+        description: "o experiment_id no topo da entry deixa de ser lido"
+        find: 'found = [entry.get("experiment_id")]'
+        replace: "found = []"
+      - id: repeated-experiment-id-kept
+        description: "o mesmo experiment_id aparece duas vezes"
+        find: "return tuple(dict.fromkeys(str(name) for name in found if name))"
+        replace: "return tuple(str(name) for name in found if name)"
   aquarium_folder_removal:
     source: src/zebtrack/core/project/asset_manager.py
     tests:
@@ -9505,8 +9541,12 @@ _load_registry()"
 
       - id: experiment-id-ignored-in-removal
         description: "a remocao deixa de usar o experiment_id do entry como nome proprio"
-        find: "stems = self._entry_stems(video_entry)"
+        find: "stems = entry_stems(video_entry)"
         replace: "stems = ()"
+      - id: aquarium-experiment-id-ignored
+        description: "a remocao de um aquario deixa de usar o experiment_id da entry"
+        find: "            extra_stems=entry_stems(video_entry),\n"
+        replace: ""
       - id: results-dir-ignores-registered-videos
         description: "o results_dir do entry deixa de olhar os outros videos registrados"
         find: "                            results_path,\n                            video_path,\n                            registered,"
@@ -9552,6 +9592,10 @@ _load_registry()"
         description: "o aviso deixa de limitar a lista a cinco arquivos"
         find: 'shown = ", ".join(files[:5])'
         replace: 'shown = ", ".join(files)'
+      - id: relocation-ignores-experiment-id
+        description: "a mudanca de pasta deixa de usar o experiment_id da entry"
+        find: "video_path, old_results_dir, new_results_dir, entry_stems(entry)"
+        replace: "video_path, old_results_dir, new_results_dir"
       - id: refusal-not-returned
         description: "uma mudanca recusada deixa de ser devolvida ao chamador"
         find: "                    stayed.append(aq_id)\n                    refusals.append("

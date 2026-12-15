@@ -15,13 +15,16 @@ what is THIS video's and what is another video's:
   (``MultiAquariumCoordinator``).
 
 The rule is the NAME. Every per-video writer names its file
-``<prefix><stem>_aq<N>.<ext>`` (the worker's ``experiment_id`` is
+``<prefix><stem>_aq<N>[<suffix>].<ext>`` (the worker's ``experiment_id`` is
 ``<stem>_aq<N>``; the parallel recorder uses ``<stem>_aquarium_<N>``), where
-``<prefix>`` is one of :data:`PER_VIDEO_PREFIXES`; a file written next to them
-with no prefix (``<stem>_aq<N>_summary.xlsx``) counts too. A file that does not
-carry the stem, like the legacy aquarium report
-``4_Relatorio_<group>_<subject>_Dia<N>``, cannot be attributed to a video: it is
-never "own". Callers keep it, and say so.
+``<prefix>`` is one of :data:`PER_VIDEO_PREFIXES` and ``<suffix>`` is one of the
+few the writers really produce (:data:`KNOWN_SUFFIXES`); a file written next to
+them with no prefix (``<stem>_aq<N>_summary.xlsx``) counts too, and so does the
+per-aquarium report ``4_Relatorio_<stem>_aq<N>_<group>_<subject>_Dia<d>``. NOTHING
+else may follow ``_aq<N>``: ``VID_aq1_aq1`` is video ``VID_aq1``'s first aquarium,
+never an extra of video ``VID``. A file that does not carry the stem, like the
+legacy aquarium report ``4_Relatorio_<group>_<subject>_Dia<N>``, cannot be
+attributed to a video: it is never "own". Callers keep it, and say so.
 
 Pure functions over names and folders: no I/O except listing a folder, no
 translated text (the callers phrase what they tell the user).
@@ -59,6 +62,30 @@ PER_VIDEO_PREFIXES: tuple[str, ...] = (
 )
 
 
+#: What a writer may put between ``_aq<N>`` and the extension. Anything else after
+#: ``_aq<N>`` is another video's name (``VID`` vs ``VID_aq1``), never this one's.
+KNOWN_SUFFIXES: tuple[str, ...] = ("_summary", "_report", "_anchor")
+
+_EXTENSION = r"\.[A-Za-z0-9]+"
+_KNOWN_TAIL = "(?:" + "|".join(KNOWN_SUFFIXES) + ")?" + _EXTENSION
+#: ``4_Relatorio_<stem>_aq<N>_<group>_<subject>_Dia<d>[_Tentativa<t>].<ext>``.
+_REPORT_TAIL = rf"_.+_Dia\d+(?:_Tentativa\d+)?{_EXTENSION}"
+_REPORT_PREFIX = "4_Relatorio_"
+
+
+def entry_stems(entry: dict[str, Any]) -> tuple[str, ...]:
+    """The names, besides the video's file stem, an entry's outputs can carry.
+
+    The ``experiment_id`` names the files when it is not the file stem. A
+    production entry keeps it in ``metadata``; a top-level one is read too.
+    """
+    metadata = entry.get("metadata")
+    found = [entry.get("experiment_id")]
+    if isinstance(metadata, dict):
+        found.append(metadata.get("experiment_id"))
+    return tuple(dict.fromkeys(str(name) for name in found if name))
+
+
 def _flags(case_insensitive: bool | None) -> int:
     ignore = CASE_INSENSITIVE_NAMES if case_insensitive is None else case_insensitive
     return re.IGNORECASE if ignore else 0
@@ -82,9 +109,10 @@ def own_video_output(
 ) -> re.Pattern[str]:
     """The name of ANY output THIS video wrote in an aquarium folder (``fullmatch``).
 
-    ``[<prefix>]<stem>_aq<N>[.<ext>|_<more>]``, or the parallel recorder's
-    ``<stem>_aquarium_<N>``. With ``aquarium_id`` only that aquarium's outputs
-    (``N == aquarium_id + 1``) match: two aquariums of one video that share a
+    ``[<prefix>]<stem>_aq<N>[<known suffix>].<ext>``, the per-aquarium report
+    ``4_Relatorio_<stem>_aq<N>_<group>_<subject>_Dia<d>[_Tentativa<t>].<ext>``, or
+    the parallel recorder's ``<stem>_aquarium_<N>``. With ``aquarium_id`` only that
+    aquarium's outputs (``N == aquarium_id + 1``) match: two aquariums of one video that share a
     design share the folder, and removing one must not take the other's files.
     The bare ``<prefix><stem>.<ext>`` an older layout wrote counts too, so a
     folder that is entirely the video's own is never mistaken for a shared one.
@@ -98,14 +126,20 @@ def own_video_output(
     )
     stem = "(?:" + "|".join(re.escape(name) for name in names) + ")"
     prefixes = "|".join(re.escape(prefix) for prefix in PER_VIDEO_PREFIXES)
+    report = re.escape(_REPORT_PREFIX)
     if aquarium_id is None:
-        # ``<stem>_aq<N>[_more][.ext]``, or the bare ``<stem>.ext`` of an older layout.
-        # The bare form takes an extension only: ``<stem>_x.parquet`` is another video.
-        tail = r"(?:(?:_aq\d+|_aquarium_\d+)(?:[._].*)?|\.[^.]+)"
+        which = r"(?:_aq\d+|_aquarium_\d+)"
+        # The bare ``<stem>.ext`` of an older layout takes an extension only:
+        # ``<stem>_x.parquet`` is another video.
+        bare = rf"|{_EXTENSION}"
     else:
         number = aquarium_id + 1
-        tail = rf"(?:_aq{number}|_aquarium_{number})(?:[._].*)?"
-    return re.compile(rf"(?:{prefixes})?{stem}{tail}", _flags(case_insensitive))
+        which = rf"(?:_aq{number}|_aquarium_{number})"
+        bare = ""
+    return re.compile(
+        rf"(?:{prefixes})?{stem}(?:{which}{_KNOWN_TAIL}{bare})|{report}{stem}{which}{_REPORT_TAIL}",
+        _flags(case_insensitive),
+    )
 
 
 def foreign_trajectories(folder: Path | str, own: re.Pattern[str]) -> list[str]:
