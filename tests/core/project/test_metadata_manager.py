@@ -8,6 +8,7 @@ normalização de thresholds e varredura de sessões concluídas.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import ClassVar
 from unittest.mock import MagicMock
 
 import pandas as pd
@@ -481,6 +482,106 @@ class TestCompletedSessionsOnDisk:
 
     def test_without_a_project_there_are_no_sessions(self):
         assert MetadataManager.get_completed_sessions(None) == set()
+
+
+class TestCompletedTrials:
+    """Completed sessions and trials of a trials project (TASK-089, CONTRACTS §3.6)."""
+
+    _session = staticmethod(TestCompletedSessionsOnDisk._session)
+    LIVE: ClassVar[dict[str, int]] = {"trials_per_day": 3}
+
+    def _cell(self, root: Path, subject: str, *trials: int, **kwargs) -> None:
+        for trial in trials:
+            self._session(
+                root, "Grupo_Ctrl", "Dia_01", subject, f"Tentativa_{trial}", "live_1", **kwargs
+            )
+
+    def test_a_cell_is_completed_only_when_every_trial_has_a_session(self, tmp_path):
+        self._cell(tmp_path, "Sujeito_01", 1, 2, 3)
+        self._cell(tmp_path, "Sujeito_02", 1, 2)
+        self._cell(tmp_path, "Sujeito_03", 1, 3)
+        self._cell(tmp_path, "Sujeito_03", 2, trajectory=False)
+        self._cell(tmp_path, "Sujeito_04", 1, 2)
+        self._cell(tmp_path, "Sujeito_04", 3, cancelled=True)
+
+        assert MetadataManager.get_completed_sessions(tmp_path, project_data=self.LIVE) == {
+            (1, "Ctrl", "1")
+        }
+
+    def test_a_session_outside_any_trial_does_not_count_with_trials(self, tmp_path):
+        self._session(tmp_path, "Grupo_Ctrl", "Dia_01", "Sujeito_01", "live_1")
+
+        assert MetadataManager.get_completed_sessions(tmp_path, project_data=self.LIVE) == set()
+        assert MetadataManager.get_completed_sessions(tmp_path) == {(1, "Ctrl", "1")}
+
+    def test_more_trials_than_declared_still_complete_the_cell(self, tmp_path):
+        self._cell(tmp_path, "Sujeito_01", 1, 2, 3, 4)
+
+        assert MetadataManager.get_completed_sessions(tmp_path, project_data=self.LIVE) == {
+            (1, "Ctrl", "1")
+        }
+
+    @pytest.mark.parametrize("project", [None, {}, {"trials_per_day": 1}, {"trials_per_day": "x"}])
+    def test_without_trials_per_day_the_rule_is_unchanged(self, tmp_path, project):
+        self._session(tmp_path, "Grupo_Ctrl", "Dia_01", "Sujeito_02", "live_1")
+        self._cell(tmp_path, "Sujeito_03", 1, 2, 3)  # two levels down: never seen before
+
+        assert MetadataManager.get_completed_sessions(tmp_path, project_data=project) == {
+            (1, "Ctrl", "2")
+        }
+
+    def test_completed_trials_lists_each_trial_with_a_session(self, tmp_path):
+        self._cell(tmp_path, "Sujeito_01", 1, 3)
+        self._cell(tmp_path, "Sujeito_01", 2, trajectory=False)
+        self._cell(tmp_path, "Sujeito_S05", 2)
+        self._cell(tmp_path, "Sujeito_02", 1, cancelled=True)
+        prerecorded = tmp_path / "Grupo_GC" / "Dia_02" / "Sujeito_07" / "Tentativa_03"
+        prerecorded.mkdir(parents=True)
+        (prerecorded / "3_CoordMovimento_GC7-3.parquet").write_bytes(b"t")
+        marked = tmp_path / "Grupo_GC" / "Dia_02" / "Sujeito_07" / "Tentativa_4"
+        marked.mkdir()
+        (marked / "3_CoordMovimento_GC7-4.parquet").write_bytes(b"t")
+        (marked / ".cancelled").write_text("")
+        (tmp_path / "Grupo_GC" / "Dia_02" / "Sujeito_07" / "Tentativa_x").mkdir()
+        (tmp_path / "Grupo_GC" / "Dia_02" / "Sujeito_07" / "Tentativa_5.txt").write_text("")
+        self._session(tmp_path, "Grupo_GC", "Dia_02", "Sujeito_08", "live_1")
+
+        assert MetadataManager.get_completed_trials(tmp_path) == {
+            (1, "Ctrl", "1", 1),
+            (1, "Ctrl", "1", 3),
+            (1, "Ctrl", "S05", 2),
+            (2, "GC", "7", 3),
+        }
+
+    def test_completed_trials_without_a_project_or_trials_is_empty(self, tmp_path):
+        self._session(tmp_path, "Grupo_Ctrl", "Dia_01", "Sujeito_01", "live_1")
+
+        assert MetadataManager.get_completed_trials(None) == set()
+        assert MetadataManager.get_completed_trials(tmp_path) == set()
+        assert MetadataManager.get_completed_trials(tmp_path / "missing") == set()
+
+    def test_project_manager_canonicalises_the_group_of_trials_and_sessions(self, tmp_path):
+        from zebtrack.core.project.project_manager import ProjectManager
+
+        pm = ProjectManager(settings_obj=None)
+        pm.project_path = tmp_path
+        pm.project_data = {"groups": ["Tratamento 1"], "trials_per_day": 2}
+        for trial in (1, 2):
+            self._session(
+                tmp_path, "Grupo_Tratamento_1", "Dia_01", "Sujeito_01", f"Tentativa_{trial}", "l"
+            )
+
+        assert pm.get_completed_trials() == {
+            (1, "Tratamento 1", "1", 1),
+            (1, "Tratamento 1", "1", 2),
+        }
+        assert pm.get_completed_sessions() == {(1, "Tratamento 1", "1")}
+        pm.project_data = {"trials_per_day": 3}
+        assert pm.get_completed_trials() == {
+            (1, "Tratamento_1", "1", 1),
+            (1, "Tratamento_1", "1", 2),
+        }
+        assert pm.get_completed_sessions() == set()
 
 
 class TestSessionDetailsAndGroups:

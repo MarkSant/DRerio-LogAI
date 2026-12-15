@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 import structlog
 
 from zebtrack.core.exceptions import ProjectInvalidError
+from zebtrack.core.services import trial_policy
 from zebtrack.core.services.pattern_match import search_value
 from zebtrack.core.services.weight_manager import TARGET_AQUARIUM, TARGET_ZEBRAFISH, VALID_METHODS
 from zebtrack.i18n import _
@@ -649,6 +650,9 @@ class ProjectWorkflowService:
                     custom_patterns,
                     group_display_names,
                 )
+            # The trial is the video's, with or without a design: a multi-aquarium
+            # video keeps its design in the zones and still needs its trial.
+            self._enrich_videos_with_trials(enriched_scanned_videos, custom_patterns)
             kwargs["scanned_videos"] = enriched_scanned_videos
 
             parquet_import_scope = kwargs.get("parquet_import_scope")
@@ -1672,6 +1676,42 @@ class ProjectWorkflowService:
             enriched["subject"] = subject_value
 
         return subject_value
+
+    @staticmethod
+    def _enrich_videos_with_trials(videos: list[dict], custom_patterns: dict | None) -> int:
+        """Store the trial each video's path yields, only in a project with a trial pattern.
+
+        The pattern is the wizard's (``custom_regex_patterns["trial_pattern"]``), read
+        through ``trial_policy`` like every other trial key, and searched on the full
+        path. A video it does not match gets NO trial: the default ``1`` is derived
+        in memory (``resolve_entry_trial``), so the views can still list the videos
+        that fell to it. A project without a pattern never gets the key.
+
+        Mutates ``videos`` in place (they are already this call's own copies) and
+        returns how many got a trial.
+        """
+        pattern = trial_policy.trial_pattern(
+            {"_wizard_metadata": {"custom_regex_patterns": custom_patterns or {}}}
+        )
+        if pattern is None:
+            return 0
+        stored = 0
+        unmatched: list[str] = []
+        for video in videos:
+            path = str(video.get("path") or "")
+            trial = trial_policy.extract_trial(path, pattern) if path else None
+            if trial is None:
+                unmatched.append(Path(path).name)
+                continue
+            trial_policy.set_trial(video, trial)
+            stored += 1
+        log.info(
+            "project_workflow_service.trials_enriched",
+            with_trial=stored,
+            without_trial=len(unmatched),
+            unmatched_sample=unmatched[:5],
+        )
+        return stored
 
     def _enrich_videos_with_design_metadata(
         self,

@@ -1198,6 +1198,8 @@ class ProjectManager:
             derive_processing_metadata_fn=self.derive_processing_metadata,
             per_video_fallback=should_use_per_video_results_dir(self.project_data),
             sibling_video_paths_fn=self._registered_video_paths,
+            project_data=self.project_data,
+            find_video_entry_fn=self.find_video_entry,
         )
 
     def _registered_video_paths(self) -> list[str]:
@@ -1482,19 +1484,38 @@ class ProjectManager:
         que comparam contra os nomes de grupo do projeto — nunca reconhecem
         como concluídas as sessões de grupos com espaço/caractere especial.
         """
-        raw = MetadataManager.get_completed_sessions(self.project_path)
+        raw = MetadataManager.get_completed_sessions(
+            self.project_path, project_data=self.project_data
+        )
+        canonical = self._canonical_group_names()
+        if not canonical:
+            return raw
+        return {(d, canonical.get(g, g), s) for (d, g, s) in raw}
+
+    def get_completed_trials(self) -> set[tuple[int, str, str, int]]:
+        """Every trial with a session, ``(day, group, subject, trial)`` (TASK-089, C§3.6).
+
+        Delegates to MetadataManager; the group is canonicalised back to the
+        project's name like ``get_completed_sessions`` does.
+        """
+        raw = MetadataManager.get_completed_trials(self.project_path)
+        canonical = self._canonical_group_names()
+        if not canonical:
+            return raw
+        return {(d, canonical.get(g, g), s, t) for (d, g, s, t) in raw}
+
+    def _canonical_group_names(self) -> dict[str, str]:
+        """Sanitised folder name -> the project's group name (empty without groups)."""
         groups = (self.project_data or {}).get("groups") or []
         if not groups:
-            return raw
+            return {}
 
         from zebtrack.core.project.output_registration_manager import (
             OutputRegistrationManager,
         )
 
         sanitize = OutputRegistrationManager._sanitize_path_component
-        # Mapa: nome-de-pasta-sanitizado -> nome canônico do projeto.
-        canonical = {sanitize(g, fallback=str(g)): g for g in groups}
-        return {(d, canonical.get(g, g), s) for (d, g, s) in raw}
+        return {sanitize(g, fallback=str(g)): g for g in groups}
 
     def save_last_session_details(self, day: int, group: str) -> None:
         """Save last selected day and group. Delegates to MetadataManager."""

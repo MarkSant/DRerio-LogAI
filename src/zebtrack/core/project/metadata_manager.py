@@ -18,8 +18,10 @@ from typing import TYPE_CHECKING, Any
 
 import structlog
 
+from zebtrack.core.services import trial_policy
+
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator, Mapping
 
     # pandas DataFrame used for metadata.csv; only at type-check time
     import pandas as pd
@@ -296,14 +298,25 @@ class MetadataManager:
     # ------------------------------------------------------------------
 
     @staticmethod
-    def get_completed_sessions(project_path: Path | str | None) -> set[tuple[int, str, str]]:
+    def get_completed_sessions(
+        project_path: Path | str | None,
+        *,
+        project_data: Mapping[str, Any] | None = None,
+    ) -> set[tuple[int, str, str]]:
         """Scan the project directory for completed session folders.
 
         A session is a tuple of (day, group_name, subject_id).
         subject_id is returned as string for UI compatibility.
 
+        In a project that declares ``trials_per_day`` (TASK-089, CONTRACTS §3.6) a
+        hierarchical cell is completed only when EVERY trial ``1..trials_per_day``
+        has a session in its ``Tentativa_N/`` folder; a session sitting directly
+        under ``Sujeito_*`` belongs to no trial and does not count. Without trials
+        the rule is the one it always was.
+
         Args:
             project_path: Path to the project root directory.
+            project_data: The project, to read ``trials_per_day``. ``None`` = no trials.
 
         Returns:
             Set of (day, group_name, subject_id) tuples.
@@ -373,98 +386,119 @@ class MetadataManager:
         # must extract day/group/subject from the path SEGMENTS instead.
         # Without this, the Progresso grid never recognises hierarchical
         # sessions as completed even after clicking "Atualizar Grade".
-        MetadataManager._scan_hierarchical_live_sessions(Path(project_path), completed)
+        MetadataManager._scan_hierarchical_live_sessions(
+            Path(project_path), completed, trials_per_day=trial_policy.trials_per_day(project_data)
+        )
 
         return completed
 
     @staticmethod
+    def get_completed_trials(project_path: Path | str | None) -> set[tuple[int, str, str, int]]:
+        """Every trial with a session: ``(day, group, subject, trial)`` (CONTRACTS §3.6).
+
+        Scans ``Grupo_X/Dia_YY/Sujeito_Z/Tentativa_N/``. A trial is done when its
+        folder holds a non-cancelled ``<session>/`` with a trajectory (live,
+        ``Tentativa_N/live_<ts>/``) or a trajectory of its own (pre-recorded,
+        ``Tentativa_N/3_CoordMovimento_*.parquet``). Day, group and subject are
+        read exactly as ``get_completed_sessions`` reads them. A project without
+        trial folders answers an empty set.
+        """
+        if not project_path:
+            return set()
+        return {
+            (day, group, subject, trial)
+            for day, group, subject, subject_dir in MetadataManager._iter_subject_dirs(
+                Path(project_path)
+            )
+            for trial in MetadataManager._completed_trials_of_subject(subject_dir)
+        }
+
+    @staticmethod
     def _scan_hierarchical_live_sessions(
-        project_root: Path, completed: set[tuple[int, str, str]]
+        project_root: Path,
+        completed: set[tuple[int, str, str]],
+        *,
+        trials_per_day: int | None = None,
     ) -> None:
         """Add completed sessions from ``Grupo_X/Dia_Y/Sujeito_Z/<session>/``.
 
-        Extracted from ``get_completed_sessions`` to keep cyclomatic
-        complexity below the project ruff threshold. Mutates ``completed``
-        in place.
+        With ``trials_per_day`` the cell needs ``Sujeito_Z/Tentativa_N/<session>/``
+        for every ``N`` in ``1..trials_per_day``. Mutates ``completed`` in place.
+        """
+        required = set(range(1, trials_per_day + 1)) if trials_per_day else None
+        for day, group, subject, subject_dir in MetadataManager._iter_subject_dirs(project_root):
+            if required is None:
+                done = MetadataManager._subject_dir_has_session(subject_dir)
+            else:
+                done = required <= MetadataManager._completed_trials_of_subject(subject_dir)
+            if done:
+                completed.add((day, group, subject))
+
+    @staticmethod
+    def _iter_subject_dirs(project_root: Path) -> Iterator[tuple[int, str, str, Path]]:
+        """``(day, group, subject, folder)`` of every ``Grupo_X/Dia_Y/Sujeito_Z/`` folder.
+
+        "007" and "7" are one subject, as the padded folders always were. Any
+        subject the folder rule writes is accepted: a number (``Sujeito_01``) or
+        text kept as written (``Sujeito_S05``; digits only missed every text
+        subject, which then never showed as done, INVENTORY B8).
         """
         group_re = re.compile(r"^Grupo_(.+)$")
         day_re = re.compile(r"^Dia_0*(\d+)$")
-        # Any subject the folder rule writes: a number (padded, ``Sujeito_01``) or
-        # text kept as written (``Sujeito_S05``). Digits only missed every text
-        # subject, which then never showed as done (INVENTORY B8).
         subject_re = re.compile(r"^Sujeito_(.+)$")
-        try:
-            with os.scandir(project_root) as scan:
-                group_entries = list(scan)
-        except OSError:
-            log.debug(
-                "project.scan.hierarchical_root_scan_failed",
-                project_path=str(project_root),
-                exc_info=True,
-            )
-            return
-        for group_entry in group_entries:
-            if not group_entry.is_dir():
-                continue
+        for group_entry in MetadataManager._child_dirs(project_root, root=True):
             group_match = group_re.match(group_entry.name)
             if not group_match:
                 continue
-            MetadataManager._scan_hierarchical_group(
-                Path(group_entry.path), group_match.group(1), day_re, subject_re, completed
-            )
-
-    @staticmethod
-    def _scan_hierarchical_group(
-        group_dir: Path,
-        group_name: str,
-        day_re: re.Pattern[str],
-        subject_re: re.Pattern[str],
-        completed: set[tuple[int, str, str]],
-    ) -> None:
-        try:
-            with os.scandir(group_dir) as scan:
-                day_entries = list(scan)
-        except OSError:
-            return
-        for day_entry in day_entries:
-            if not day_entry.is_dir():
-                continue
-            day_match = day_re.match(day_entry.name)
-            if not day_match:
-                continue
-            try:
+            for day_entry in MetadataManager._child_dirs(Path(group_entry.path)):
+                day_match = day_re.match(day_entry.name)
+                if not day_match:
+                    continue
                 day_num = int(day_match.group(1))
-            except ValueError:
-                continue
-            MetadataManager._scan_hierarchical_day(
-                Path(day_entry.path), day_num, group_name, subject_re, completed
-            )
+                for subject_entry in MetadataManager._child_dirs(Path(day_entry.path)):
+                    subject_match = subject_re.match(subject_entry.name)
+                    if not subject_match:
+                        continue
+                    subject = subject_match.group(1)
+                    yield (
+                        day_num,
+                        group_match.group(1),
+                        str(int(subject)) if subject.isdigit() else subject,
+                        Path(subject_entry.path),
+                    )
 
     @staticmethod
-    def _scan_hierarchical_day(
-        day_dir: Path,
-        day_num: int,
-        group_name: str,
-        subject_re: re.Pattern[str],
-        completed: set[tuple[int, str, str]],
-    ) -> None:
+    def _child_dirs(folder: Path, *, root: bool = False) -> list[os.DirEntry[str]]:
+        """The sub-folders of ``folder``; an unreadable folder has none."""
         try:
-            with os.scandir(day_dir) as scan:
-                subject_entries = list(scan)
+            # ``with``: an open iterator keeps the folder locked on Windows (A8-003).
+            with os.scandir(folder) as scan:
+                return [entry for entry in scan if entry.is_dir()]
         except OSError:
-            return
-        for subject_entry in subject_entries:
-            if not subject_entry.is_dir():
-                continue
-            subject_match = subject_re.match(subject_entry.name)
-            if not subject_match:
-                continue
-            if MetadataManager._subject_dir_has_session(Path(subject_entry.path)):
-                subject = subject_match.group(1)
-                # "007" and "7" are one subject, as the padded folders always were.
-                completed.add(
-                    (day_num, group_name, str(int(subject)) if subject.isdigit() else subject)
+            if root:
+                log.debug(
+                    "project.scan.hierarchical_root_scan_failed",
+                    project_path=str(folder),
+                    exc_info=True,
                 )
+            return []
+
+    @staticmethod
+    def _completed_trials_of_subject(subject_dir: Path) -> set[int]:
+        """The trials of a subject folder that have a session or a trajectory of their own."""
+        done: set[int] = set()
+        for trial_entry in MetadataManager._child_dirs(subject_dir):
+            trial = trial_policy.parse_trial_dirname(trial_entry.name)
+            if trial is None:
+                continue
+            trial_dir = Path(trial_entry.path)
+            if (trial_dir / ".cancelled").exists():
+                continue
+            if MetadataManager._subject_dir_has_session(trial_dir) or any(
+                trial_dir.glob("3_CoordMovimento_*.parquet")
+            ):
+                done.add(trial)
+        return done
 
     @staticmethod
     def _subject_dir_has_session(subject_dir: Path) -> bool:

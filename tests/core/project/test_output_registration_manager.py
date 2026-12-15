@@ -787,3 +787,166 @@ class TestProjectManagerResultsDirWiring:
         from zebtrack.core.project.video_manager import VideoManager
 
         assert pm.get_active_zone_video() == VideoManager.normalize_path("/in/solo.mp4")
+
+
+class TestTrialFolders:
+    """``Tentativa_N/`` under the design folder, only in a trials project (TASK-089, C§3)."""
+
+    LAB_PATTERN = r"-(\d+)\.\w+$"
+
+    def _manager(self, tmp_path: Path, *, pattern: str | None = LAB_PATTERN, **project):
+        from zebtrack.core.project.project_manager import ProjectManager
+
+        pm = ProjectManager(settings_obj=None)
+        pm.project_path = tmp_path
+        design = {"group": "GC", "day": 1, "subject": 1}
+        pm.project_data = {
+            "project_type": "pre-recorded",
+            "batches": [
+                {
+                    "videos": [
+                        {"path": "/in/VideosGC-Dia1/GC1-1.mp4", "metadata": dict(design)},
+                        {"path": "/in/VideosGC-Dia1/GC1-2.mp4", "metadata": dict(design)},
+                        {"path": "/in/VideosGC-Dia1/GC1-3.mp4", "metadata": {**design, "trial": 1}},
+                        {"path": "/in/VideosGC-Dia1/solo-2.mp4", "metadata": {}},
+                    ]
+                }
+            ],
+            **project,
+        }
+        if pattern is not None:
+            pm.project_data["_wizard_metadata"] = {
+                "custom_regex_patterns": {"trial_pattern": pattern}
+            }
+        return pm
+
+    @staticmethod
+    def _subject(tmp_path: Path) -> Path:
+        return tmp_path / "Grupo_GC" / "Dia_01" / "Sujeito_01"
+
+    def test_each_trial_gets_its_own_folder_from_the_pattern(self, tmp_path: Path):
+        pm = self._manager(tmp_path)
+
+        for trial in (1, 2):
+            path = f"/in/VideosGC-Dia1/GC1-{trial}.mp4"
+            assert pm.resolve_results_directory(f"GC1-{trial}", video_path=path) == (
+                self._subject(tmp_path) / f"Tentativa_{trial}"
+            )
+
+    def test_the_stored_trial_wins_over_the_pattern(self, tmp_path: Path):
+        pm = self._manager(tmp_path)
+
+        assert pm.resolve_results_directory("GC1-3", video_path="/in/VideosGC-Dia1/GC1-3.mp4") == (
+            self._subject(tmp_path) / "Tentativa_1"
+        )
+
+    def test_a_trial_in_the_callers_metadata_is_explicit(self, tmp_path: Path):
+        pm = self._manager(tmp_path)
+
+        res = pm.resolve_results_directory(
+            "GC1-2",
+            video_path="/in/VideosGC-Dia1/GC1-2.mp4",
+            metadata={"group": "GC", "day": 1, "subject": 1, "trial": 3},
+        )
+
+        assert res == self._subject(tmp_path) / "Tentativa_3"
+
+    def test_an_unregistered_video_reads_the_pattern_on_its_own_path(self, tmp_path: Path):
+        pm = self._manager(tmp_path)
+
+        res = pm.resolve_results_directory(
+            "GC9-2",
+            video_path="/elsewhere/GC9-2.mp4",
+            metadata={"group": "GC", "day": 1, "subject": 9},
+        )
+
+        assert res == tmp_path / "Grupo_GC" / "Dia_01" / "Sujeito_09" / "Tentativa_2"
+
+    def test_a_video_the_pattern_misses_defaults_to_trial_one(self, tmp_path: Path):
+        pm = self._manager(tmp_path)
+
+        res = pm.resolve_results_directory(
+            "GC9", video_path="/elsewhere/GC9.mp4", metadata={"group": "GC", "subject": 9}
+        )
+
+        assert res == tmp_path / "Grupo_GC" / "Dia_Indefinido" / "Sujeito_09" / "Tentativa_1"
+
+    def test_a_design_less_video_keeps_its_per_video_folder(self, tmp_path: Path):
+        pm = self._manager(tmp_path)
+
+        assert pm.resolve_results_directory(
+            "solo-2", video_path="/in/VideosGC-Dia1/solo-2.mp4"
+        ) == (tmp_path / "solo-2")
+
+    def test_a_live_project_with_trials_per_day_defaults_to_trial_one(self, tmp_path: Path):
+        pm = self._manager(tmp_path, pattern=None, trials_per_day=3, project_type="live")
+        design = {"group": "CTRL", "day": "Dia_1", "subject_id": 2}
+
+        assert pm.resolve_results_directory("day1_CTRL_2", metadata=design) == (
+            tmp_path / "Grupo_CTRL" / "Dia_01" / "Sujeito_02" / "Tentativa_1"
+        )
+        assert pm.resolve_results_directory("day1_CTRL_2_t2", metadata={**design, "trial": 2}) == (
+            tmp_path / "Grupo_CTRL" / "Dia_01" / "Sujeito_02" / "Tentativa_2"
+        )
+
+    @pytest.mark.parametrize("project", [{}, {"trials_per_day": 1}])
+    def test_a_project_without_trials_never_gets_the_level(self, tmp_path: Path, project):
+        pm = self._manager(tmp_path, pattern=None, **project)
+
+        for name in ("GC1-1", "GC1-2", "GC1-3"):
+            res = pm.resolve_results_directory(name, video_path=f"/in/VideosGC-Dia1/{name}.mp4")
+            assert res == self._subject(tmp_path), f"{name} got a trial folder"
+        res = pm.resolve_results_directory(
+            "GC1-2", metadata={"group": "GC", "day": 1, "subject": 1, "trial": 2}
+        )
+        assert res == self._subject(tmp_path)
+
+    def test_resolve_entry_results_dir_learns_the_trial_only_in_the_resolver(self, tmp_path):
+        pm = self._manager(tmp_path)
+        entry = pm.find_video_entry(path="/in/VideosGC-Dia1/GC1-2.mp4")
+
+        assert resolve_entry_results_dir(
+            "/in/VideosGC-Dia1/GC1-2.mp4",
+            entry,
+            resolve_results_directory_fn=pm.resolve_results_directory,
+        ) == (self._subject(tmp_path) / "Tentativa_2")
+
+        entry["results_dir"] = str(tmp_path / "kept")
+        assert resolve_entry_results_dir(
+            "/in/VideosGC-Dia1/GC1-2.mp4",
+            entry,
+            resolve_results_directory_fn=pm.resolve_results_directory,
+        ) == (tmp_path / "kept")
+
+    def test_resolving_never_writes_a_trial_to_the_entry(self, tmp_path: Path):
+        import copy
+
+        pm = self._manager(tmp_path)
+        before = copy.deepcopy(pm.project_data)
+
+        pm.resolve_results_directory("GC1-2", video_path="/in/VideosGC-Dia1/GC1-2.mp4")
+        pm.derive_processing_metadata("GC1-2", "/in/VideosGC-Dia1/GC1-2.mp4")
+
+        assert pm.project_data == before
+
+    def test_derived_metadata_carries_the_trial_only_with_trials(self, tmp_path: Path):
+        pm = self._manager(tmp_path)
+        assert pm.derive_processing_metadata("GC1-2", "/in/VideosGC-Dia1/GC1-2.mp4")["trial"] == 2
+        assert pm.derive_processing_metadata("GC1-3", "/in/VideosGC-Dia1/GC1-3.mp4")["trial"] == 1
+
+        plain = self._manager(tmp_path, pattern=None)
+        assert "trial" not in plain.derive_processing_metadata(
+            "GC1-2", "/in/VideosGC-Dia1/GC1-2.mp4"
+        )
+
+    def test_the_bare_manager_without_project_data_has_no_trials(self, tmp_path: Path):
+        manager = OutputRegistrationManager()
+
+        res = manager.resolve_results_directory(
+            "GC1-2",
+            project_path=tmp_path,
+            video_path="/in/GC1-2.mp4",
+            metadata={"group": "GC", "day": 1, "subject": 1, "trial": 2},
+        )
+
+        assert res == self._subject(tmp_path)
