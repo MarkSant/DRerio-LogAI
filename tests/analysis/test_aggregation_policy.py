@@ -90,8 +90,15 @@ def test_every_per_animal_statistic_is_accepted(statistic: str) -> None:
     assert resolved.per_animal_statistic == statistic
 
 
-def test_an_empty_group_statistics_list_is_a_choice() -> None:
-    assert ap.resolve_report_aggregation(_with({"group_statistics": []})).group_statistics == ()
+def test_an_empty_group_statistics_list_is_a_choice_with_a_warning() -> None:
+    """Hub review #11: kept (the user chose it), but a report with no group statistic
+    is worth a warning."""
+    with structlog.testing.capture_logs() as logs:
+        resolved = ap.resolve_report_aggregation(_with({"group_statistics": []}))
+    assert resolved.group_statistics == ()
+    assert [(e["event"], e["log_level"]) for e in logs] == [
+        ("aggregation_policy.group_statistics.empty", "warning")
+    ]
 
 
 def test_duplicate_group_statistics_are_kept_once_in_order() -> None:
@@ -168,11 +175,24 @@ def test_a_report_aggregation_that_is_not_a_dict_is_the_default(raw: Any) -> Non
     assert _events(logs) == ["aggregation_policy.report_aggregation.invalid"]
 
 
-def test_an_unknown_version_is_read_with_a_warning() -> None:
+@pytest.mark.parametrize("version", [2, 0, "1", None, True])
+def test_an_unknown_version_falls_back_to_the_defaults_with_a_warning(version: object) -> None:
+    """Hub review #11: a future version may mean something else by the same fields,
+    so none of them is trusted."""
+    project = _with({"version": version, "ci_level": 0.8, "group_statistics": ["n"]})
     with structlog.testing.capture_logs() as logs:
-        resolved = ap.resolve_report_aggregation(_with({"version": 2, "ci_level": 0.8}))
-    assert resolved.ci_level == 0.8
+        resolved = ap.resolve_report_aggregation(project)
+    assert resolved == ap.default_report_aggregation().model_copy(
+        update={"enabled": resolved.enabled}
+    )
     assert _events(logs) == ["aggregation_policy.version.unknown"]
+
+
+def test_a_missing_version_is_the_current_one() -> None:
+    with structlog.testing.capture_logs() as logs:
+        resolved = ap.resolve_report_aggregation(_with({"ci_level": 0.8}))
+    assert resolved.ci_level == 0.8
+    assert logs == []
 
 
 def test_resolving_never_writes() -> None:

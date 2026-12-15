@@ -8955,6 +8955,21 @@ _load_registry()"
     tests:
       - tests/analysis/test_aggregation_policy.py
     mutations:
+      - id: unknown-version-trusted
+        description: "uma versao desconhecida volta a ser lida campo a campo"
+        find: |-
+          log.warning("aggregation_policy.version.unknown", version=repr(version))
+                  return default_report_aggregation().model_copy(update={"enabled": enabled})
+        replace: |-
+          log.warning("aggregation_policy.version.unknown", version=repr(version))
+      - id: bool-version-accepted
+        description: "True passa a valer como versao 1"
+        find: "if version != AGGREGATION_VERSION or isinstance(version, bool):"
+        replace: "if version != AGGREGATION_VERSION:"
+      - id: empty-group-statistics-silent
+        description: "uma lista vazia de estatisticas de grupo deixa de ser avisada"
+        find: 'log.warning("aggregation_policy.group_statistics.empty")'
+        replace: "pass"
       - id: always-enabled
         description: "projeto sem tentativas passa a agregar"
         find: "    enabled = trials_enabled(project_data)"

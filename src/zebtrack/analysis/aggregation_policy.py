@@ -163,6 +163,10 @@ def _group_statistics(raw: object) -> tuple[GroupStatistic, ...]:
         if not chosen:
             # Every entry was garbage: that is a corrupt value, not a choice of none.
             return GROUP_STATISTICS
+    if not chosen:
+        # An explicit empty list is the user's choice, kept; but the reports will
+        # show no group statistic at all, which is worth saying.
+        log.warning("aggregation_policy.group_statistics.empty")
     return tuple(chosen)
 
 
@@ -181,7 +185,8 @@ def resolve_report_aggregation(project_data: Mapping[str, Any] | None) -> Report
     """The only reader of ``project_data["report_aggregation"]``.
 
     ``enabled`` is ``trial_policy.trials_enabled(project_data)``. Never raises on
-    project data: a corrupt field takes its default, with a warning.
+    project data: a corrupt field takes its default, with a warning, and a
+    ``version`` this code does not know gives the defaults for every field.
     """
     enabled = trials_enabled(project_data)
     raw: object = project_data.get(AGGREGATION_KEY) if isinstance(project_data, Mapping) else None
@@ -192,8 +197,11 @@ def resolve_report_aggregation(project_data: Mapping[str, Any] | None) -> Report
         return default_report_aggregation().model_copy(update={"enabled": enabled})
 
     version = raw.get("version", AGGREGATION_VERSION)
-    if version != AGGREGATION_VERSION:
+    if version != AGGREGATION_VERSION or isinstance(version, bool):
+        # A version this code does not know may mean something else by the same
+        # fields (a future one, written by a newer app): none of them is trusted.
         log.warning("aggregation_policy.version.unknown", version=repr(version))
+        return default_report_aggregation().model_copy(update={"enabled": enabled})
     unknown = sorted(str(key) for key in raw if key not in _KNOWN_KEYS)
     if unknown:
         log.warning("aggregation_policy.keys.unknown", keys=unknown)
