@@ -2350,7 +2350,7 @@ class TestEnrichTrials:
     def test_a_video_the_pattern_misses_gets_no_trial_and_is_returned(self):
         """Hub review #3: the misses (they default to 1) go back to the caller, so
         the wizard can list them, and are logged as a warning."""
-        videos = [
+        videos: list[dict[str, Any]] = [
             {"path": "C:/VideosGC-Dia1/GC1.mp4", "metadata": {"group": "GC"}},
             {"path": "C:/VideosGC-Dia1/GC1-2.mp4"},
             {"path": "C:/VideosGC-Dia1/GC2.mp4"},

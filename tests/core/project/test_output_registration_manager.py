@@ -459,7 +459,7 @@ class TestMultiAquariumRegistration:
 
     def test_a_declared_trial_goes_under_every_aquarium_subject_folder(self, tmp_path):
         """TASK-089 (CONTRACTS 3.4): the batch sequential path gets Tentativa_N too."""
-        configs = [
+        configs: list[dict] = [
             {"aquarium_id": 0, "group": "A", "subject_id": "1", "day": 2},
             {"aquarium_id": 1},
         ]
