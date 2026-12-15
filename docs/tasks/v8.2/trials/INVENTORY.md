@@ -179,13 +179,19 @@ refusing the collision, and S1 should fix the sequential exposure with it.
 - `905138a2` — B5's day normalisation mixed `int` and `"N/A"` in one column; parquet refused it
   (ArrowInvalid lost the `.parquet`, ArrowTypeError lost the whole report). The column is now a
   nullable `Int64` or all text, `Day01` is day 1, and the parquet export also catches `TypeError`.
+  **Accepted output change:** when every present day is a number, a missing day is `<NA>`, so it
+  is a blank cell in the `.xlsx` / `.csv` instead of `"N/A"` (still `"N/A"` when some day is a text
+  label). `2bd7befa` fixed the one reader that broke on it (the Barnes learning-curve figure) and
+  the Word export now also catches `TypeError`.
 - `42edb6e9` — B7 reverted (above); B1 kept.
 - `e34b414d` — B1's design fill: day 0 is "undeclared", every skip is logged, `AttributeError` is
   no longer swallowed, and the unified report no longer gives aquarium 2 aquarium 1's design (it
   shows `N/A` and warns).
 - `e215af01` — B2 is visible: metadata-first precedence, the real reason in the log, a
   `summary_distance_units: "px"` mark on the entry, and a warning plus a `.docx` caveat in the
-  unified / partial report (a second sentence when px and cm are mixed).
+  unified / partial report (a second sentence when px and cm are mixed). `b5b306b3`: once a tank
+  size resolves, the unified report regenerates a pixel summary instead of reusing it, so the
+  advice "set the tank size and generate the report again" works.
 
 **Recorded, not fixed (side effects of S0 fixes, owned by later stages):**
 
