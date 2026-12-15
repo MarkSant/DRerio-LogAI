@@ -78,6 +78,7 @@ def own_video_output(
     *,
     aquarium_id: int | None = None,
     case_insensitive: bool | None = None,
+    extra_stems: Iterable[str] = (),
 ) -> re.Pattern[str]:
     """The name of ANY output THIS video wrote in an aquarium folder (``fullmatch``).
 
@@ -87,8 +88,15 @@ def own_video_output(
     design share the folder, and removing one must not take the other's files.
     The bare ``<prefix><stem>.<ext>`` an older layout wrote counts too, so a
     folder that is entirely the video's own is never mistaken for a shared one.
+
+    ``extra_stems`` are other names the same video's outputs carry: the entry's
+    ``experiment_id`` names the files when it is not the file stem. Blank and
+    repeated names are ignored.
     """
-    stem = re.escape(Path(str(video_path)).stem)
+    names = dict.fromkeys(
+        name for name in (Path(str(video_path)).stem, *extra_stems) if name and name.strip()
+    )
+    stem = "(?:" + "|".join(re.escape(name) for name in names) + ")"
     prefixes = "|".join(re.escape(prefix) for prefix in PER_VIDEO_PREFIXES)
     if aquarium_id is None:
         # ``<stem>_aq<N>[_more][.ext]``, or the bare ``<stem>.ext`` of an older layout.

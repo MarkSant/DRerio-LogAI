@@ -941,17 +941,28 @@ class AssetManager:
             if self.delete_file_if_exists(video_path):
                 changed = True
 
-            # Delete results_dir if registered
+            # Delete results_dir if registered. It can be an aquarium's design folder
+            # that another video shares, so it goes through the same ownership rule as
+            # the aquarium folders below; a folder that is entirely this video's own is
+            # removed whole, as always.
+            registered = self._registered_videos(project_data)
+            stems = self._entry_stems(video_entry)
             results_dir = video_entry.get("results_dir")
             if results_dir:
                 results_path = Path(results_dir)
                 if results_path.exists() and results_path.is_dir():
                     try:
-                        shutil.rmtree(results_path, ignore_errors=True)
-                        log.info(
-                            "project_manager.results_dir_deleted",
-                            results_dir=str(results_path),
-                        )
+                        if self._remove_aquarium_folder(
+                            results_path,
+                            video_path,
+                            registered,
+                            remove_tree=lambda folder: shutil.rmtree(folder, ignore_errors=True),
+                            extra_stems=stems,
+                        ):
+                            log.info(
+                                "project_manager.results_dir_deleted",
+                                results_dir=str(results_path),
+                            )
                         changed = True
                     except OSError as e:
                         log.warning(
@@ -1006,7 +1017,6 @@ class AssetManager:
             # folder only if it ends up empty (TASK-089 S1b).
             multi_aq_outputs = video_entry.get("multi_aquarium_outputs", {})
             if multi_aq_outputs:
-                registered = self._registered_videos(project_data)
                 for aq_key, aq_data in multi_aq_outputs.items():
                     aq_results_dir = aq_data.get("results_dir")
                     if aq_results_dir:
@@ -1020,6 +1030,7 @@ class AssetManager:
                                     remove_tree=lambda folder: shutil.rmtree(
                                         folder, ignore_errors=True
                                     ),
+                                    extra_stems=stems,
                                 ):
                                     log.info(
                                         "project_manager.multi_aquarium_results_dir_deleted",
@@ -1128,6 +1139,7 @@ class AssetManager:
                     list(other_entries or []),
                     aquarium_id=aquarium_id if shares_folder else None,
                     remove_tree=self._rmtree_safe,
+                    extra_stems=self._entry_stems(video_entry),
                 )
 
             for pq_path in (aq_data.get("parquet_files") or {}).values():
@@ -1161,6 +1173,15 @@ class AssetManager:
             if isinstance(video, dict)
         ]
 
+    @staticmethod
+    def _entry_stems(video_entry: dict[str, Any]) -> tuple[str, ...]:
+        """The names, besides the file stem, a video's outputs can carry.
+
+        The ``experiment_id`` names the trajectory when it is not the file stem.
+        """
+        experiment_id = video_entry.get("experiment_id")
+        return (str(experiment_id),) if experiment_id else ()
+
     def _remove_aquarium_folder(
         self,
         folder: Path,
@@ -1169,6 +1190,7 @@ class AssetManager:
         *,
         remove_tree: Callable[[Path], object],
         aquarium_id: int | None = None,
+        extra_stems: Iterable[str] = (),
     ) -> bool:
         """Delete a video's results from an aquarium folder, never another video's.
 
@@ -1186,11 +1208,12 @@ class AssetManager:
             remove_tree: How to delete an unshared folder.
             aquarium_id: Restrict "own" to this aquarium's files (two aquariums of
                 one video can share a folder); ``None`` = every aquarium's.
+            extra_stems: Other names the video's outputs carry (its ``experiment_id``).
 
         Returns:
             ``True`` when the folder is gone.
         """
-        own = own_video_output(video_path, aquarium_id=aquarium_id)
+        own = own_video_output(video_path, aquarium_id=aquarium_id, extra_stems=extra_stems)
         try:
             foreign = foreign_results(folder, video_path, other_entries, own=own)
             if not foreign:

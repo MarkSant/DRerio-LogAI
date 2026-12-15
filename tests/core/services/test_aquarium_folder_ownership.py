@@ -179,3 +179,28 @@ class TestFolderScans:
             "4_Relatorio_G_S_Dia1.docx",
             "vid_aq1",
         ]
+
+
+class TestExtraStems:
+    def test_the_experiment_id_is_a_second_name_for_the_same_video(self):
+        own = own_video_output("/in/vid.mp4", extra_stems=["EXP7"])
+
+        assert own.fullmatch("3_CoordMovimento_EXP7.parquet")
+        assert own.fullmatch("3_CoordMovimento_EXP7_aq2.parquet")
+        assert own.fullmatch("3_CoordMovimento_vid_aq2.parquet")
+        assert own.fullmatch("3_CoordMovimento_EXP8.parquet") is None
+        assert own_video_output("/in/vid.mp4").fullmatch("3_CoordMovimento_EXP7.parquet") is None
+
+    def test_blank_and_repeated_names_are_ignored(self):
+        own = own_video_output("/in/vid.mp4", extra_stems=["", "vid", "EXP7", "EXP7"])
+
+        assert own.fullmatch("3_CoordMovimento_vid_aq1.parquet")
+        assert own.fullmatch("3_CoordMovimento_x.parquet") is None
+        assert own.fullmatch("3_CoordMovimento_.parquet") is None
+        assert own.fullmatch("3_CoordMovimento__aq1.parquet") is None
+
+    def test_the_names_are_taken_literally(self):
+        own = own_video_output("/in/vid.mp4", extra_stems=["a.b"])
+
+        assert own.fullmatch("3_CoordMovimento_a.b.parquet")
+        assert own.fullmatch("3_CoordMovimento_aXb.parquet") is None
