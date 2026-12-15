@@ -22,6 +22,7 @@ import structlog
 
 from zebtrack.coordinators.processing_types import ValidationResult
 from zebtrack.core.project.project_manager import ProjectManager
+from zebtrack.core.services import trial_policy
 from zebtrack.core.services.project_settings_snapshot import (
     build_project_settings_snapshot,
 )
@@ -340,6 +341,7 @@ class VideoSelectionMixin:
                         sequential_processing=multi_data.sequential_processing,
                     )
                 video_info["zone_data"] = ZoneManager.multi_aquarium_zone_data_to_dict(multi_data)
+                self._stamp_resolved_trial(video_info)
                 continue
 
             if video_info.get("has_arena") or video_info.get("has_rois"):
@@ -370,6 +372,27 @@ class VideoSelectionMixin:
 
         if zones_updated and self.project_manager.project_path:
             self.project_manager.save_project()
+
+    def _stamp_resolved_trial(self, video_info: dict) -> None:
+        """Hand a multi-aquarium task the trial its aquarium folders get (TASK-089).
+
+        The parallel worker builds each aquarium's ``Sujeito_*/Tentativa_N`` folder
+        in its own process, without ``project_data``, so it can only read a trial
+        the task carries. Resolving it here (stored > pattern > ``1``) gives the
+        parallel path the trial the sequential path gets from the resolver, the
+        default ``1`` included. A project without trials gets nothing.
+
+        The task is the classification's COPY of the entry, but its ``metadata``
+        dict is still the entry's own: it is copied before the write, so the
+        project never stores a derived trial (read-only migration).
+        """
+        trial = trial_policy.resolve_entry_trial(
+            video_info, getattr(self.project_manager, "project_data", None)
+        )
+        if trial is None:
+            return
+        video_info["metadata"] = dict(video_info.get("metadata") or {})
+        trial_policy.set_trial(video_info, trial)
 
     # ------------------------------------------------------------------
     # Settings snapshot

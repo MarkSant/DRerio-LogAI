@@ -164,6 +164,53 @@ class TestLoadZonesForEligibleVideos:
         assert len(zd["aquariums"]) == 1
         assert zd["aquariums"][0]["id"] == 0
 
+    @staticmethod
+    def _multi(coordinator) -> None:
+        aquariums = [AquariumData(id=0, polygon=[[0, 0], [10, 0], [10, 10], [0, 10]])]
+        coordinator.project_manager.get_multi_aquarium_zone_data.return_value = (
+            MultiAquariumZoneData(aquariums=aquariums, video_width=640, video_height=480)
+        )
+        coordinator.project_manager.resolve_results_directory.return_value = Path("/results")
+
+    @pytest.mark.parametrize(
+        ("path", "metadata", "expected"),
+        [
+            ("C:/in/GC1-2.mp4", {"group": "GC"}, 2),  # the pattern
+            ("C:/in/GC1-2.mp4", {"trial": 3}, 3),  # the stored trial wins
+            ("C:/in/GC1.mp4", {}, 1),  # a miss falls to the default, as in sequential
+        ],
+    )
+    def test_a_multi_aquarium_task_carries_the_resolved_trial(
+        self, coordinator, path, metadata, expected
+    ):
+        """TASK-089: the parallel worker has no project_data; the task must carry the
+        trial the sequential path gets from the resolver, the default 1 included."""
+        from zebtrack.core.services import trial_policy
+
+        self._multi(coordinator)
+        coordinator.project_manager.project_data = {
+            "_wizard_metadata": {"custom_regex_patterns": {"trial_pattern": r"-(\d+)\.\w+$"}}
+        }
+        entry_metadata = dict(metadata)
+        entry = {"path": path, "metadata": entry_metadata}
+        task = dict(entry)  # the classification's shallow copy
+
+        coordinator._load_zones_for_eligible_videos([task])
+
+        assert trial_policy.trial_of_entry(task) == expected
+        assert (task["trial"], task["metadata"]["trial"]) == (expected, expected)
+        assert entry == {"path": path, "metadata": metadata}, "the project entry was written"
+        assert entry_metadata == metadata
+
+    def test_a_multi_aquarium_task_without_trials_carries_none(self, coordinator):
+        self._multi(coordinator)
+        coordinator.project_manager.project_data = {"project_type": "pre-recorded"}
+        task: dict[str, Any] = {"path": "C:/in/GC1-2.mp4", "metadata": {"group": "GC"}}
+
+        coordinator._load_zones_for_eligible_videos([task])
+
+        assert "trial" not in task and "trial" not in task["metadata"]
+
     def test_load_zones_standard_video_from_parquet(self, coordinator):
         coordinator.project_manager.get_multi_aquarium_zone_data.return_value = None
         coordinator.project_manager.resolve_results_directory.return_value = Path("/results")

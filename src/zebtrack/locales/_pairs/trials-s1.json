@@ -1,0 +1,4 @@
+{
+  "_comment": "TASK-089 S1: appended by hand to the .pot/.po (CONTRACTS §8).",
+  "\n\nAquarium {number} was not processed: its folder already holds the results of another video ({others}):\n{folder}\nTwo videos with the same group, day and subject would overwrite each other's report there. Give this aquarium its own group, day or subject in the zones, or process the video in parallel mode.": "\n\nO aquário {number} não foi processado: a pasta dele já guarda os resultados de outro vídeo ({others}):\n{folder}\nDois vídeos com o mesmo grupo, dia e sujeito sobrescreveriam ali o relatório um do outro. Dê a este aquário um grupo, dia ou sujeito próprio nas zonas, ou processe o vídeo no modo paralelo."
+}

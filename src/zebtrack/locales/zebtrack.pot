@@ -14508,3 +14508,13 @@ msgid ""
 "This report mixes them with calibrated videos: their values are not "
 "comparable, and Descriptive Stats averages both units together."
 msgstr ""
+
+#: src/zebtrack/coordinators/sequential_processing_coordinator.py
+#, python-brace-format
+msgid ""
+"\n"
+"\n"
+"Aquarium {number} was not processed: its folder already holds the results of another video ({others}):\n"
+"{folder}\n"
+"Two videos with the same group, day and subject would overwrite each other's report there. Give this aquarium its own group, day or subject in the zones, or process the video in parallel mode."
+msgstr ""

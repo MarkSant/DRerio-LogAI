@@ -559,9 +559,11 @@ class _WorkerProcess(multiprocessing.Process):
     def _task_trial(task: dict[str, Any], results_dir: Path | str) -> int | None:
         """The trial a multi-aquarium task's aquarium folders get, or ``None``.
 
-        The task is the video's project entry, so it carries the trial the
-        enrichment STORED (``trial_policy.trial_of_entry``); a project without
-        trials stores none. When the video's own folder already ends in
+        The worker has no ``project_data``: the task builder
+        (``_VideoSelectionMixin._stamp_resolved_trial``) resolved the trial in the
+        main process (stored > pattern > ``1``) and put it on the task, which is
+        read here with ``trial_policy.trial_of_entry``. A project without trials
+        gets none. When the video's own folder already ends in
         ``Tentativa_N`` (a video whose entry has a design), the trial is in the
         anchor and is not repeated under each aquarium.
         """

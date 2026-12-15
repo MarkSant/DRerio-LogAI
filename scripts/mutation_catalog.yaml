@@ -9077,8 +9077,12 @@ _load_registry()"
     mutations:
       - id: wrong-aquarium-name
         description: "o nome esperado da trajetoria erra o aquario"
-        find: 'own_name = f"3_CoordMovimento_{Path(str(video_path)).stem}_aq{aq_id + 1}.parquet"'
-        replace: 'own_name = f"3_CoordMovimento_{Path(str(video_path)).stem}_aq{aq_id}.parquet"'
+        find: |-
+          own_name = f"3_CoordMovimento_{Path(str(video_path)).stem}_aq{aq_id + 1}.parquet"
+                  try:
+        replace: |-
+          own_name = f"3_CoordMovimento_{Path(str(video_path)).stem}_aq{aq_id}.parquet"
+                  try:
       - id: shared-folder-silent
         description: "a pasta compartilhada por dois videos deixa de ser avisada"
         find: |-
@@ -9105,3 +9109,41 @@ _load_registry()"
         description: "a criacao do projeto deixa de gravar as tentativas"
         find: "            self._enrich_videos_with_trials(enriched_scanned_videos, custom_patterns)\n"
         replace: "            pass\n"
+  video_selection_parallel_trial:
+    source: src/zebtrack/coordinators/_video_selection_mixin.py
+    tests:
+      - tests/coordinators/test_video_selection_and_completion_mixins.py
+    mutations:
+      - id: parallel-task-without-trial
+        description: "a tarefa multi-aquario paralela deixa de levar a tentativa resolvida"
+        find: "                self._stamp_resolved_trial(video_info)\n"
+        replace: "\n"
+      - id: entry-metadata-written
+        description: "a tentativa derivada passa a ser gravada no metadata do proprio entry"
+        find: 'video_info["metadata"] = dict(video_info.get("metadata") or {})'
+        replace: 'video_info.setdefault("metadata", {})'
+  sequential_shared_folder_refusal:
+    source: src/zebtrack/coordinators/sequential_processing_coordinator.py
+    tests:
+      - tests/coordinators/test_sequential_processing_coordinator.py
+    mutations:
+      - id: shared-folder-processed
+        description: "um aquario numa pasta de outro video volta a ser processado (e sobrescreve o relatorio)"
+        find: |-
+          if foreign:
+                      self._refuse_shared_aquarium_folder(
+        replace: |-
+          if False:
+                      self._refuse_shared_aquarium_folder(
+      - id: own-trajectory-is-foreign
+        description: "reprocessar o mesmo video passa a ser recusado"
+        find: "and entry.name != own_name"
+        replace: "and True"
+      - id: registered-homonym-missed
+        description: "um homonimo de outro dia registrado na pasta deixa de ser visto"
+        find: "if _same(other.get(\"results_dir\")) or any(_same(f) for f in folders):"
+        replace: "if _same(other.get(\"results_dir\")):"
+      - id: reason-not-shown
+        description: "o resumo final deixa de dizer por que o aquario foi recusado"
+        find: 'for aq_id, folder, foreign in ctx.get("refused", []):'
+        replace: "for aq_id, folder, foreign in []:"

@@ -250,6 +250,10 @@ class SequentialProcessingCoordinator(BaseCoordinator):
                 metadata=aq_metadata,
             )
         )
+        foreign = self._foreign_aquarium_results(video_path, aq_id, results_dir)
+        if foreign:
+            self._refuse_shared_aquarium_folder(aq_id, video_path, results_dir, foreign, ctx)
+            return
         os.makedirs(results_dir, exist_ok=True)
 
         # Set up detector zones
@@ -392,6 +396,80 @@ class SequentialProcessingCoordinator(BaseCoordinator):
 
         if vpc:
             vpc.processing_thread = thread
+
+    def _foreign_aquarium_results(
+        self, video_path: Path | str, aq_id: int, results_dir: Path | str
+    ) -> list[str]:
+        """What another video already keeps in this aquarium's folder; empty = free.
+
+        The sequential path writes to the project's ``Grupo/Dia/Sujeito`` folder of
+        the aquarium's design, and that design comes from the zones, not from the
+        video: reused zones (or ``apply_to_all``) send two videos to one folder
+        (INVENTORY B7). There, the aquarium report is named by the design
+        (``4_Relatorio_<group>_<subject>_Dia<N>``), so the second video silently
+        overwrites the first one's. A folder is taken when it holds a trajectory
+        that is not this aquarium's own (``3_CoordMovimento_<stem>_aq<N>``), or
+        when another registered video records its results there (which also catches
+        a homonym of another day, whose trajectory has this same name).
+
+        Re-processing the same video is not a collision.
+        """
+        folder = Path(str(results_dir))
+        if not folder.is_dir():
+            return []
+        own_name = f"3_CoordMovimento_{Path(str(video_path)).stem}_aq{aq_id + 1}.parquet"
+        foreign = sorted(
+            entry.name
+            for entry in folder.iterdir()
+            if entry.name.startswith("3_CoordMovimento")
+            and entry.name.endswith(".parquet")
+            and entry.name != own_name
+        )
+
+        def _same(path: object) -> bool:
+            return bool(path) and os.path.normcase(os.path.abspath(str(path))) == (
+                os.path.normcase(os.path.abspath(str(folder)))
+            )
+
+        own_video = os.path.normcase(os.path.abspath(str(video_path)))
+        for other in self.project_manager.get_all_videos() or []:
+            other_path = str(other.get("path") or "")
+            if not other_path or os.path.normcase(os.path.abspath(other_path)) == own_video:
+                continue
+            outputs = other.get("multi_aquarium_outputs") or {}
+            folders = [out.get("results_dir") for out in outputs.values() if isinstance(out, dict)]
+            if _same(other.get("results_dir")) or any(_same(f) for f in folders):
+                foreign.append(os.path.basename(other_path))
+        return foreign
+
+    def _refuse_shared_aquarium_folder(
+        self,
+        aq_id: int,
+        video_path: Path | str,
+        results_dir: Path | str,
+        foreign: list[str],
+        ctx: dict[str, Any],
+    ) -> None:
+        """Skip an aquarium whose folder belongs to another video, and move on.
+
+        Nothing is written: processing it would overwrite the other video's
+        report. The aquarium counts as failed, and the end-of-run summary says
+        why and how to fix it.
+        """
+        log.warning(
+            "processing_coordinator.sequential.shared_aquarium_folder_refused",
+            aquarium_id=aq_id,
+            video=str(video_path),
+            results_dir=str(results_dir),
+            foreign=foreign,
+        )
+        ctx["failed"].append(aq_id)
+        ctx.setdefault("refused", []).append((aq_id, str(results_dir), list(foreign)))
+        ctx["current_index"] += 1
+        if self.root:
+            self.root.after(100, self._process_next_aquarium_in_sequence)
+        else:
+            self._process_next_aquarium_in_sequence()
 
     @staticmethod
     def _own_aquarium_trajectory(
@@ -590,6 +668,14 @@ class SequentialProcessingCoordinator(BaseCoordinator):
         )
         if failed:
             msg += _("\n\n❌ Failures: {names}").format(names=", ".join(str(f) for f in failed))
+        for aq_id, folder, foreign in ctx.get("refused", []):
+            msg += _(
+                "\n\nAquarium {number} was not processed: its folder already holds the "
+                "results of another video ({others}):\n{folder}\nTwo videos with the same "
+                "group, day and subject would overwrite each other's report there. Give "
+                "this aquarium its own group, day or subject in the zones, or process the "
+                "video in parallel mode."
+            ).format(number=aq_id + 1, others=", ".join(foreign), folder=folder)
 
         self._publish_event(
             UIEvents.UI_SHOW_INFO if not failed else UIEvents.UI_SHOW_WARNING,
