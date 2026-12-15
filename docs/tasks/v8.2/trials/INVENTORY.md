@@ -146,6 +146,14 @@ Each is reproducible on `49d9fdf4` and, where marked, pinned by a characterisati
 | B11 | **Barnes v2 window closes at the burrow entry and leaves the encounter censored** at the trial ceiling while the entry is measured (`Barnes Encounter Latency 240`, censored, with `Barnes Entry Latency 2.4`). Already in the plan's findings table (S6 fixes it). | `analysis/protocols/barnes/metrics.py` | `barnes_project.json` | Known (S6) |
 | B12 | **Unified `Group` column is not first.** The priority list names `group`, but `_enrich_unified_report_metadata` drops `group` and writes `group_id` (displayed `Group`), which the list does not name, so it lands in the alphabetical tail. | `_unified_report_mixin.py:474-483` vs `report_generation_coordinator.py:1040-1044` | `prerecorded_project.json` Data header (`Subject, Day, Experiment ID, …, Group, …`) | Low (cosmetic, but S3's column contract must state the order it really wants) |
 
+**Status after S0 (user decision Q1: fix what no later stage covers).** Fixed on this branch:
+B1 + B7 (`82ef7fd2`), B2 (`f43bbbe4`), B3 (`9e627a98`), B4 + B6 (`2acfb2da`), B5 + B12
+(`cd3e4651`), B8 + B10 (`ebb91e0a`). Each fix has a failing-first test and a justified golden
+change in its commit. Left to their stages: **B9** (S4, block report per trial) and **B11**
+(S6, Barnes encounter). Since B12, the unified table leads with
+`group_id, subject, day, experiment_id, aquarium_id`; S3 must keep that order. Q3 was also
+applied (`01505484`): "Attempts to target" is now "Buracos até o alvo" in pt_BR.
+
 ## 10. What the characterisation net pins
 
 `tests/integration/test_characterization_outputs.py` with goldens in
