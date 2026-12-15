@@ -7802,8 +7802,8 @@ _load_registry()"
         replace: "if False"
       - id: split-by-video-not-by-animal
         description: "a divisao passa a ser por video: o mesmo rato cai nos dois conjuntos"
-        find: 'subject = normalize_token(row.get("subject")) or f"__video_{index}"'
-        replace: 'subject = f"__video_{index}"'
+        find: 'subject = normalize_token(row.get("subject")) or _unnamed_animal(row, index)'
+        replace: 'subject = _unnamed_animal(row, index)'
       - id: defaults-are-the-raw-override-block
         description: "padroes da calibracao voltam a ser so os overrides do projeto (vazio sem overrides)"
         find: 'return parse_barnes_params(self._base_params)[0].model_dump(mode="python")'
@@ -8845,3 +8845,117 @@ _load_registry()"
         description: "a limpeza das chaves deixa de marcar a migracao (o projeto nao e salvo)"
         find: "        if dropped_zone_keys:\n            migration_applied = True"
         replace: "        if False:\n            migration_applied = True"
+  # --- TASK-089 S7 ---
+  barnes_validation_trials:
+    source: scripts/barnes_validation.py
+    tests:
+      - tests/scripts/test_barnes_validation.py
+    mutations:
+      - id: ceiling-threshold-moved
+        description: "a latencia exatamente no teto do laboratorio deixa de ser censurada"
+        find: "at_ceiling = np.isfinite(values) & (values >= ceiling_s - _CENSOR_TOLERANCE_S)"
+        replace: "at_ceiling = np.isfinite(values) & (values > ceiling_s + _CENSOR_TOLERANCE_S)"
+      - id: ceiling-value-not-clamped
+        description: "a latencia acima do teto continua acima dele (200 s contra um teto de 180 s)"
+        find: "out[latency] = np.where(at_ceiling, np.minimum(values, ceiling_s), values)"
+        replace: "out[latency] = np.where(at_ceiling, values, values)"
+      - id: ceiling-lowers-existing-flag
+        description: "o teto passa a baixar uma censura que o app ja tinha marcado"
+        find: "[True if hit else f for hit, f in zip(at_ceiling, flags, strict=True)],"
+        replace: "[bool(hit) for hit, f in zip(at_ceiling, flags, strict=True)],"
+      - id: ceiling-accepts-nonpositive
+        description: "--censor-at 0 ou negativo passa a ser aceito"
+        find: "if not math.isfinite(censor_at) or censor_at <= 0:"
+        replace: "if not math.isfinite(censor_at):"
+      - id: split-test-cut-wrong
+        description: "o conjunto de teste engole o de validacao: os cortes se sobrepoem"
+        find: "cut_test = cut_validation + spec.test_subjects"
+        replace: "cut_test = spec.test_subjects"
+      - id: split-animals-unsorted
+        description: "os animais deixam de ser ordenados antes do sorteio: a divisao depende da ordem dos videos"
+        find: "    keys = sorted(animals)\n    held = "
+        replace: "    keys = list(animals)\n    held = "
+      - id: split-leaves-no-calibration
+        description: "pedir mais animais de teste/validacao do que existem deixa de ser recusado"
+        find: "    if held >= len(keys):"
+        replace: "    if held > len(keys):"
+      - id: split-file-two-sets-allowed
+        description: "um animal em dois conjuntos do split.json passa sem erro"
+        find: "            if key in owner:\n"
+        replace: "            if False:\n"
+      - id: split-file-unknown-animal-allowed
+        description: "um animal que o split.json nao conhece passa a cair em silencio no conjunto errado"
+        find: "    if unknown:\n        raise ValidationInputError(\n            f\"{len(unknown)} matched animal(s)"
+        replace: "    if False:\n        raise ValidationInputError(\n            f\"{len(unknown)} matched animal(s)"
+      - id: validation-revealed-without-asking
+        description: "o conjunto de validacao e analisado mesmo sem --reveal-validation"
+        find: "    revealed = bool(reveal_validation and validation_cases)"
+        replace: "    revealed = bool(validation_cases)"
+      - id: trial-order-on-by-default
+        description: "videos repetidos de um animal voltam a ser numerados pela ordem do id, sem pedir"
+        find: "        if not trial_from_order:\n            repeated += len(members)"
+        replace: "        if False:\n            repeated += len(members)"
+      - id: name-overwrites-folder-identity
+        description: "o nome do video passa a sobrescrever o grupo/sujeito que a pasta ja dava"
+        find: "if value is not None and normalize_token(out.at[index, name]) is None:"
+        replace: "if value is not None:"
+      - id: metric-v2-name-ignored-when-blank
+        description: "um campo v2 em branco passa a ser trocado pelo valor do nome 8.1"
+        find: "        if key in metrics:\n            return metrics[key]"
+        replace: "        if metrics.get(key) is not None:\n            return metrics[key]"
+      - id: entry-rule-after-encounter
+        description: "a latencia de entrada passa a ser lida como a de encontro (regra da latencia vem antes)"
+        find: "    for name, pattern in (*spec.column_rules, *WIDE_COLUMN_RULES):"
+        replace: "    for name, pattern in (*WIDE_COLUMN_RULES[::-1], *spec.column_rules):"
+      - id: wide-blank-blocks-kept
+        description: "um bloco dia/treino em branco vira uma linha vazia na tabela longa"
+        find: "            if all(v is None or (isinstance(v, float) and math.isnan(v)) for v in values.values()):"
+        replace: "            if False:"
+      - id: project-entry-not-narrowed-by-trial
+        description: "dois videos do mesmo id passam a ser resolvidos pelo primeiro, sem olhar o numero do treino"
+        find: "        if len(entries) > 1 and case.trial is not None:"
+        replace: "        if False:"
+      - id: mixed-report-row-fallback-dropped
+        description: "uma linha com a coluna v2 vazia deixa de ser preenchida pela coluna 8.1"
+        find: "                values = values.where(~usable, frame[header])"
+        replace: "                values = values"
+      - id: mixed-report-overwrites-v2
+        description: "o valor v2 presente passa a ser trocado pelo da coluna 8.1"
+        find: "            usable = empty & ~frame[header].map(_is_missing)"
+        replace: "            usable = ~frame[header].map(_is_missing)"
+      - id: recompute-ceiling-ignores-mapping
+        description: "sem --censor-at o teto da analise deixa de ser o da planilha"
+        find: "    if ceiling is None and mapping is not None and \"latencies\" in mapping.sheets:"
+        replace: "    if False:"
+      - id: bare-latency-always-ignored
+        description: "uma Latencia sem outra palavra deixa de ser o encontro quando o bloco nao tem outro candidato"
+        find: "        slot[\"encounter_latency_s\"] = col\n        result.mapped.setdefault"
+        replace: "        pass\n        result.mapped.setdefault"
+      - id: entry-header-needs-latency-word
+        description: "um titulo com 'entrada' so e a entrada se tambem disser latencia, antes do encontro"
+        find: "    (\"entry_latency_s\", r\"\\b(?:entrada|entry)\\b\"),"
+        replace: "    (\"entry_latency_s\", r\"\\b(?:latencia|latency)\\b.*\\b(?:entrada|entry)\\b\"),"
+      - id: trial-folder-outermost-wins
+        description: "a pasta de tentativa mais externa passa a valer, nao a mais interna"
+        find: "        for part in reversed(folders):  # the INNERMOST trial folder: an outer one never wins"
+        replace: "        for part in folders:  # the INNERMOST trial folder: an outer one never wins"
+      - id: trial-folder-padded-kept
+        description: "Tentativa_01 deixa de virar o treino 1 (o zero a esquerda fica)"
+        find: "                identity[\"trial\"] = str(int(trial.group(1)))"
+        replace: "                identity[\"trial\"] = trial.group(1)"
+      - id: recompute-path-note-always-repeated
+        description: "a nota do caminho START->entrada passa a ser repetida a cada video"
+        find: "            and _PATH_FALLBACK_NOTE not in self.notes"
+        replace: "            and True"
+      - id: recompute-path-note-with-v2-key
+        description: "a nota do caminho START->entrada aparece mesmo quando a analise reporta o caminho todo"
+        find: "            and \"trial_path_length_cm\" not in metrics"
+        replace: "            and True"
+      - id: validation-animals-always-held-back
+        description: "--reveal-validation deixa de revelar os animais de validacao"
+        find: "    if reveal:\n        return None, ["
+        replace: "    if False:\n        return None, ["
+      - id: validation-animals-never-held-back
+        description: "os animais de validacao entram na comparacao mesmo sem --reveal-validation"
+        find: "    keep = [i for i in matched if i not in set(split.validation)]"
+        replace: "    keep = list(matched)"
