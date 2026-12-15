@@ -505,6 +505,106 @@ def test_duplicate_cells_is_empty_without_trials() -> None:
     assert tp.duplicate_cells(entries, None) == {}
 
 
+@pytest.mark.parametrize("day", [1, 1.0, "1", "01", "D1", "Dia_01", "Day01", "Day 1", "day_1"])
+def test_day_key_is_one_key_per_day(day: Any) -> None:
+    assert tp.day_key(day) == "Dia_1"
+
+
+def test_day_key_keeps_a_label_that_is_not_a_day_number() -> None:
+    assert tp.day_key("Pre test") == "Pre test"
+
+
+def test_duplicate_cells_sees_a_wizard_day_and_a_live_day_as_one_day() -> None:
+    """``Day01`` (wizard) and ``Dia_1`` (live session): one day, one cell."""
+    project = _project(per_day=2)
+    entries = [
+        _video("a.mp4", "GC", "Day01", 1, trial=1),
+        _video("b.mp4", "GC", "Dia_1", 1, trial=1),
+    ]
+    assert tp.duplicate_cells(entries, project) == {("GC", "Dia_1", "1", 1): ["a.mp4", "b.mp4"]}
+
+
+# --- latest_per_cell --------------------------------------------------------------
+
+
+def _clock(times: dict[str, float | None]) -> Any:
+    def recorded_at(path: str) -> Any:
+        at = times.get(path)
+        return None if at is None else tp.Recency(at=at, source="file_time")
+
+    return recorded_at
+
+
+def test_the_most_recent_video_of_a_cell_replaces_the_earlier_one() -> None:
+    project = _project(per_day=2)
+    old = _video("old.mp4", "GC", 1, 1, trial=1)
+    new = _video("new.mp4", "GC", "Dia_1", "01", trial=1)
+    other = _video("t2.mp4", "GC", 1, 1, trial=2)
+    kept, superseded = tp.latest_per_cell(
+        [old, new, other], project, recorded_at=_clock({"old.mp4": 10.0, "new.mp4": 20.0})
+    )
+    assert kept == [new, other]
+    assert [(s.path, s.kept_path, s.cell) for s in superseded] == [
+        ("old.mp4", "new.mp4", ("GC", "Dia_1", "1", 1))
+    ]
+    assert superseded[0].kept_source == "file_time"
+
+
+def test_the_order_of_the_entries_never_decides() -> None:
+    project = _project(per_day=2)
+    old = _video("old.mp4", "GC", 1, 1, trial=1)
+    new = _video("new.mp4", "GC", 1, 1, trial=1)
+    clock = _clock({"old.mp4": 10.0, "new.mp4": 20.0})
+    assert tp.latest_per_cell([new, old], project, recorded_at=clock)[0] == [new]
+
+
+def test_a_tie_is_broken_by_the_path_never_by_the_row_order() -> None:
+    project = _project(per_day=2)
+    a = _video("C:/lab/a.mp4", "GC", 1, 1, trial=1)
+    b = _video("C:/lab/b.mp4", "GC", 1, 1, trial=1)
+    clock = _clock({"C:/lab/a.mp4": 5.0, "C:/lab/b.mp4": 5.0})
+    assert tp.latest_per_cell([a, b], project, recorded_at=clock)[0] == [b]
+    assert tp.latest_per_cell([b, a], project, recorded_at=clock)[0] == [b]
+
+
+def test_a_video_with_no_known_time_is_the_oldest() -> None:
+    project = _project(per_day=2)
+    dated = _video("z.mp4", "GC", 1, 1, trial=1)
+    undated = _video("zz.mp4", "GC", 1, 1, trial=1)
+    kept, superseded = tp.latest_per_cell(
+        [dated, undated], project, recorded_at=_clock({"z.mp4": 1.0})
+    )
+    assert kept == [dated]
+    assert superseded[0].recorded_at is None
+
+
+def test_latest_per_cell_keeps_everything_without_trials_or_without_a_cell() -> None:
+    entries = [_video("a.mp4", "GC", 1, 1), _video("b.mp4", "GC", 1, 1)]
+    clock = _clock({"a.mp4": 1.0, "b.mp4": 2.0})
+    assert tp.latest_per_cell(entries, {}, recorded_at=clock) == (entries, [])
+    designless = [{"path": "C:/a/x-1.mp4"}, {"path": "C:/b/x-1.mp4"}]
+    project = _project(pattern=LAB_PATTERN)
+    assert tp.latest_per_cell(designless, project, recorded_at=clock) == (designless, [])
+
+
+def test_latest_per_cell_reads_the_disk_by_default(tmp_path: Path) -> None:
+    """No clock given: the video's own recording time (here, its file time)."""
+    import os
+
+    older, newer = tmp_path / "GC1-1.mp4", tmp_path / "GC1-1-retake.mp4"
+    for path, when in ((older, 1_700_000_000), (newer, 1_800_000_000)):
+        path.write_bytes(b"")
+        os.utime(path, (when, when))
+    project = _project(pattern=LAB_PATTERN)
+    entries = [
+        _video(str(newer), "GC", 1, 1, trial=1),
+        _video(str(older), "GC", 1, 1),
+    ]
+    kept, superseded = tp.latest_per_cell(entries, project)
+    assert [e["path"] for e in kept] == [str(newer)]
+    assert superseded[0].path == str(older)
+
+
 def test_no_warning_is_logged_for_a_project_without_trials(
     caplog: pytest.LogCaptureFixture,
 ) -> None:

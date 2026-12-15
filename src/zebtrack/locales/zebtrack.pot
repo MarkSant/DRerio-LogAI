@@ -14531,3 +14531,11 @@ msgstr ""
 #: src/zebtrack/coordinators/_unified_report_mixin.py
 msgid "Trial aggregation: {error}"
 msgstr ""
+
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+msgid "Trials recorded more than once"
+msgstr ""
+
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+msgid "Each of these trials has more than one video. The report uses only the most recent one; the others stay in the Data sheet, marked in 'superseded_by', and enter no statistic:\n\n{detail}{extra}"
+msgstr ""

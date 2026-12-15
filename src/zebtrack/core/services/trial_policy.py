@@ -32,7 +32,15 @@ first participating group) and is searched on the FULL PATH, so it must anchor
 on the extension: the lab's files need ``-(\\d+)\\.\\w+$``; ``-(\\d+)$`` never
 matches a path ending in ``.mp4``.
 
-Pure module: no I/O, no singleton, no UI dependency.
+**One video per cell.** Two videos of one (group, day, subject, trial) cell are a
+retake: :func:`latest_per_cell` keeps the MOST RECENT one, dated by
+``video_recency.video_recorded_at`` (live capture time, else the live session's
+folder timestamp, else the file's modification time); a tie goes to the path that
+sorts last, never to the order of the entries. The earlier video stays recorded and
+listed, but enters no statistic.
+
+Pure module: no singleton, no UI dependency, and no I/O except the recording time
+:func:`latest_per_cell` reads by default (its ``recorded_at`` is injectable).
 """
 
 from __future__ import annotations
@@ -41,7 +49,8 @@ import math
 import numbers
 import os
 import re
-from collections.abc import Iterable, Mapping, MutableMapping
+from collections.abc import Callable, Iterable, Mapping, MutableMapping
+from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any, Final
 
@@ -49,17 +58,24 @@ import structlog
 
 from zebtrack.core.services.pattern_match import compile_user_pattern, search_value
 from zebtrack.core.services.session_duration_resolver import normalize_day
+from zebtrack.core.services.video_recency import Recency
 
 log = structlog.get_logger()
 
 __all__ = [
+    "SUPERSEDED_COLUMN",
     "TRIALS_PER_DAY_KEY",
     "TRIAL_COLUMN",
     "TRIAL_DIR_PREFIX",
     "TRIAL_KEY",
     "TRIAL_PATTERN_KEY",
+    "Recency",
+    "SupersededVideo",
+    "day_key",
     "duplicate_cells",
     "extract_trial",
+    "group_key",
+    "latest_per_cell",
     "next_trial",
     "parse_trial",
     "parse_trial_dirname",
@@ -78,6 +94,9 @@ TRIALS_PER_DAY_KEY: Final = "trials_per_day"
 TRIAL_PATTERN_KEY: Final = "trial_pattern"
 #: Column name in summaries and the unified report (``CONTRACTS.md`` §5.1).
 TRIAL_COLUMN: Final = "trial"
+#: Column of the unified report's Data sheet naming the video that replaced this
+#: row's (:func:`latest_per_cell`); empty for a kept video. Trials projects only.
+SUPERSEDED_COLUMN: Final = "superseded_by"
 #: Folder prefix: a persistence token, never translated (``scripts/i18n_allowlist.txt``).
 TRIAL_DIR_PREFIX: Final = "Tentativa_"
 
@@ -379,36 +398,153 @@ def subject_key(value: object) -> str:
     return str(int(text)) if text.isdigit() else text
 
 
+_ENGLISH_DAY = re.compile(r"^\s*day[\s_-]*(\d+)\s*$", re.IGNORECASE)
+
+
+def day_key(value: object) -> str:
+    """One day, one key: ``1``, ``1.0``, ``"D1"``, ``"Dia_01"``, ``"Day01"`` are ``Dia_1``.
+
+    ``session_duration_resolver.normalize_day`` plus the two spellings it leaves
+    alone: an integral float and the English ``Day01`` the wizard stores. A label
+    that is not a day number is kept as ``normalize_day`` writes it.
+    """
+    number = _positive_int(value)
+    if number is not None:
+        return f"Dia_{number}"
+    english = _ENGLISH_DAY.match(str(value))
+    if english:
+        return f"Dia_{int(english.group(1))}"
+    return normalize_day(value)
+
+
+def group_key(value: object) -> str:
+    """The comparison key of a group: its text, stripped (``"A"`` and ``" A "`` are one)."""
+    return str(value).strip()
+
+
+CellKey = tuple[str, str, str, int]
+
+
+def _cell_key(entry: object, project_data: Mapping[str, Any] | None) -> CellKey | None:
+    """``(group, day, subject, trial)`` of ``entry``, or ``None`` when it has no cell."""
+    if not isinstance(entry, Mapping):
+        return None
+    group = _design_value(entry, _DESIGN_GROUP_KEYS)
+    day = _design_value(entry, _DESIGN_DAY_KEYS)
+    subject = _design_value(entry, _DESIGN_SUBJECT_KEYS)
+    if group is None and day is None and subject is None:
+        return None
+    trial = resolve_entry_trial(entry, project_data)
+    if trial is None:
+        return None
+    return (
+        "" if group is None else group_key(group),
+        "" if day is None else day_key(day),
+        "" if subject is None else subject_key(subject),
+        trial,
+    )
+
+
+@dataclass(frozen=True)
+class SupersededVideo:
+    """A video replaced by a more recent one of its cell: recorded, never counted."""
+
+    path: str
+    kept_path: str
+    cell: CellKey
+    recorded_at: float | None
+    kept_source: str | None
+
+
+def latest_per_cell(
+    entries: Iterable[Any],
+    project_data: Mapping[str, Any] | None,
+    *,
+    recorded_at: Callable[[str], Recency | None] | None = None,
+) -> tuple[list[Any], list[SupersededVideo]]:
+    """``(kept, superseded)``: one video per (group, day, subject, trial) cell.
+
+    The rule of every statistic of a trials project (the report, the block view):
+
+    * the MOST RECENT video of a cell is kept; recency is
+      ``video_recency.video_recorded_at`` unless ``recorded_at`` is given (a live
+      session's capture time, else its folder timestamp, else the file time);
+    * a video with no known time is the oldest;
+    * a tie goes to the path that sorts last (case-folded), never to the order
+      of ``entries``;
+    * an entry with no cell (no design or no trial) is always kept.
+
+    ``kept`` keeps the order of ``entries``. ``superseded`` lists each replaced
+    video with the one that replaced it, in the order of ``entries``. Without
+    trials: ``(list(entries), [])``. Never raises on bad entries.
+    """
+    listed = list(entries)
+    if not trials_enabled(project_data):
+        return listed, []
+    if recorded_at is None:
+        from zebtrack.core.services.video_recency import video_recorded_at
+
+        recorded_at = video_recorded_at
+    cells: dict[CellKey, list[int]] = {}
+    for index, entry in enumerate(listed):
+        key = _cell_key(entry, project_data)
+        if key is not None:
+            cells.setdefault(key, []).append(index)
+    times: dict[int, Recency | None] = {}
+    replaced: dict[int, tuple[int, CellKey]] = {}
+    for key, indexes in cells.items():
+        if len(indexes) < 2:
+            continue
+        for index in indexes:
+            times[index] = recorded_at(str(listed[index].get("path") or ""))
+
+        def rank(index: int) -> tuple[float, str]:
+            known = times[index]
+            at = -math.inf if known is None else known.at
+            return (at, os.path.normcase(str(listed[index].get("path") or "")))
+
+        winner = max(indexes, key=rank)
+        for index in indexes:
+            if index != winner:
+                replaced[index] = (winner, key)
+    superseded: list[SupersededVideo] = []
+    for index in sorted(replaced):
+        winner, key = replaced[index]
+        old, new = times[index], times[winner]
+        superseded.append(
+            SupersededVideo(
+                path=str(listed[index].get("path") or ""),
+                kept_path=str(listed[winner].get("path") or ""),
+                cell=key,
+                recorded_at=None if old is None else old.at,
+                kept_source=None if new is None else new.source,
+            )
+        )
+    if superseded:
+        log.warning(
+            "trial_policy.latest_per_cell.superseded",
+            videos=[(s.path, s.kept_path) for s in superseded],
+        )
+    kept = [entry for index, entry in enumerate(listed) if index not in replaced]
+    return kept, superseded
+
+
 def duplicate_cells(
     entries: Iterable[Mapping[str, Any]], project_data: Mapping[str, Any] | None
 ) -> dict[tuple[str, str, str, int], list[str]]:
     """``(group, day, subject, trial) -> paths`` for the cells holding more than one video.
 
-    The day is normalised with ``session_duration_resolver.normalize_day`` (``1``,
-    ``"1"`` and ``"Dia_01"`` are one day) and a numeric subject loses its padding,
-    as its folder does. An entry with no group, day or subject has no cell. Empty
-    when the project has no trials. The app warns about these cells; it never
-    renumbers them.
+    The day is :func:`day_key` (``1``, ``"1"``, ``"Dia_01"`` and ``"Day01"`` are one
+    day) and a numeric subject loses its padding, as its folder does. An entry with
+    no group, day or subject has no cell. Empty when the project has no trials. The
+    app warns about these cells; :func:`latest_per_cell` keeps the most recent
+    video of each; neither renumbers them.
     """
     if not trials_enabled(project_data):
         return {}
     cells: dict[tuple[str, str, str, int], list[str]] = {}
     for entry in entries:
-        if not isinstance(entry, Mapping):
-            continue
-        group = _design_value(entry, _DESIGN_GROUP_KEYS)
-        day = _design_value(entry, _DESIGN_DAY_KEYS)
-        subject = _design_value(entry, _DESIGN_SUBJECT_KEYS)
-        if group is None and day is None and subject is None:
-            continue
-        trial = resolve_entry_trial(entry, project_data)
-        if trial is None:
-            continue
-        key = (
-            "" if group is None else str(group).strip(),
-            "" if day is None else normalize_day(day),
-            "" if subject is None else subject_key(subject),
-            trial,
-        )
-        cells.setdefault(key, []).append(str(entry.get("path") or ""))
+        key = _cell_key(entry, project_data)
+        if key is not None:
+            cells.setdefault(key, []).append(str(entry.get("path") or ""))
     return {key: paths for key, paths in cells.items() if len(paths) > 1}

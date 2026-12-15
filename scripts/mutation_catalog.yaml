@@ -9430,20 +9430,8 @@ _load_registry()"
         replace: "if not isinstance(value, numbers.Real):"
       - id: first-follows-row-order
         description: "primeira/ultima tentativa seguem a ordem das linhas, nao o numero da tentativa"
-        find: "    return sorted(kept, key=lambda pair: pair[0]) + unnumbered"
-        replace: "    return kept + unnumbered"
-      - id: duplicate-trial-takes-first-recording
-        description: "a tentativa gravada duas vezes vale a primeira gravacao, nao a media"
-        find: "    kept = [(number, sum(values) / len(values)) for number, values in numbered.items()]"
-        replace: "    kept = [(number, values[0]) for number, values in numbered.items()]"
-      - id: duplicate-trial-counts-twice
-        description: "cada gravacao da mesma tentativa conta como uma tentativa"
-        find: "            numbered.setdefault(number, []).append(finite[0])"
-        replace: "            numbered.setdefault(number + 1e-9 * len(numbered), []).append(finite[0])"
-      - id: unnumbered-trials-merged
-        description: "tentativas sem numero viram UMA tentativa"
-        find: "        if math.isfinite(number):\n            numbered"
-        replace: "        if True:\n            numbered"
+        find: "    return sorted(kept, key=lambda pair: pair[0])"
+        replace: "    return kept"
       - id: best-lower-takes-max
         description: "melhor tentativa de uma latencia passa a ser a mais longa"
         find: "    if direction == \"lower\":\n        return min(values)"
@@ -9464,19 +9452,77 @@ _load_registry()"
         description: "tempo no quadrante alvo passa a ser melhor quando MENOR"
         find: "\"barnes_target_quadrant_pct\": \"higher\","
         replace: "\"barnes_target_quadrant_pct\": \"lower\","
+  trial_policy_latest_per_cell:
+    source: src/zebtrack/core/services/trial_policy.py
+    tests:
+      - tests/core/services/test_trial_policy.py
+    mutations:
+      - id: oldest-video-kept
+        description: "a celula passa a manter o video MAIS ANTIGO"
+        find: "        winner = max(indexes, key=rank)"
+        replace: "        winner = min(indexes, key=rank)"
+      - id: tie-by-row-order
+        description: "um empate de horario passa a ser decidido pela ordem das entradas"
+        find: "            return (at, os.path.normcase(str(listed[index].get(\"path\") or \"\")))"
+        replace: "            return (at, \"\")"
+      - id: undated-video-is-newest
+        description: "um video sem horario conhecido passa a ser o mais recente"
+        find: "            at = -math.inf if known is None else known.at"
+        replace: "            at = math.inf if known is None else known.at"
+      - id: day-key-misses-english
+        description: "Day01 (assistente) e Dia_1 (ao vivo) viram dois dias"
+        find: "        return f\"Dia_{int(english.group(1))}\""
+        replace: "        return normalize_day(value)"
+      - id: day-key-misses-float
+        description: "o dia 1.0 vira um dia diferente do dia 1"
+        find: "    number = _positive_int(value)\n    if number is not None:\n        return f\"Dia_{number}\""
+        replace: "    number = None\n    if number is not None:\n        return f\"Dia_{number}\""
+  video_recency_sources:
+    source: src/zebtrack/core/services/video_recency.py
+    tests:
+      - tests/core/services/test_video_recency.py
+    mutations:
+      - id: ledger-ignored
+        description: "o instante de captura do ledger deixa de valer mais que a pasta"
+        find: "    ledger = _ledger_time(video)"
+        replace: "    ledger = None"
+      - id: session-folder-ignored
+        description: "o horario da pasta da sessao ao vivo deixa de valer mais que a data do arquivo"
+        find: "    folder = _folder_time(video)"
+        replace: "    folder = None"
+      - id: legacy-folder-anywhere
+        description: "qualquer pasta com cara de horario vira sessao ao vivo"
+        find: "    if match is None and folder.parent.name == _LIVE_SESSIONS_FOLDER:"
+        replace: "    if match is None:"
+      - id: another-videos-anchor-borrowed
+        description: "o video passa a usar a ancora de outro video da mesma pasta"
+        find: "    return _anchor_time(anchors[0]) if len(anchors) == 1 else None"
+        replace: "    return _anchor_time(anchors[0]) if anchors else None"
+      - id: empty-anchor-is-a-time
+        description: "uma ancora sem primeiro quadro vira o horario 0"
+        find: "    if isinstance(value, bool) or not isinstance(value, int | float):\n        return None"
+        replace: "    if isinstance(value, bool) or not isinstance(value, int | float):\n        return 0.0"
   trial_aggregates_levels:
     source: src/zebtrack/analysis/reporters/trial_aggregates.py
     tests:
       - tests/analysis/reporters/test_trial_aggregates.py
     mutations:
+      - id: superseded-rows-counted
+        description: "a linha substituida por um video mais recente volta a entrar nas estatisticas"
+        find: "    return df.loc[[not gone for gone in replaced]] if any(replaced) else df"
+        replace: "    return df"
+      - id: duplicate-trial-silently-accepted
+        description: "uma tentativa duplicada nao resolvida passa calada (vira media/ordem de linha)"
+        find: "        if (animal, day, trial) in seen:"
+        replace: "        if False:"
+      - id: superseded-notes-without-rule
+        description: "as Notes listam os videos substituidos sem dizer a regra"
+        find: "            \"note\": superseded_rule(),"
+        replace: "            \"note\": \"\","
       - id: per-animal-rows-falls-back-to-rows
         description: "uma falha do colapso devolve as linhas como se fossem animais, sem aviso"
         find: "        log.error(\"trial_aggregates.collapse_failed\", exc_info=True)\n        return None"
         replace: "        log.error(\"trial_aggregates.collapse_failed\", exc_info=True)\n        return df"
-      - id: collapse-averages-rows
-        description: "o colapso por animal e dia faz a media das LINHAS (tentativa duplicada pesa dobrado)"
-        find: "            row[metric] = animal_value(_trial_pairs(cell, metric), \"mean\", None)"
-        replace: "            row[metric] = float(cell[metric].mean())"
       - id: n-trials-ignores-unnumbered
         description: "n_trials ignora as tentativas sem numero"
         find: "    return len(numbered) + sum(1 for trial in cell[\"_trial\"] if trial is None)"
@@ -9495,7 +9541,7 @@ _load_registry()"
         replace: "animals.append(repr((group_text, str(subject).strip())))"
       - id: group-key-is-raw-text
         description: "o grupo \"A\" e \" A \" viram dois grupos na chave do animal"
-        find: "        group_text = None if _missing(group) else subject_key(group)"
+        find: "        group_text = None if _missing(group) else group_key(group)"
         replace: "        group_text = None if _missing(group) else str(group)"
       - id: group-label-per-row
         description: "as abas agrupam pelo grupo como escrito em cada linha, nao pelo rotulo da chave"
@@ -9576,12 +9622,32 @@ _load_registry()"
         replace: "    \"day\",\n    \"experiment_id\","
       - id: descriptive-stats-pseudo-replicated
         description: "Descriptive Stats volta a contar tentativas como animais"
-        find: "                stats_source = collapsed"
-        replace: "                stats_source = final_df"
+        find: "        return collapsed, None"
+        replace: "        return analysis_df, None"
+      - id: superseded-column-missing
+        description: "a aba Data perde a marca do video substituido"
+        find: "                    fresh_meta[SUPERSEDED_COLUMN] = superseded_by"
+        replace: "                    pass"
+      - id: latest-per-cell-ignored
+        description: "o relatorio deixa de escolher o video mais recente de cada tentativa"
+        find: "            os.path.normcase(os.path.abspath(video.path)): Path(video.kept_path).name\n            for video in superseded"
+        replace: "            os.path.normcase(os.path.abspath(video.path)): \"\"\n            for video in superseded"
+      - id: superseded-notes-dropped
+        description: "as Notes deixam de listar o video substituido ao lado do mantido"
+        find: "        rows = aggregation_note_rows(aggregates) + superseded_note_rows(superseded or [])"
+        replace: "        rows = aggregation_note_rows(aggregates)"
+      - id: superseded-docx-dropped
+        description: "o Word deixa de listar o video substituido"
+        find: "            word_caveats += [superseded_rule(), *superseded_lines(superseded)]"
+        replace: "            pass"
+      - id: superseded-warning-dropped
+        description: "o usuario nao e avisado de que um video foi substituido"
+        find: "        self._warn_superseded(superseded)\n"
+        replace: "\n"
       - id: descriptive-stats-collapse-needs-levels
         description: "sem os niveis (falha), Descriptive Stats volta a contar tentativas"
-        find: "        if aggregation.enabled:\n            from zebtrack.analysis.reporters.trial_aggregates import (\n                per_animal_rows,"
-        replace: "        if aggregates is not None:\n            from zebtrack.analysis.reporters.trial_aggregates import (\n                per_animal_rows,"
+        find: "        stats_source, stats_caveat = self._per_animal_stats_source(analysis_df, aggregation)"
+        replace: "        stats_source, stats_caveat = self._per_animal_stats_source(\n            analysis_df, aggregation if aggregates is not None else aggregation.model_copy(update={\"enabled\": False})\n        )"
       - id: descriptive-stats-caveat-dropped
         description: "Descriptive Stats conta gravacoes sem dizer"
         find: "                    writer.sheets[\"Descriptive Stats\"][\"A1\"] = stats_caveat"
@@ -9632,6 +9698,15 @@ _load_registry()"
         description: "o relatorio unificado perde a coluna trial"
         find: "        if TRIAL_COLUMN in entry_meta:\n            df[TRIAL_COLUMN] = entry_meta[TRIAL_COLUMN]"
         replace: "        if False:\n            df[TRIAL_COLUMN] = entry_meta[TRIAL_COLUMN]"
+  report_generation_superseded_column:
+    source: src/zebtrack/coordinators/report_generation_coordinator.py
+    tests:
+      - tests/coordinators/test_unified_report.py
+    mutations:
+      - id: superseded-column-not-copied
+        description: "o enriquecimento do sumario descarta a coluna superseded_by"
+        find: "            df[SUPERSEDED_COLUMN] = entry_meta[SUPERSEDED_COLUMN]"
+        replace: "            pass"
   report_generation_summary_trial:
     source: src/zebtrack/coordinators/report_generation_coordinator.py
     tests:

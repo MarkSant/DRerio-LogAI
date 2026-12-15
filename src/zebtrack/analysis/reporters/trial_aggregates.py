@@ -47,6 +47,7 @@ import math
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from pathlib import PurePath
 from typing import Any, Final
 
 import pandas as pd
@@ -65,20 +66,35 @@ from zebtrack.analysis.aggregation_policy import (
     metric_direction,
 )
 from zebtrack.analysis.reporters.reporter_context import _
-from zebtrack.core.services.session_duration_resolver import normalize_day
-from zebtrack.core.services.trial_policy import TRIAL_COLUMN, parse_trial, subject_key
+from zebtrack.core.services.trial_policy import (
+    SUPERSEDED_COLUMN,
+    TRIAL_COLUMN,
+    SupersededVideo,
+    day_key,
+    group_key,
+    parse_trial,
+    subject_key,
+)
 
 log = structlog.get_logger(__name__)
 
 __all__ = [
     "AGGREGATION_NOTE_SCOPE",
     "LEVEL_SHEETS",
+    "SUPERSEDED_COLUMN",
+    "DuplicateTrialError",
     "TrialAggregates",
     "aggregation_note_rows",
     "censored_companion",
     "collapse_trials",
     "compute_trial_aggregates",
+    "drop_superseded",
+    "per_animal_rows",
+    "recordings_caveat",
     "render_trial_aggregates",
+    "superseded_lines",
+    "superseded_note_rows",
+    "superseded_rule",
     "trial_metric_columns",
     "trial_sheets",
 ]
@@ -111,6 +127,7 @@ _NON_METRIC: Final = frozenset(
         "day",
         "dia",
         TRIAL_COLUMN,
+        SUPERSEDED_COLUMN,
         "experiment_id",
         "aquarium_id",
         "camera_index",
@@ -123,6 +140,7 @@ _NON_METRIC: Final = frozenset(
         "Subject",
         "Day",
         "Trial",
+        "Superseded by",
         "Experiment ID",
         "Aquarium",
     }
@@ -152,7 +170,6 @@ _WORD_MAX_METRICS: Final = 6
 _WORD_MAX_SESSIONS: Final = 10
 
 _DAY_NUMBER: Final = re.compile(r"^Dia_(\d+)$")
-_ENGLISH_DAY: Final = re.compile(r"^\s*day[\s_-]*(\d+)\s*$", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -199,11 +216,9 @@ def _day_value(value: object) -> int | str | None:
     """One day, one value: ``1``, ``"1"``, ``"Dia_01"``, ``"Day 1"`` are day 1."""
     if _missing(value):
         return None
-    english = _ENGLISH_DAY.match(str(value))
-    if english:
-        return int(english.group(1))
-    normalized = normalize_day(value)
-    match = _DAY_NUMBER.match(normalized)
+    # ``trial_policy.day_key``: the cell key of latest_per_cell, so a day the
+    # report reads as one is one cell there too.
+    match = _DAY_NUMBER.match(day_key(value))
     return int(match.group(1)) if match else str(value).strip()
 
 
@@ -293,7 +308,49 @@ class _Prepared:
     anonymous_rows: int
 
 
+class DuplicateTrialError(ValueError):
+    """Two rows of one animal hold the same trial number of the same day.
+
+    The report keeps a cell's most recent video (``trial_policy.latest_per_cell``)
+    and marks the others in ``superseded_by``; a duplicate that reaches the
+    statistics was never resolved, and no rule may pick one in its place.
+    """
+
+
+def drop_superseded(df: pd.DataFrame) -> pd.DataFrame:
+    """``df`` without the rows a more recent video replaced (``superseded_by`` set).
+
+    ``df`` itself when it has no such column (a project without trials).
+    """
+    if SUPERSEDED_COLUMN not in df.columns:
+        return df
+    replaced = [not _missing(value) for value in df[SUPERSEDED_COLUMN]]
+    return df.loc[[not gone for gone in replaced]] if any(replaced) else df
+
+
+def _refuse_duplicate_trials(frame: pd.DataFrame) -> None:
+    numbered = frame.loc[[trial is not None for trial in frame["_trial"]]]
+    seen: set[tuple[Any, Any, Any]] = set()
+    for animal, day, trial, group, subject in zip(
+        numbered["_animal"],
+        numbered["_day"],
+        numbered["_trial"],
+        numbered["_group"],
+        numbered["_subject"],
+        strict=True,
+    ):
+        if (animal, day, trial) in seen:
+            raise DuplicateTrialError(
+                _(
+                    "{group} / {subject}, day {day}, trial {trial} is in the data more "
+                    "than once: only its most recent video may enter the statistics."
+                ).format(group=group, subject=subject, day=day, trial=trial)
+            )
+        seen.add((animal, day, trial))
+
+
 def _prepare(df: pd.DataFrame, columns: FrameColumns) -> _Prepared:
+    df = drop_superseded(df)
     metrics = tuple(trial_metric_columns(df, columns))
     groups = df[columns.group] if columns.group in df.columns else pd.Series(None, index=df.index)
     subjects = (
@@ -303,17 +360,18 @@ def _prepare(df: pd.DataFrame, columns: FrameColumns) -> _Prepared:
     trials = df[columns.trial] if columns.trial in df.columns else pd.Series(None, index=df.index)
 
     animals: list[str] = []
-    # One key per animal: ``trial_policy.subject_key`` for the subject AND the
-    # group, so "01", 1 and 1.0 are one animal (their folder is Sujeito_01) and
-    # "A" and " A " one group. The levels group by the group's LABEL, so it is the
-    # label of its key: the value as first written. A subject's label is its
-    # animal's first row (an int subject stays an int in the sheets).
+    # One key per animal, the cell key of ``trial_policy.latest_per_cell``:
+    # ``subject_key`` ("01", 1 and 1.0 are one animal, their folder is Sujeito_01)
+    # and ``group_key`` ("A" and " A " are one group). The levels group by the
+    # group's LABEL, so it is the label of its key: the value as first written. A
+    # subject's label is its animal's first row (an int stays an int in the sheets).
     group_labels: list[object] = []
     subject_labels: list[object] = []
     group_label_of: dict[str, object] = {}
+    identified: list[bool] = []
     anonymous = 0
     for position, (group, subject) in enumerate(zip(groups, subjects, strict=True)):
-        group_text = None if _missing(group) else subject_key(group)
+        group_text = None if _missing(group) else group_key(group)
         group_labels.append(
             "N/A" if group_text is None else group_label_of.setdefault(group_text, group)
         )
@@ -321,8 +379,10 @@ def _prepare(df: pd.DataFrame, columns: FrameColumns) -> _Prepared:
         if group_text is None or _missing(subject):
             # Never merge two rows of unknown identity into one animal.
             animals.append(repr(("#row", position)))
+            identified.append(False)
             anonymous += 1
         else:
+            identified.append(True)
             # A repr, not a NUL-joined string: pandas hashes object strings as C
             # strings, so "A\x00 1" and "A\x00 2" were ONE animal.
             animals.append(repr((group_text, subject_key(subject))))
@@ -339,6 +399,7 @@ def _prepare(df: pd.DataFrame, columns: FrameColumns) -> _Prepared:
         },
         index=df.index,
     )
+    _refuse_duplicate_trials(frame.loc[identified])
     censored: list[str] = []
     for metric in metrics:
         frame[metric] = pd.to_numeric(df[metric], errors="coerce")
@@ -655,6 +716,73 @@ def aggregation_note_rows(aggregates: TrialAggregates | None) -> list[dict[str, 
     ]
 
 
+def superseded_rule() -> str:
+    """The rule of ``trial_policy.latest_per_cell``, for the Notes sheet and the .docx."""
+    return _(
+        "A trial (group, day, subject, trial) recorded in more than one video keeps "
+        "only its MOST RECENT video: the live capture time, else the live session "
+        "folder's timestamp, else the file's modification time; a tie goes to the "
+        "path that sorts last. The others stay in the Data sheet, marked in "
+        "'superseded_by', and enter no statistic."
+    )
+
+
+def _recency_source(source: str | None) -> str:
+    names = {
+        "ledger": _("live capture time"),
+        "session_folder": _("live session folder"),
+        "file_time": _("file time"),
+    }
+    return names.get(source or "", _("no recording time known"))
+
+
+def superseded_lines(superseded: Sequence[SupersededVideo]) -> list[str]:
+    """One sentence per replaced video, naming the video kept in its place."""
+    return [
+        _(
+            "{group} / {subject}, {day}, trial {trial}: {old} was replaced by the more "
+            "recent {new} (by {source})."
+        ).format(
+            group=video.cell[0],
+            subject=video.cell[2],
+            day=video.cell[1],
+            trial=video.cell[3],
+            old=PurePath(video.path).name,
+            new=PurePath(video.kept_path).name,
+            source=_recency_source(video.kept_source),
+        )
+        for video in superseded
+    ]
+
+
+def superseded_note_rows(superseded: Sequence[SupersededVideo]) -> list[dict[str, str]]:
+    """The rule and each replaced video, as ``Notes`` rows; ``[]`` when none was."""
+    if not superseded:
+        return []
+    rows = [
+        {
+            "day": "",
+            "group": "",
+            "scope": AGGREGATION_NOTE_SCOPE,
+            "subject": SUPERSEDED_COLUMN,
+            "note": superseded_rule(),
+            "updated_at": "",
+        }
+    ]
+    for video, line in zip(superseded, superseded_lines(superseded), strict=True):
+        rows.append(
+            {
+                "day": video.cell[1],
+                "group": video.cell[0],
+                "scope": AGGREGATION_NOTE_SCOPE,
+                "subject": video.cell[2],
+                "note": line,
+                "updated_at": "",
+            }
+        )
+    return rows
+
+
 # ---------------------------------------------------------------------------
 # Entry points
 # ---------------------------------------------------------------------------
@@ -729,8 +857,8 @@ def collapse_trials(
 ) -> pd.DataFrame:
     """``df`` with one row per animal and day: the MEAN of its trials.
 
-    A trial recorded in two videos counts once (the mean of its recordings), as
-    in ``animal_day``: the mean is over trials, never over rows.
+    Rows a more recent video replaced (``superseded_by``) are left out first, as
+    in every level; an unresolved duplicate raises :class:`DuplicateTrialError`.
 
     What the pre-existing tables (``Descriptive Stats``, the Word "by group"
     statistics and boxplots) read in a trials project, so their counts are animals
@@ -741,6 +869,7 @@ def collapse_trials(
     if df.empty:
         return df
     cols = FrameColumns(group=group_col, subject=subject_col, day=day_col, trial=trial_col)
+    df = drop_superseded(df)
     prepared = _prepare(df, cols)
     rows: list[dict[str, Any]] = []
     for (_animal, _day), cell in _cells(prepared.frame, ("_animal", "_day")):

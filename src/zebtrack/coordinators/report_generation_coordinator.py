@@ -48,7 +48,12 @@ from zebtrack.core.project.output_registration_manager import resolve_entry_resu
 from zebtrack.core.services.project_settings_snapshot import (
     build_project_settings_snapshot,
 )
-from zebtrack.core.services.trial_policy import TRIAL_COLUMN, parse_trial, resolve_entry_trial
+from zebtrack.core.services.trial_policy import (
+    SUPERSEDED_COLUMN,
+    TRIAL_COLUMN,
+    parse_trial,
+    resolve_entry_trial,
+)
 from zebtrack.i18n import _
 from zebtrack.ui import payloads
 from zebtrack.ui.event_bus_v2 import UIEvents
@@ -1149,6 +1154,10 @@ class ReportGenerationCoordinator(BaseCoordinator, UnifiedReportMixin):
         # project without trials gets no column at all, not even an empty one.
         if TRIAL_COLUMN in entry_meta:
             df[TRIAL_COLUMN] = entry_meta[TRIAL_COLUMN]
+        # Trials projects only: the video that replaced this one, "" when kept
+        # (``trial_policy.latest_per_cell``).
+        if SUPERSEDED_COLUMN in entry_meta:
+            df[SUPERSEDED_COLUMN] = entry_meta[SUPERSEDED_COLUMN]
 
         if process_entry.get("is_multi"):
             df["is_multi_aquarium"] = True

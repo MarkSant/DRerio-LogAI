@@ -1885,6 +1885,7 @@ def test_without_trials_nothing_of_the_trials_appears(coordinator, tmp_path) -> 
     workbook = pd.read_excel(files[".xlsx"], sheet_name=None)
     assert list(workbook) == ["Data", "Descriptive Stats"]
     assert "Trial" not in workbook["Data"].columns
+    assert "Superseded by" not in workbook["Data"].columns
     assert "trial" not in pd.read_parquet(files[".parquet"]).columns
     # Every video is a row of the statistics, as before (the user never declared trials).
     assert list(workbook["Descriptive Stats"]["total_distance_cm_count"]) == [9, 9]
@@ -1972,3 +1973,132 @@ def test_when_the_collapse_fails_too_both_files_say_n_counts_recordings(
 
     text = "\n".join(p.text for p in Document(str(files[".docx"])).paragraphs)
     assert "counts recordings (videos), not animals" in text
+
+
+def _add_retake(coordinator, tmp_path: Path, *, retake_newer: bool) -> Path:
+    """A second video of CTRL 1, day 1, trial 1 (``total_distance_cm`` 99).
+
+    The original ``CTRL1-1.mp4`` and the retake get real files whose modification
+    times decide which one is the most recent.
+    """
+    import os
+
+    stem = "CTRL1-1-retake"
+    folder = tmp_path / stem
+    folder.mkdir()
+    summary = folder / f"{stem}_summary.parquet"
+    pd.DataFrame(
+        {
+            "day": [1],
+            "group": ["CTRL"],
+            "subject": [1],
+            "experiment_id": [stem],
+            "total_distance_cm": [99.0],
+            "latency_to_Meio_s": [5.0],
+            "latency_censored_Meio": [False],
+            "group_id": ["CTRL"],
+        }
+    ).to_parquet(summary, index=False)
+    original, retake = tmp_path / "CTRL1-1.mp4", tmp_path / f"{stem}.mp4"
+    older, newer = (original, retake) if retake_newer else (retake, original)
+    for path, when in ((older, 1_700_000_000), (newer, 1_800_000_000)):
+        path.write_bytes(b"")
+        os.utime(path, (when, when))
+    entry = {
+        "path": str(retake),
+        "experiment_id": stem,
+        "metadata": {"group": "CTRL", "day": 1, "subject": 1, "trial": 1},
+        "parquet_files": {"summary": str(summary)},
+    }
+    pm = coordinator.project_manager
+    find, meta = pm.find_video_entry.side_effect, pm.get_metadata_for_experiment.side_effect
+    pm.find_video_entry = Mock(
+        side_effect=lambda path=None, **kw: entry if path == str(retake) else find(path, **kw)
+    )
+    pm.get_metadata_for_experiment = Mock(
+        side_effect=lambda exp_id, video_path=None: (
+            {"group": "CTRL", "day": 1, "subject": 1}
+            if video_path == str(retake)
+            else meta(exp_id, video_path=video_path)
+        )
+    )
+    return retake
+
+
+def test_a_retaken_trial_counts_only_its_most_recent_video(coordinator, tmp_path) -> None:
+    """The retake (99) is OLDER than CTRL1-1: it stays in Data, marked, and counts nowhere."""
+    from docx import Document
+
+    paths = _trial_project(coordinator, tmp_path, trials=True)
+    retake = _add_retake(coordinator, tmp_path, retake_newer=False)
+    coordinator.generate_unified_report([*paths, str(retake)])
+    files = _report_files(coordinator)
+    workbook = pd.read_excel(files[".xlsx"], sheet_name=None)
+
+    data = workbook["Data"]
+    assert len(data) == 19  # every video, the replaced one too
+    assert list(data.columns[:6]) == [
+        "Group",
+        "Subject",
+        "Day",
+        "Trial",
+        "Experiment ID",
+        "Superseded by",
+    ]
+    marked = data[data["Superseded by"].fillna("") != ""]
+    assert list(marked["Experiment ID"]) == ["CTRL1-1-retake"]
+    assert list(marked["Superseded by"]) == ["CTRL1-1.mp4"]
+
+    # Exactly the numbers of the project without the retake: 99 entered nothing.
+    stats = workbook["Descriptive Stats"]
+    assert list(stats["total_distance_cm_count"]) == [3, 3]
+    assert list(stats["total_distance_cm_mean"]) == pytest.approx([22.0, 22.0])
+    trial_one = workbook["group_day_trial"]
+    ctrl_t1 = trial_one[(trial_one["group_id"] == "CTRL") & (trial_one["trial"] == 1)]
+    assert list(ctrl_t1["total_distance_cm_mean"]) == pytest.approx([21.0])
+    assert workbook["wide_by_animal"]["total_distance_cm_D1_T1"].max() == pytest.approx(31.0)
+
+    notes = " ".join(workbook["Notes"]["note"].astype(str))
+    assert "MOST RECENT video" in notes
+    assert "CTRL1-1-retake.mp4 was replaced by the more recent CTRL1-1.mp4" in notes
+    text = "\n".join(p.text for p in Document(str(files[".docx"])).paragraphs)
+    assert "CTRL1-1-retake.mp4 was replaced by the more recent CTRL1-1.mp4" in text
+    assert _by_group_counts(files[".docx"]) == {"3.00"}
+
+    warnings = [
+        call[0][1].message
+        for call in coordinator._publish_event.call_args_list
+        if call[0][0] == UIEvents.UI_SHOW_WARNING
+    ]
+    assert any("CTRL1-1-retake.mp4" in message for message in warnings)
+
+
+def test_a_newer_retake_replaces_the_original(coordinator, tmp_path) -> None:
+    """The same files, the retake now the most recent: CTRL 1 trial 1 is 99."""
+    paths = _trial_project(coordinator, tmp_path, trials=True)
+    retake = _add_retake(coordinator, tmp_path, retake_newer=True)
+    coordinator.generate_unified_report([*paths, str(retake)])
+    workbook = pd.read_excel(_report_files(coordinator)[".xlsx"], sheet_name=None)
+    data = workbook["Data"]
+    marked = data[data["Superseded by"].fillna("") != ""]
+    assert list(marked["Experiment ID"]) == ["CTRL1-1"]
+    assert list(marked["Superseded by"]) == ["CTRL1-1-retake.mp4"]
+    trial_one = workbook["group_day_trial"]
+    ctrl_t1 = trial_one[(trial_one["group_id"] == "CTRL") & (trial_one["trial"] == 1)]
+    assert list(ctrl_t1["total_distance_cm_mean"]) == pytest.approx([(99 + 21 + 31) / 3])
+
+
+def test_a_trials_project_without_retakes_has_an_empty_superseded_column(
+    coordinator, tmp_path
+) -> None:
+    paths = _trial_project(coordinator, tmp_path, trials=True)
+    coordinator.generate_unified_report(paths)
+    workbook = pd.read_excel(_report_files(coordinator)[".xlsx"], sheet_name=None)
+    assert workbook["Data"]["Superseded by"].isna().all()
+    assert "MOST RECENT video" not in " ".join(workbook["Notes"]["note"].astype(str))
+    warnings = [
+        call[0][0]
+        for call in coordinator._publish_event.call_args_list
+        if call[0][0] == UIEvents.UI_SHOW_WARNING
+    ]
+    assert warnings == []

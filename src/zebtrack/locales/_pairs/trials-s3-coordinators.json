@@ -1,5 +1,7 @@
 {
   "_comment": "TASK-089 S3: the unified report's warning when the trial aggregation fails. Appended by hand (CONTRACTS §8).",
   "_domain": "zebtrack",
-  "Trial aggregation: {error}": "Agregação das tentativas: {error}"
+  "Trial aggregation: {error}": "Agregação das tentativas: {error}",
+  "Trials recorded more than once": "Tentativas gravadas mais de uma vez",
+  "Each of these trials has more than one video. The report uses only the most recent one; the others stay in the Data sheet, marked in 'superseded_by', and enter no statistic:\n\n{detail}{extra}": "Cada uma destas tentativas tem mais de um vídeo. O relatório usa só o mais recente; os outros continuam na aba Data, marcados em 'superseded_by', e não entram em nenhuma estatística:\n\n{detail}{extra}"
 }

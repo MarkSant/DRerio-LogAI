@@ -38,5 +38,12 @@
   "the median of its trials": "a mediana das suas tentativas",
   "wide_by_animal: one row per animal; one column per metric, day and trial (<metric>_D<day>_T<trial>), the layout of a lab spreadsheet.": "wide_by_animal: uma linha por animal; uma coluna por métrica, dia e tentativa (<metric>_D<day>_T<trial>), o formato de uma planilha de laboratório.",
   "{count} row(s) have no group or subject: each one is counted as a separate animal. Assign their group and subject to aggregate them correctly.": "{count} linha(s) sem grupo ou sujeito: cada uma é contada como um animal separado. Atribua o grupo e o sujeito delas para agregá-las corretamente.",
-  "Caution: this project has trials, but they could not be collapsed into one value per animal and day. n in these statistics counts recordings (videos), not animals.": "Atenção: este projeto tem tentativas, mas elas não puderam ser reduzidas a um valor por animal e dia. O n destas estatísticas conta gravações (vídeos), não animais."
+  "Caution: this project has trials, but they could not be collapsed into one value per animal and day. n in these statistics counts recordings (videos), not animals.": "Atenção: este projeto tem tentativas, mas elas não puderam ser reduzidas a um valor por animal e dia. O n destas estatísticas conta gravações (vídeos), não animais.",
+  "{group} / {subject}, day {day}, trial {trial} is in the data more than once: only its most recent video may enter the statistics.": "{group} / {subject}, dia {day}, tentativa {trial} aparece mais de uma vez nos dados: só o vídeo mais recente pode entrar nas estatísticas.",
+  "A trial (group, day, subject, trial) recorded in more than one video keeps only its MOST RECENT video: the live capture time, else the live session folder's timestamp, else the file's modification time; a tie goes to the path that sorts last. The others stay in the Data sheet, marked in 'superseded_by', and enter no statistic.": "Uma tentativa (grupo, dia, sujeito, tentativa) gravada em mais de um vídeo fica só com o vídeo MAIS RECENTE: o instante de captura ao vivo, senão o horário da pasta da sessão ao vivo, senão a data de modificação do arquivo; um empate fica com o caminho que vem por último na ordem. Os outros continuam na aba Data, marcados em 'superseded_by', e não entram em nenhuma estatística.",
+  "live capture time": "instante de captura ao vivo",
+  "live session folder": "pasta da sessão ao vivo",
+  "file time": "data do arquivo",
+  "no recording time known": "sem horário de gravação conhecido",
+  "{group} / {subject}, {day}, trial {trial}: {old} was replaced by the more recent {new} (by {source}).": "{group} / {subject}, {day}, tentativa {trial}: {old} foi substituído pelo mais recente {new} (por {source})."
 }

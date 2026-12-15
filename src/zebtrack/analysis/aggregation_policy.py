@@ -303,27 +303,18 @@ def _quantile(ordered: list[float], q: float) -> float:
 
 
 def _ordered_trials(values_by_trial: Sequence[tuple[float, object]]) -> list[tuple[float, float]]:
-    """One ``(trial, value)`` per trial with a finite value, in trial-number order.
+    """``(trial, value)`` pairs with a finite value, in trial-number order.
 
-    A trial number given twice (the same trial recorded in two videos) is ONE
-    trial valued the mean of its recordings: otherwise ``first`` would be whichever
-    video came first and ``mean`` would weigh that trial double. ``inf`` marks a
-    trial without a number; those stay one per row, since nothing says two of them
-    are the same trial.
+    One value per trial: a cell recorded twice is resolved BEFORE this, by keeping
+    its most recent video (``trial_policy.latest_per_cell``), never by averaging.
+    ``inf`` marks a trial without a number.
     """
-    numbered: dict[float, list[float]] = {}
-    unnumbered: list[tuple[float, float]] = []
+    kept: list[tuple[float, float]] = []
     for trial, value in values_by_trial:
         finite = _finite([value])
-        if not finite:
-            continue
-        number = float(trial)
-        if math.isfinite(number):
-            numbered.setdefault(number, []).append(finite[0])
-        else:
-            unnumbered.append((number, finite[0]))
-    kept = [(number, sum(values) / len(values)) for number, values in numbered.items()]
-    return sorted(kept, key=lambda pair: pair[0]) + unnumbered
+        if finite:
+            kept.append((float(trial), finite[0]))
+    return sorted(kept, key=lambda pair: pair[0])
 
 
 def animal_value(

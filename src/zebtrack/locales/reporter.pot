@@ -716,3 +716,31 @@ msgstr ""
 #: src/zebtrack/analysis/reporters/trial_aggregates.py
 msgid "Caution: this project has trials, but they could not be collapsed into one value per animal and day. n in these statistics counts recordings (videos), not animals."
 msgstr ""
+
+#: src/zebtrack/analysis/reporters/trial_aggregates.py
+msgid "{group} / {subject}, day {day}, trial {trial} is in the data more than once: only its most recent video may enter the statistics."
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/trial_aggregates.py
+msgid "A trial (group, day, subject, trial) recorded in more than one video keeps only its MOST RECENT video: the live capture time, else the live session folder's timestamp, else the file's modification time; a tie goes to the path that sorts last. The others stay in the Data sheet, marked in 'superseded_by', and enter no statistic."
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/trial_aggregates.py
+msgid "live capture time"
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/trial_aggregates.py
+msgid "live session folder"
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/trial_aggregates.py
+msgid "file time"
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/trial_aggregates.py
+msgid "no recording time known"
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/trial_aggregates.py
+msgid "{group} / {subject}, {day}, trial {trial}: {old} was replaced by the more recent {new} (by {source})."
+msgstr ""

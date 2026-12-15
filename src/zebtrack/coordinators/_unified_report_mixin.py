@@ -23,7 +23,13 @@ from typing import TYPE_CHECKING, Any
 import pandas as pd
 import structlog
 
-from zebtrack.core.services.trial_policy import TRIAL_COLUMN, resolve_entry_trial
+from zebtrack.core.services.trial_policy import (
+    SUPERSEDED_COLUMN,
+    TRIAL_COLUMN,
+    latest_per_cell,
+    resolve_entry_trial,
+    trials_enabled,
+)
 from zebtrack.i18n import _
 from zebtrack.ui import payloads
 from zebtrack.ui.event_bus_v2 import UIEvents
@@ -46,6 +52,7 @@ _IDENTITY_LEAD = (
     "day",
     TRIAL_COLUMN,
     "experiment_id",
+    SUPERSEDED_COLUMN,
     "aquarium_id",
     "is_multi_aquarium",
 )
@@ -223,10 +230,26 @@ class UnifiedReportMixin:
         # Videos whose summary is in pixels: no tank size (INVENTORY B2).
         pixel_unit_videos: list[str] = []
 
-        for path in video_paths:
-            entry = self.project_manager.find_video_entry(path=path)
+        # Trials projects only: one video per (group, day, subject, trial) cell, the
+        # most recent (``trial_policy.latest_per_cell``). A replaced video stays in
+        # the Data sheet, its ``superseded_by`` naming the video kept, and is left
+        # out of every statistic; nothing of this exists without trials.
+        found = [(path, self.project_manager.find_video_entry(path=path)) for path in video_paths]
+        with_trials = trials_enabled(project_data)
+        _kept, superseded = latest_per_cell(
+            [entry for _path, entry in found if entry], project_data
+        )
+        replaced_by = {
+            os.path.normcase(os.path.abspath(video.path)): Path(video.kept_path).name
+            for video in superseded
+        }
+
+        for path, entry in found:
             if not entry:
                 continue
+            superseded_by = replaced_by.get(
+                os.path.normcase(os.path.abspath(str(entry.get("path") or path))), ""
+            )
 
             self._collect_roi_colors_into(path, roi_colors_map)
 
@@ -266,6 +289,7 @@ class UnifiedReportMixin:
                                 "experiment_id": aquarium_label,
                                 "aquarium_id": int(aq_id) + 1,
                                 **({} if trial is None else {TRIAL_COLUMN: trial}),
+                                **({SUPERSEDED_COLUMN: superseded_by} if with_trials else {}),
                             },
                             "is_multi": True,
                             "distance_units": out_info.get(SUMMARY_UNITS_KEY),
@@ -285,6 +309,8 @@ class UnifiedReportMixin:
                     fresh_meta["experiment_id"] = shown_id
                 if trial is not None:
                     fresh_meta[TRIAL_COLUMN] = trial
+                if with_trials:
+                    fresh_meta[SUPERSEDED_COLUMN] = superseded_by
                 entries_to_process.append(
                     {
                         "parquet_files": entry.get("parquet_files", {}),
@@ -371,6 +397,7 @@ class UnifiedReportMixin:
             )
 
         caveats = self._pixel_unit_caveats(pixel_unit_videos, len(dfs))
+        self._warn_superseded(superseded)
 
         try:
             final_df, schema_mismatch, all_columns = self._align_and_concatenate_unified_dfs(dfs)
@@ -382,6 +409,7 @@ class UnifiedReportMixin:
                 all_columns,
                 report_scope=scope,
                 caveats=caveats,
+                superseded=superseded,
             )
         # except Exception justified: DataFrame alignment + multi-format export
         except Exception as e:
@@ -430,6 +458,27 @@ class UnifiedReportMixin:
                     roi_colors_map.setdefault(roi_name, color)
         except (OSError, KeyError, ValueError) as e:
             log.debug("workflow.unified_report.color_collection_failed", path=path, error=str(e))
+
+    def _warn_superseded(self, superseded: list[Any]) -> None:
+        """Tell the user which videos a more recent one replaced (trials projects)."""
+        if not superseded:
+            return
+        from zebtrack.analysis.reporters.trial_aggregates import superseded_lines
+
+        lines = superseded_lines(superseded)
+        detail = "\n".join(f"- {line}" for line in lines[:10])
+        extra = "" if len(lines) <= 10 else f"\n(+{len(lines) - 10})"
+        self._publish_event(
+            UIEvents.UI_SHOW_WARNING,
+            payloads.MessagePayload(
+                title=_("Trials recorded more than once"),
+                message=_(
+                    "Each of these trials has more than one video. The report uses only "
+                    "the most recent one; the others stay in the Data sheet, marked in "
+                    "'superseded_by', and enter no statistic:\n\n{detail}{extra}"
+                ).format(detail=detail, extra=extra),
+            ),
+        )
 
     def _pixel_unit_caveats(self, pixel_unit_videos: list[str], total: int) -> list[str]:
         """Warn about pixel-unit summaries now, and return the report's caveat.
@@ -840,10 +889,14 @@ class UnifiedReportMixin:
         *,
         report_scope: str = "all",
         caveats: list[str] | None = None,
+        superseded: list[Any] | None = None,
     ) -> None:
         """Export unified reports (Parquet, Excel, and Word).
 
-        ``caveats`` (translated) are written into the Word report.
+        ``caveats`` (translated) are written into the Word report. ``superseded``
+        (``trial_policy.SupersededVideo``) are the videos a more recent one
+        replaced: listed in Notes and the Word report, kept in Data, and left out
+        of every statistic (their rows carry ``superseded_by``).
         """
         from zebtrack.analysis.reporters import export_project_report
 
@@ -857,26 +910,15 @@ class UnifiedReportMixin:
         desc_stats_df: pd.DataFrame | None = None
         notes_df = self._collect_unified_notes(final_df)
 
+        # Every statistic reads ``analysis_df``: the rows a more recent video
+        # replaced are gone. ``final_df`` (Data, CSV, parquet) keeps them all.
+        analysis_df, word_caveats = self._without_superseded(final_df, caveats, superseded)
         # Trials projects only (nothing below changes otherwise): the aggregation
         # levels, and the existing tables read one row per animal x day so their
-        # counts are animals, never trials (CONTRACTS §5.4). The collapse needs no
-        # level: losing the levels never makes them count trials. If the collapse
-        # fails too, the sheet says its n counts recordings.
-        aggregation, aggregates = self._trial_aggregates(final_df, export_failures)
-        stats_source = final_df
-        stats_caveat: str | None = None
-        if aggregation.enabled:
-            from zebtrack.analysis.reporters.trial_aggregates import (
-                per_animal_rows,
-                recordings_caveat,
-            )
-
-            collapsed = per_animal_rows(final_df)
-            if collapsed is None:
-                stats_caveat = recordings_caveat()
-            else:
-                stats_source = collapsed
-        sheet_notes_df = self._with_aggregation_notes(notes_df, aggregates)
+        # counts are animals, never trials (CONTRACTS §5.4).
+        aggregation, aggregates = self._trial_aggregates(analysis_df, export_failures)
+        stats_source, stats_caveat = self._per_animal_stats_source(analysis_df, aggregation)
+        sheet_notes_df = self._with_aggregation_notes(notes_df, aggregates, superseded)
 
         # 1. Export Parquet
         parquet_path = unified_dir / f"{scope_prefix}_summary_{run_id}.parquet"
@@ -923,7 +965,7 @@ class UnifiedReportMixin:
                 sheet_notes_df.to_excel(writer, sheet_name="Notes", index=False)
             # Barnes projects only: the aggregates behind the Word figures, for
             # statistics software. Empty for a generic project (no sheet at all).
-            for sheet_name, sheet in barnes_sheets(final_df).items():
+            for sheet_name, sheet in barnes_sheets(analysis_df).items():
                 sheet.to_excel(writer, sheet_name=sheet_name, index=False)
             # Trials projects only: one sheet per enabled aggregation level.
             for sheet_name, sheet in (aggregates.sheets if aggregates else {}).items():
@@ -962,7 +1004,7 @@ class UnifiedReportMixin:
         # 3. Export Word
         word_path = unified_dir / f"{scope_prefix}_report_{run_id}"
         try:
-            word_df = final_df.copy()
+            word_df = analysis_df.copy()
             for col in word_df.columns:
                 word_df[col] = (
                     word_df[col].where(word_df[col].notna(), float("nan")).infer_objects(copy=False)
@@ -974,7 +1016,7 @@ class UnifiedReportMixin:
                 detector_params=None,
                 descriptive_stats_df=desc_stats_df if desc_stats_df is not None else None,
                 experiment_notes=notes_df if not notes_df.empty else None,
-                caveats=caveats,
+                caveats=word_caveats,
                 trial_aggregates=aggregates,
                 aggregation=aggregation,
             )
@@ -1094,15 +1136,66 @@ class UnifiedReportMixin:
             return aggregation, None
 
     @staticmethod
-    def _with_aggregation_notes(notes_df: pd.DataFrame, aggregates: Any) -> pd.DataFrame:
+    def _without_superseded(
+        final_df: pd.DataFrame, caveats: list[str] | None, superseded: list[Any] | None
+    ) -> tuple[pd.DataFrame, list[str]]:
+        """``final_df`` without the rows a more recent video replaced, and the Word
+        caveats: ``caveats`` plus the rule and one line per replaced video.
+
+        ``final_df`` itself and ``caveats`` unchanged without trials.
+        """
+        word_caveats = list(caveats or [])
+        if SUPERSEDED_COLUMN not in final_df.columns:
+            return final_df, word_caveats
+        from zebtrack.analysis.reporters.trial_aggregates import (
+            drop_superseded,
+            superseded_lines,
+            superseded_rule,
+        )
+
+        if superseded:
+            word_caveats += [superseded_rule(), *superseded_lines(superseded)]
+        return drop_superseded(final_df), word_caveats
+
+    @staticmethod
+    def _per_animal_stats_source(
+        analysis_df: pd.DataFrame, aggregation: Any
+    ) -> tuple[pd.DataFrame, str | None]:
+        """What ``Descriptive Stats`` reads, and the caveat its sheet must carry.
+
+        In a trials project, one row per animal x day: the collapse needs no level,
+        so losing the levels never makes the table count trials. If the collapse
+        fails too, the rows themselves and a caveat saying n counts recordings.
+        Without trials, ``analysis_df`` and no caveat.
+        """
+        if not aggregation.enabled:
+            return analysis_df, None
+        from zebtrack.analysis.reporters.trial_aggregates import (
+            per_animal_rows,
+            recordings_caveat,
+        )
+
+        collapsed = per_animal_rows(analysis_df)
+        if collapsed is None:
+            return analysis_df, recordings_caveat()
+        return collapsed, None
+
+    @staticmethod
+    def _with_aggregation_notes(
+        notes_df: pd.DataFrame, aggregates: Any, superseded: list[Any] | None = None
+    ) -> pd.DataFrame:
         """The ``Notes`` sheet: the researcher's notes, then what each level is.
 
-        The aggregation rows have ``scope == "aggregation"``; a project without
-        trials gets ``notes_df`` itself, unchanged.
+        Then the rule of the replaced videos and one row per replaced video, next
+        to the video kept. The aggregation rows have ``scope == "aggregation"``; a
+        project without trials gets ``notes_df`` itself, unchanged.
         """
-        from zebtrack.analysis.reporters.trial_aggregates import aggregation_note_rows
+        from zebtrack.analysis.reporters.trial_aggregates import (
+            aggregation_note_rows,
+            superseded_note_rows,
+        )
 
-        rows = aggregation_note_rows(aggregates)
+        rows = aggregation_note_rows(aggregates) + superseded_note_rows(superseded or [])
         if not rows:
             return notes_df
         from zebtrack.core.services.experiment_notes import NOTE_COLUMNS

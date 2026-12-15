@@ -262,58 +262,118 @@ def test_group_day_trial_is_statistics_over_the_animals_of_one_trial() -> None:
     assert first["total_distance_cm_mean"] == pytest.approx(21.0)
 
 
-def test_a_duplicated_trial_is_averaged_into_its_animal_first() -> None:
-    """Two videos of CTRL 1 trial 1 (11 and 15) are ONE animal valued 13."""
+def test_a_superseded_video_never_enters_a_trial_cell() -> None:
+    """CTRL 1 trial 1 retaken (15): the original (11) is marked, so CTRL T1 is 15, 21, 31."""
+    lab = _lab()
+    lab[ta.SUPERSEDED_COLUMN] = ""
+    lab.loc[0, ta.SUPERSEDED_COLUMN] = "CTRL1-1-retake.mp4"
     df = pd.concat(
-        [_lab(), _lab().iloc[[0]].assign(total_distance_cm=15, experiment_id="dup")],
+        [lab, lab.iloc[[0]].assign(total_distance_cm=15, **{ta.SUPERSEDED_COLUMN: ""})],
         ignore_index=True,
     )
     aggregates = _aggregate(df)
     first = _row(aggregates.sheets["group_day_trial"], group_id="CTRL", trial=1)
     assert first["n_animals"] == 3
-    assert first["total_distance_cm_mean"] == pytest.approx((13 + 21 + 31) / 3)
+    assert first["total_distance_cm_mean"] == pytest.approx((15 + 21 + 31) / 3)
     assert _row(aggregates.sheets["animal_day"], group_id="CTRL", subject=1)["n_trials"] == 3
 
 
-def _twice_recorded() -> pd.DataFrame:
-    """Animal A/1, day 1: trial 1 recorded twice (10 and 20), trial 2 once (30).
+def test_unnumbered_rows_of_one_animal_are_one_animal_in_their_trial_cell() -> None:
+    """Trial unknown: A/1 has 10 and 20, A/2 has 60. Over animals 15 and 60: mean 37.5."""
+    df = pd.DataFrame(
+        {
+            "group_id": "A",
+            "subject": [1, 1, 2],
+            "day": 1,
+            "trial": [None, None, None],
+            "barnes_entry_latency_s": [10.0, 20.0, 60.0],
+        }
+    )
+    cell = _aggregate(df).sheets["group_day_trial"].iloc[0]
+    assert cell["n_animals"] == 2
+    assert cell["barnes_entry_latency_s_mean"] == pytest.approx(37.5)
 
-    Trial 1 is ONE trial valued 15, so the animal's trials are 15 and 30:
-    mean 22.5, median 22.5, first 15, best (lower) 15, delta 30 - 15 = 15.
-    Counting the rows would give mean 20, first 10 and delta 20.
+
+def _retaken() -> pd.DataFrame:
+    """Animal A/1, day 1: trial 1 recorded twice, an OLDER 10 and a NEWER 20; trial 2 = 30.
+
+    ``trial_policy.latest_per_cell`` marks the older video ``superseded_by`` the
+    newer one, so trial 1 is 20 in every level: trials 20 and 30, mean 25,
+    median 25, first 20, best (lower) 20, last 30, delta 10. Averaging would give
+    trial 1 = 15; counting both rows, mean 20 and first 10.
     """
-    rows = [(1, 10.0), (1, 20.0), (2, 30.0)]
     return pd.DataFrame(
         {
             "group_id": "A",
             "subject": 1,
             "day": 1,
-            "trial": [trial for trial, _value in rows],
-            "barnes_entry_latency_s": [value for _trial, value in rows],
+            "trial": [1, 1, 2],
+            "barnes_entry_latency_s": [10.0, 20.0, 30.0],
+            ta.SUPERSEDED_COLUMN: ["new.mp4", "", ""],
         }
     )
 
 
 @pytest.mark.parametrize(
     ("statistic", "expected"),
-    [("mean", 22.5), ("median", 22.5), ("first", 15.0), ("best", 15.0), ("last", 30.0)],
+    [("mean", 25.0), ("median", 25.0), ("first", 20.0), ("best", 20.0), ("last", 30.0)],
 )
-def test_a_trial_recorded_twice_is_one_trial_value(statistic: str, expected: float) -> None:
-    sheets = _aggregate(_twice_recorded(), per_animal_statistic=statistic).sheets
+def test_a_retaken_trial_is_its_most_recent_video(statistic: str, expected: float) -> None:
+    sheets = _aggregate(_retaken(), per_animal_statistic=statistic).sheets
     animal = _row(sheets["animal_day"], group_id="A", subject=1)
     assert animal["barnes_entry_latency_s"] == pytest.approx(expected)
-    assert animal["barnes_entry_latency_s_delta_last_first"] == pytest.approx(15.0)
+    assert animal["barnes_entry_latency_s_delta_last_first"] == pytest.approx(10.0)
     assert animal["n_trials"] == 2
-    # group_day reads animal_day, so it inherits the one value per trial.
     day = _row(sheets["group_day"], group_id="A", day=1)
     assert day["barnes_entry_latency_s_mean"] == pytest.approx(expected)
     assert day["n_animals"] == 1
 
 
-def test_collapse_trials_averages_a_trial_recorded_twice_first() -> None:
-    collapsed = ta.collapse_trials(_twice_recorded())
-    assert len(collapsed) == 1
-    assert collapsed.iloc[0]["barnes_entry_latency_s"] == pytest.approx(22.5)
+def test_the_retaken_trial_is_20_in_the_trial_levels_too() -> None:
+    sheets = _aggregate(_retaken()).sheets
+    cell = _row(sheets["group_day_trial"], group_id="A", trial=1)
+    assert cell["barnes_entry_latency_s_mean"] == pytest.approx(20.0)
+    assert cell["n_animals"] == 1
+    curve = _row(sheets["learning_curve"], group_id="A", trial=1)
+    assert curve["barnes_entry_latency_s_mean"] == pytest.approx(20.0)
+    wide = sheets["wide_by_animal"].iloc[0]
+    assert wide["barnes_entry_latency_s_D1_T1"] == pytest.approx(20.0)
+    assert ta.collapse_trials(_retaken()).iloc[0]["barnes_entry_latency_s"] == pytest.approx(25.0)
+
+
+def test_drop_superseded_keeps_a_frame_without_the_column_untouched() -> None:
+    lab = _lab()
+    assert ta.drop_superseded(lab) is lab
+    assert list(ta.drop_superseded(_retaken())["barnes_entry_latency_s"]) == [20.0, 30.0]
+
+
+def test_the_notes_state_the_rule_then_each_replaced_video() -> None:
+    from zebtrack.core.services.trial_policy import SupersededVideo
+
+    video = SupersededVideo(
+        path="C:/lab/GC1-1.mp4",
+        kept_path="C:/lab/GC1-1-retake.mp4",
+        cell=("GC", "Dia_1", "1", 1),
+        recorded_at=1.0,
+        kept_source="file_time",
+    )
+    rows = ta.superseded_note_rows([video])
+    assert [row["note"] for row in rows] == [
+        ta.superseded_rule(),
+        "GC / 1, Dia_1, trial 1: GC1-1.mp4 was replaced by the more recent "
+        "GC1-1-retake.mp4 (by file time).",
+    ]
+    assert (rows[1]["group"], rows[1]["day"], rows[1]["subject"]) == ("GC", "Dia_1", "1")
+    assert {row["scope"] for row in rows} == {ta.AGGREGATION_NOTE_SCOPE}
+    assert ta.superseded_note_rows([]) == []
+
+
+def test_an_unresolved_duplicate_trial_is_refused_never_averaged() -> None:
+    """No ``superseded_by``: nothing says which video counts, so no number is made up."""
+    df = _retaken().drop(columns=[ta.SUPERSEDED_COLUMN])
+    with pytest.raises(ta.DuplicateTrialError, match="trial 1"):
+        ta.compute_trial_aggregates(df, resolve_report_aggregation(TRIALS_ON))
+    assert ta.per_animal_rows(df) is None
 
 
 def test_rows_without_a_trial_number_are_never_merged_into_one_trial() -> None:

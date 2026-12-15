@@ -17062,6 +17062,14 @@ msgstr ""
 "O aquário {number} não foi processado: a pasta dele não pôde ser lida ({error}):\n"
 "{folder}"
 
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+msgid "Trials recorded more than once"
+msgstr "Tentativas gravadas mais de uma vez"
+
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+msgid "Each of these trials has more than one video. The report uses only the most recent one; the others stay in the Data sheet, marked in 'superseded_by', and enter no statistic:\n\n{detail}{extra}"
+msgstr "Cada uma destas tentativas tem mais de um vídeo. O relatório usa só o mais recente; os outros continuam na aba Data, marcados em 'superseded_by', e não entram em nenhuma estatística:\n\n{detail}{extra}"
+
 #~ msgid "Detector parameters updated."
 #~ msgstr "Parâmetros do detector atualizados."
 
