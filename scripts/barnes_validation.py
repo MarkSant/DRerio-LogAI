@@ -3103,16 +3103,31 @@ class AnimalSplit:
         }
 
 
+def _unnamed_animal(row: Mapping[str, Any], index: int) -> str:
+    """The subject of a video that has none: the video itself, named by its file, never by index.
+
+    The index of a row changes with the order the videos are listed in, so a split file written
+    with it could not be applied to a later run; the file stem (else the experiment id) does not.
+    """
+    # no leading underscore: normalize_token strips it, and a file's subject is normalised on read
+    stem = normalize_token(_video_stem(row)) or str(index)
+    return f"unnamed_video_{stem}"
+
+
+def _animal_key(row: Mapping[str, Any], index: int) -> tuple[str, str]:
+    """(group, subject) of a video, as a split and a split file both spell it."""
+    group = normalize_token(row.get("group")) or ""
+    subject = normalize_token(row.get("subject")) or _unnamed_animal(row, index)
+    return group, subject
+
+
 def _animals_of(
     identities: pd.DataFrame, indexes: Sequence[int]
 ) -> dict[tuple[str, str], list[int]]:
     """Video indexes grouped by animal (group, subject); a video without a subject is its own."""
     animals: dict[tuple[str, str], list[int]] = {}
     for index in sorted(indexes):
-        row = identities.loc[index]
-        group = normalize_token(row.get("group")) or ""
-        subject = normalize_token(row.get("subject")) or f"__video_{index}"
-        animals.setdefault((group, subject), []).append(index)
+        animals.setdefault(_animal_key(identities.loc[index], index), []).append(index)
     return animals
 
 
@@ -3175,10 +3190,7 @@ def _split_from_file(
     owner: dict[tuple[str, str], str] = {}
     for name in SPLIT_SETS:
         for item in sets[name]:
-            key = (
-                normalize_token(item.get("group")) or "",
-                normalize_token(item.get("subject")) or "",
-            )
+            key = _animal_key(item, -1)
             if key in owner:
                 raise ValidationInputError(f"animal {key} is in two sets of the split file")
             owner[key] = name

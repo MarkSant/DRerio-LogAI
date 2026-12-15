@@ -7802,8 +7802,8 @@ _load_registry()"
         replace: "if False"
       - id: split-by-video-not-by-animal
         description: "a divisao passa a ser por video: o mesmo rato cai nos dois conjuntos"
-        find: 'subject = normalize_token(row.get("subject")) or f"__video_{index}"'
-        replace: 'subject = f"__video_{index}"'
+        find: 'subject = normalize_token(row.get("subject")) or _unnamed_animal(row, index)'
+        replace: 'subject = _unnamed_animal(row, index)'
       - id: defaults-are-the-raw-override-block
         description: "padroes da calibracao voltam a ser so os overrides do projeto (vazio sem overrides)"
         find: 'return parse_barnes_params(self._base_params)[0].model_dump(mode="python")'

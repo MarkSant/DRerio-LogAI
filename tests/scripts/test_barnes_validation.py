@@ -3672,3 +3672,36 @@ def test_the_trial_comes_from_the_innermost_tentativa_or_trial_folder(tmp_path, 
     cases, _ = bv.discover_cases(root)
 
     assert cases[0].trial == expected
+
+
+# --- a video without a subject is the same animal key in a split and in its file -----------------
+
+
+def _with_subjectless(order: list[int]) -> pd.DataFrame:
+    rows = [
+        {"group": "GC", "subject": str(a), "experiment_id": f"GC{a}-1"} for a in range(1, 8)
+    ] + [{"group": "GC", "experiment_id": "clip_a"}, {"group": "GC", "experiment_id": "clip_b"}]
+    frame = app_frame(*[rows[i] for i in order])
+    return frame
+
+
+def test_a_subjectless_video_keeps_its_set_when_the_split_file_is_reused_in_another_order():
+    first = _with_subjectless(list(range(9)))
+    split = bv.split_by_subject(
+        first, list(first.index), bv.SplitSpec(test_subjects=2, validation_subjects=2, seed=3)
+    )
+    written = json.loads(json.dumps(split.to_json()))
+    # a later run lists the same videos in another order (so every index is different)
+    other = _with_subjectless([8, 7, 6, 5, 4, 3, 2, 1, 0])
+
+    reused = bv.split_by_subject(other, list(other.index), bv.SplitSpec(from_file=written))
+
+    def named(frame: pd.DataFrame, indexes: list[int]) -> set[str]:
+        return {str(frame.loc[i, "experiment_id"]) for i in indexes}
+
+    for name in bv.SPLIT_SETS:
+        assert named(other, getattr(reused, name)) == named(first, getattr(split, name))
+    # and the file names those videos by something that is not an index
+    flat = [item["subject"] for items in written["sets"].values() for item in items]
+    assert any(s.startswith("unnamed_video_clip_") for s in flat)
+    assert not any(s.startswith("unnamed_video_") and s[14:].isdigit() for s in flat)
