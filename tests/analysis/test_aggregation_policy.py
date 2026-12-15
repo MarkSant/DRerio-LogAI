@@ -106,6 +106,7 @@ def test_duplicate_group_statistics_are_kept_once_in_order() -> None:
         ({"per_animal_statistic": 1}, "per_animal_statistic", "per_animal_statistic.invalid"),
         ({"delta_last_first": "yes"}, "delta_last_first", "delta_last_first.invalid"),
         ({"delta_last_first": 1}, "delta_last_first", "delta_last_first.invalid"),
+        ({"delta_last_first": "no"}, "delta_last_first", "delta_last_first.invalid"),
         ({"group_statistics": "mean"}, "group_statistics", "group_statistics.invalid"),
         ({"group_statistics": {"mean": True}}, "group_statistics", "group_statistics.invalid"),
         ({"ci_level": 1.0}, "ci_level", "ci_level.invalid"),

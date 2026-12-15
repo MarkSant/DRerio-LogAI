@@ -8845,3 +8845,263 @@ _load_registry()"
         description: "a limpeza das chaves deixa de marcar a migracao (o projeto nao e salvo)"
         find: "        if dropped_zone_keys:\n            migration_applied = True"
         replace: "        if False:\n            migration_applied = True"
+  # --- TASK-089 S1 ---
+  trial_policy_contract:
+    source: src/zebtrack/core/services/trial_policy.py
+    tests:
+      - tests/core/services/test_trial_policy.py
+    mutations:
+      - id: bool-is-a-trial
+        description: "True passa a ser a tentativa 1"
+        find: |-
+          if isinstance(value, bool):
+                  return None
+              if isinstance(value, numbers.Integral):
+        replace: |-
+          if False:
+                  return None
+              if isinstance(value, numbers.Integral):
+      - id: zero-is-a-trial
+        description: "0 e negativos passam a ser tentativas validas"
+        find: "return number if number >= 1 else None"
+        replace: "return number"
+      - id: one-trial-per-day-enables
+        description: "trials_per_day = 1 passa a ligar as tentativas"
+        find: "return count if count >= 2 else None"
+        replace: "return count"
+      - id: blank-pattern-enables
+        description: "um padrao em branco passa a ligar as tentativas"
+        find: "return raw if raw.strip() else None"
+        replace: "return raw"
+      - id: pattern-does-not-enable
+        description: "so trials_per_day liga as tentativas; o padrao do pre-gravado e ignorado"
+        find: "return trials_per_day(project_data) is not None or trial_pattern(project_data) is not None"
+        replace: "return trials_per_day(project_data) is not None"
+      - id: resolve-without-trials
+        description: "um projeto sem tentativas passa a receber tentativa"
+        find: |-
+          if not trials_enabled(project_data):
+                  return None
+              if explicit is not None:
+        replace: |-
+          if False:
+                  return None
+              if explicit is not None:
+      - id: explicit-ignored
+        description: "a tentativa explicita (inicio ao vivo) perde para a gravada"
+        find: |-
+          if chosen is not None:
+                      return chosen
+        replace: |-
+          if False:
+                      return chosen
+      - id: no-default-trial
+        description: "sem tentativa detectada o padrao 1 some"
+        find: |-
+          return 1
+
+
+          def trial_dirname
+        replace: |-
+          return None
+
+
+          def trial_dirname
+      - id: mirror-not-written
+        description: "set_trial deixa de espelhar a tentativa no topo do entry"
+        find: |-
+          metadata[TRIAL_KEY] = value
+              entry[TRIAL_KEY] = value
+        replace: |-
+          metadata[TRIAL_KEY] = value
+      - id: padded-dirname
+        description: "a pasta passa a ser Tentativa_01 em vez de Tentativa_1"
+        find: 'return f"{TRIAL_DIR_PREFIX}{_require_trial(trial)}"'
+        replace: 'return f"{TRIAL_DIR_PREFIX}{_require_trial(trial):02d}"'
+      - id: next-trial-inverted
+        description: "a sugestao passa a ser uma tentativa ja feita"
+        find: |-
+          if trial not in finished:
+                      return trial
+        replace: |-
+          if trial in finished:
+                      return trial
+      - id: single-video-cell-is-duplicate
+        description: "toda celula com um video vira duplicada"
+        find: "if len(paths) > 1}"
+        replace: "if len(paths) > 0}"
+  aggregation_policy_contract:
+    source: src/zebtrack/analysis/aggregation_policy.py
+    tests:
+      - tests/analysis/test_aggregation_policy.py
+    mutations:
+      - id: always-enabled
+        description: "projeto sem tentativas passa a agregar"
+        find: "    enabled = trials_enabled(project_data)"
+        replace: "    enabled = True"
+      - id: missing-level-off
+        description: "um nivel ausente passa a sair desligado (o default e tudo ligado)"
+        find: "flag = raw.get(level, True)"
+        replace: "flag = raw.get(level, False)"
+      - id: ci-level-unbounded
+        description: "ci_level 1.0 ou 0 passa a ser aceito"
+        find: "if math.isfinite(level) and 0.0 < level < 1.0:"
+        replace: "if math.isfinite(level):"
+      - id: delta-not-strict
+        description: "delta_last_first aceita texto e o pydantic converte 'no' em False"
+        find: |-
+          if isinstance(raw, bool):
+                  return raw
+              _invalid("delta_last_first", raw)
+        replace: |-
+          if True:
+                  return raw
+              _invalid("delta_last_first", raw)
+      - id: garbage-statistics-become-none
+        description: "uma lista so de estatisticas desconhecidas vira 'nenhuma' em vez do default"
+        find: |-
+          if not chosen:
+                      # Every entry was garbage
+        replace: |-
+          if False:
+                      # Every entry was garbage
+      - id: enabled-persisted
+        description: "o escritor passa a gravar enabled no projeto"
+        find: '"version": AGGREGATION_VERSION,'
+        replace: '"version": AGGREGATION_VERSION, "enabled": value.enabled,'
+  output_registration_trial_folders:
+    source: src/zebtrack/core/project/output_registration_manager.py
+    tests:
+      - tests/core/project/test_output_registration_manager.py
+    mutations:
+      - id: trial-without-design
+        description: "um video sem desenho ganha Tentativa_N dentro de Grupo_Sem_Grupo"
+        find: |-
+          if not self.has_design_metadata(meta_lookup):
+                          # No design, no trial
+        replace: |-
+          if False:
+                          # No design, no trial
+      - id: trial-folder-dropped
+        description: "as tentativas voltam a dividir a pasta do sujeito"
+        find: "return subject_dir if trial is None else subject_dir / trial_policy.trial_dirname(trial)"
+        replace: "return subject_dir"
+      - id: caller-trial-ignored
+        description: "a tentativa que o chamador passa (ao vivo) e ignorada"
+        find: 'explicit = trial_policy.trial_of_entry({"metadata": caller_metadata or {}})'
+        replace: "explicit = None"
+      - id: entry-not-looked-up
+        description: "a tentativa gravada no entry do video deixa de ser lida"
+        find: "entry = find_video_entry_fn(path=video_path) if find_video_entry_fn and video_path else None"
+        replace: "entry = None"
+      - id: derived-metadata-loses-trial
+        description: "o metadata derivado deixa de carregar a tentativa"
+        find: "        self._add_resolved_trial(metadata, video_entry, video_path, project_data)\n"
+        replace: "\n"
+  metadata_manager_completed_trials:
+    source: src/zebtrack/core/project/metadata_manager.py
+    tests:
+      - tests/core/project/test_metadata_manager.py
+    mutations:
+      - id: one-trial-completes-the-cell
+        description: "uma unica tentativa passa a completar a celula"
+        find: "done = required <= MetadataManager._completed_trials_of_subject(subject_dir)"
+        replace: "done = bool(MetadataManager._completed_trials_of_subject(subject_dir))"
+      - id: trials-per-day-ignored
+        description: "get_completed_sessions ignora trials_per_day"
+        find: "trials_per_day=trial_policy.trials_per_day(project_data)"
+        replace: "trials_per_day=None"
+      - id: cancelled-trial-counts
+        description: "uma tentativa cancelada passa a contar como feita"
+        find: |-
+          if (trial_dir / ".cancelled").exists():
+                          continue
+        replace: |-
+          if False:
+                          continue
+      - id: prerecorded-trial-not-seen
+        description: "a trajetoria direto em Tentativa_N (pre-gravado) deixa de contar"
+        find: |-
+          if MetadataManager._subject_dir_has_session(trial_dir) or any(
+                          trial_dir.glob("3_CoordMovimento_*.parquet")
+                      ):
+        replace: |-
+          if MetadataManager._subject_dir_has_session(trial_dir):
+  project_manager_trial_delegators:
+    source: src/zebtrack/core/project/project_manager.py
+    tests:
+      - tests/core/project/test_metadata_manager.py
+      - tests/core/project/test_output_registration_manager.py
+    mutations:
+      - id: sessions-without-project-data
+        description: "o delegador deixa de passar project_data e as tentativas somem da grade"
+        find: |-
+          raw = MetadataManager.get_completed_sessions(
+                      self.project_path, project_data=self.project_data
+                  )
+        replace: |-
+          raw = MetadataManager.get_completed_sessions(self.project_path)
+      - id: resolver-without-project-data
+        description: "o resolvedor deixa de saber que o projeto tem tentativas"
+        find: |-
+          sibling_video_paths_fn=self._registered_video_paths,
+                      project_data=self.project_data,
+        replace: |-
+          sibling_video_paths_fn=self._registered_video_paths,
+                      project_data=None,
+  worker_aquarium_trial_folders:
+    source: src/zebtrack/core/video/processing_worker.py
+    tests:
+      - tests/coordinators/test_multi_aquarium_output_layout.py
+    mutations:
+      - id: aquarium-trial-dropped
+        description: "os aquarios deixam de ganhar Tentativa_N"
+        find: |-
+          if trial_component is not None:
+                          folder = folder / trial_component
+        replace: |-
+          if False:
+                          folder = folder / trial_component
+      - id: trial-repeated-under-a-trial-anchor
+        description: "a tentativa se repete sob uma ancora que ja e Tentativa_N"
+        find: |-
+          if trial_policy.parse_trial_dirname(Path(results_dir).name) is not None:
+                      return None
+        replace: |-
+          if False:
+                      return None
+  sequential_own_trajectory:
+    source: src/zebtrack/coordinators/sequential_processing_coordinator.py
+    tests:
+      - tests/coordinators/test_multi_aquarium_output_layout.py
+    mutations:
+      - id: wrong-aquarium-name
+        description: "o nome esperado da trajetoria erra o aquario"
+        find: 'own_name = f"3_CoordMovimento_{Path(str(video_path)).stem}_aq{aq_id + 1}.parquet"'
+        replace: 'own_name = f"3_CoordMovimento_{Path(str(video_path)).stem}_aq{aq_id}.parquet"'
+      - id: shared-folder-silent
+        description: "a pasta compartilhada por dois videos deixa de ser avisada"
+        find: |-
+          if others:
+                      log.warning(
+        replace: |-
+          if False:
+                      log.warning(
+  workflow_trial_enrichment:
+    source: src/zebtrack/core/project/project_workflow_service.py
+    tests:
+      - tests/core/test_project_workflow_service.py
+    mutations:
+      - id: unmatched-video-stores-one
+        description: "um video que o padrao nao casa passa a gravar a tentativa 1"
+        find: |-
+          if trial is None:
+                          unmatched.append(Path(path).name)
+                          continue
+        replace: |-
+          if trial is None:
+                          trial = 1
+      - id: enrichment-skipped
+        description: "a criacao do projeto deixa de gravar as tentativas"
+        find: "            self._enrich_videos_with_trials(enriched_scanned_videos, custom_patterns)\n"
+        replace: "            pass\n"

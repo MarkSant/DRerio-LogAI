@@ -851,6 +851,24 @@ class TestTrialFolders:
 
         assert res == self._subject(tmp_path) / "Tentativa_3"
 
+    def test_the_entry_found_by_path_gives_its_stored_trial_to_a_design_caller(
+        self, tmp_path: Path
+    ):
+        """The sequential path passes the aquarium's design, never the trial: the
+        video's entry (found by path) still decides it, even stored at top level."""
+        pm = self._manager(tmp_path)
+        entry = pm.find_video_entry(path="/in/VideosGC-Dia1/GC1-2.mp4")
+        assert entry is not None
+        entry["trial"] = 3
+
+        res = pm.resolve_results_directory(
+            "GC1-2_aq1",
+            video_path="/in/VideosGC-Dia1/GC1-2.mp4",
+            metadata={"group": "CTRL", "day": 1, "subject": 4},
+        )
+
+        assert res == tmp_path / "Grupo_CTRL" / "Dia_01" / "Sujeito_04" / "Tentativa_3"
+
     def test_an_unregistered_video_reads_the_pattern_on_its_own_path(self, tmp_path: Path):
         pm = self._manager(tmp_path)
 
@@ -877,6 +895,18 @@ class TestTrialFolders:
         assert pm.resolve_results_directory(
             "solo-2", video_path="/in/VideosGC-Dia1/solo-2.mp4"
         ) == (tmp_path / "solo-2")
+
+    def test_a_live_session_without_a_design_gets_no_trial_folder(self, tmp_path: Path):
+        """A live project has no per-video fallback: a design-less result goes to the
+        legacy ``Grupo_Sem_Grupo/Dia_Indefinido/Sujeito_Indefinido`` and never under
+        a trial (no design, no trial, CONTRACTS §3.2)."""
+        pm = self._manager(tmp_path, pattern=None, trials_per_day=3, project_type="live")
+
+        res = pm.resolve_results_directory("orphan-2", video_path="/elsewhere/orphan-2.mp4")
+
+        assert res == (
+            tmp_path / LEGACY_NO_GROUP_DIRNAME / LEGACY_NO_DAY_DIRNAME / LEGACY_NO_SUBJECT_DIRNAME
+        )
 
     def test_a_live_project_with_trials_per_day_defaults_to_trial_one(self, tmp_path: Path):
         pm = self._manager(tmp_path, pattern=None, trials_per_day=3, project_type="live")
