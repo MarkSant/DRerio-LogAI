@@ -285,6 +285,7 @@ def test_sequential_and_parallel_put_the_trial_under_each_aquariums_subject(tmp_
     sequential = pm.resolve_results_directory("GC1-2_aq1", video_path=video, metadata=aq_metadata)
     anchor = pm.resolve_results_directory("GC1-2", video_path=video)
     entry = pm.find_video_entry(path=video)
+    assert entry is not None
     parallel = _WorkerProcess._aquarium_output_folders(
         anchor, [aquarium], trial=_WorkerProcess._task_trial(entry, anchor)
     )[0]

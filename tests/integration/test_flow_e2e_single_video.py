@@ -58,6 +58,7 @@ from tests.helpers.prerecorded_pipeline import (
     write_golden_video,
 )
 from zebtrack.core.project.project_manager import ProjectManager
+from zebtrack.core.services import trial_policy
 from zebtrack.settings import Settings
 
 pytestmark = pytest.mark.integration
@@ -161,3 +162,12 @@ def test_arena_is_honoured_when_the_video_is_not_the_camera_size(tmp_path: Path)
     run = _run_single_video(tmp_path, flow_settings(camera_matches_video=False))
     df = pd.read_parquet(run["results"] / f"3_CoordMovimento_{STEM}.parquet")
     assert df["x_center_px"].max() > 400
+
+
+def test_this_flow_never_has_trials(single_run: dict) -> None:
+    """No project means no trials (TASK-089, CONTRACTS §3.3): nothing in the output
+    or in the in-memory entries carries a trial."""
+    pm: ProjectManager = single_run["pm"]
+    assert not trial_policy.trials_enabled(pm.project_data)
+    assert all(trial_policy.trial_of_entry(e) is None for e in pm.get_all_videos())
+    assert not list(single_run["root"].rglob(f"{trial_policy.TRIAL_DIR_PREFIX}*"))
