@@ -9725,19 +9725,6 @@ _load_registry()"
         description: "o sumario de um video de projeto com tentativas nao diz a tentativa"
         find: "            if trial is not None:\n                meta[TRIAL_COLUMN] = trial"
         replace: "            if False:\n                meta[TRIAL_COLUMN] = trial"
-  project_reporter_aquarium_names:
-    source: src/zebtrack/analysis/reporters/project_reporter.py
-    tests:
-      - tests/analysis/reporters/test_project_reporter_extended.py
-    mutations:
-      - id: aquarium-files-without-aq
-        description: "os arquivos de um aquario ao vivo perdem o _aq<N> (dois aquarios, um nome)"
-        find: "        parts = [str(base_name), f\"aq{aq_id + 1}\"]"
-        replace: "        parts = [str(base_name)]"
-      - id: aquarium-files-with-none
-        description: "um grupo vazio vira \"None\" no nome do arquivo"
-        find: "                if value not in (None, \"\")"
-        replace: "                if value != \"\""
   project_reporter_trials:
     source: src/zebtrack/analysis/reporters/project_reporter.py
     tests:

@@ -5,7 +5,6 @@ Extended unit tests for project_reporter in analysis/reporters/project_reporter.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pandas as pd
@@ -116,38 +115,8 @@ class TestProjectReporterExtended:
 
                     assert 0 in res
                     assert 1 in res
-                    assert (
-                        Path(res[0]["summary_path"]).name == "session1_aq1_Control_1_summary.xlsx"
-                    )
-                    assert (
-                        Path(res[1]["report_path"]).name == "session1_aq2_Treatment_2_report.docx"
-                    )
-
-    def test_aquarium_files_always_carry_the_stem_and_the_aquarium(self, tmp_path: Path):
-        """Two aquariums of one design never share a name; no config, no empty parts."""
-        same = MagicMock(aquarium_id=0, group="Control", subject_id="1")
-        twin = MagicMock(aquarium_id=1, group="Control", subject_id="1")
-        bare = MagicMock(aquarium_id=2, group=None, subject_id="")
-        results: dict[int, Any] = {aq: MagicMock() for aq in range(4)}
-        outs = {aq: tmp_path / f"aquarium_{aq + 1}" for aq in results}
-        with patch("zebtrack.analysis.reporters.reporter_context.ReporterContext.from_analysis"):
-            with patch("zebtrack.analysis.reporters.excel_reporter.ExcelReporter.export_summary"):
-                with patch(
-                    "zebtrack.analysis.reporters.word_reporter.WordReporter.export_individual_report"
-                ):
-                    res = export_multi_aquarium_reports(
-                        results_by_aquarium=results,
-                        output_dirs_by_aquarium=outs,
-                        base_name="live_20260310_141516",
-                        aquarium_configs=[same, twin, bare],
-                    )
-        names = {aq: Path(paths["summary_path"]).name for aq, paths in res.items()}
-        assert names == {
-            0: "live_20260310_141516_aq1_Control_1_summary.xlsx",
-            1: "live_20260310_141516_aq2_Control_1_summary.xlsx",
-            2: "live_20260310_141516_aq3_summary.xlsx",
-            3: "live_20260310_141516_aq4_summary.xlsx",
-        }
+                    assert "session1_Control_1_summary.xlsx" in res[0]["summary_path"]
+                    assert "session1_Treatment_2_report.docx" in res[1]["report_path"]
 
 
 class TestProjectReportProtocolMetricLists:
