@@ -2191,8 +2191,13 @@ class BlockDetailDialog(Toplevel):
         )
 
     @staticmethod
-    def _warn_replaced_videos(unified_df) -> None:
-        """Say which videos a more recent one replaced; silent when none was."""
+    def _warn_replaced_videos(unified_df, parent: Any = None) -> None:
+        """Say which videos a more recent one replaced; silent when none was.
+
+        Both ways of making the block report (the button and "mark batch complete") call
+        this, always on the Tk thread; ``parent`` keeps the box on top of the right window
+        when the dialog that asked has already been destroyed.
+        """
         from zebtrack.analysis.reporters.trial_aggregates import superseded_lines
 
         superseded = unified_df.attrs.get(SUPERSEDED_VIDEOS_ATTR) or []
@@ -2201,6 +2206,7 @@ class BlockDetailDialog(Toplevel):
         lines = superseded_lines(superseded)
         detail = "\n".join(f"- {line}" for line in lines[:10])
         extra = "" if len(lines) <= 10 else f"\n(+{len(lines) - 10})"
+        options = {} if parent is None else {"parent": parent}
         messagebox.showwarning(
             _("Trials recorded more than once"),
             _(
@@ -2208,6 +2214,7 @@ class BlockDetailDialog(Toplevel):
                 "the most recent one; the others stay in the consolidated spreadsheet, "
                 "marked in 'superseded_by', and enter no statistic:\n\n{detail}{extra}"
             ).format(detail=detail, extra=extra),
+            **options,
         )
 
     def _notify_partial_report_success(
@@ -2521,6 +2528,8 @@ class BlockDetailDialog(Toplevel):
                     self._publish_project_views_refresh(
                         _("Batch complete: {block}").format(block=_block_label(day_num, group_name))
                     )
+                    # Same notice as "Generate partial report", on the Tk thread.
+                    self._warn_replaced_videos(unified_df, parent=master)
                     message = _(
                         "Batch '{block}' marked as complete.\n\n"
                         "📊 Excel: {excel}\n"

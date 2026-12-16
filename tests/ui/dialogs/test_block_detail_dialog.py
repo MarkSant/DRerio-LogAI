@@ -1658,6 +1658,19 @@ def _run_mark_batch_complete(dialog):
     return box, warned_on_worker
 
 
+def test_marking_the_batch_complete_warns_about_replaced_videos_on_the_tk_thread(tmp_path):
+    dialog, _original, _retake = _lab_block_with_a_retake(tmp_path)
+
+    box, warned_on_worker = _run_mark_batch_complete(dialog)
+
+    assert warned_on_worker == 0  # nothing touched Tk from the worker thread
+    assert box.showwarning.call_count == 1
+    title, message = box.showwarning.call_args.args
+    assert title == "Trials recorded more than once"
+    assert "s1_t2.mp4" in message and "s1_retake.mp4" in message
+    assert box.showwarning.call_args.kwargs["parent"] is dialog.master
+
+
 def test_marking_the_batch_complete_counts_only_the_kept_sessions(tmp_path):
     dialog, _original, _retake = _lab_block_with_a_retake(tmp_path)
 
@@ -1667,3 +1680,12 @@ def test_marking_the_batch_complete_counts_only_the_kept_sessions(tmp_path):
     assert persisted["session_count"] == 4
     done = next(c for c in box.showinfo.call_args_list if c.args[0] == "Batch Complete")
     assert "🐟 4 aggregated sessions" in done.args[1]
+
+
+def test_marking_a_block_without_a_retake_complete_shows_no_replacement_warning(tmp_path):
+    dialog = _lab_block(tmp_path, trials=True)
+
+    box, _warned = _run_mark_batch_complete(dialog)
+
+    box.showwarning.assert_not_called()
+    assert dialog.live_batch_coordinator.mark_block_complete.call_args.kwargs["session_count"] == 5

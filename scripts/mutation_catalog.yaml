@@ -9866,6 +9866,18 @@ _load_registry()"
         description: "o popup de lote concluido conta as sessoes substituidas"
         find: "                        count=kept_sessions,\n                        folder=reports_dir,"
         replace: "                        count=len(all_data),\n                        folder=reports_dir,"
+      - id: batch-complete-never-warns-about-replacements
+        description: "marcar o lote como concluido nao avisa dos videos substituidos"
+        find: "                    self._warn_replaced_videos(unified_df, parent=master)"
+        replace: "                    pass"
+      - id: batch-complete-warning-without-parent
+        description: "o aviso do lote concluido aparece sem janela-mae, atras da principal"
+        find: "                    self._warn_replaced_videos(unified_df, parent=master)"
+        replace: "                    self._warn_replaced_videos(unified_df)"
+      - id: warning-ignores-its-parent
+        description: "o aviso de substituicao descarta a janela-mae recebida"
+        find: '        options = {} if parent is None else {"parent": parent}'
+        replace: "        options: dict[str, Any] = {}"
 
   # --- TASK-089 S2 ---
   wizard_trial_pattern_combination:
