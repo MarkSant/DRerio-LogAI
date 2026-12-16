@@ -781,3 +781,156 @@ class TestSelectorTreeTrialLevel:
         ]
         for video in tree.get_children(subject):
             assert tree.item(video, "tags")[0] not in {"trial", "subject"}
+
+
+class TestAquariumNodeListsOnlyItsOwnDocuments:
+    """Two aquariums of one video share a folder; each node shows only its own reports.
+
+    Since S3 every per-aquarium report is ``4_Relatorio_<stem>_aq<N>_<group>_<subject>_Dia<d>``
+    (``_Tentativa<t>`` with trials), so a shared folder holds both aquariums' files and a
+    node that listed the whole folder showed aquarium 2's report under aquarium 1.
+    """
+
+    @staticmethod
+    def _tank(folder: Path, name: str = "tank.mp4") -> dict:
+        entry = _video(name, trial=1)
+        entry["multi_aquarium_outputs"] = {
+            str(aq): {
+                "results_dir": str(folder),
+                "group": "GC",
+                "subject_id": str(aq + 1),
+                "parquet_files": {},
+            }
+            for aq in (0, 1)
+        }
+        return entry
+
+    @staticmethod
+    def _names_under(tree: FakeTree, store: dict, aquarium_iid: str) -> list[str]:
+        return sorted(
+            Path(store[iid]["file_path"]).name
+            for iid in tree.children[aquarium_iid]
+            if store[iid]["type"] == "file"
+        )
+
+    @staticmethod
+    def _aquarium_iid(tree: FakeTree, aq_id: int) -> str:
+        return next(iid for iid in tree.nodes if iid.endswith(f"_aquarium_{aq_id}"))
+
+    def _folder(self, tmp_path: Path, *names: str) -> Path:
+        folder = tmp_path / "Grupo_GC" / "Dia_01" / "Sujeito_01" / "Tentativa_1"
+        folder.mkdir(parents=True)
+        for name in names:
+            (folder / name).write_bytes(b"x")
+        return folder
+
+    def test_each_aquarium_lists_its_own_report_only(self, tmp_path):
+        folder = self._folder(
+            tmp_path,
+            "4_Relatorio_tank_aq1_GC_1_Dia1_Tentativa1.docx",
+            "4_Relatorio_tank_aq1_GC_1_Dia1_Tentativa1.xlsx",
+            "4_Relatorio_tank_aq2_GC_2_Dia1_Tentativa1.docx",
+        )
+
+        tree, store = _tree_for([self._tank(folder)], TRIALS)
+
+        assert self._names_under(tree, store, self._aquarium_iid(tree, 0)) == [
+            "4_Relatorio_tank_aq1_GC_1_Dia1_Tentativa1.docx",
+            "4_Relatorio_tank_aq1_GC_1_Dia1_Tentativa1.xlsx",
+        ]
+        assert self._names_under(tree, store, self._aquarium_iid(tree, 1)) == [
+            "4_Relatorio_tank_aq2_GC_2_Dia1_Tentativa1.docx"
+        ]
+
+    def test_a_report_of_a_project_processed_before_stays_visible_under_both(self, tmp_path):
+        folder = self._folder(
+            tmp_path,
+            "4_Relatorio_GC_1_Dia1.docx",  # 8.1: carries no stem, so no owner can be told
+            "4_Relatorio_tank_aq2_GC_2_Dia1_Tentativa1.docx",
+        )
+
+        tree, store = _tree_for([self._tank(folder)], TRIALS)
+
+        assert self._names_under(tree, store, self._aquarium_iid(tree, 0)) == [
+            "4_Relatorio_GC_1_Dia1.docx"
+        ]
+        assert self._names_under(tree, store, self._aquarium_iid(tree, 1)) == [
+            "4_Relatorio_GC_1_Dia1.docx",
+            "4_Relatorio_tank_aq2_GC_2_Dia1_Tentativa1.docx",
+        ]
+
+    def test_a_report_of_another_video_in_the_folder_is_not_listed(self, tmp_path):
+        folder = self._folder(
+            tmp_path,
+            "4_Relatorio_tank_aq1_GC_1_Dia1_Tentativa1.docx",
+            "4_Relatorio_other_aq1_GC_1_Dia1_Tentativa1.docx",
+        )
+        videos = [self._tank(folder), self._tank(folder, "other.mp4")]
+        videos[1]["metadata"]["subject"] = "2"
+
+        tree, store = _tree_for(videos, TRIALS)
+
+        tank_aq1 = next(
+            iid for iid in tree.nodes if "tank.mp4" in iid and iid.endswith("_aquarium_0")
+        )
+        assert self._names_under(tree, store, tank_aq1) == [
+            "4_Relatorio_tank_aq1_GC_1_Dia1_Tentativa1.docx"
+        ]
+
+    def test_without_the_new_names_every_file_is_listed_as_before(self, tmp_path):
+        folder = self._folder(tmp_path, "4_Relatorio_GC_1_Dia1.docx", "4_Relatorio_GC_2_Dia1.docx")
+
+        tree, store = _tree_for([self._tank(folder)], {})
+
+        for aq in (0, 1):
+            assert self._names_under(tree, store, self._aquarium_iid(tree, aq)) == [
+                "4_Relatorio_GC_1_Dia1.docx",
+                "4_Relatorio_GC_2_Dia1.docx",
+            ]
+
+    def test_a_multi_subject_row_lists_only_its_aquariums_documents(self, tmp_path):
+        folder = self._folder(
+            tmp_path,
+            "4_Relatorio_tank_aq1_GC_1_Dia1_Tentativa1.docx",
+            "4_Relatorio_tank_aq2_GC_2_Dia1_Tentativa1.docx",
+        )
+        entry = self._tank(folder)
+        entry["metadata"].update(
+            {
+                "is_multi_subject": True,
+                "subject_entries": [
+                    {"aquarium_id": 0, "subject": "1", "group": "GC", "day": 1},
+                    {"aquarium_id": 1, "subject": "2", "group": "GC", "day": 1},
+                ],
+            }
+        )
+
+        tree, store = _tree_for([entry], TRIALS)
+
+        by_row = {
+            store[iid]["aquarium_id"]: self._names_under(tree, store, iid)
+            for iid, meta in store.items()
+            if meta["type"] == "video"
+        }
+        assert by_row == {
+            0: ["4_Relatorio_tank_aq1_GC_1_Dia1_Tentativa1.docx"],
+            1: ["4_Relatorio_tank_aq2_GC_2_Dia1_Tentativa1.docx"],
+        }
+
+    def test_reports_named_after_the_experiment_id_are_told_apart_too(self, tmp_path):
+        folder = self._folder(
+            tmp_path,
+            "4_Relatorio_EXP7_aq1_GC_1_Dia1_Tentativa1.docx",
+            "4_Relatorio_EXP7_aq2_GC_2_Dia1_Tentativa1.docx",
+        )
+        entry = self._tank(folder)
+        entry["metadata"]["experiment_id"] = "EXP7"  # the file stem is "tank"
+
+        tree, store = _tree_for([entry], TRIALS)
+
+        assert self._names_under(tree, store, self._aquarium_iid(tree, 0)) == [
+            "4_Relatorio_EXP7_aq1_GC_1_Dia1_Tentativa1.docx"
+        ]
+        assert self._names_under(tree, store, self._aquarium_iid(tree, 1)) == [
+            "4_Relatorio_EXP7_aq2_GC_2_Dia1_Tentativa1.docx"
+        ]

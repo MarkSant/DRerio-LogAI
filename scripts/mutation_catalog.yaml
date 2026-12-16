@@ -9752,6 +9752,40 @@ _load_registry()"
         find: "                        if trial is None:\n                            untried.append(video_entry)"
         replace: "                        if trial is not None:\n                            untried.append(video_entry)"
 
+  report_tree_aquarium_documents:
+    source: src/zebtrack/ui/components/project_views/report_tree_builder.py
+    tests:
+      - tests/ui/components/test_trial_project_views.py
+    mutations:
+      - id: own-aquarium-document-hidden
+        description: "o no de um aquario deixa de listar o proprio relatorio"
+        find: "            if own.fullmatch(name):\n                return True\n"
+        replace: "            if False:\n                return True\n"
+      - id: other-aquarium-document-shown
+        description: "o no de um aquario passa a listar o relatorio do outro aquario do mesmo video"
+        find: "            if any_aquarium.fullmatch(name):\n                return False\n"
+        replace: "            if any_aquarium.fullmatch(name):\n                return True\n"
+      - id: rival-video-document-shown
+        description: "o relatorio de outro video registrado na mesma pasta passa a aparecer no aquario"
+        find: "            return not (rivals is not None and rivals.fullmatch(name))"
+        replace: "            return True"
+      - id: unattributable-document-hidden
+        description: "o relatorio antigo, sem o nome do video, deixa de aparecer em qualquer aquario"
+        find: "            return not (rivals is not None and rivals.fullmatch(name))"
+        replace: "            return False"
+      - id: aquarium-node-lists-the-whole-folder
+        description: "o no do aquario volta a listar a pasta inteira"
+        find: "                    aq_node_id,\n                    aq_results_dir,\n                    metadata_store,\n                    keep=self._aquarium_document_filter(video, aq_id, aq_results_dir),"
+        replace: "                    aq_node_id,\n                    aq_results_dir,\n                    metadata_store,\n                    keep=None,"
+      - id: multi-subject-row-lists-the-whole-folder
+        description: "a linha de um video multi-sujeito volta a listar a pasta inteira"
+        find: "                    parent,\n                    aq_results_dir,\n                    metadata_store,\n                    keep=self._aquarium_document_filter(video, aq_id, aq_results_dir),"
+        replace: "                    parent,\n                    aq_results_dir,\n                    metadata_store,\n                    keep=None,"
+      - id: filter-without-the-entry-stems
+        description: "o nome do arquivo do video e o unico que o filtro reconhece (experiment_id ignorado)"
+        find: "        stems = aquarium_folder_ownership.entry_stems(video)\n"
+        replace: "        stems = ()\n"
+
   # --- TASK-089 S2 ---
   wizard_trial_pattern_combination:
     source: src/zebtrack/ui/wizard/models.py

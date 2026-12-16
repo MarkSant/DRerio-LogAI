@@ -8,12 +8,14 @@ videos, aquariums, and status counts.
 from __future__ import annotations
 
 import os
+import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 import structlog
 
-from zebtrack.core.services import trial_view
+from zebtrack.core.services import aquarium_folder_ownership, trial_view
 from zebtrack.core.services.experiment_profile import AnimalModel
 from zebtrack.i18n import _
 from zebtrack.ui.terminology import animal_model_of, term
@@ -712,7 +714,13 @@ class ReportTreeBuilder:
             metadata_store[parent]["results_dir"] = aq_results_dir
 
             if aq_results_dir and os.path.exists(aq_results_dir):
-                self.append_artifacts(tree, parent, aq_results_dir, metadata_store)
+                self.append_artifacts(
+                    tree,
+                    parent,
+                    aq_results_dir,
+                    metadata_store,
+                    keep=self._aquarium_document_filter(video, aq_id, aq_results_dir),
+                )
             break
 
     def _resolve_per_aquarium_status(
@@ -845,7 +853,13 @@ class ReportTreeBuilder:
             }
 
             if aq_results_dir and os.path.exists(aq_results_dir):
-                self.append_artifacts(tree, aq_node_id, aq_results_dir, metadata_store)
+                self.append_artifacts(
+                    tree,
+                    aq_node_id,
+                    aq_results_dir,
+                    metadata_store,
+                    keep=self._aquarium_document_filter(video, aq_id, aq_results_dir),
+                )
 
     def _insert_single_aquarium_node(
         self,
@@ -875,19 +889,73 @@ class ReportTreeBuilder:
     # Artifact helpers (used by tree building)
     # ------------------------------------------------------------------
 
+    def _aquarium_document_filter(
+        self, video: dict, aquarium_id: int, folder: Path | str
+    ) -> Callable[[str], bool]:
+        """Which documents of ``folder`` belong under aquarium ``aquarium_id`` of ``video``.
+
+        Two aquariums of one video that share a design share the folder, and since the
+        per-aquarium report carries ``_aq<N>`` in its name
+        (``4_Relatorio_<stem>_aq<N>_<group>_<subject>_Dia<d>[_Tentativa<t>]``) each
+        node can show only its own. The rule is S1b's (``aquarium_folder_ownership``):
+        this aquarium's name is shown, another aquarium's of the same video is not,
+        and neither is what ANOTHER registered video of the folder could have written.
+        A name that carries no stem, like the legacy ``4_Relatorio_<group>_<subject>_Dia<N>``,
+        cannot be attributed to anyone and stays visible: a project processed before
+        loses nothing.
+        """
+        video_path = video.get("path")
+        if not video_path:
+            return lambda _name: True
+
+        stems = aquarium_folder_ownership.entry_stems(video)
+        own = aquarium_folder_ownership.own_video_output(
+            video_path, aquarium_id=aquarium_id, extra_stems=stems, bare_name=False
+        )
+        any_aquarium = aquarium_folder_ownership.own_video_output(
+            video_path, extra_stems=stems, bare_name=False
+        )
+        rivals = self._rival_documents(video_path, folder)
+
+        def keep(name: str) -> bool:
+            if own.fullmatch(name):
+                return True
+            if any_aquarium.fullmatch(name):
+                return False
+            return not (rivals is not None and rivals.fullmatch(name))
+
+        return keep
+
+    def _rival_documents(self, video_path: object, folder: Path | str) -> re.Pattern[str] | None:
+        """What another registered video of ``folder`` could have written (``None``: nobody)."""
+        pm = self.project_manager
+        try:
+            entries = pm.get_all_videos() if pm else []
+            sharers = aquarium_folder_ownership.videos_in_folder(folder, str(video_path), entries)
+        except (AttributeError, TypeError, OSError):
+            log.debug("report_tree_builder.rival_documents.suppressed", exc_info=True)
+            return None
+        return aquarium_folder_ownership.claimed_by_others(str(video_path), sharers)
+
     def append_artifacts(
         self,
         tree: Any,
         parent_id: str,
         results_dir: Path | str,
         metadata_store: dict,
+        *,
+        keep: Callable[[str], bool] | None = None,
     ) -> None:
-        """Append report artifacts (docx, xlsx) to tree node."""
+        """Append report artifacts (docx, xlsx) to tree node.
+
+        ``keep`` (optional) decides, by file name, which documents of the folder
+        belong under this node; without it every document is listed, as always.
+        """
         if not os.path.exists(results_dir):
             return
 
         for file in os.listdir(results_dir):
-            if file.endswith((".docx", ".xlsx")):
+            if file.endswith((".docx", ".xlsx")) and (keep is None or keep(file)):
                 file_path = os.path.join(results_dir, file)
                 assert self._widget_factory is not None
                 item_id = self._widget_factory.build_processing_report_artifact_id(
