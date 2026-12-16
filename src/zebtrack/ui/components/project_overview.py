@@ -541,8 +541,9 @@ class ProjectOverviewWidget(BaseWidget):
                     # Add videos: the ones no trial claims hang from the subject, as
                     # they always did; each trial (only in a project with trials) is a
                     # node of its own under the subject and holds its videos. A trial
-                    # row has no scope of its own: like a video, it resolves to its
-                    # subject's.
+                    # row's scope is its subject's plus ``trial`` (TASK-089 S5), so
+                    # starting a recording from it (or from one of its videos) records
+                    # THAT trial again; a video outside any trial keeps the subject's.
                     trials = subject.get("trials") or []
                     in_a_trial = {vid for trial in trials for vid in trial["video_ids"]}
                     videos_by_id = {video["id"]: video for video in subject.get("videos", [])}
@@ -558,6 +559,12 @@ class ProjectOverviewWidget(BaseWidget):
                             text=trial["label"],
                             values=(trial.get("status", ""), trial.get("data", "")),
                         )
+                        self._iid_to_scope[trial_iid] = {
+                            "group": group["id"],
+                            "day": day["id"],
+                            "subject": subject["id"],
+                            "trial": trial["id"],
+                        }
                         for video_id in trial["video_ids"]:
                             self._add_video_item(videos_by_id[video_id], trial_iid)
 

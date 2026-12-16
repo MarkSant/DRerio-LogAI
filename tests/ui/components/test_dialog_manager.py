@@ -1175,6 +1175,23 @@ class TestStartRecordingButtonClick:
 
         mock_error.assert_called_once()
 
+    def test_a_trial_row_records_that_trial(self, dialog_manager, mock_gui):
+        """TASK-089 S5: a trial row of the overview passes its trial."""
+        mock_gui.controller.project_manager.get_project_type.return_value = "live"
+        mock_gui.controller.hardware_vm.start_live_project_session = Mock(return_value=True)
+        mock_gui.widget_factory = Mock()
+        mock_gui.project_overview_widget = SimpleNamespace(
+            get_selected_scope=Mock(
+                return_value={"group": "G1", "day": "Dia_1", "subject": "01", "trial": 2}
+            )
+        )
+
+        dialog_manager.handle_start_recording_button_click()
+
+        mock_gui.controller.hardware_vm.start_live_project_session.assert_called_once_with(
+            day=1, group="G1", subject="1", trial=2
+        )
+
     def test_an_explained_false_start_shows_no_second_error(self, dialog_manager, mock_gui):
         """Waiting for zones, armed for the trigger or a complete trial cell refused:
         the user already sees why, so no generic "Failed to start" on top (TASK-089)."""
