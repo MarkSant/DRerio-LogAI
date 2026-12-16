@@ -144,3 +144,88 @@ def test_caveats_are_written_into_the_document(tmp_path):
     )
 
     assert "Distances of V1 are in pixels." in _doc_text(tmp_path / "report.docx")
+
+
+def _trials_frame() -> pd.DataFrame:
+    """Two animals x three trials: video durations 10/20/30 (animal 1), 40/50/60 (2)."""
+    return pd.DataFrame(
+        {
+            "group_id": ["Control"] * 6,
+            "subject": [1, 1, 1, 2, 2, 2],
+            "day": [1] * 6,
+            "trial": [1, 2, 3, 1, 2, 3],
+            "video_duration_s": [10.0, 20.0, 30.0, 40.0, 50.0, 60.0],
+        }
+    )
+
+
+def _by_group_row(path) -> list[str]:
+    """The data row of the "Statistics for Video Duration (s)" table."""
+    table = Document(str(path)).tables[0]
+    assert [c.text for c in table.rows[0].cells] == ["Group", "Mean", "Std", "Count"]
+    return [c.text for c in table.rows[1].cells]
+
+
+def test_with_trials_the_group_statistics_count_animals(tmp_path):
+    """TASK-089: three trials of an animal enter "by group" once, as their mean.
+
+    Animal means 20 and 50: mean 35, SD 21.21, Count 2. Counting the six trials
+    would give mean 35, SD 18.71 and Count 6.
+    """
+    from zebtrack.analysis.aggregation_policy import resolve_report_aggregation
+    from zebtrack.analysis.reporters.trial_aggregates import compute_trial_aggregates
+
+    frame = _trials_frame()
+    aggregation = resolve_report_aggregation({"trials_per_day": 3})
+    out = tmp_path / "trials"
+    export_project_report(
+        frame,
+        out,
+        trial_aggregates=compute_trial_aggregates(frame, aggregation),
+        aggregation=aggregation,
+    )
+    path = tmp_path / "trials.docx"
+    assert _by_group_row(path) == ["Control", "35.00", "21.21", "2.00"]
+    text = _doc_text(path)
+    assert "'Count' is a number of animals" in text
+    assert "Trials: aggregation levels" in text
+
+
+def test_without_trials_every_row_is_counted_as_before(tmp_path):
+    """No aggregates (a project without trials): the table is today's, row by row."""
+    export_project_report(_trials_frame(), tmp_path / "plain")
+    path = tmp_path / "plain.docx"
+    assert _by_group_row(path) == ["Control", "35.00", "18.71", "6.00"]
+    text = _doc_text(path)
+    assert "number of animals" not in text
+    assert "Trials: aggregation levels" not in text
+
+
+def test_with_trials_but_no_levels_the_group_statistics_still_count_animals(tmp_path):
+    """The levels failed (``trial_aggregates=None``): the collapse does not need them."""
+    from zebtrack.analysis.aggregation_policy import resolve_report_aggregation
+
+    aggregation = resolve_report_aggregation({"trials_per_day": 3})
+    export_project_report(_trials_frame(), tmp_path / "nolevels", aggregation=aggregation)
+    path = tmp_path / "nolevels.docx"
+    assert _by_group_row(path) == ["Control", "35.00", "21.21", "2.00"]
+    text = _doc_text(path)
+    assert "'Count' is a number of animals" in text
+    assert "Trials: aggregation levels" not in text
+
+
+def test_when_even_the_collapse_fails_the_document_says_count_is_recordings(tmp_path, monkeypatch):
+    from zebtrack.analysis.aggregation_policy import resolve_report_aggregation
+    from zebtrack.analysis.reporters import trial_aggregates
+
+    def _boom(*_args, **_kwargs):
+        raise ValueError("synthetic")
+
+    monkeypatch.setattr(trial_aggregates, "collapse_trials", _boom)
+    aggregation = resolve_report_aggregation({"trials_per_day": 3})
+    export_project_report(_trials_frame(), tmp_path / "rows", aggregation=aggregation)
+    path = tmp_path / "rows.docx"
+    assert _by_group_row(path) == ["Control", "35.00", "18.71", "6.00"]
+    text = _doc_text(path)
+    assert "counts recordings (videos), not animals" in text
+    assert "'Count' is a number of animals" not in text

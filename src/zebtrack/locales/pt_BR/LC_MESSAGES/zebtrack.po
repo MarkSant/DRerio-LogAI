@@ -16601,7 +16601,8 @@ msgid ""
 "The analysis window of this Barnes trial cannot detect the burrow entry (it "
 "has no burrow_entry stop); the entry latency was not measured."
 msgstr ""
-"A janela de análise deste ensaio de Barnes não consegue detectar a entrada "
+"A janela de análise desta tentativa de Barnes não consegue detectar a "
+"entrada "
 "na toca (ela não tem parada burrow_entry); a latência de entrada não foi "
 "medida."
 
@@ -16616,7 +16617,8 @@ msgid ""
 "The Barnes trial has no detection to measure; the Barnes metrics were not "
 "computed."
 msgstr ""
-"O ensaio de Barnes não tem detecção para medir; as métricas de Barnes não "
+"A tentativa de Barnes não tem detecção para medir; as métricas de Barnes "
+"não "
 "foram calculadas."
 
 #: src/zebtrack/analysis/protocols/barnes/metrics.py:259
@@ -16624,7 +16626,7 @@ msgid ""
 "The analysis window has no START; the Barnes trial is timed from the first "
 "detection."
 msgstr ""
-"A janela de análise não tem INÍCIO; o ensaio de Barnes é cronometrado a "
+"A janela de análise não tem INÍCIO; a tentativa de Barnes é cronometrada a "
 "partir da primeira detecção."
 
 #: src/zebtrack/analysis/protocols/barnes/metrics.py:230
@@ -17042,6 +17044,11 @@ msgstr ""
 "{folder}\n"
 "Dois vídeos com o mesmo grupo, dia e sujeito sobrescreveriam ali o relatório um do outro. Dê a este aquário um grupo, dia ou sujeito próprio nas zonas, ou processe o vídeo no modo paralelo."
 
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+msgid "Trial aggregation: {error}"
+msgstr "Agregação das tentativas: {error}"
+
+
 #: src/zebtrack/coordinators/sequential_processing_coordinator.py
 #, python-brace-format
 msgid ""
@@ -17338,6 +17345,21 @@ msgstr "Algumas das escolhas de agregação dos relatórios do template não era
 #, python-brace-format
 msgid "⚠ The trial pattern is not anchored and equals the day or subject number in {count} of {total} video(s): it may be reading those digits. Anchor it on the extension, e.g. {example}"
 msgstr "⚠ O padrão de tentativa não está ancorado e coincide com o número do dia ou do sujeito em {count} de {total} vídeo(s): ele pode estar lendo esses dígitos. Ancore-o na extensão, por ex. {example}"
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+msgid "Trials recorded more than once"
+msgstr "Tentativas gravadas mais de uma vez"
+
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+msgid "Each of these trials has more than one video. The report uses only the most recent one; the others stay in the Data sheet, marked in 'superseded_by', and enter no statistic:\n\n{detail}{extra}"
+msgstr "Cada uma destas tentativas tem mais de um vídeo. O relatório usa só o mais recente; os outros continuam na aba Data, marcados em 'superseded_by', e não entram em nenhuma estatística:\n\n{detail}{extra}"
+
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+msgid "Videos left out of the report"
+msgstr "Vídeos deixados de fora do relatório"
+
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+msgid "The report has {included} summaries. These videos have no summary or trajectory, so they are not in it:\n\n{detail}{extra}\n\nGenerate their trajectories and create the report again to include them."
+msgstr "O relatório tem {included} sumários. Estes vídeos não têm sumário nem trajetória, então não estão nele:\n\n{detail}{extra}\n\nGere as trajetórias deles e crie o relatório de novo para incluí-los."
 
 #~ msgid "Detector parameters updated."
 #~ msgstr "Parâmetros do detector atualizados."
