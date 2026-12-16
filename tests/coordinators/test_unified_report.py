@@ -2128,3 +2128,53 @@ def test_a_row_without_a_trial_is_left_out_with_a_warning_naming_it(coordinator,
     xlsx = next(unified_dir.glob("*.xlsx"))
     stats = pd.read_excel(xlsx, sheet_name="Descriptive Stats")
     assert list(stats["total_distance_cm_mean"]) == pytest.approx([15.0])
+
+
+# --- the replacement chooses only among videos that produced rows (re-review 2)
+
+
+@pytest.mark.parametrize("retake_has", ["no summary", "a collided summary"])
+def test_a_newer_video_without_rows_never_replaces_an_analysed_one(
+    coordinator, tmp_path, retake_has
+) -> None:
+    """A newer ``CTRL1-1-retake.mp4`` that produced no row of its own (never
+    analysed, or its summary is CTRL1-1's) cannot remove trial 1 of CTRL 1."""
+    paths = _trial_project(coordinator, tmp_path, trials=True)
+    retake = _add_retake(coordinator, tmp_path, retake_newer=True)
+    entry = coordinator.project_manager.find_video_entry(path=str(retake))
+    summary = Path(entry["parquet_files"]["summary"])
+    if retake_has == "no summary":
+        summary.unlink()
+        entry["parquet_files"] = {}
+    else:
+        entry["parquet_files"] = {"summary": str(tmp_path / "CTRL1-1" / "CTRL1-1_summary.parquet")}
+    with patch.object(coordinator, "generate_parquet_summaries", Mock()):
+        coordinator.generate_unified_report([*paths, str(retake)])
+    workbook = pd.read_excel(_report_files(coordinator)[".xlsx"], sheet_name=None)
+    assert workbook["Data"]["Superseded by"].isna().all()
+    trial_one = workbook["group_day_trial"]
+    ctrl_t1 = trial_one[(trial_one["group_id"] == "CTRL") & (trial_one["trial"] == 1)]
+    assert list(ctrl_t1["total_distance_cm_mean"]) == pytest.approx([21.0])
+    assert list(ctrl_t1["n_animals"]) == [3]
+    warnings = [
+        call[0][1].message
+        for call in coordinator._publish_event.call_args_list
+        if call[0][0] == UIEvents.UI_SHOW_WARNING
+    ]
+    assert any("CTRL1-1-retake" in message for message in warnings)
+
+
+def test_a_registered_video_without_a_summary_is_named_to_the_user(coordinator, tmp_path) -> None:
+    """Not only the log: the report is partial, and the user is told which videos."""
+    paths = _trial_project(coordinator, tmp_path, trials=False)
+    (tmp_path / "CBD3-3" / "CBD3-3_summary.parquet").unlink()
+    entry = coordinator.project_manager.find_video_entry(path=str(tmp_path / "CBD3-3.mp4"))
+    entry["parquet_files"] = {}
+    with patch.object(coordinator, "generate_parquet_summaries", Mock()):
+        coordinator.generate_unified_report(paths)
+    warnings = [
+        call[0][1]
+        for call in coordinator._publish_event.call_args_list
+        if call[0][0] == UIEvents.UI_SHOW_WARNING
+    ]
+    assert [w for w in warnings if "CBD3-3" in w.message and "17" in w.message]

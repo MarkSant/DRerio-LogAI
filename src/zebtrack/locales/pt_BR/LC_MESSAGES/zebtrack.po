@@ -17070,6 +17070,14 @@ msgstr "Tentativas gravadas mais de uma vez"
 msgid "Each of these trials has more than one video. The report uses only the most recent one; the others stay in the Data sheet, marked in 'superseded_by', and enter no statistic:\n\n{detail}{extra}"
 msgstr "Cada uma destas tentativas tem mais de um vídeo. O relatório usa só o mais recente; os outros continuam na aba Data, marcados em 'superseded_by', e não entram em nenhuma estatística:\n\n{detail}{extra}"
 
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+msgid "Videos left out of the report"
+msgstr "Vídeos deixados de fora do relatório"
+
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+msgid "The report has {included} summaries. These videos have no summary or trajectory, so they are not in it:\n\n{detail}{extra}\n\nGenerate their trajectories and create the report again to include them."
+msgstr "O relatório tem {included} sumários. Estes vídeos não têm sumário nem trajetória, então não estão nele:\n\n{detail}{extra}\n\nGere as trajetórias deles e crie o relatório de novo para incluí-los."
+
 #~ msgid "Detector parameters updated."
 #~ msgstr "Parâmetros do detector atualizados."
 

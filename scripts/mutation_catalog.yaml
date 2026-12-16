@@ -9630,12 +9630,20 @@ _load_registry()"
         replace: "        return analysis_df, None"
       - id: superseded-column-missing
         description: "a aba Data perde a marca do video substituido"
-        find: "                    fresh_meta[SUPERSEDED_COLUMN] = superseded_by"
-        replace: "                    pass"
+        find: "                fresh_meta[SUPERSEDED_COLUMN] = \"\""
+        replace: "                pass"
       - id: latest-per-cell-ignored
         description: "o relatorio deixa de escolher o video mais recente de cada tentativa"
-        find: "            os.path.normcase(os.path.abspath(video.path)): Path(video.kept_path).name\n            for video in superseded"
-        replace: "            os.path.normcase(os.path.abspath(video.path)): \"\"\n            for video in superseded"
+        find: "        kept, superseded = latest_per_cell(candidates, project_data)"
+        replace: "        kept, superseded = candidates, []"
+      - id: rowless-video-replaces
+        description: "um video mais novo sem sumario (ou com sumario colidido) apaga a tentativa analisada"
+        find: "                if len(dfs) > before:"
+        replace: "                if entry:"
+      - id: missing-summaries-only-logged
+        description: "um video registrado sem sumario so vai para o log; o usuario nao sabe"
+        find: "            self._warn_missing_summaries(missing_ids, len(dfs))"
+        replace: "            log.warning(\"x\", missing=missing_ids)"
       - id: superseded-notes-dropped
         description: "as Notes deixam de listar o video substituido ao lado do mantido"
         find: "        rows = aggregation_note_rows(aggregates) + superseded_note_rows(superseded or [])"
@@ -9674,8 +9682,8 @@ _load_registry()"
         replace: "            pass"
       - id: trial-without-trials
         description: "um projeto sem tentativas ganha a coluna trial"
-        find: "            trial = resolve_entry_trial(entry, project_data)"
-        replace: "            trial = 1"
+        find: "        trial = resolve_entry_trial(entry, project_data)"
+        replace: "        trial = 1"
       - id: notes-dropped
         description: "a aba Notes deixa de explicar os niveis"
         find: "        rows = aggregation_note_rows(aggregates)"

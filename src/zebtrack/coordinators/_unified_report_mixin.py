@@ -231,104 +231,43 @@ class UnifiedReportMixin:
         pixel_unit_videos: list[str] = []
 
         # Trials projects only: one video per (group, day, subject, trial) cell, the
-        # most recent (``trial_policy.latest_per_cell``). A replaced video stays in
-        # the Data sheet, its ``superseded_by`` naming the video kept, and is left
-        # out of every statistic; nothing of this exists without trials.
+        # most recent (``trial_policy.latest_per_cell``), chosen AFTER the summaries
+        # are read and only among the videos that produced rows: a newer video with
+        # no summary (or a summary another video claimed) never removes an analysed
+        # one. A replaced video stays in the Data sheet, its ``superseded_by``
+        # naming the video kept, and is left out of every statistic; nothing of
+        # this exists without trials.
         found = [(path, self.project_manager.find_video_entry(path=path)) for path in video_paths]
         with_trials = trials_enabled(project_data)
-        _kept, superseded = latest_per_cell(
-            [entry for _path, entry in found if entry], project_data
-        )
-        replaced_by = {
-            os.path.normcase(os.path.abspath(video.path)): Path(video.kept_path).name
-            for video in superseded
-        }
+        # Each video that produced rows -> the indexes of its rows in ``dfs``.
+        produced: dict[int, tuple[dict[str, Any], list[int]]] = {}
 
         for path, entry in found:
             if not entry:
                 continue
-            superseded_by = replaced_by.get(
-                os.path.normcase(os.path.abspath(str(entry.get("path") or path))), ""
-            )
-
             self._collect_roi_colors_into(path, roi_colors_map)
 
-            # Handle multi-aquarium entries
-            multi_outputs = entry.get("multi_aquarium_outputs")
-            entries_to_process: list[dict[str, Any]] = []
-            # The video's trial, shared by all its aquariums; None without trials,
-            # and then no ``trial`` key anywhere (CONTRACTS §5.1).
-            trial = resolve_entry_trial(entry, project_data)
-
-            if multi_outputs:
-                exp_id = entry.get("experiment_id") or os.path.splitext(os.path.basename(path))[0]
-                fresh_meta = self.project_manager.get_metadata_for_experiment(
-                    exp_id, video_path=path
-                )
-                for aq_id, out_info in multi_outputs.items():
-                    aquarium_label = (
-                        f"{os.path.splitext(os.path.basename(path))[0]}_aq{int(aq_id) + 1}"
-                    )
-                    # The video's metadata is the FIRST aquarium's design (the zone
-                    # assignment copies it there), so only aquarium 1 may fall back
-                    # on it. Any other aquarium without a design of its own used to
-                    # borrow aquarium 1's group and subject in silence.
-                    video_design = fresh_meta if int(aq_id) == 0 else {}
-                    group = out_info.get("group") or video_design.get("group")
-                    subject = out_info.get("subject_id") or video_design.get("subject")
-                    if not group:
-                        undesigned_aquariums.append(aquarium_label)
-                    entries_to_process.append(
-                        {
-                            "parquet_files": out_info.get("parquet_files", {}),
-                            "metadata": {
-                                "group": group,
-                                "group_id": group or video_design.get("group_id"),
-                                "subject": subject,
-                                "day": out_info.get("day") or fresh_meta.get("day"),
-                                "experiment_id": aquarium_label,
-                                "aquarium_id": int(aq_id) + 1,
-                                **({} if trial is None else {TRIAL_COLUMN: trial}),
-                                **({SUPERSEDED_COLUMN: superseded_by} if with_trials else {}),
-                            },
-                            "is_multi": True,
-                            "distance_units": out_info.get(SUMMARY_UNITS_KEY),
-                        }
-                    )
-            else:
-                exp_id = entry.get("experiment_id") or os.path.splitext(os.path.basename(path))[0]
-                fresh_meta = dict(
-                    self.project_manager.get_metadata_for_experiment(exp_id, video_path=path) or {}
-                )
-                # The id SHOWN in the report: a live session keeps the
-                # coordinator's ``day{d}_{g}_{s}`` in its metadata, and the
-                # report used to show the folder name ``live_<ts>`` (B4).
-                # ``exp_id`` stays the stem: it names the files on disk.
-                shown_id = (entry.get("metadata") or {}).get("experiment_id")
-                if shown_id and not fresh_meta.get("experiment_id"):
-                    fresh_meta["experiment_id"] = shown_id
-                if trial is not None:
-                    fresh_meta[TRIAL_COLUMN] = trial
-                if with_trials:
-                    fresh_meta[SUPERSEDED_COLUMN] = superseded_by
-                entries_to_process.append(
-                    {
-                        "parquet_files": entry.get("parquet_files", {}),
-                        "metadata": fresh_meta,
-                        "experiment_id": exp_id,
-                        "is_multi": False,
-                        "distance_units": entry.get(SUMMARY_UNITS_KEY),
-                    }
-                )
-
-            self._append_entry_summaries(
-                entries_to_process,
+            entries_to_process = self._unified_process_entries(
                 path,
-                dfs,
-                seen_summaries=seen_summaries,
-                collided=collided_summaries,
-                pixel_units=pixel_unit_videos,
+                entry,
+                project_data,
+                with_trials=with_trials,
+                undesigned_aquariums=undesigned_aquariums,
             )
+            for process_entry in entries_to_process:
+                before = len(dfs)
+                self._append_entry_summaries(
+                    [process_entry],
+                    path,
+                    dfs,
+                    seen_summaries=seen_summaries,
+                    collided=collided_summaries,
+                    pixel_units=pixel_unit_videos,
+                )
+                if len(dfs) > before:
+                    produced.setdefault(id(entry), (entry, []))[1].append(before)
+
+        superseded = self._mark_superseded_rows(list(produced.values()), dfs, project_data)
 
         if not dfs:
             if missing_ids:
@@ -348,11 +287,7 @@ class UnifiedReportMixin:
             return
 
         if missing_ids:
-            log.warning(
-                "workflow.unified_report.partial_missing",
-                missing=missing_ids,
-                included=len(dfs),
-            )
+            self._warn_missing_summaries(missing_ids, len(dfs))
 
         if collided_summaries:
             # Silenciar isto é o que transforma "faltam animais" num relatório que
@@ -458,6 +393,135 @@ class UnifiedReportMixin:
                     roi_colors_map.setdefault(roi_name, color)
         except (OSError, KeyError, ValueError) as e:
             log.debug("workflow.unified_report.color_collection_failed", path=path, error=str(e))
+
+    def _unified_process_entries(
+        self,
+        path: Path | str,
+        entry: dict[str, Any],
+        project_data: dict[str, Any] | None,
+        *,
+        with_trials: bool,
+        undesigned_aquariums: list[str],
+    ) -> list[dict[str, Any]]:
+        """The summaries one video contributes: itself, or one per aquarium.
+
+        Each carries the metadata its rows are enriched with. In a trials project
+        that includes an empty ``superseded_by``, which ``_mark_superseded_rows``
+        fills in once the most recent video of each cell is known.
+        """
+        # Handle multi-aquarium entries
+        multi_outputs = entry.get("multi_aquarium_outputs")
+        entries_to_process: list[dict[str, Any]] = []
+        # The video's trial, shared by all its aquariums; None without trials,
+        # and then no ``trial`` key anywhere (CONTRACTS §5.1).
+        trial = resolve_entry_trial(entry, project_data)
+
+        if multi_outputs:
+            exp_id = entry.get("experiment_id") or os.path.splitext(os.path.basename(path))[0]
+            fresh_meta = self.project_manager.get_metadata_for_experiment(exp_id, video_path=path)
+            for aq_id, out_info in multi_outputs.items():
+                aquarium_label = f"{os.path.splitext(os.path.basename(path))[0]}_aq{int(aq_id) + 1}"
+                # The video's metadata is the FIRST aquarium's design (the zone
+                # assignment copies it there), so only aquarium 1 may fall back
+                # on it. Any other aquarium without a design of its own used to
+                # borrow aquarium 1's group and subject in silence.
+                video_design = fresh_meta if int(aq_id) == 0 else {}
+                group = out_info.get("group") or video_design.get("group")
+                subject = out_info.get("subject_id") or video_design.get("subject")
+                if not group:
+                    undesigned_aquariums.append(aquarium_label)
+                entries_to_process.append(
+                    {
+                        "parquet_files": out_info.get("parquet_files", {}),
+                        "metadata": {
+                            "group": group,
+                            "group_id": group or video_design.get("group_id"),
+                            "subject": subject,
+                            "day": out_info.get("day") or fresh_meta.get("day"),
+                            "experiment_id": aquarium_label,
+                            "aquarium_id": int(aq_id) + 1,
+                            **({} if trial is None else {TRIAL_COLUMN: trial}),
+                            **({SUPERSEDED_COLUMN: ""} if with_trials else {}),
+                        },
+                        "is_multi": True,
+                        "distance_units": out_info.get(SUMMARY_UNITS_KEY),
+                    }
+                )
+        else:
+            exp_id = entry.get("experiment_id") or os.path.splitext(os.path.basename(path))[0]
+            fresh_meta = dict(
+                self.project_manager.get_metadata_for_experiment(exp_id, video_path=path) or {}
+            )
+            # The id SHOWN in the report: a live session keeps the
+            # coordinator's ``day{d}_{g}_{s}`` in its metadata, and the
+            # report used to show the folder name ``live_<ts>`` (B4).
+            # ``exp_id`` stays the stem: it names the files on disk.
+            shown_id = (entry.get("metadata") or {}).get("experiment_id")
+            if shown_id and not fresh_meta.get("experiment_id"):
+                fresh_meta["experiment_id"] = shown_id
+            if trial is not None:
+                fresh_meta[TRIAL_COLUMN] = trial
+            if with_trials:
+                fresh_meta[SUPERSEDED_COLUMN] = ""
+            entries_to_process.append(
+                {
+                    "parquet_files": entry.get("parquet_files", {}),
+                    "metadata": fresh_meta,
+                    "experiment_id": exp_id,
+                    "is_multi": False,
+                    "distance_units": entry.get(SUMMARY_UNITS_KEY),
+                }
+            )
+        return entries_to_process
+
+    def _warn_missing_summaries(self, missing_ids: list[str], included: int) -> None:
+        """Tell the user which registered videos have no rows in a partial report."""
+        log.warning(
+            "workflow.unified_report.partial_missing",
+            missing=missing_ids,
+            included=included,
+        )
+        # The report is partial: an animal missing from it must never look
+        # like an animal that was not recorded.
+        detail = "\n".join(f"- {label}" for label in missing_ids[:10])
+        extra = "" if len(missing_ids) <= 10 else f"\n(+{len(missing_ids) - 10})"
+        self._publish_event(
+            UIEvents.UI_SHOW_WARNING,
+            payloads.MessagePayload(
+                title=_("Videos left out of the report"),
+                message=_(
+                    "The report has {included} summaries. These videos have no summary "
+                    "or trajectory, so they are not in it:\n\n{detail}{extra}\n\n"
+                    "Generate their trajectories and create the report again to "
+                    "include them."
+                ).format(included=included, detail=detail, extra=extra),
+            ),
+        )
+
+    @staticmethod
+    def _mark_superseded_rows(
+        produced: list[tuple[dict[str, Any], list[int]]],
+        dfs: list[pd.DataFrame],
+        project_data: dict[str, Any] | None,
+    ) -> list[Any]:
+        """Keep the most recent video of each cell among those that produced rows.
+
+        ``produced`` pairs each video with the indexes of its rows in ``dfs``. The
+        rows of a replaced video get ``superseded_by`` = the kept video's file name
+        (the column is already there, empty, in a trials project). Returns the
+        ``SupersededVideo`` list; ``[]`` without trials.
+        """
+        candidates = [candidate for candidate, _rows in produced]
+        kept, superseded = latest_per_cell(candidates, project_data)
+        if not superseded:
+            return []
+        kept_ids = {id(candidate) for candidate in kept}
+        replaced = [rows for candidate, rows in produced if id(candidate) not in kept_ids]
+        # Both lists follow ``produced``'s order, one item per replaced candidate.
+        for rows, video in zip(replaced, superseded, strict=True):
+            for index in rows:
+                dfs[index] = dfs[index].assign(**{SUPERSEDED_COLUMN: Path(video.kept_path).name})
+        return superseded
 
     def _warn_superseded(self, superseded: list[Any]) -> None:
         """Tell the user which videos a more recent one replaced (trials projects)."""
