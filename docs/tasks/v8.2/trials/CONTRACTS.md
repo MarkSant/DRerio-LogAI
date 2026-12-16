@@ -358,7 +358,8 @@ New sheet names only: never rename `Data`, `Descriptive Stats`, `Notes`, `por_an
 | Version | `METRICS_VERSION = 2`. |
 | Strategy | `strategy_direct_max_errors` default 3 → **2** (≤ 3 holes counting the target). S6 adds a fixture with exactly 3 errors: the current synthetic trials have 1 error each and do not tell 2 from 3 (proved in S0). |
 | Encounter | When the encounter is missing and the entry is measured, encounter := entry, with a `barnes.encounter_from_entry` warning (encounter ≤ entry always). |
-| New metrics | `trial_path_length_cm` (whole trial, not only up to the entry), `outside_quadrant_time_s`. |
+| New metrics | `trial_path_length_cm` and `outside_quadrant_time_s`, both over the TRIAL SPAN: from the start up to the burrow entry, or up to the ceiling (`max_trial_s`, capped by the end of the recording) when the rat never enters. `target_quadrant_time_s` moves to the same span, so Toca + Fora = the span. User decision 2026-12-15: this is how the lab's sheet measures "Distância" and "Tempo Quadrante (Toca/Fora)". `entry_path_length_cm` keeps its meaning (`None` when censored). |
+| Score | `first_hole_score` is the lab's "Score Erro (1 - 10)" (user decision 2026-12-15): target = 1, +1 per hole away, opposite = 10. |
 | Ceiling | `max_trial_s` default 240, user-editable (behavioural config widget and wizard); changing it re-applies the window preset. |
 | Visit rule (S8) | `visit_rule` ∈ {`bbox_cover`, `head_point`} (default `bbox_cover` until S8's calibration says otherwise), `heading_window_s`, `poke_min_area_fraction`, reusing `visit_max_speed_cm_s`. |
 | Tidy columns | `barnes_` + key, as today; no `barnes_probe_*` left. |
