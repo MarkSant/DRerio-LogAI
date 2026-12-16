@@ -15,6 +15,7 @@ from zebtrack.analysis.data_transformer import DataTransformer
 from zebtrack.analysis.reporters.barnes_aggregates import (
     TRIAL_CURVES_SHEET,
     VERSION_NOTES_SHEET,
+    aggregate_notes,
     barnes_sheets,
     is_barnes_frame,
     learning_curve_figure,
@@ -165,7 +166,14 @@ def test_the_strategy_distribution_is_a_fraction_of_trials_with_a_strategy():
 
     by = dict(zip(dist["strategy"], dist["fraction"], strict=True))
     assert by == {"direct": pytest.approx(1 / 3), "serial": pytest.approx(2 / 3), "random": 0.0}
-    assert set(dist["n_trials"]) == {3}
+    # Counts of TRIALS, named so: per strategy, and the block's total.
+    assert dict(zip(dist["strategy"], dist["n_trials"], strict=True)) == {
+        "direct": 1,
+        "serial": 2,
+        "random": 0,
+    }
+    assert set(dist["n_trials_total"]) == {3}
+    assert "n" not in dist.columns
 
 
 def test_a_manually_corrected_strategy_counts_as_its_corrected_value():
@@ -173,7 +181,7 @@ def test_a_manually_corrected_strategy_counts_as_its_corrected_value():
 
     dist = strategy_distribution(df)
 
-    assert dist.set_index("strategy").loc["random", "n"] == 1
+    assert dist.set_index("strategy").loc["random", "n_trials"] == 1
 
 
 # --- probe ------------------------------------------------------------------------
@@ -381,11 +389,21 @@ def test_a_null_group_is_its_own_bucket_in_every_aggregate_and_never_raises():
     assert _curve(curves, "CTL", "Dia_1", "encounter_latency_s")["n"] == 1
     assert set(strategies["group"]) == {"CTL", "(no group)"}
     assert set(probes["group"]) == {"(no group)"}
-    assert set(barnes_sheets(df)) == {
+    sheets = barnes_sheets(df)
+    assert set(sheets) == {
         "barnes_learning_curves",
         "barnes_strategy",
         "barnes_probe",
+        VERSION_NOTES_SHEET,
     }
+    # The three rows without a group are three animals, and the notes say so.
+    assert sheets[VERSION_NOTES_SHEET].to_dict("records") == [
+        {
+            "topic": "identity",
+            "note": "3 row(s) have no group or subject: each one is counted as a separate "
+            "animal. Assign their group and subject to aggregate them correctly.",
+        }
+    ]
 
 
 def test_the_word_section_and_figures_survive_a_null_group():
@@ -636,7 +654,7 @@ def test_the_strategy_distribution_says_how_many_animals_it_covers():
 
     dist = strategy_distribution(df)
 
-    assert set(dist["n_trials"]) == {3}
+    assert set(dist["n_trials_total"]) == {3}
     assert set(dist["n_animals"]) == {2}
 
 
@@ -694,8 +712,18 @@ def test_a_report_mixing_metric_versions_says_so_everywhere():
 
     assert note is not None
     assert note.startswith("2 of 3 Barnes trials in this report were measured with version 1")
-    assert "CTL_Dia_6_2, CTL_Dia_1_3" in note
-    assert "Regenerate the individual reports" in note
+    # By identity, never by experiment id: an id repeats across the days.
+    assert "update them: CTL / Dia_6 / 2, CTL / Dia_1 / 3." in note
+    for metric in (
+        "encounter latency",
+        "primary errors",
+        "search strategy",
+        "time in the target quadrant",
+        "first hole",
+        "trial span",
+        "undetected time",
+    ):
+        assert metric in note
     assert sheets[VERSION_NOTES_SHEET].to_dict("records") == [
         {"topic": "metrics_version", "note": note}
     ]
@@ -767,3 +795,140 @@ def test_a_censored_flag_without_a_latency_is_not_a_censored_trial():
 
     latency = curves[curves["metric"] == "encounter_latency_s"].iloc[0]
     assert (latency["n"], latency["n_trials"], latency["n_censored"]) == (1, 1, 0)
+
+
+# --- round 1 of the hub review (TASK-089 S6) --------------------------------------------
+
+
+def _from_entry(row: dict) -> dict:
+    return {**row, "barnes_encounter_source": "entry"}
+
+
+def test_the_curves_count_the_encounters_taken_from_the_entry():
+    df = _frame(
+        _from_entry(tidy_row("CTL", "Dia_1", "1", encounter=20.0)),
+        tidy_row("CTL", "Dia_1", "2", encounter=30.0),
+    )
+
+    curves = learning_curves(df)
+    document = Document()
+    render_barnes_aggregates(document, df, with_figures=False)
+
+    assert _curve(curves, "CTL", "Dia_1", "encounter_latency_s")["n_from_entry"] == 1
+    # Only the encounter has a source: every other metric counts none.
+    assert _curve(curves, "CTL", "Dia_1", "primary_errors")["n_from_entry"] == 0
+    assert "[encounter from the entry: 1/2]" in _text(document)
+
+
+def test_a_row_without_a_trial_is_left_out_of_the_session_curves_only_and_named():
+    df = _frame(
+        tidy_row("CTL", "Dia_1", "1", encounter=20.0, trial=1),
+        tidy_row("CTL", "Dia_1", "2", encounter=40.0, trial=None) | {"trial": None},
+    )
+
+    by_day = _curve(learning_curves(df), "CTL", "Dia_1", "encounter_latency_s")
+    by_session = trial_learning_curves(df)
+    notes = dict(aggregate_notes(df))
+
+    assert by_day["n"] == 2
+    assert set(by_session.loc[by_session["metric"] == "encounter_latency_s", "n"]) == {1}
+    assert notes["untrialed"] == (
+        "These trials have no trial number, so they are left out of the learning curves "
+        "by session; the learning curves by day include them: CTL / Dia_1 / 2."
+    )
+    assert barnes_sheets(df)[VERSION_NOTES_SHEET]["topic"].tolist() == ["untrialed"]
+
+
+def test_a_project_without_trials_has_no_untrialed_note():
+    df = _frame(tidy_row("CTL", "Dia_1", "1"), tidy_row("CTL", "Dia_1", "2"))
+
+    assert aggregate_notes(df) == []
+
+
+def test_two_spellings_of_one_day_are_one_session():
+    df = _frame(
+        tidy_row("CTL", "Dia_1", "1", encounter=20.0, trial=1),
+        tidy_row("CTL", "Dia_01", "2", encounter=40.0, trial=1),
+    )
+
+    curves = trial_learning_curves(df)
+    encounter = curves[curves["metric"] == "encounter_latency_s"]
+
+    assert encounter["session"].tolist() == ["D1-T1"]
+    assert encounter["n"].tolist() == [2]
+    assert encounter["day"].tolist() == ["Dia_1"]
+
+
+def test_a_barnes_failure_degrades_the_sheets_to_one_unavailable_line(monkeypatch):
+    from zebtrack.analysis.reporters import barnes_aggregates
+
+    def broken(*_args, **_kwargs):
+        raise KeyError("barnes_encounter_latency_s")
+
+    monkeypatch.setattr(barnes_aggregates, "learning_curves", broken)
+
+    sheets = barnes_sheets(_frame(tidy_row("CTL", "Dia_1", "1")))
+
+    assert list(sheets) == [VERSION_NOTES_SHEET]
+    [record] = sheets[VERSION_NOTES_SHEET].to_dict("records")
+    assert record["topic"] == "unavailable"
+    assert record["note"].startswith("Barnes section unavailable: the Barnes aggregates could not")
+    assert "(KeyError)" in record["note"]
+
+
+def test_a_barnes_failure_degrades_the_word_section_to_one_unavailable_line(monkeypatch):
+    from zebtrack.analysis.reporters import barnes_aggregates
+
+    def broken(*_args, **_kwargs):
+        raise TypeError("boolean value of NA is ambiguous")
+
+    monkeypatch.setattr(barnes_aggregates, "strategy_distribution", broken)
+    document = Document()
+
+    written = render_barnes_aggregates(document, _frame(tidy_row("CTL", "Dia_1", "1")))
+
+    paragraphs = [p.text for p in document.paragraphs]
+    assert written is True
+    assert paragraphs[0] == "Barnes Maze Results"
+    assert paragraphs[1].startswith("Barnes section unavailable")
+    # Every table is computed before any is written: nothing half-way.
+    assert document.tables == []
+
+
+def test_a_generic_frame_has_no_barnes_sheet():
+    assert barnes_sheets(pd.DataFrame({"group_id": ["A"], "total_distance_cm": [1.0]})) == {}
+
+
+def test_a_version_note_without_any_identity_says_so_in_a_sentence():
+    row = legacy_v1_row(tidy_row("CTL", "Dia_1", "1"))
+    for column in ("group_id", "day", "subject", "experiment_id"):
+        row.pop(column)
+
+    note = metrics_version_note(_frame(row))
+
+    assert note is not None
+    assert note.endswith(
+        "Regenerate the individual reports of the version-1 videos to update them; this "
+        "report cannot name them (their summaries have no group, day, subject or "
+        "experiment id)."
+    )
+
+
+def test_a_version_note_names_a_trial_by_its_number():
+    note = metrics_version_note(_frame(legacy_v1_row(tidy_row("CTL", "Dia_2", "4", trial=3))))
+
+    assert note is not None
+    assert "update them: CTL / Dia_2 / 4 / T3." in note
+
+
+def test_the_strategy_figure_says_trials_and_animals():
+    df = _frame(
+        tidy_row("CTL", "Dia_1", "1", strategy="direct", trial=1),
+        tidy_row("CTL", "Dia_1", "1", strategy="serial", trial=2),
+    )
+
+    figure = strategy_figure(strategy_distribution(df))
+
+    assert figure is not None
+    labels = [text.get_text() for text in figure.axes[0].texts]
+    assert labels == ["trials: 2\nanimals: 1"]

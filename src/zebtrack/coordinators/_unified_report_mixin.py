@@ -233,6 +233,8 @@ class UnifiedReportMixin:
         undesigned_aquariums: list[str] = []
         # Videos whose summary is in pixels: no tank size (INVENTORY B2).
         pixel_unit_videos: list[str] = []
+        # Videos whose summary exists but could not be read: missing from the report.
+        unreadable_summaries: list[str] = []
 
         # Trials projects only: one video per (group, day, subject, trial) cell, the
         # most recent (``trial_policy.latest_per_cell``), chosen AFTER the summaries
@@ -268,6 +270,7 @@ class UnifiedReportMixin:
                     seen_summaries=seen_summaries,
                     collided=collided_summaries,
                     pixel_units=pixel_unit_videos,
+                    unreadable=unreadable_summaries,
                 )
                 if len(dfs) > before:
                     # One candidate per aquarium; a single-aquarium video is its own.
@@ -275,6 +278,9 @@ class UnifiedReportMixin:
                     produced.setdefault(id(cell), (cell, []))[1].append(before)
 
         superseded = self._mark_superseded_rows(list(produced.values()), dfs, project_data)
+        # An unreadable summary leaves its animal out exactly like a missing one: it
+        # is said in the same warning, never only in the log.
+        missing_ids = [*missing_ids, *unreadable_summaries]
 
         if not dfs:
             if missing_ids:
@@ -572,9 +578,18 @@ class UnifiedReportMixin:
         same note; a generic project, or a Barnes one measured with one version, gets
         nothing.
         """
-        from zebtrack.analysis.reporters.barnes_aggregates import metrics_version_note
+        from zebtrack.analysis.reporters.barnes_aggregates import (
+            barnes_unavailable_text,
+            metrics_version_note,
+        )
 
-        note = metrics_version_note(final_df)
+        try:
+            note = metrics_version_note(final_df)
+        # except Exception justified: a Barnes-only reading must never cost the
+        # generic report; the failure is logged and said in place of the note.
+        except Exception as error:
+            log.error("workflow.unified_report.barnes_note_failed", error=str(error), exc_info=True)
+            note = barnes_unavailable_text(error)
         if note is None:
             return
         self._publish_event(
@@ -636,10 +651,13 @@ class UnifiedReportMixin:
         seen_summaries: dict[str, str] | None = None,
         collided: list[str] | None = None,
         pixel_units: list[str] | None = None,
+        unreadable: list[str] | None = None,
     ) -> None:
         """Lê o sumário de cada process_entry (com fallback em disco) e acumula em ``dfs``.
 
-        ``pixel_units`` collects the label of every summary that is in pixels.
+        ``pixel_units`` collects the label of every summary that is in pixels;
+        ``unreadable`` the video of every summary that exists but could not be read
+        (it is left out of the report, so the caller must say so).
 
         ``seen_summaries`` mapeia caminho normalizado -> rótulo do primeiro vídeo que
         o reivindicou. Um caminho repetido indica que dois vídeos compartilham a mesma
@@ -697,6 +715,17 @@ class UnifiedReportMixin:
                     )
             except (OSError, ValueError) as e:
                 log.warning("workflow.unified_report.read_failed", file=summary_path, error=str(e))
+                if unreadable is not None:
+                    label = str(
+                        entry_meta.get("experiment_id")
+                        or process_entry.get("experiment_id")
+                        or fallback_id
+                    )
+                    unreadable.append(
+                        _("{video} ({path}: its summary could not be read)").format(
+                            video=label, path=path
+                        )
+                    )
 
     def _ensure_unified_summaries(self, video_paths: list[str]) -> list[str]:
         """Garante sumários resolvíveis em disco para os vídeos do relatório.

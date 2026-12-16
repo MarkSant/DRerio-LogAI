@@ -2319,3 +2319,77 @@ def test_generating_the_unified_report_checks_the_barnes_versions(coordinator, t
     assert [p.title for p in _barnes_warnings(coordinator)] == [
         "Barnes metrics of an older version"
     ]
+
+
+# --- round 1 of the hub review (TASK-089 S6): Barnes failures, unreadable summaries ------
+
+
+def test_a_failing_barnes_version_check_says_so_and_never_raises(coordinator, monkeypatch):
+    from zebtrack.analysis.reporters import barnes_aggregates
+
+    def broken(*_args, **_kwargs):
+        raise KeyError("barnes_status")
+
+    monkeypatch.setattr(barnes_aggregates, "metrics_version_note", broken)
+
+    coordinator._warn_barnes_metrics_versions(_barnes_rows(None, 2))
+
+    (payload,) = _barnes_warnings(coordinator)
+    assert payload.message.startswith("Barnes section unavailable")
+
+
+def test_a_barnes_failure_never_costs_the_generic_exports(coordinator, tmp_path, monkeypatch):
+    from docx import Document
+
+    from zebtrack.analysis.reporters import barnes_aggregates
+
+    def broken(*_args, **_kwargs):
+        raise ValueError("a Barnes-only bug")
+
+    monkeypatch.setattr(barnes_aggregates, "learning_curves", broken)
+    coordinator.project_manager.project_data = {}
+    final_df = _barnes_unified_df()
+
+    coordinator._export_unified_reports(final_df, tmp_path, {}, False, list(final_df.columns))
+
+    [excel_path] = tmp_path.glob("unified_summary_*.xlsx")
+    with pd.ExcelFile(excel_path) as workbook:
+        assert "Data" in workbook.sheet_names
+        assert "barnes_learning_curves" not in workbook.sheet_names
+        notes = workbook.parse("barnes_notes")
+    assert notes["topic"].tolist() == ["unavailable"]
+    assert list(tmp_path.glob("unified_summary_*.csv"))
+    assert list(tmp_path.glob("unified_summary_*.parquet"))
+    [word_path] = tmp_path.glob("unified_report_*.docx")
+    paragraphs = [p.text for p in Document(str(word_path)).paragraphs]
+    assert any(text.startswith("Barnes section unavailable") for text in paragraphs)
+
+
+def test_an_unreadable_summary_is_named_in_the_missing_warning(coordinator, tmp_path):
+    good = tmp_path / "good_summary.parquet"
+    pd.DataFrame({"experiment_id": ["good"], "total_distance_cm": [1.0]}).to_parquet(good)
+    broken = tmp_path / "broken_summary.parquet"
+    broken.write_bytes(b"not a parquet file")
+    entries = {
+        str(tmp_path / "good.mp4"): {
+            "parquet_files": {"summary": str(good)},
+            "metadata": {"group_id": "control", "experiment_id": "good"},
+        },
+        str(tmp_path / "broken.mp4"): {
+            "parquet_files": {"summary": str(broken)},
+            "metadata": {"group_id": "control", "experiment_id": "broken"},
+        },
+    }
+    coordinator.project_manager.find_video_entry = Mock(
+        side_effect=lambda path=None, **_kwargs: entries.get(str(path))
+    )
+
+    coordinator.generate_unified_report(list(entries))
+
+    missing = [
+        p for p in _barnes_warnings(coordinator) if p.title == "Videos left out of the report"
+    ]
+    assert len(missing) == 1
+    assert "- broken (" in missing[0].message
+    assert "its summary could not be read)" in missing[0].message
+    assert "The report has 1 summaries." in missing[0].message

@@ -138,6 +138,9 @@ _NON_METRIC: Final = frozenset(
         "animals_per_aquarium",
         "is_multi_aquarium",
         "track_id",
+        # The version of the Barnes metrics that measured a trial: a label, never
+        # a measurement to average (TASK-089 S6).
+        "barnes_metrics_version",
         # Display names (an individual report's Sheet1, read by the block report).
         "Group",
         "Subject",
@@ -146,6 +149,7 @@ _NON_METRIC: Final = frozenset(
         "Superseded by",
         "Experiment ID",
         "Aquarium",
+        "Barnes Metrics Version",
     }
 )
 _NON_METRIC_PREFIXES: Final = (

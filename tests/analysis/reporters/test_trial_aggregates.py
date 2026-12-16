@@ -668,3 +668,30 @@ def test_the_word_section_is_absent_without_trials() -> None:
     ta.render_trial_aggregates(document, None, resolve_report_aggregation({}))
     assert document.paragraphs == []
     assert document.tables == []
+
+
+def test_the_barnes_metrics_version_is_never_averaged_in_a_barnes_trials_project():
+    """TASK-089 S6 round 1: the version is a label of the trial, not a measurement."""
+    from tests.analysis.reporters.barnes_report_builders import tidy_row
+
+    from zebtrack.analysis.data_transformer import DataTransformer
+
+    df = pd.DataFrame(
+        [
+            tidy_row("CTL", "Dia_1", "1", trial=1),
+            tidy_row("CTL", "Dia_1", "1", trial=2, encounter=20.0),
+            tidy_row("CTL", "Dia_1", "2", trial=1, encounter=40.0),
+        ]
+    )
+
+    aggregates = _aggregate(df)
+    shown = DataTransformer().prepare_for_display(df)
+
+    assert "barnes_metrics_version" not in aggregates.metrics
+    assert "barnes_encounter_latency_s" in aggregates.metrics
+    for sheet in aggregates.sheets.values():
+        assert not [c for c in sheet.columns if "barnes_metrics_version" in str(c)]
+    assert "Barnes Metrics Version" in shown.columns
+    assert "Barnes Metrics Version" not in ta.trial_metric_columns(
+        shown, ta.FrameColumns(group="Group", subject="Subject", day="Day", trial="Trial")
+    )

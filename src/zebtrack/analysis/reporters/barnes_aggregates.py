@@ -14,18 +14,28 @@ replaces" rule) enters nothing.
 
 Censoring (``docs/reference/metrics.md`` 7.3). A censored latency is the trial ceiling,
 a lower bound and not a measurement. Every latency aggregate therefore carries, next to
-its mean, ``n`` (animals), ``n_trials``, ``n_censored`` (censored TRIALS) and
-``mean_observed`` (the mean over animals of their uncensored trials only). The plotted
+its mean, ``n`` (animals), ``n_trials``, ``n_censored`` (censored TRIALS),
+``n_from_entry`` (trials whose encounter was taken from the burrow entry because no nose
+poke was detected; 0 for every other metric) and ``mean_observed`` (the mean over
+animals of their uncensored trials only). The plotted
 mean counts a censored trial at the ceiling, the usual convention for a Barnes learning
 curve, and the figures and tables say how many trials that concerns; a missing latency
 (``None``: probe trial, no entry rule) is never a zero and never counts as a trial. An
 empty cell stays empty (``NaN``), never ``0``.
 
+Identity. A row without group or subject is its own animal; a row without a trial
+number (in a trials project) is left out of the curves by session only. Both are said
+in the notes (:func:`aggregate_notes`), as ``trial_aggregates`` says them.
+
 Metrics versions. A summary written by DRerio 8.1 (Barnes metrics version 1) names the
 first-hole metrics ``barnes_probe_*`` and measured them in probes only, with "direct"
 at up to 3 errors. Such a summary next to a version-2 one is read under the v2 names
 (``contract.LEGACY_TIDY_COLUMNS``) and never silently: :func:`metrics_version_note`
-says which trials are version 1 and how to update them.
+says which trials are version 1, which metrics differ and how to update them.
+
+Failures. The Barnes section is an addition to a generic report: a failure here
+degrades to a translated "Barnes section unavailable" line (:func:`barnes_sheets`,
+:func:`render_barnes_aggregates`) and never costs the generic exports.
 
 Two frames feed this module: the unified report reads the parquet summaries
 (``barnes_*`` internal names, ``group_id`` / ``subject`` / ``day``) and the partial
@@ -59,7 +69,12 @@ from zebtrack.analysis.reporters.trial_aggregates import (
     drop_superseded,
     session_label,
 )
-from zebtrack.core.services.trial_policy import SUPERSEDED_COLUMN, TRIAL_COLUMN, parse_trial
+from zebtrack.core.services.trial_policy import (
+    SUPERSEDED_COLUMN,
+    TRIAL_COLUMN,
+    day_key,
+    parse_trial,
+)
 
 log = structlog.get_logger(__name__)
 
@@ -69,7 +84,9 @@ __all__ = [
     "STRATEGIES",
     "TRIAL_CURVES_SHEET",
     "VERSION_NOTES_SHEET",
+    "aggregate_notes",
     "barnes_sheets",
+    "barnes_unavailable_text",
     "is_barnes_frame",
     "learning_curves",
     "metrics_version_note",
@@ -123,7 +140,20 @@ _MAX_LISTED_VIDEOS: Final = 10
 
 _VISITS_DISPLAY_RE = re.compile(r"^Barnes Visits at Distance (\d+)$")
 
-_CURVE_STATS: Final = ("n", "n_trials", "n_censored", "mean", "sem", "mean_observed")
+#: Learning metric -> the column saying where its value came from. Only the encounter
+#: has one: ``entry`` when no nose poke was detected and the entry stood in for it.
+_SOURCE_COLUMNS: Final = {"encounter_latency_s": "barnes_encounter_source"}
+_FROM_ENTRY: Final = "entry"
+
+_CURVE_STATS: Final = (
+    "n",
+    "n_trials",
+    "n_censored",
+    "n_from_entry",
+    "mean",
+    "sem",
+    "mean_observed",
+)
 _CURVE_COLUMNS: Final = ("group", "day", "metric", *_CURVE_STATS)
 _TRIAL_CURVE_COLUMNS: Final = (
     "group",
@@ -316,12 +346,21 @@ def _animal_values(block: pd.DataFrame, values: pd.Series) -> pd.Series:
     return values.groupby(block[_ANIMAL], sort=False).mean().dropna()
 
 
-def _curve_stats(block: pd.DataFrame, column: str, censored_column: str | None) -> dict[str, Any]:
-    """``n`` animals, ``n_trials``, ``n_censored`` trials, mean/SEM over animals, observed mean."""
+def _curve_stats(
+    block: pd.DataFrame, key: str, column: str, censored_column: str | None
+) -> dict[str, Any]:
+    """``n`` animals, ``n_trials``, ``n_censored`` and ``n_from_entry`` trials, mean/SEM
+    over animals, observed mean."""
     values = _numeric(block, column)
     censored = (
         _bool_series(block[censored_column])
         if censored_column is not None and censored_column in block.columns
+        else pd.Series(False, index=block.index)
+    )
+    source_column = _SOURCE_COLUMNS.get(key)
+    from_entry = (
+        (block[source_column].astype("string") == _FROM_ENTRY).fillna(False).astype(bool)
+        if source_column is not None and source_column in block.columns
         else pd.Series(False, index=block.index)
     )
     present = values.notna()
@@ -330,6 +369,7 @@ def _curve_stats(block: pd.DataFrame, column: str, censored_column: str | None) 
         "n": len(per_animal),
         "n_trials": int(present.sum()),
         "n_censored": int((censored & present).sum()),
+        "n_from_entry": int((from_entry & present).sum()),
         "mean": _mean(per_animal),
         "sem": _sem(per_animal),
         "mean_observed": _mean(_animal_values(block, values.where(~censored))),
@@ -375,7 +415,7 @@ def learning_curves(
                         "group": group,
                         "day": day,
                         "metric": key,
-                        **_curve_stats(block, column, censored_column),
+                        **_curve_stats(block, key, column, censored_column),
                     }
                 )
     return pd.DataFrame(rows, columns=list(_CURVE_COLUMNS))
@@ -400,6 +440,11 @@ def trial_learning_curves(
     day and learns within the day too. ``session_index`` is the session's place in
     recording order over the whole report. Empty without trial numbers (a project
     without trials); a row without a trial number is left out of these curves only.
+
+    A cell is keyed by the NORMALISED day (``trial_policy.day_key``: ``1``, ``"Dia_01"``
+    and ``"Day01"`` are one day, as ``session_label`` writes them), so two spellings of
+    one day are one session and never two rows with one label. ``day`` shows the
+    first spelling seen.
     """
     training = _training(df, group_col, subject_col, trial_col)
     if group_col not in training.columns or not training[_TRIAL].notna().any():
@@ -409,28 +454,37 @@ def trial_learning_curves(
         if day_col is not None and day_col in training.columns
         else [None] * len(training)
     )
-    cells: dict[tuple[Any, Any, int], list[int]] = {}
+    cells: dict[tuple[Any, str | None, int], list[int]] = {}
+    shown_day: dict[str | None, Any] = {}
     for position, (group, day, trial) in enumerate(
         zip(training[group_col], days, training[_TRIAL], strict=True)
     ):
         if trial is not None:
-            cells.setdefault((group, day, trial), []).append(position)
-    sessions = sorted({(day, trial) for _g, day, trial in cells}, key=lambda s: _session_key(*s))
+            key_day = None if day is None else day_key(day)
+            shown_day.setdefault(key_day, day)
+            cells.setdefault((group, key_day, trial), []).append(position)
+    sessions = sorted(
+        {(key_day, trial) for _g, key_day, trial in cells},
+        key=lambda s: _session_key(s[0], s[1]),
+    )
     index = {session: number for number, session in enumerate(sessions, start=1)}
     group_order = {g: i for i, g in enumerate(dict.fromkeys(training[group_col]))}
     rows: list[dict[str, Any]] = []
-    for group, day, trial in sorted(cells, key=lambda c: (group_order[c[0]], index[(c[1], c[2])])):
-        block = training.iloc[cells[(group, day, trial)]]
+    for group, key_day, trial in sorted(
+        cells, key=lambda c: (group_order[c[0]], index[(c[1], c[2])])
+    ):
+        block = training.iloc[cells[(group, key_day, trial)]]
+        day = shown_day[key_day]
         for key, column, censored_column in LEARNING_METRICS:
             rows.append(
                 {
                     "group": group,
                     "session": session_label(day, trial),
-                    "session_index": index[(day, trial)],
+                    "session_index": index[(key_day, trial)],
                     "day": day,
                     "trial": trial,
                     "metric": key,
-                    **_curve_stats(block, column, censored_column),
+                    **_curve_stats(block, key, column, censored_column),
                 }
             )
     return pd.DataFrame(rows, columns=list(_TRIAL_CURVE_COLUMNS))
@@ -446,14 +500,24 @@ def strategy_distribution(
 ) -> pd.DataFrame:
     """Search strategy per (group, day) over training trials that have one.
 
-    Columns ``group, day, strategy, n, n_trials, n_animals, fraction``: a strategy is
-    a property of a TRIAL, so this is a frequency table of trials: ``n_trials`` is the
-    number of trials with a strategy in the block (a trial with no hole visited has
-    none and is not in the denominator), ``fraction`` is ``n / n_trials`` and
-    ``n_animals`` says how many animals those trials come from.
+    Columns ``group, day, strategy, n_trials, n_trials_total, n_animals, fraction``: a
+    strategy is a property of a TRIAL, so this is a frequency table of TRIALS, the one
+    table of this module whose counts are not animals. ``n_trials`` is the number of
+    trials of that strategy, ``n_trials_total`` the trials with a strategy in the block
+    (a trial with no strategy is not in the denominator), ``fraction`` is
+    ``n_trials / n_trials_total`` and ``n_animals`` says how many animals the block's
+    trials come from.
     """
     training = _training(df, group_col, subject_col, trial_col)
-    columns = ["group", "day", "strategy", "n", "n_trials", "n_animals", "fraction"]
+    columns = [
+        "group",
+        "day",
+        "strategy",
+        "n_trials",
+        "n_trials_total",
+        "n_animals",
+        "fraction",
+    ]
     rows: list[dict[str, Any]] = []
     if group_col in training.columns and "barnes_strategy" in training.columns:
         for group, day, block in _groups(training, group_col, day_col):
@@ -469,8 +533,8 @@ def strategy_distribution(
                         "group": group,
                         "day": day,
                         "strategy": strategy,
-                        "n": n,
-                        "n_trials": total,
+                        "n_trials": n,
+                        "n_trials_total": total,
                         "n_animals": animals,
                         "fraction": n / total,
                     }
@@ -514,13 +578,40 @@ def probe_comparison(
     return pd.DataFrame(rows, columns=["group", "metric", "n", "mean", "sem"])
 
 
-def metrics_version_note(df: pd.DataFrame) -> str | None:
+def _present(value: Any) -> bool:
+    return value is not None and not pd.isna(value) and str(value).strip() != ""
+
+
+def _video_label(row: pd.Series, columns: Sequence[str | None], trial_col: str) -> str | None:
+    """A video by its identity, ``group / day / subject / T<trial>``; ``None`` without one.
+
+    Never the experiment id alone: a longitudinal project records the same subject
+    every day under the same id.
+    """
+    parts = [str(row[c]) for c in columns if c is not None and c in row.index and _present(row[c])]
+    if not parts:
+        return None
+    trial = parse_trial(row[trial_col]) if trial_col in row.index else None
+    if trial is not None:
+        parts.append(f"T{trial}")
+    return " / ".join(parts)
+
+
+def metrics_version_note(
+    df: pd.DataFrame,
+    *,
+    group_col: str = "group_id",
+    day_col: str | None = "day",
+    subject_col: str | None = None,
+    trial_col: str = TRIAL_COLUMN,
+) -> str | None:
     """The warning for a report holding Barnes trials of metrics version 1, or ``None``.
 
     Version 1 (DRerio 8.1) is any computed trial whose summary has no
-    ``barnes_metrics_version`` (8.1 wrote none) or an older one. Its first-hole
-    metrics exist in probes only and its "direct" allows 3 errors, so pooling it with
-    version 2 is never silent: the note names the videos and how to update them.
+    ``barnes_metrics_version`` (8.1 wrote none) or an older one. Pooling it with
+    version 2 is never silent: the note names every metric whose version-1 value
+    differs or is missing, the videos (by group / day / subject / trial; the
+    experiment id only when the frame has no identity) and how to update them.
     """
     frame = _without_superseded(to_internal_columns(df))
     if "barnes_status" not in frame.columns:
@@ -530,11 +621,15 @@ def metrics_version_note(df: pd.DataFrame) -> str | None:
     old = ok & ~(version >= METRICS_VERSION).fillna(False).astype(bool)
     if not old.any():
         return None
-    column = next((c for c in _EXPERIMENT_COLUMNS if c in frame.columns), None)
-    videos = [str(v) for v in frame.loc[old, column]] if column is not None else []
-    listed = ", ".join(videos[:_MAX_LISTED_VIDEOS])
-    if len(videos) > _MAX_LISTED_VIDEOS:
-        listed += f" (+{len(videos) - _MAX_LISTED_VIDEOS})"
+    identity = (group_col, day_col, _subject_column(frame, subject_col))
+    experiment = next((c for c in _EXPERIMENT_COLUMNS if c in frame.columns), None)
+    videos: list[str] = []
+    for _index, row in frame.loc[old].iterrows():
+        label = _video_label(row, identity, trial_col)
+        if label is None and experiment is not None and _present(row[experiment]):
+            label = str(row[experiment])
+        if label is not None:
+            videos.append(label)
     log.warning("barnes_aggregates.metrics_version_old", old=int(old.sum()), total=int(ok.sum()))
     n_old, n_ok = int(old.sum()), int(ok.sum())
     if n_old < n_ok:
@@ -547,18 +642,97 @@ def metrics_version_note(df: pd.DataFrame) -> str | None:
             "The Barnes trials of this report were measured with version 1 of the Barnes "
             "metrics (DRerio 8.1); this version computes version {version}."
         ).format(version=METRICS_VERSION)
-    return " ".join(
-        (
-            which,
-            _(
-                "Version 1 scored the first hole, the first-error latency and the attempts "
-                "to the target in probe trials only and called a search 'direct' with up "
-                "to 3 errors (now 2), so its values are not comparable with the newer "
-                "ones. Regenerate the individual reports of these videos to update them: "
-                "{videos}."
-            ).format(videos=listed),
+    differences = _(
+        "These metrics of a version-1 trial differ from version {version} or are "
+        "missing: the encounter latency (version 1 censored it at the ceiling when the "
+        "nose poke was not detected; now the burrow entry stands in for it); the primary "
+        "errors (counted up to that encounter); the search strategy ('direct' allowed 3 "
+        "errors, now 2); the time in the target quadrant (measured over the analysis "
+        "window, now over the trial span); the first hole, its score, the first-error "
+        "latency and the attempts to the target (probe trials only in version 1); and "
+        "the trial span, the distance over it, the time outside the target quadrant and "
+        "the undetected time, which version 1 does not have, so their n is smaller."
+    ).format(version=METRICS_VERSION)
+    if videos:
+        listed = ", ".join(videos[:_MAX_LISTED_VIDEOS])
+        if len(videos) > _MAX_LISTED_VIDEOS:
+            listed += f" (+{len(videos) - _MAX_LISTED_VIDEOS})"
+        update = _(
+            "Regenerate the individual reports of these videos to update them: {videos}."
+        ).format(videos=listed)
+    else:
+        update = _(
+            "Regenerate the individual reports of the version-1 videos to update them; "
+            "this report cannot name them (their summaries have no group, day, subject "
+            "or experiment id)."
         )
+    return " ".join((which, differences, update))
+
+
+def aggregate_notes(
+    df: pd.DataFrame,
+    *,
+    group_col: str = "group_id",
+    day_col: str | None = "day",
+    subject_col: str | None = None,
+    trial_col: str = TRIAL_COLUMN,
+) -> list[tuple[str, str]]:
+    """``(topic, translated note)`` of the Barnes aggregates; ``[]`` when there is none.
+
+    ``identity``: computed trials without group or subject, each counted as its own
+    animal (the note ``trial_aggregates`` writes). ``untrialed``: in a trials project,
+    computed trials without a trial number, left out of the curves by session and kept
+    in the curves by day. ``metrics_version``: :func:`metrics_version_note`.
+    """
+    prepared = _prepared(df, group_col=group_col, subject_col=subject_col, trial_col=trial_col)
+    computed = _ok_trials(prepared, None)
+    notes: list[tuple[str, str]] = []
+    anonymous = sum(1 for animal in computed[_ANIMAL] if str(animal).startswith("('#row'"))
+    if anonymous:
+        notes.append(
+            (
+                "identity",
+                _(
+                    "{count} row(s) have no group or subject: each one is counted as a "
+                    "separate animal. Assign their group and subject to aggregate them "
+                    "correctly."
+                ).format(count=anonymous),
+            )
+        )
+    if trial_col in computed.columns:
+        identity = (group_col, day_col, _subject_column(computed, subject_col))
+        experiment = next((c for c in _EXPERIMENT_COLUMNS if c in computed.columns), None)
+        untrialed = [
+            _video_label(row, identity, trial_col)
+            or (str(row[experiment]) if experiment is not None else "N/A")
+            for _index, row in computed.loc[computed[_TRIAL].isna()].iterrows()
+        ]
+        if untrialed:
+            log.warning("barnes_aggregates.untrialed_rows", videos=untrialed)
+            notes.append(
+                (
+                    "untrialed",
+                    _(
+                        "These trials have no trial number, so they are left out of the "
+                        "learning curves by session; the learning curves by day include "
+                        "them: {videos}."
+                    ).format(videos=", ".join(untrialed[:_MAX_LISTED_VIDEOS])),
+                )
+            )
+    note = metrics_version_note(
+        df, group_col=group_col, day_col=day_col, subject_col=subject_col, trial_col=trial_col
     )
+    if note is not None:
+        notes.append(("metrics_version", note))
+    return notes
+
+
+def barnes_unavailable_text(error: BaseException) -> str:
+    """The line that stands for a Barnes section that could not be computed."""
+    return _(
+        "Barnes section unavailable: the Barnes aggregates could not be computed "
+        "({error}). The rest of this report is complete; the log has the details."
+    ).format(error=type(error).__name__)
 
 
 def barnes_sheets(
@@ -573,22 +747,38 @@ def barnes_sheets(
 
     Sheet names are English persistence tokens: third-party scripts open the workbook
     by name, so they never change with the interface language. ``barnes_trial_curves``
-    exists only with trial numbers, ``barnes_notes`` only when a version-1 trial is in.
+    exists only with trial numbers, ``barnes_notes`` only with a note
+    (:func:`aggregate_notes`). A failure leaves ``barnes_notes`` alone, with the
+    "unavailable" line: the generic sheets are still written.
     """
+    if not is_barnes_frame(df):
+        return {}
     columns: dict[str, Any] = {
         "group_col": group_col,
         "subject_col": subject_col,
         "trial_col": trial_col,
     }
-    tables = {
-        "barnes_learning_curves": learning_curves(df, day_col=day_col, **columns),
-        TRIAL_CURVES_SHEET: trial_learning_curves(df, day_col=day_col, **columns),
-        "barnes_strategy": strategy_distribution(df, day_col=day_col, **columns),
-        "barnes_probe": probe_comparison(df, **columns),
-    }
-    note = metrics_version_note(df)
-    if note is not None:
-        tables[VERSION_NOTES_SHEET] = pd.DataFrame([{"topic": "metrics_version", "note": note}])
+    try:
+        tables = {
+            "barnes_learning_curves": learning_curves(df, day_col=day_col, **columns),
+            TRIAL_CURVES_SHEET: trial_learning_curves(df, day_col=day_col, **columns),
+            "barnes_strategy": strategy_distribution(df, day_col=day_col, **columns),
+            "barnes_probe": probe_comparison(df, **columns),
+        }
+        notes = aggregate_notes(df, day_col=day_col, **columns)
+    # except Exception justified: a Barnes-only failure must cost the Barnes sheets,
+    # never the workbook's generic sheets (logged with its traceback, said in a sheet).
+    except Exception as error:
+        log.error("barnes_aggregates.sheets_failed", error=str(error), exc_info=True)
+        return {
+            VERSION_NOTES_SHEET: pd.DataFrame(
+                [{"topic": "unavailable", "note": barnes_unavailable_text(error)}]
+            )
+        }
+    if notes:
+        tables[VERSION_NOTES_SHEET] = pd.DataFrame(
+            [{"topic": topic, "note": text} for topic, text in notes]
+        )
     return {name: table for name, table in tables.items() if not table.empty}
 
 
@@ -719,7 +909,10 @@ def strategy_figure(distribution: pd.DataFrame) -> Figure | None:
         bottoms += heights
     for index, block in enumerate(blocks):
         ax.annotate(
-            f"n={int(block['n_trials'].iloc[0])}",
+            _("trials: {trials}\nanimals: {animals}").format(
+                trials=int(block["n_trials_total"].iloc[0]),
+                animals=int(block["n_animals"].iloc[0]),
+            ),
             (index, 1.0),
             textcoords="offset points",
             xytext=(0, 3),
@@ -727,7 +920,7 @@ def strategy_figure(distribution: pd.DataFrame) -> Figure | None:
             fontsize=8,
         )
     ax.set_xticks(range(len(labels)), labels, fontsize=8)
-    ax.set_ylim(0, 1.12)
+    ax.set_ylim(0, 1.18)
     ax.set_ylabel(_("Fraction of trials"))
     ax.set_title(_("Search strategy by group and day"), fontsize=11)
     ax.legend(fontsize=8, loc="upper left", bbox_to_anchor=(1.01, 1.0))
@@ -806,6 +999,10 @@ def _curve_cell(row: pd.Series, *, latency: bool) -> str:
         text += " " + _("[{censored}/{n} censored]").format(
             censored=int(row["n_censored"]), n=int(row["n_trials"])
         )
+    if row.get("n_from_entry", 0) > 0:
+        text += " " + _("[encounter from the entry: {count}/{n}]").format(
+            count=int(row["n_from_entry"]), n=int(row["n_trials"])
+        )
     return text
 
 
@@ -876,11 +1073,11 @@ def _render_strategy_table(document: DocxDocument, distribution: pd.DataFrame) -
         cells = table.add_row().cells
         cells[0].text = str(group)
         cells[1].text = _day_text(day)
-        cells[2].text = str(int(block["n_trials"].iloc[0]))
         cells[3].text = str(int(block["n_animals"].iloc[0]))
+        cells[2].text = str(int(block["n_trials_total"].iloc[0]))
         for position, strategy in enumerate(STRATEGIES, start=4):
             row = block[block["strategy"] == strategy].iloc[0]
-            cells[position].text = f"{int(row['n'])} ({100.0 * float(row['fraction']):.0f}%)"
+            cells[position].text = f"{int(row['n_trials'])} ({100.0 * float(row['fraction']):.0f}%)"
 
 
 def _render_probe_table(document: DocxDocument, probe: pd.DataFrame) -> None:
@@ -920,27 +1117,57 @@ def render_barnes_aggregates(
 
     Nothing is written for a generic frame. For a Barnes frame the section is always
     written (a Barnes project with no computed trial says so), so a reader never has to
-    guess whether the aggregates were skipped. A frame holding version-1 trials says
-    so first (:func:`metrics_version_note`).
+    guess whether the aggregates were skipped. Its notes come first
+    (:func:`aggregate_notes`). A failure leaves the heading and the "unavailable"
+    line: the rest of the document is still written.
     """
     if not is_barnes_frame(df):
         return False
+    document.add_heading(_("Barnes Maze Results"), level=2)
+    try:
+        _render_barnes_body(
+            document,
+            df,
+            group_col=group_col,
+            day_col=day_col,
+            subject_col=subject_col,
+            trial_col=trial_col,
+            with_figures=with_figures,
+        )
+    # except Exception justified: a Barnes-only failure must cost the Barnes section,
+    # never the generic report around it (logged with its traceback, said in place).
+    except Exception as error:
+        log.error("barnes_aggregates.section_failed", error=str(error), exc_info=True)
+        document.add_paragraph(barnes_unavailable_text(error))
+    return True
+
+
+def _render_barnes_body(
+    document: DocxDocument,
+    df: pd.DataFrame,
+    *,
+    group_col: str,
+    day_col: str | None,
+    subject_col: str | None,
+    trial_col: str,
+    with_figures: bool,
+) -> None:
     columns: dict[str, Any] = {
         "group_col": group_col,
         "subject_col": subject_col,
         "trial_col": trial_col,
     }
-    document.add_heading(_("Barnes Maze Results"), level=2)
-    note = metrics_version_note(df)
-    if note is not None:
-        document.add_paragraph(note)
+    # Every table first: a failure then writes nothing half-way.
+    notes = aggregate_notes(df, day_col=day_col, **columns)
     curves = learning_curves(df, day_col=day_col, **columns)
     trial_curves = trial_learning_curves(df, day_col=day_col, **columns)
     strategies = strategy_distribution(df, day_col=day_col, **columns)
     probes = probe_comparison(df, **columns)
+    for _topic, text in notes:
+        document.add_paragraph(text)
     if curves.empty and strategies.empty and probes.empty:
         document.add_paragraph(_("No Barnes trial with computed metrics is in this report."))
-        return True
+        return
 
     if not curves.empty:
         document.add_heading(_("Learning curves"), level=3)
@@ -969,6 +1196,13 @@ def render_barnes_aggregates(
             _add_figure(document, learning_curve_figure(trial_curves))
     if not strategies.empty:
         document.add_heading(_("Search strategy"), level=3)
+        document.add_paragraph(
+            _(
+                "Training trials with a strategy, per group and day. Unlike the curves, "
+                "these counts are TRIALS (a strategy belongs to a trial); the Animals "
+                "column says how many animals they come from."
+            )
+        )
         _render_strategy_table(document, strategies)
         if with_figures:
             _add_figure(document, strategy_figure(strategies), width=5.5)
@@ -977,7 +1211,6 @@ def render_barnes_aggregates(
         _render_probe_table(document, probes)
         if with_figures:
             _add_figure(document, probe_figure(probes), width=5.5)
-    return True
 
 
 def render_barnes_per_animal(
