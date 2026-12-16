@@ -9684,6 +9684,74 @@ _load_registry()"
         find: "        video_paths = self._collect_descendant_video_paths(item_id)\n        if not video_paths:\n            return\n        self._assets.reset_analysis_data_for_videos("
         replace: "        video_paths = self._collect_descendant_video_paths(item_id)\n        self._assets.reset_analysis_data_for_videos("
 
+  overview_trial_nodes:
+    source: src/zebtrack/ui/components/validation_manager.py
+    tests:
+      - tests/ui/components/test_trial_project_views.py
+    mutations:
+      - id: trial-takes-every-video
+        description: "cada tentativa do resumo passa a listar os videos de todas as tentativas"
+        find: '"video_ids": trial_video_ids[trial],'
+        replace: '"video_ids": [vid for ids in trial_video_ids.values() for vid in ids],'
+      - id: trial-status-counts-all-videos
+        description: "o status de uma tentativa passa a contar os videos do sujeito inteiro"
+        find: "                        for entry in trial_entries[trial]\n"
+        replace: "                        for entry in [e for es in trial_entries.values() for e in es]\n"
+      - id: trials-listed-without-trials
+        description: "um sujeito de projeto sem tentativas passa a carregar uma lista de tentativas vazia"
+        find: "                    if trial_entries:\n"
+        replace: "                    if True:\n"
+      - id: trial-label-without-its-title
+        description: "o no da tentativa perde o titulo Tentativa N"
+        find: '"label": f"🔁 {trial_view.trial_title(trial)}",'
+        replace: '"label": f"🔁 {trial}",'
+      - id: trial-video-not-grouped
+        description: "o video com tentativa deixa de ser entregue a ela"
+        find: "                        if entry_trial is not None:\n                            trial_video_ids"
+        replace: "                        if entry_trial is None:\n                            trial_video_ids"
+  overview_widget_trial_nodes:
+    source: src/zebtrack/ui/components/project_overview.py
+    tests:
+      - tests/ui/components/test_project_overview.py
+    mutations:
+      - id: trial-video-stays-under-subject
+        description: "o video de uma tentativa fica na linha do sujeito em vez de na da tentativa"
+        find: "self._add_video_item(videos_by_id[video_id], trial_iid)"
+        replace: "self._add_video_item(videos_by_id[video_id], subject_id)"
+      - id: trial-video-listed-twice
+        description: "o video de uma tentativa tambem aparece solto sob o sujeito"
+        find: '                        if video["id"] not in in_a_trial:'
+        replace: "                        if True:"
+      - id: trial-row-without-its-label
+        description: "a linha da tentativa perde o titulo"
+        find: '                            text=trial["label"],'
+        replace: '                            text=str(trial["id"]),'
+      - id: trial-row-without-its-status
+        description: "a linha da tentativa perde o status e os dados"
+        find: '                            values=(trial.get("status", ""), trial.get("data", "")),'
+        replace: '                            values=("", ""),'
+  selector_tree_trial_level:
+    source: src/zebtrack/ui/components/project_views/video_selector_tree_manager.py
+    tests:
+      - tests/ui/components/test_trial_project_views.py
+    mutations:
+      - id: selector-trial-row-tagged-as-subject
+        description: "a linha da tentativa passa a ser etiquetada como sujeito (menu de excluir do nivel errado)"
+        find: '                            tags=("trial", _group_id, day_id, subject_id, str(trial)),'
+        replace: '                            tags=("subject", _group_id, day_id, subject_id),'
+      - id: selector-trial-badge-needs-any-video
+        description: "uma tentativa acende o status quando UM video o tem, nao todos"
+        find: "            if videos and all(video.get(flag) for video in videos):"
+        replace: "            if videos and any(video.get(flag) for video in videos):"
+      - id: selector-trials-in-file-order
+        description: "as tentativas seguem a ordem dos arquivos e nao o numero"
+        find: "                    for trial in sorted(by_trial):"
+        replace: "                    for trial in by_trial:"
+      - id: selector-video-without-trial-dropped
+        description: "o video sem tentativa deixa de ser tratado como tal"
+        find: "                        if trial is None:\n                            untried.append(video_entry)"
+        replace: "                        if trial is not None:\n                            untried.append(video_entry)"
+
   # --- TASK-089 S2 ---
   wizard_trial_pattern_combination:
     source: src/zebtrack/ui/wizard/models.py

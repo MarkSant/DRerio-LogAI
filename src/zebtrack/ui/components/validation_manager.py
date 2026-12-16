@@ -191,6 +191,10 @@ class ValidationManager:
 
                     # Prepare videos list for this subject
                     videos_list = []
+                    # The Trial level (empty without trials): which video ids and entries
+                    # belong to each trial, so the widget can hang them under its node.
+                    trial_video_ids: dict[int, list[str]] = {}
+                    trial_entries: dict[int, list[dict]] = {}
                     for entry in sorted(
                         entries,
                         key=self._trial_then_filename,
@@ -242,15 +246,22 @@ class ValidationManager:
                         if path:
                             self.gui._overview_video_index[path] = dict(entry)
 
-                    subjects_list.append(
-                        {
-                            "id": subject_id,
-                            "label": term("subject.label", animal, label=subject_label),
-                            "status": subj_status,
-                            "data": subj_data,
-                            "videos": videos_list,
-                        }
-                    )
+                        if entry_trial is not None:
+                            trial_video_ids.setdefault(entry_trial, []).append(video_id)
+                            trial_entries.setdefault(entry_trial, []).append(entry)
+
+                    subject_node: dict[str, Any] = {
+                        "id": subject_id,
+                        "label": term("subject.label", animal, label=subject_label),
+                        "status": subj_status,
+                        "data": subj_data,
+                        "videos": videos_list,
+                    }
+                    if trial_entries:
+                        subject_node["trials"] = self._overview_trial_nodes(
+                            trial_entries, trial_video_ids
+                        )
+                    subjects_list.append(subject_node)
 
                 partial_reports = []
                 project_path = getattr(self.gui.controller.project_manager, "project_path", None)
@@ -594,6 +605,34 @@ class ValidationManager:
         if isinstance(project_data, Mapping) and trial_policy.trials_enabled(project_data):
             return project_data
         return None
+
+    def _overview_trial_nodes(
+        self,
+        trial_entries: dict[int, list[dict]],
+        trial_video_ids: dict[int, list[str]],
+    ) -> list[dict[str, Any]]:
+        """One overview node per trial of a subject, in numeric order.
+
+        ``video_ids`` points into the subject's flat ``videos`` list (which stays whole,
+        so a reader that knows nothing of trials still sees every video); the widget
+        uses it to hang each video under its trial. A subject in a project without
+        trials never reaches this method.
+        """
+        return [
+            {
+                "id": trial,
+                "label": f"🔁 {trial_view.trial_title(trial)}",
+                "status": self.format_status_summary(
+                    Counter(
+                        (str(entry.get("status") or "pending")).strip().lower()
+                        for entry in trial_entries[trial]
+                    )
+                ),
+                "data": self.summarize_batch_data(trial_entries[trial]),
+                "video_ids": trial_video_ids[trial],
+            }
+            for trial in sorted(trial_entries)
+        ]
 
     def _with_trial_progress(
         self, status: str, entries: list[dict], project_data: Mapping[str, Any] | None

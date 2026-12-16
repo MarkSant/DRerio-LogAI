@@ -643,3 +643,85 @@ def test_tree_allows_multiple_selection(overview_widget):
     overview_widget.project_overview_tree.selection_set("V1", "V2")
 
     assert overview_widget.resolve_selected_video_paths() == ["/path/a.mp4", "/path/b.mp4"]
+
+
+def _trial_snapshot(*, with_trials: bool) -> list[dict]:
+    """One subject with three videos; ``with_trials`` hangs them under three trials."""
+    videos = [
+        {
+            "id": f"video_C:/lab/GC1-{n}.mp4",
+            "display_name": f"🎬 GC1-{n}.mp4",
+            "status": "done",
+            "data_badges": "T",
+            "path": f"C:/lab/GC1-{n}.mp4",
+        }
+        for n in (1, 2, 3)
+    ]
+    subject: dict = {"id": "1", "label": "🐟 1", "status": "s", "data": "d", "videos": videos}
+    if with_trials:
+        subject["trials"] = [
+            {
+                "id": n,
+                "label": f"🔁 Trial {n}",
+                "status": f"trial-{n}",
+                "data": f"data-{n}",
+                "video_ids": [videos[n - 1]["id"]],
+            }
+            for n in (1, 2, 3)
+        ]
+    day = {"id": "Dia_1", "title": "Dia 1", "status": "", "data": "", "subjects": [subject]}
+    return [{"id": "GC", "display": "GC", "days": [day]}]
+
+
+class TestTrialLevel:
+    """Group > Day > Subject > Trial > video, only when the subject has trials."""
+
+    @staticmethod
+    def _subject_iid(widget):
+        return "subject_GC_Dia_1_1"
+
+    def test_each_trial_is_a_node_under_the_subject_holding_its_video(self, overview_widget):
+        overview_widget.update_tree(_trial_snapshot(with_trials=True))
+        tree = overview_widget.project_overview_tree
+
+        trials = tree.get_children(self._subject_iid(overview_widget))
+
+        assert [tree.item(t, "text") for t in trials] == ["🔁 Trial 1", "🔁 Trial 2", "🔁 Trial 3"]
+        assert tree.item(trials[1], "values") == ("trial-2", "data-2")
+        assert [tree.item(v, "text") for v in tree.get_children(trials[1])] == ["🎬 GC1-2.mp4"]
+
+    def test_a_video_under_a_trial_still_resolves_to_its_path(self, overview_widget):
+        overview_widget.update_tree(_trial_snapshot(with_trials=True))
+        tree = overview_widget.project_overview_tree
+        trial = tree.get_children(self._subject_iid(overview_widget))[2]
+        (video,) = tree.get_children(trial)
+
+        tree.selection_set(video)
+
+        assert overview_widget.resolve_selected_video_paths() == ["C:/lab/GC1-3.mp4"]
+
+    def test_selecting_a_trial_resolves_to_its_videos_and_its_subjects_scope(self, overview_widget):
+        overview_widget.update_tree(_trial_snapshot(with_trials=True))
+        tree = overview_widget.project_overview_tree
+        trial = tree.get_children(self._subject_iid(overview_widget))[0]
+
+        tree.selection_set(trial)
+
+        assert overview_widget.resolve_selected_video_paths() == ["C:/lab/GC1-1.mp4"]
+        assert overview_widget.get_selected_scope() == {
+            "group": "GC",
+            "day": "Dia_1",
+            "subject": "1",
+        }
+
+    def test_without_trials_the_subject_holds_its_videos_directly(self, overview_widget):
+        overview_widget.update_tree(_trial_snapshot(with_trials=False))
+        tree = overview_widget.project_overview_tree
+
+        children = tree.get_children(self._subject_iid(overview_widget))
+
+        assert [tree.item(c, "text") for c in children] == [
+            "🎬 GC1-1.mp4",
+            "🎬 GC1-2.mp4",
+            "🎬 GC1-3.mp4",
+        ]

@@ -629,3 +629,155 @@ class TestTrialTreeInARealTreeview:
         )
 
         assert {meta["type"] for meta in store.values()} == {"group", "day", "subject", "video"}
+
+
+class TestOverviewSnapshotTrialLevel:
+    """The overview snapshot groups a subject's videos under their Trial."""
+
+    @staticmethod
+    def _subject(videos, project_data):
+        pm = _ProjectManager(videos, project_data)
+        result = ValidationManager(_gui(pm)).prepare_overview_hierarchy_for_widget(videos)
+        return result["groups"][0]["days"][0]["subjects"][0]
+
+    def test_a_subject_lists_one_node_per_trial_in_numeric_order(self):
+        videos = [_video(f"GC1-{t}.mp4") for t in (10, 2, 1)]
+
+        subject = self._subject(videos, TRIALS)
+
+        assert [t["id"] for t in subject["trials"]] == [1, 2, 10]
+        assert [t["label"] for t in subject["trials"]] == [
+            "🔁 Trial 1",
+            "🔁 Trial 2",
+            "🔁 Trial 10",
+        ]
+
+    def test_a_trial_names_the_ids_of_its_own_videos(self):
+        videos = [_video(f"GC1-{t}.mp4") for t in (1, 2, 3)]
+
+        subject = self._subject(videos, TRIALS)
+
+        by_id = {v["id"]: v["path"] for v in subject["videos"]}
+        assert [by_id[i] for t in subject["trials"] for i in t["video_ids"]] == [
+            "C:/lab/GC1-1.mp4",
+            "C:/lab/GC1-2.mp4",
+            "C:/lab/GC1-3.mp4",
+        ]
+        assert [len(t["video_ids"]) for t in subject["trials"]] == [1, 1, 1]
+
+    def test_two_videos_of_one_trial_share_its_node(self):
+        videos = [_video("a.mp4", trial=2), _video("b.mp4", trial=2), _video("c.mp4", trial=1)]
+
+        subject = self._subject(videos, TRIALS)
+
+        assert [(t["id"], len(t["video_ids"])) for t in subject["trials"]] == [(1, 1), (2, 2)]
+
+    def test_the_flat_video_list_is_untouched_so_old_readers_still_work(self):
+        videos = [_video(f"GC1-{t}.mp4") for t in (1, 2)]
+
+        subject = self._subject(videos, TRIALS)
+
+        assert len(subject["videos"]) == 2
+
+    def test_a_trial_status_counts_only_its_own_videos(self):
+        videos = [_video("GC1-1.mp4", done=True), _video("GC1-2.mp4", done=False)]
+
+        subject = self._subject(videos, TRIALS)
+
+        first, second = subject["trials"]
+        assert first["status"] and second["status"]
+        assert first["status"] != second["status"]
+
+    def test_without_trials_a_subject_has_no_trial_list(self):
+        subject = self._subject([_video("A.mp4"), _video("B.mp4")], {})
+
+        assert "trials" not in subject
+        assert len(subject["videos"]) == 2
+
+
+class TestSelectorTreeTrialLevel:
+    """The Zones video selector nests Group > Day > Subject > Trial > video."""
+
+    @staticmethod
+    def _populated(tkinter_root, videos, project_data):
+        from tkinter import ttk
+
+        from zebtrack.ui.components.project_views.video_selector_tree_manager import (
+            VideoSelectorTreeManager,
+        )
+
+        tree = ttk.Treeview(tkinter_root, columns=("status", "filename"), show="tree headings")
+        pm = _ProjectManager(videos, project_data)
+        gui = _gui(pm)
+        gui.validation_manager = ValidationManager(gui)
+        gui.zone_controls = SimpleNamespace(video_selector_tree=tree)
+        VideoSelectorTreeManager(gui)._populate_video_selector_tree()
+        return tree
+
+    @staticmethod
+    def _subject_row(tree):
+        (group,) = tree.get_children("")
+        (day,) = tree.get_children(group)
+        return next(row for row in tree.get_children(day) if tree.item(row, "tags")[0] == "subject")
+
+    def test_a_subject_holds_its_trials_and_each_trial_its_video(self, tkinter_root):
+        tree = self._populated(tkinter_root, [_video(f"GC1-{t}.mp4") for t in (3, 1, 2)], TRIALS)
+
+        subject = self._subject_row(tree)
+        trials = tree.get_children(subject)
+
+        assert [tree.item(t, "text") for t in trials] == ["🔁 Trial 1", "🔁 Trial 2", "🔁 Trial 3"]
+        assert [tree.item(t, "tags") for t in trials] == [
+            ("trial", "GC", "Dia_1", "1", "1"),
+            ("trial", "GC", "Dia_1", "1", "2"),
+            ("trial", "GC", "Dia_1", "1", "3"),
+        ]
+        (video,) = tree.get_children(trials[1])
+        assert tree.item(video, "tags") == ("C:/lab/GC1-2.mp4",)
+        assert tree.item(video, "text") == "🎬 GC1-2.mp4"
+
+    def test_trials_follow_their_number_not_the_file_names(self, tkinter_root):
+        videos = [_video("a_second_take.mp4", trial=2), _video("b_first_take.mp4", trial=1)]
+        tree = self._populated(tkinter_root, videos, TRIALS)
+
+        trials = tree.get_children(self._subject_row(tree))
+
+        assert [tree.item(t, "text") for t in trials] == ["🔁 Trial 1", "🔁 Trial 2"]
+
+    def test_a_trial_row_is_not_a_video_and_has_no_delete_menu(self, tkinter_root):
+        from zebtrack.ui.components.zone_controls import ZoneControlsWidget
+
+        tree = self._populated(tkinter_root, [_video("GC1-1.mp4")], TRIALS)
+        trial = tree.get_children(self._subject_row(tree))[0]
+        probe = SimpleNamespace(
+            video_selector_tree=tree,
+            _HIERARCHY_TAG_PREFIXES=ZoneControlsWidget._HIERARCHY_TAG_PREFIXES,
+        )
+
+        assert ZoneControlsWidget._get_hierarchy_node_info(cast(Any, probe), trial) is None
+        assert ZoneControlsWidget._get_video_path_from_item(cast(Any, probe), trial) is None
+
+    def test_a_trial_lights_a_status_only_when_every_video_has_it(self, tkinter_root):
+        videos = [
+            _video("a.mp4", trial=1, done=True),
+            _video("b.mp4", trial=1, done=False),
+            _video("c.mp4", trial=2, done=True),
+        ]
+        tree = self._populated(tkinter_root, videos, TRIALS)
+
+        first, second = tree.get_children(self._subject_row(tree))
+
+        assert "T" not in tree.item(first, "values")[0]  # b.mp4 has no trajectory
+        assert "T" in tree.item(second, "values")[0]
+
+    def test_without_trials_the_subject_holds_its_videos_directly(self, tkinter_root):
+        tree = self._populated(tkinter_root, [_video("A.mp4"), _video("B.mp4")], {})
+
+        subject = self._subject_row(tree)
+
+        assert [tree.item(v, "text") for v in tree.get_children(subject)] == [
+            "🎬 A.mp4",
+            "🎬 B.mp4",
+        ]
+        for video in tree.get_children(subject):
+            assert tree.item(video, "tags")[0] not in {"trial", "subject"}

@@ -401,6 +401,20 @@ class ProjectOverviewWidget(BaseWidget):
 
         self.populate_tree_with_hierarchy(hierarchy_data, video_index)
 
+    def _add_video_item(self, video: dict, parent: str) -> None:
+        """Insert one video row under ``parent`` and remember the path behind its id."""
+        video_id = video["id"]
+        video_path = video.get("path", "")
+        if video_path:
+            self._iid_to_path[video_id] = video_path
+
+        self.add_tree_item(
+            item_id=video_id,
+            parent=parent,
+            text=video["display_name"],
+            values=(video["status"], video["data_badges"]),
+        )
+
     def populate_tree_with_hierarchy(self, hierarchy_data: dict, video_index: dict) -> None:
         """
         Populate the tree with pre-formatted hierarchy data.
@@ -433,6 +447,15 @@ class ProjectOverviewWidget(BaseWidget):
                                                     'status': str,
                                                     'data_badges': str,
                                                     'path': str (optional)
+                                                }
+                                            ],
+                                            'trials': [   # optional: only with trials
+                                                {
+                                                    'id': int,
+                                                    'label': str,
+                                                    'status': str,
+                                                    'data': str,
+                                                    'video_ids': [str]  # ids in 'videos'
                                                 }
                                             ]
                                         }
@@ -515,19 +538,28 @@ class ProjectOverviewWidget(BaseWidget):
                         "subject": subject["id"],
                     }
 
-                    # Add videos
+                    # Add videos: the ones no trial claims hang from the subject, as
+                    # they always did; each trial (only in a project with trials) is a
+                    # node of its own under the subject and holds its videos. A trial
+                    # row has no scope of its own: like a video, it resolves to its
+                    # subject's.
+                    trials = subject.get("trials") or []
+                    in_a_trial = {vid for trial in trials for vid in trial["video_ids"]}
+                    videos_by_id = {video["id"]: video for video in subject.get("videos", [])}
                     for video in subject.get("videos", []):
-                        video_id = video["id"]
-                        video_path = video.get("path", "")
-                        if video_path:
-                            self._iid_to_path[video_id] = video_path
+                        if video["id"] not in in_a_trial:
+                            self._add_video_item(video, subject_id)
 
+                    for trial in trials:
+                        trial_iid = f"trial_{group['id']}_{day['id']}_{subject['id']}_{trial['id']}"
                         self.add_tree_item(
-                            item_id=video_id,
+                            item_id=trial_iid,
                             parent=subject_id,
-                            text=video["display_name"],
-                            values=(video["status"], video["data_badges"]),
+                            text=trial["label"],
+                            values=(trial.get("status", ""), trial.get("data", "")),
                         )
+                        for video_id in trial["video_ids"]:
+                            self._add_video_item(videos_by_id[video_id], trial_iid)
 
                 partial_reports = day.get("partial_reports", [])
                 if partial_reports:
