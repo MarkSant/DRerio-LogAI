@@ -10,6 +10,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from pydantic import ValidationError
+
 from zebtrack.analysis.protocols.barnes.contract import (
     ASSISTANT_ID,
     TARGET_ROI,
@@ -20,11 +22,16 @@ from zebtrack.analysis.protocols.barnes.contract import (
 from zebtrack.analysis.protocols.barnes.metrics import compute_barnes_metrics
 from zebtrack.analysis.protocols.base import GenericReportSection, ProtocolSpec
 from zebtrack.core.conditions.model import WindowSpec
-from zebtrack.core.conditions.presets import barnes_maze_preset_v2
+from zebtrack.core.conditions.presets import (
+    barnes_maze_preset,
+    barnes_maze_preset_v1_arguments,
+    barnes_maze_preset_v2,
+    barnes_maze_preset_v2_arguments,
+)
 from zebtrack.core.services.experiment_profile import ProtocolId
 from zebtrack.i18n import _
 
-__all__ = ["BARNES_SPEC", "barnes_window_preset"]
+__all__ = ["BARNES_SPEC", "barnes_window_preset", "barnes_window_with_ceiling"]
 
 
 def _display_name() -> str:
@@ -61,6 +68,34 @@ def barnes_window_preset(
         entry_absent_s=params.entry_absent_s,
         entry_min_reference_frames=params.entry_min_reference_frames,
     )
+
+
+def barnes_window_with_ceiling(
+    window: Mapping[str, Any] | None, max_s: float
+) -> dict[str, Any] | None:
+    """A stored analysis window rebuilt with the trial ceiling ``max_s``, as stored JSON.
+
+    Only a window that is still a Barnes preset exactly as applied (v1 or v2)
+    follows the ceiling; everything else it had (release hold, burrow ROI, entry
+    thresholds, the v1 absence line) is kept, and a v1 window stays v1. ``None``
+    — leave the window alone — for no window, an edited or foreign one, or a
+    ceiling that is not positive.
+    """
+    if not window or not max_s > 0:
+        return None
+    try:
+        spec = WindowSpec.model_validate(dict(window))
+    except (TypeError, ValueError, ValidationError):
+        return None
+    v2 = barnes_maze_preset_v2_arguments(spec)
+    if v2 is not None:
+        rebuilt = barnes_maze_preset_v2(**{**v2, "max_s": max_s})
+    else:
+        v1 = barnes_maze_preset_v1_arguments(spec)
+        if v1 is None:
+            return None
+        rebuilt = barnes_maze_preset(**{**v1, "max_s": max_s})
+    return rebuilt.model_dump(mode="json", by_alias=True)
 
 
 def _window_preset(raw_params: Mapping[str, Any]) -> WindowSpec:

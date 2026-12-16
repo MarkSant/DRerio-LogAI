@@ -24,7 +24,10 @@ from zebtrack.analysis.protocols.barnes.contract import parse_barnes_params
 from zebtrack.core.services.experiment_profile import AnimalModel, ExperimentProfile, ProtocolId
 from zebtrack.core.services.wizard_service import WizardService
 from zebtrack.i18n import _
-from zebtrack.ui.components.behavioral_config_widget import BehavioralConfigWidget
+from zebtrack.ui.components.behavioral_config_widget import (
+    MAX_TRIAL_CEILING_LIMIT_S,
+    BehavioralConfigWidget,
+)
 from zebtrack.ui.terminology import term
 from zebtrack.ui.wizard.base import WizardStep
 from zebtrack.ui.wizard.enums import ProjectType, WizardStepID
@@ -436,6 +439,16 @@ class CalibrationStep(WizardStep):
             data = self.get_data()
             if self._is_barnes() and not 0 < float(data["aquarium_width_cm"]):
                 return (False, _("The table diameter must be greater than zero."))
+            if self._is_barnes() and self.behavioral_config_widget is not None:
+                ceiling = self.behavioral_config_widget.trial_ceiling_s()
+                if ceiling is None or ceiling > MAX_TRIAL_CEILING_LIMIT_S:
+                    return (
+                        False,
+                        _(
+                            "The Barnes trial ceiling must be greater than 0 and at most "
+                            "{maximum} s"
+                        ).format(maximum=format(MAX_TRIAL_CEILING_LIMIT_S, "g")),
+                    )
             is_valid, error_msg = WizardService.validate_basic_calibration(data)
 
             return (is_valid, error_msg)
@@ -477,8 +490,30 @@ class CalibrationStep(WizardStep):
         # Add behavioral analysis configuration
         if self.behavioral_config_widget:
             data["behavioral_analysis"] = self.behavioral_config_widget.get_values()
+            if self._is_barnes():
+                window = self._window_with_trial_ceiling()
+                if window is not None:
+                    data["analysis_window"] = window
 
         return data
+
+    def _window_with_trial_ceiling(self) -> dict[str, Any] | None:
+        """The wizard's Barnes window re-applied with the trial ceiling of the field.
+
+        ``None`` (leave the window alone) when the ceiling is unreadable, the window
+        already has it, or the window is not a Barnes preset exactly as applied:
+        one the researcher edited stays theirs.
+        """
+        # The spec pulls in the metrics (numpy/pandas): only a Barnes project pays it.
+        from zebtrack.analysis.protocols.barnes.spec import barnes_window_with_ceiling
+
+        widget = self.behavioral_config_widget
+        ceiling = widget.trial_ceiling_s() if widget is not None else None
+        if ceiling is None:
+            return None
+        current = self.wizard_data.get("analysis_window")
+        window = barnes_window_with_ceiling(current, ceiling)
+        return None if window is None or window == current else window
 
     def set_data(self, data: dict[str, Any]) -> None:
         """

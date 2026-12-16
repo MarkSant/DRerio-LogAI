@@ -568,6 +568,83 @@ class TestCalibrationStepBarnesProfile:
         assert _need(step._table_row).winfo_manager()
         assert step.table_diameter_var.get() == 120.0
 
+    # TASK-089 S6: the trial ceiling re-applies the Barnes window preset
+
+    @staticmethod
+    def _window(spec: Any) -> dict[str, Any]:
+        return spec.model_dump(mode="json", by_alias=True)
+
+    def test_the_trial_ceiling_field_starts_on_the_projects_value(self):
+        step = self._step(
+            {
+                "behavioral_analysis": {
+                    "protocol": "barnes",
+                    "protocol_params": {"barnes": {"max_trial_s": 180.0}},
+                }
+            }
+        )
+
+        assert _need(step.behavioral_config_widget).trial_ceiling_s() == 180.0
+
+    def test_a_new_ceiling_re_applies_the_barnes_window(self):
+        from zebtrack.core.conditions.presets import barnes_maze_preset_v2
+
+        step = self._step(self._barnes_data(analysis_window=self._window(barnes_maze_preset_v2())))
+        _need(step.behavioral_config_widget).trial_ceiling_var.set(180.0)
+
+        data = step.get_data()
+
+        assert data["analysis_window"] == self._window(barnes_maze_preset_v2(max_s=180.0))
+        assert data["behavioral_analysis"]["protocol_params"]["barnes"]["max_trial_s"] == 180.0
+
+    def test_an_unchanged_ceiling_leaves_the_window_out_of_the_data(self):
+        from zebtrack.core.conditions.presets import barnes_maze_preset_v2
+
+        step = self._step(self._barnes_data(analysis_window=self._window(barnes_maze_preset_v2())))
+
+        assert "analysis_window" not in step.get_data()
+
+    def test_an_edited_window_is_left_alone(self):
+        from zebtrack.core.conditions.presets import barnes_maze_preset_v2
+
+        edited = barnes_maze_preset_v2().model_copy(update={"on_stop": "end_session"})
+        step = self._step(self._barnes_data(analysis_window=self._window(edited)))
+        _need(step.behavioral_config_widget).trial_ceiling_var.set(180.0)
+
+        assert "analysis_window" not in step.get_data()
+
+    def test_a_project_without_a_window_gets_none(self):
+        step = self._step(self._barnes_data())
+        _need(step.behavioral_config_widget).trial_ceiling_var.set(180.0)
+
+        assert "analysis_window" not in step.get_data()
+
+    def test_a_generic_project_never_touches_the_window(self):
+        from zebtrack.core.conditions.presets import barnes_maze_preset_v2
+
+        step = self._step({"analysis_window": self._window(barnes_maze_preset_v2())})
+        _need(step.behavioral_config_widget).trial_ceiling_var.set(180.0)
+
+        assert "analysis_window" not in step.get_data()
+
+    def test_a_ceiling_out_of_range_is_refused(self):
+        step = self._step(self._barnes_data())
+        _need(step.behavioral_config_widget).trial_ceiling_var.set(0.0)
+
+        valid, message = step.validate()
+
+        assert valid is False
+        assert message == "The Barnes trial ceiling must be greater than 0 and at most 3600 s"
+        assert "analysis_window" not in step.get_data()
+
+    def test_the_ceiling_limit_passes(self):
+        step = self._step(self._barnes_data())
+        _need(step.behavioral_config_widget).trial_ceiling_var.set(3600.0)
+
+        assert step.validate() == (True, "")
+        _need(step.behavioral_config_widget).trial_ceiling_var.set(3601.0)
+        assert step.validate()[0] is False
+
 
 @pytest.mark.gui
 class TestWizardProfileEndToEnd:

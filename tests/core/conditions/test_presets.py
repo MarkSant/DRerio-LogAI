@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 from pydantic import ValidationError
@@ -42,6 +43,7 @@ from zebtrack.core.conditions.presets import (
     barnes_maze_preset,
     barnes_maze_preset_v1_arguments,
     barnes_maze_preset_v2,
+    barnes_maze_preset_v2_arguments,
     external_trigger_preset,
 )
 
@@ -425,6 +427,74 @@ class TestBarnesV1Arguments:
 
         for spec in (no_ceiling, frame_absence, frame_start, bad_burrow):
             assert barnes_maze_preset_v1_arguments(spec) is None
+
+
+_V2_ARGUMENTS: dict[str, Any] = {
+    "k_frames": 7,
+    "max_s": 180.0,
+    "burrow_roi": "Toca",
+    "entry_min_cover": 0.6,
+    "entry_max_visible_fraction": 0.3,
+    "entry_hold_s": 0.75,
+    "entry_absent_s": 2.5,
+    "entry_min_reference_frames": 12,
+}
+
+
+class TestBarnesMazePresetV2Arguments:
+    """The reader a trial-ceiling change uses to rebuild a v2 window (TASK-089 S6)."""
+
+    def test_round_trips_every_argument(self) -> None:
+        preset = barnes_maze_preset_v2(**_V2_ARGUMENTS)
+
+        assert barnes_maze_preset_v2_arguments(preset) == _V2_ARGUMENTS
+
+    def test_round_trips_the_defaults(self) -> None:
+        arguments = barnes_maze_preset_v2_arguments(barnes_maze_preset_v2())
+
+        assert arguments is not None
+        assert barnes_maze_preset_v2(**arguments) == barnes_maze_preset_v2()
+        assert arguments["max_s"] == 240.0
+        assert arguments["burrow_roi"] == BARNES_BURROW_ROI
+
+    def test_v1_none_and_other_specs_are_not_v2(self) -> None:
+        assert barnes_maze_preset_v2_arguments(None) is None
+        assert barnes_maze_preset_v2_arguments(barnes_maze_preset()) is None
+        assert barnes_maze_preset_v2_arguments(external_trigger_preset()) is None
+        assert barnes_maze_preset_v2_arguments(WindowSpec()) is None
+
+    def test_an_edited_v2_is_not_recognised(self) -> None:
+        preset = barnes_maze_preset_v2(**_V2_ARGUMENTS)
+        assert isinstance(preset.stop, FirstOf)
+        end, entry, ceiling = preset.stop.children
+        assert isinstance(entry, BurrowEntry)
+        with_gap = entry.model_copy(update={"max_gap_s": 1.0})
+        regap = preset.model_copy(update={"stop": FirstOf(children=(end, with_gap, ceiling))})
+        swapped = preset.model_copy(update={"stop": FirstOf(children=(end, ceiling, entry))})
+        no_end = preset.model_copy(
+            update={"stop": FirstOf(children=(Delay(after="start", seconds=5.0), entry, ceiling))}
+        )
+        ends_session = preset.model_copy(update={"on_stop": "end_session"})
+
+        for spec in (regap, swapped, no_end, ends_session):
+            assert barnes_maze_preset_v2_arguments(spec) is None
+
+    def test_a_frame_held_entry_or_a_seconds_held_start_is_not_v2(self) -> None:
+        preset = barnes_maze_preset_v2()
+        assert isinstance(preset.stop, FirstOf)
+        end, entry, ceiling = preset.stop.children
+        assert isinstance(entry, BurrowEntry)
+        frame_entry = entry.model_copy(update={"hold": Hold(frames=3)})
+        by_frames = preset.model_copy(
+            update={"stop": FirstOf(children=(end, frame_entry, ceiling))}
+        )
+        by_seconds = preset.model_copy(
+            update={"start": Persist(level=_absent_rat(), hold=Hold(seconds=1.0))}
+        )
+        no_start = WindowSpec(stop=preset.stop)
+
+        for spec in (by_frames, by_seconds, no_start):
+            assert barnes_maze_preset_v2_arguments(spec) is None
 
 
 def _absent_rat() -> ClassPresence:
