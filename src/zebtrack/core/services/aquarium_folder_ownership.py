@@ -68,8 +68,10 @@ KNOWN_SUFFIXES: tuple[str, ...] = ("_summary", "_report", "_anchor")
 
 _EXTENSION = r"\.[A-Za-z0-9]+"
 _KNOWN_TAIL = "(?:" + "|".join(KNOWN_SUFFIXES) + ")?" + _EXTENSION
-#: ``4_Relatorio_<stem>_aq<N>_<group>_<subject>_Dia<d>[_Tentativa<t>].<ext>``.
-_REPORT_TAIL = rf"_.+_Dia\d+(?:_Tentativa\d+)?{_EXTENSION}"
+#: ``4_Relatorio_<stem>_aq<N>_<group>_<subject>_Dia<d>[_Tentativa<t>].<ext>``. The group
+#: never starts like ``aq<N>_``: ``VID`` followed by ``_aq1_aq1_G_S_Dia1`` is the report
+#: of the video ``VID_aq1``, not a group of ``VID``'s.
+_REPORT_TAIL = rf"_(?!aq\d+_|aquarium_\d+_).+_Dia\d+(?:_Tentativa\d+)?{_EXTENSION}"
 _REPORT_PREFIX = "4_Relatorio_"
 
 

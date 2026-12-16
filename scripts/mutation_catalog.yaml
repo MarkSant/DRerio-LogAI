@@ -9495,8 +9495,12 @@ _load_registry()"
         replace: "{which}(?:[._].*)?{bare}"
       - id: report-tail-wide
         description: "o relatorio por aquario deixa de exigir _Dia<d>"
-        find: '_REPORT_TAIL = rf"_.+_Dia\d+(?:_Tentativa\d+)?{_EXTENSION}"'
+        find: '_REPORT_TAIL = rf"_(?!aq\d+_|aquarium_\d+_).+_Dia\d+(?:_Tentativa\d+)?{_EXTENSION}"'
         replace: '_REPORT_TAIL = rf"_.+{_EXTENSION}"'
+      - id: report-tail-claims-longer-stem
+        description: "um relatorio de VID_aq1 volta a ser reclamado por VID"
+        find: '_REPORT_TAIL = rf"_(?!aq\d+_|aquarium_\d+_).+_Dia'
+        replace: '_REPORT_TAIL = rf"_.+_Dia'
       - id: report-naming-on-any-prefix
         description: "a nomeacao do relatorio passa a valer para qualquer prefixo"
         find: "|{report}{stem}{which}{_REPORT_TAIL}"

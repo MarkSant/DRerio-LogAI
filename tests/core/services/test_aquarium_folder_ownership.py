@@ -221,6 +221,9 @@ class TestKnownSuffixesOnly:
             "3_CoordMovimento_vid_aquarium_1_aq1.parquet",
             "4_Relatorio_vid_aq1_aq1.docx",
             "3_CoordMovimento_vid_aq1_x.parquet",
+            "4_Relatorio_vid_aq1_aq1_G_S1_Dia1.docx",
+            "4_Relatorio_vid_aq1_aq2_G_S1_Dia1_Tentativa2.xlsx",
+            "4_Relatorio_vid_aq1_aquarium_1_G_S1_Dia1.docx",
             "vid_aq1_extra.parquet",
             "3_CoordMovimento_vid_aq1.parquet.bak",
             "3_CoordMovimento_vid_aq1",
@@ -251,6 +254,17 @@ class TestKnownSuffixesOnly:
     def test_what_the_writers_produce_is_claimed(self, name):
         assert own_video_output("/in/vid.mp4").fullmatch(name)
         assert own_video_output("/in/vid.mp4", aquarium_id=0).fullmatch(name)
+
+    def test_the_longer_stems_own_report_is_claimed_by_it(self):
+        own = own_video_output("/in/vid_aq1.mp4")
+
+        assert own.fullmatch("4_Relatorio_vid_aq1_aq1_G_S1_Dia1.docx")
+        assert own.fullmatch("4_Relatorio_vid_aq1_aq1_G_S1_Dia1_Tentativa2.xlsx")
+
+    def test_a_group_may_start_with_the_letters_aq(self):
+        own = own_video_output("/in/vid.mp4")
+
+        assert own.fullmatch("4_Relatorio_vid_aq1_Aquario_S1_Dia1.docx")
 
     def test_the_report_naming_belongs_to_the_report_prefix_only(self):
         own = own_video_output("/in/vid.mp4")
