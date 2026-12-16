@@ -9630,8 +9630,8 @@ _load_registry()"
         replace: "                pass"
       - id: failed-move-not-undone
         description: "um move que falha no meio deixa de devolver o que ja moveu"
-        find: "return error, self._undo_move(old_dir, new_dir, moved, current, created)"
-        replace: "return error, []"
+        find: "return (error, *self._undo_move(old_dir, new_dir, moved, current, created))"
+        replace: "return (error, [], None)"
       - id: failed-copy-left-behind
         description: "a copia que o move falho deixou no destino nao e removida"
         find: "        if os.path.lexists(os.path.join(old_dir, failed)) and os.path.lexists(leftover):"
@@ -9654,8 +9654,8 @@ _load_registry()"
         replace: "        if False:\n            return _("
       - id: failed-move-not-stayed
         description: "um aquario cujo move falhou deixa de entrar em stayed"
-        find: "                    error, stranded = failure\n                    stayed.append(aq_id)"
-        replace: "                    error, stranded = failure"
+        find: "                    error, stranded, partial = failure\n                    stayed.append(aq_id)"
+        replace: "                    error, stranded, partial = failure"
       - id: sibling-aquarium-never-shares
         description: "outro aquario do mesmo video na pasta deixa de limitar o que sai"
         find: "            key != aq_key\n"
@@ -9684,6 +9684,14 @@ _load_registry()"
         description: "o dia padrao do video deixa de ser 1"
         find: '"1" if key == "day" else ""'
         replace: '""'
+      - id: partial-copy-blamed-on-original
+        description: "a copia parcial que nao saiu passa a contar como arquivo preso"
+        find: "                partial = failed"
+        replace: "                stranded.append(failed)"
+      - id: partial-copy-unannounced
+        description: "a copia parcial deixa de ser citada no aviso"
+        find: "        if partial:\n            text +="
+        replace: "        if False:\n            text +="
       - id: foreign-target-allowed
         description: "mover para uma pasta com resultados de outro video deixa de ser recusado"
         find: 'return [], ("foreign", foreign)'

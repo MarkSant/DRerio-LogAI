@@ -17098,6 +17098,11 @@ msgstr "O aquário {number} de {video} permanece em '{old}': {files} pode(m) per
 msgid "Aquarium {number} of {video}: moving its files to '{new}' failed ({error}) and these could not be put back in '{old}': {files}. They are now in '{new}'; the rest of its files are in '{old}'. Move them back by hand. The group, subject and day you chose for it were not applied."
 msgstr "O aquário {number} de {video}: mover seus arquivos para '{new}' falhou ({error}) e estes não puderam ser devolvidos a '{old}': {files}. Eles estão agora em '{new}'; o restante dos arquivos está em '{old}'. Devolva-os à mão. O grupo, o sujeito e o dia escolhidos para ele não foram aplicados."
 
+#: src/zebtrack/coordinators/multi_aquarium_coordinator.py
+#, python-brace-format
+msgid "A partial copy of {file} was left in '{new}' and can be deleted: the original is intact in '{old}'."
+msgstr "Uma cópia parcial de {file} ficou em '{new}' e pode ser apagada: o original está intacto em '{old}'."
+
 #~ msgid "Detector parameters updated."
 #~ msgstr "Parâmetros do detector atualizados."
 

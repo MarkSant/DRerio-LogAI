@@ -1897,6 +1897,35 @@ class TestRelocationThatFailsHalfway:
         assert self.NAMES[1] in message and str(new_dir) in message and str(old_dir) in message
         assert "could not be put back" in message
 
+    def test_a_partial_copy_that_cannot_be_removed_is_never_blamed_on_the_original(
+        self, coordinator, tmp_path
+    ):
+        old_dir, new_dir, entry = self._aquarium(coordinator, tmp_path)
+        fails = {(os.path.normcase(str(old_dir)), self.NAMES[1])}
+
+        with (
+            patch(
+                "zebtrack.coordinators.multi_aquarium_coordinator.shutil.move",
+                side_effect=self._flaky(fails, leave_copy=True),
+            ),
+            patch(
+                "zebtrack.coordinators.multi_aquarium_coordinator.os.remove",
+                side_effect=PermissionError("held open"),
+            ),
+        ):
+            stayed, publish = self._relocate(coordinator, entry, tmp_path)
+
+        assert stayed == [0]
+        assert sorted(p.name for p in old_dir.iterdir()) == sorted(self.NAMES)
+        assert (old_dir / self.NAMES[1]).read_text() == self.NAMES[1]
+        assert [p.name for p in new_dir.iterdir()] == [self.NAMES[1]]
+        output = entry["multi_aquarium_outputs"]["0"]
+        assert output["results_dir"] == str(old_dir)
+        assert Path(output["parquet_files"]["trajectory"]) == old_dir / self.NAMES[1]
+        (message,) = self._warnings(publish)
+        assert "put back in" not in message and "Move them back" not in message
+        assert "partial copy" in message and self.NAMES[1] in message and "delete" in message
+
     def test_a_move_that_works_is_unchanged(self, coordinator, tmp_path):
         old_dir, new_dir, entry = self._aquarium(coordinator, tmp_path)
 

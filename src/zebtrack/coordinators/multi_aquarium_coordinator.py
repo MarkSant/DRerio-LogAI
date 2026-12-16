@@ -797,12 +797,18 @@ class MultiAquariumCoordinator(BaseCoordinator):
 
                 failure = self._move_files(old_results_dir, new_results_dir, to_move)
                 if failure is not None:
-                    error, stranded = failure
+                    error, stranded, partial = failure
                     stayed.append(aq_id)
                     self._adopt_stranded(output_info, new_results_dir, stranded)
                     refusals.append(
                         self._relocation_failure(
-                            video_path, aq_id, old_results_dir, new_results_dir, error, stranded
+                            video_path,
+                            aq_id,
+                            old_results_dir,
+                            new_results_dir,
+                            error,
+                            stranded,
+                            partial,
                         )
                     )
                     log.warning(
@@ -810,6 +816,7 @@ class MultiAquariumCoordinator(BaseCoordinator):
                         aq_id=aq_id,
                         error=str(error),
                         stranded=stranded,
+                        partial_copy=partial,
                     )
                     continue
 
@@ -978,14 +985,17 @@ class MultiAquariumCoordinator(BaseCoordinator):
 
     def _move_files(
         self, old_dir: Path | str, new_dir: Path | str, names: list[str]
-    ) -> tuple[OSError, list[str]] | None:
+    ) -> tuple[OSError, list[str], str | None] | None:
         """Move ``names`` from ``old_dir`` to ``new_dir``; on failure, undo it.
 
-        Returns ``None`` when everything moved, else ``(error, stranded)``: the file
-        that failed, whatever was moved before it is put back, and ``stranded`` lists
-        the names that could not be put back (they stay in ``new_dir``). The folders
-        this call created are removed again when they end up empty, so a retry starts
-        from the state before the move.
+        Returns ``None`` when everything moved, else ``(error, stranded, partial)``:
+        the error, the names that were moved and could not be put back (they stay in
+        ``new_dir``), and the name of a partial copy the failed move left in
+        ``new_dir`` that could not be deleted (``None`` if there is none). The file
+        that failed is NEVER stranded: its intact original is still in ``old_dir``.
+        Whatever was moved before it is put back, and the folders this call created
+        are removed again when they end up empty, so a retry starts from the state
+        before the move.
         """
         created = self._missing_ancestors(new_dir)
         os.makedirs(new_dir, exist_ok=True)
@@ -996,7 +1006,7 @@ class MultiAquariumCoordinator(BaseCoordinator):
                 shutil.move(os.path.join(old_dir, current), os.path.join(new_dir, current))
                 moved.append(current)
         except OSError as error:
-            return error, self._undo_move(old_dir, new_dir, moved, current, created)
+            return (error, *self._undo_move(old_dir, new_dir, moved, current, created))
         return None
 
     @staticmethod
@@ -1006,16 +1016,18 @@ class MultiAquariumCoordinator(BaseCoordinator):
         moved: list[str],
         failed: str,
         created: list[str],
-    ) -> list[str]:
-        """Put ``moved`` back in ``old_dir``; the names that could not go back."""
+    ) -> tuple[list[str], str | None]:
+        """Put ``moved`` back in ``old_dir``: ``(names that could not go back, partial copy)``."""
         stranded: list[str] = []
+        partial: str | None = None
         leftover = os.path.join(new_dir, failed)
         if os.path.lexists(os.path.join(old_dir, failed)) and os.path.lexists(leftover):
-            # shutil.move copies and then deletes the source: a locked source leaves a copy
+            # shutil.move copies and then deletes the source: a locked source leaves a
+            # partial copy, while the original is still intact in ``old_dir``
             try:
                 os.remove(leftover)
             except OSError:
-                stranded.append(failed)
+                partial = failed
         for name in reversed(moved):
             try:
                 shutil.move(os.path.join(new_dir, name), os.path.join(old_dir, name))
@@ -1026,7 +1038,7 @@ class MultiAquariumCoordinator(BaseCoordinator):
                 os.rmdir(folder)
             except OSError:
                 break
-        return sorted(stranded)
+        return sorted(stranded), partial
 
     @staticmethod
     def _adopt_stranded(output_info: dict, new_dir: Path | str, stranded: list[str]) -> None:
@@ -1045,8 +1057,28 @@ class MultiAquariumCoordinator(BaseCoordinator):
         new_dir: Path | str,
         error: OSError,
         stranded: list[str] | None = None,
+        partial: str | None = None,
     ) -> str:
         """The translated sentence for a relocation that could not be carried out."""
+        text = MultiAquariumCoordinator._relocation_failure_head(
+            video_path, aq_id, old_dir, new_dir, error, stranded
+        )
+        if partial:
+            text += " " + _(
+                "A partial copy of {file} was left in '{new}' and can be deleted: the "
+                "original is intact in '{old}'."
+            ).format(file=partial, new=new_dir, old=old_dir)
+        return text
+
+    @staticmethod
+    def _relocation_failure_head(
+        video_path: Path | str,
+        aq_id: int,
+        old_dir: Path | str,
+        new_dir: Path | str,
+        error: OSError,
+        stranded: list[str] | None,
+    ) -> str:
         if stranded:
             return _(
                 "Aquarium {number} of {video}: moving its files to '{new}' failed ({error}) "

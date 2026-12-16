@@ -14570,3 +14570,8 @@ msgstr ""
 #, python-brace-format
 msgid "Aquarium {number} of {video}: moving its files to '{new}' failed ({error}) and these could not be put back in '{old}': {files}. They are now in '{new}'; the rest of its files are in '{old}'. Move them back by hand. The group, subject and day you chose for it were not applied."
 msgstr ""
+
+#: src/zebtrack/coordinators/multi_aquarium_coordinator.py
+#, python-brace-format
+msgid "A partial copy of {file} was left in '{new}' and can be deleted: the original is intact in '{old}'."
+msgstr ""
