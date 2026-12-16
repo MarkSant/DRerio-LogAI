@@ -291,8 +291,11 @@ class TestThePreviewIsWhatTheProjectStores:
             ), row.path
         project_duplicates = trial_policy.duplicate_cells(_entries(pm), pm.project_data)
         if "group_pattern" not in patterns:
-            # The folder design has no subject: the stray file and its neighbours share cells.
-            assert len(overview.duplicates) == 4
+            # The folder design names no subject, so no video has a cell: no duplicate check,
+            # and every video is listed instead of passing silently.
+            assert overview.duplicates == {}
+            assert project_duplicates == {}
+            assert len(overview.undetected) == len(overview.rows) == 9
         assert {
             cell: sorted(Path(p).as_posix() for p in paths)
             for cell, paths in overview.duplicates.items()

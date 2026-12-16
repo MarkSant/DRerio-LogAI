@@ -9505,6 +9505,18 @@ _load_registry()"
         description: "a previa deixa de rodar o enriquecimento de desenho do projeto"
         find: "    if entries and design:\n"
         replace: "    if False:\n"
+      - id: duplicate-warning-shows-normalised-key
+        description: "o aviso de duplicatas mostra a chave normalizada (Dia_1) em vez do rotulo do usuario"
+        find: "        group, day, subject = overview.duplicate_labels.get(cell, cell[:3])\n"
+        replace: "        group, day, subject = cell[:3]\n"
+      - id: undetected-warning-hidden
+        description: "os videos sem desenho detectado deixam de ser avisados"
+        find: "    if not overview.undetected:\n        return []\n"
+        replace: "    if True:\n        return []\n"
+      - id: undetected-needs-every-field-missing
+        description: "um video so e listado se faltar grupo, dia E sujeito ao mesmo tempo"
+        find: "        row.path for row in rows if _NOT_DETECTED in (row.group, row.day, row.subject)\n"
+        replace: "        row.path\n        for row in rows\n        if row.group == _NOT_DETECTED and row.day == _NOT_DETECTED and row.subject == _NOT_DETECTED\n"
 
   wizard_aggregation_choices:
     source: src/zebtrack/ui/wizard/aggregation_choices.py
@@ -9647,6 +9659,11 @@ _load_registry()"
         description: "as escolhas nao seguem um modelo carregado depois do passo ja exibido"
         find: "        if declared and (not self._aggregation_visible() or held != self._loaded_aggregation):\n"
         replace: "        if declared and not self._aggregation_visible():\n"
+      - id: undetected-not-in-the-summary
+        description: "o resumo da confirmacao deixa de avisar dos videos sem desenho detectado"
+        find: "            + format_undetected_lines(overview)\n"
+        replace: ""
+
   project_workflow_public_enrichment:
     source: src/zebtrack/core/project/project_workflow_service.py
     tests:
@@ -10462,3 +10479,12 @@ _load_registry()"
         description: "os avisos saem colados, sem linha em branco entre eles"
         find: 'message="\n\n".join(notices)'
         replace: 'message="".join(notices)'
+  wizard_detection_trials:
+    source: src/zebtrack/ui/wizard/detection_step.py
+    tests:
+      - tests/ui/wizard/test_detection_step_extended.py
+    mutations:
+      - id: undetected-not-in-the-results
+        description: "os resultados da deteccao deixam de avisar dos videos sem desenho detectado"
+        find: "                + format_undetected_lines(self.trial_overview)\n"
+        replace: ""

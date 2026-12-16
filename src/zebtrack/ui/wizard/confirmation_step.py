@@ -52,6 +52,7 @@ from zebtrack.ui.wizard.trial_overview import (
     format_missed_lines,
     format_trials_summary,
     format_unanchored_lines,
+    format_undetected_lines,
     trial_pattern_of,
     trials_declared,
 )
@@ -624,6 +625,7 @@ class ConfirmationStep(WizardStep):
             format_unanchored_lines(overview)
             + format_missed_lines(overview)
             + format_duplicate_lines(overview)
+            + format_undetected_lines(overview)
         )
         if warnings:
             lines.append("")

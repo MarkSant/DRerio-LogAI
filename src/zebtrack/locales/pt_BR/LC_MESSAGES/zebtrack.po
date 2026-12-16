@@ -17410,6 +17410,11 @@ msgstr "O aquário {number} de {video}: mover seus arquivos para '{new}' falhou 
 msgid "A partial copy of {file} was left in '{new}' and can be deleted: the original is intact in '{old}'."
 msgstr "Uma cópia parcial de {file} ficou em '{new}' e pode ser apagada: o original está intacto em '{old}'."
 
+#: src/zebtrack/ui/wizard/trial_overview.py
+#, python-brace-format
+msgid "⚠ {count} video(s) have no group, day or subject detected, so their trials cannot be tied to an animal: they get no duplicate check and the report counts each as its own animal:"
+msgstr "⚠ {count} vídeo(s) sem grupo, dia ou sujeito detectado, então suas tentativas não podem ser ligadas a um animal: eles não têm checagem de duplicatas e o relatório conta cada um como um animal próprio:"
+
 #~ msgid "Detector parameters updated."
 #~ msgstr "Parâmetros do detector atualizados."
 
