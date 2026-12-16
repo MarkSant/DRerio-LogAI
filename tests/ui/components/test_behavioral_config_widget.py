@@ -1,5 +1,7 @@
 """Tests for BehavioralConfigWidget static helpers."""
 
+from tkinter import ttk
+
 import pytest
 
 from zebtrack.core.services.experiment_profile import AnimalModel, ProtocolId
@@ -455,6 +457,52 @@ class TestTrialCeiling:
         built.trial_ceiling_var.set(MAX_TRIAL_CEILING_LIMIT_S)
 
         assert built.validate() == (True, [])
+
+    @pytest.mark.parametrize("typed", ["inf", "nan", "-inf"])
+    def test_a_ceiling_that_is_not_finite_is_no_ceiling(self, tkinter_root, typed):
+        built = BehavioralConfigWidget(tkinter_root)
+        built.set_values({"protocol": "barnes"})
+        _need(built.trial_ceiling_spinbox).delete(0, "end")
+        _need(built.trial_ceiling_spinbox).insert(0, typed)
+
+        assert built.trial_ceiling_s() is None
+        assert not built.validate()[0]
+
+    def test_an_invalid_stored_ceiling_is_said_and_then_overwritten(self, tkinter_root):
+        built = BehavioralConfigWidget(tkinter_root)
+        built.pack()
+
+        built.set_values({"protocol": "barnes", "protocol_params": {"barnes": {"max_trial_s": -5}}})
+
+        assert built.trial_ceiling_s() == 240.0
+        assert built.trial_ceiling_notice_var.get() == (
+            "Invalid Barnes parameter max_trial_s=-5; its default is used."
+        )
+        # The field shows 240: saving writes 240, never keeps the bad value.
+        assert built.get_protocol_params() == {"max_trial_s": 240.0}
+
+    def test_a_valid_stored_ceiling_has_no_notice(self, tkinter_root):
+        built = BehavioralConfigWidget(tkinter_root)
+
+        built.set_values(
+            {"protocol": "barnes", "protocol_params": {"barnes": {"max_trial_s": 180}}}
+        )
+
+        assert built.trial_ceiling_notice_var.get() == ""
+        assert built.has_stored_trial_ceiling() is True
+        assert built.stored_trial_ceiling_s() == 180.0
+
+    def test_the_help_text_says_where_the_window_follows_the_ceiling(self, tkinter_root):
+        built = BehavioralConfigWidget(tkinter_root)
+
+        texts = [
+            str(child.cget("text"))
+            for child in _need(built._trial_ceiling_frame).winfo_children()
+            if isinstance(child, ttk.Label)
+        ]
+
+        assert any("The project wizard re-applies an unedited Barnes" in t for t in texts)
+        assert not any("The Barnes analysis window follows this value." in t for t in texts)
 
     def test_unreadable_text_is_no_ceiling(self, tkinter_root):
         built = BehavioralConfigWidget(tkinter_root)

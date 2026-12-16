@@ -645,6 +645,88 @@ class TestCalibrationStepBarnesProfile:
         _need(step.behavioral_config_widget).trial_ceiling_var.set(3601.0)
         assert step.validate()[0] is False
 
+    # Round 1 of the hub review: a window ceiling the researcher chose is never
+    # replaced silently.
+
+    def test_a_window_with_its_own_ceiling_seeds_a_default_field(self):
+        """A template / v2-update window at 180 s, the project at the default 240 s:
+        the window is not rebuilt at 240; the field takes 180 and says why."""
+        from zebtrack.core.conditions.presets import barnes_maze_preset_v2
+
+        window = self._window(barnes_maze_preset_v2(max_s=180.0))
+        step = self._step(self._barnes_data(analysis_window=window))
+        widget = _need(step.behavioral_config_widget)
+
+        data = step.get_data()
+
+        assert widget.trial_ceiling_s() == 180.0
+        assert "analysis_window" not in data
+        assert data["behavioral_analysis"]["protocol_params"]["barnes"]["max_trial_s"] == 180.0
+        assert widget.trial_ceiling_notice_var.get() == ""
+
+    def test_a_seeded_field_the_user_changes_re_applies_the_window(self):
+        from zebtrack.core.conditions.presets import barnes_maze_preset_v2
+
+        window = self._window(barnes_maze_preset_v2(max_s=180.0))
+        step = self._step(self._barnes_data(analysis_window=window))
+        widget = _need(step.behavioral_config_widget)
+        widget.trial_ceiling_var.set(200.0)
+
+        data = step.get_data()
+
+        assert data["analysis_window"] == self._window(barnes_maze_preset_v2(max_s=200.0))
+        assert widget.trial_ceiling_notice_var.get() == (
+            "The Barnes analysis window will be re-applied with this ceiling (200 s)."
+        )
+
+    def test_two_chosen_ceilings_are_both_kept_and_named(self):
+        from zebtrack.core.conditions.presets import barnes_maze_preset_v2
+
+        window = self._window(barnes_maze_preset_v2(max_s=180.0))
+        step = self._step(
+            {
+                "behavioral_analysis": {
+                    "animal_model": "rodent",
+                    "protocol": "barnes",
+                    "protocol_params": {"barnes": {"max_trial_s": 300.0}},
+                },
+                "analysis_window": window,
+            }
+        )
+        widget = _need(step.behavioral_config_widget)
+
+        data = step.get_data()
+
+        assert widget.trial_ceiling_s() == 300.0
+        assert "analysis_window" not in data
+        assert widget.trial_ceiling_notice_var.get() == (
+            "The analysis window of this project stops at most 180 s after the start, but "
+            "the trial ceiling is 300 s. The window is kept as it is; the Barnes metrics will "
+            "use the shorter, 180 s, and the report will say so. Edit the analysis window in "
+            "the last step of the wizard to change it."
+        )
+
+    def test_agreeing_again_clears_the_notice(self):
+        from zebtrack.core.conditions.presets import barnes_maze_preset_v2
+
+        window = self._window(barnes_maze_preset_v2(max_s=180.0))
+        step = self._step(
+            {
+                "behavioral_analysis": {
+                    "animal_model": "rodent",
+                    "protocol": "barnes",
+                    "protocol_params": {"barnes": {"max_trial_s": 300.0}},
+                },
+                "analysis_window": window,
+            }
+        )
+        widget = _need(step.behavioral_config_widget)
+
+        widget.trial_ceiling_var.set(180.0)
+
+        assert widget.trial_ceiling_notice_var.get() == ""
+        assert "analysis_window" not in step.get_data()
+
 
 @pytest.mark.gui
 class TestWizardProfileEndToEnd:

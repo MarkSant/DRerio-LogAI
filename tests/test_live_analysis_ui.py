@@ -1594,6 +1594,81 @@ class TestWindowTriggerRejection:
 # ==============================================================================
 
 
+class TestBarnesCeilingBeforeStart:
+    """Round 1 of the hub review: a live session the window stops early is lost for
+    good, so a Barnes window whose ceiling is not the trial ceiling asks first."""
+
+    @staticmethod
+    def _dialog(protocol: str, ceiling: float | None):
+        from types import SimpleNamespace
+
+        from zebtrack.core.services.experiment_profile import ProtocolId
+        from zebtrack.ui.dialogs.live_analysis_dialog import LiveAnalysisDialog
+
+        dialog = object.__new__(LiveAnalysisDialog)
+        dialog.behavioral_config_widget = SimpleNamespace(  # type: ignore[assignment]
+            current_profile=lambda: SimpleNamespace(protocol=ProtocolId(protocol)),
+            trial_ceiling_s=lambda: ceiling,
+        )
+        return dialog
+
+    @staticmethod
+    def _window(max_s: float) -> dict:
+        from zebtrack.core.conditions.presets import barnes_maze_preset_v2
+
+        return barnes_maze_preset_v2(max_s=max_s).model_dump(mode="json", by_alias=True)
+
+    def test_a_sooner_window_asks_and_a_no_keeps_the_dialog_open(self):
+        dialog = self._dialog("barnes", 240.0)
+
+        with patch(
+            "zebtrack.ui.dialogs.live_analysis_dialog.messagebox.askyesno", return_value=False
+        ) as ask:
+            started = dialog._confirm_barnes_ceiling(self._window(180.0))
+
+        assert started is False
+        title, message = ask.call_args[0]
+        assert title == "Barnes Trial Ceiling"
+        assert message.startswith(
+            "The analysis window stops the session at most 180 s after the start, before "
+            "the Barnes trial ceiling of 240 s. A live session that stops early cannot be "
+            "recorded again"
+        )
+
+    def test_a_later_window_asks_too_and_a_yes_starts(self):
+        dialog = self._dialog("barnes", 240.0)
+
+        with patch(
+            "zebtrack.ui.dialogs.live_analysis_dialog.messagebox.askyesno", return_value=True
+        ) as ask:
+            started = dialog._confirm_barnes_ceiling(self._window(300.0))
+
+        assert started is True
+        assert "past the Barnes trial ceiling of 240 s" in ask.call_args[0][1]
+
+    @pytest.mark.parametrize(
+        ("protocol", "ceiling", "window"),
+        [("barnes", 240.0, 240.0), ("generic", 240.0, 180.0), ("barnes", None, 180.0)],
+    )
+    def test_nothing_to_ask(self, protocol, ceiling, window):
+        dialog = self._dialog(protocol, ceiling)
+
+        with patch("zebtrack.ui.dialogs.live_analysis_dialog.messagebox.askyesno") as ask:
+            started = dialog._confirm_barnes_ceiling(self._window(window))
+
+        assert started is True
+        ask.assert_not_called()
+
+    def test_a_window_without_a_ceiling_asks_nothing(self):
+        dialog = self._dialog("barnes", 240.0)
+
+        with patch("zebtrack.ui.dialogs.live_analysis_dialog.messagebox.askyesno") as ask:
+            started = dialog._confirm_barnes_ceiling({"stop": {"kind": "end_of_stream"}})
+
+        assert started is True
+        ask.assert_not_called()
+
+
 def _detection_only_dialog():
     """LiveAnalysisDialog stub with just the widgets ``_detect_cameras`` touches."""
     from types import SimpleNamespace
