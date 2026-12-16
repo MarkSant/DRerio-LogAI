@@ -184,9 +184,9 @@ its default with a warning; unknown keys are ignored.
 | `quadrant_half_holes` | 2 | ≥ 0, `2k+1 ≤ n_holes` | arena, metrics |
 | `hole_roi_dilation` | 1.25 | 1–3 | arena |
 | `center_radius_ratio` | 0.5 | (0, 1), of the hole-ring radius | metrics (strategy) |
-| `max_trial_s` | 240.0 | s | entry preset, metrics (censoring) |
+| `max_trial_s` | 240.0 | s, > 0; the UI accepts ≤ 3600 | entry preset (window ceiling), metrics (censoring, trial span) |
 | `default_trial_type` | `training` | `training` / `probe` | metrics |
-| `probe_score_cap` | 10 | ≥ 1 | metrics |
+| `probe_score_cap` | 10 | ≥ 1 | metrics (`error_score`, every trial since metrics v2) |
 | `visit_min_cover` | 0.3 | (0, 1], fraction of the hole DISK | metrics |
 | `visit_enter_frames` | 2 | processed frames | metrics |
 | `visit_exit_frames` | 3 | processed frames | metrics |
@@ -196,7 +196,7 @@ its default with a warning; unknown keys are ignored.
 | `entry_hold_s` | 0.5 | s | entry |
 | `entry_absent_s` | 3.0 | s | entry |
 | `entry_min_reference_frames` | 10 | detected frames since START | entry |
-| `strategy_direct_max_errors` | 3 | | metrics |
+| `strategy_direct_max_errors` | 2 (3 in metrics v1) | | metrics |
 | `strategy_serial_min_adjacent_fraction` | 2/3 | (0, 1] | metrics |
 | `strategy_serial_max_center_crossings` | 1 | | metrics |
 | `strategy_adjacent_max_step` | 2 | holes (circular) | metrics |
@@ -217,7 +217,20 @@ has **18** holes; the 2020 protocol photos show a 20-hole table. With 18, the pr
   `layout_unresolved`. When it differs from `params.n_holes`, the layout uses the effective count
   and a translated warning is added; the tidy columns stay on `params.n_holes` (a distance with no
   column is reported only in `protocol_metrics`).
-- `probe_score_cap` stays 10.
+- `probe_score_cap` stays 10. It caps `error_score()` (formerly `probe_score()`), which metrics
+  v2 applies in EVERY trial; the key keeps its name because it is persisted.
+
+**Trial ceiling (`max_trial_s`, TASK-089 S6).** Editable in the behavioural configuration widget
+("Trial ceiling (s)", shown only while the protocol is Barnes). The widget writes the key only
+when the field differs from what the carried parameters already give, so an untouched field adds
+nothing to the project. In the wizard, the Calibration step re-applies the analysis window with
+`spec.barnes_window_with_ceiling(window, max_s)` when the window is still a Barnes preset exactly
+as applied (v1 stays v1, v2 stays v2; hold, burrow ROI and entry thresholds are kept; an edited or
+foreign window is left alone). Where the ceiling can change with no rebuild (an edited window, the
+ad-hoc dialogs, which apply no Barnes preset), the metrics compare the window's own ceiling — a
+`delay` after `start` that is the STOP or a direct child of a top-level `first_of`, earliest wins —
+with `max_trial_s` and warn (`barnes.window_ceiling_mismatch`, translated) when they differ; the
+values are not changed.
 
 ### 3.3 `BarnesVideoInputs` — `video_entry["protocol_inputs"]["barnes"]`
 
@@ -225,6 +238,11 @@ has **18** holes; the 2020 protocol photos show a 20-hole table. With 18, the pr
 None}`, read with `parse_barnes_video_inputs(raw)`. `None`/absent = undeclared: the trial type
 falls back to `BarnesParams.default_trial_type`, the strategy is the automatic one. Written by the
 arena assistant (trial type) and the report UI (strategy override) through `set_protocol_input`.
+
+Since metrics v2 the trial type no longer gates the first-hole metrics (they are computed in every
+trial, §6). It still decides whether the entry applies (`not_applicable` in a probe) and which
+aggregate a trial feeds: training trials make the learning curves and the strategy distribution,
+probes the probe comparison.
 
 ### 3.4 Layout cache — `ZoneData.metadata["barnes_layout"]`
 
@@ -352,7 +370,12 @@ registration of `BARNES_SPEC` in `registry._builtin_specs()`.
 - **t0** (`t_start_s`, absolute on the `timestamp` clock): `window.start.t_s` when the window
   started (`start_source="window"`); else the first trajectory timestamp
   (`start_source="recording"`) plus a warning. **Trial end** = `min(window stop t_s or last
-  timestamp, t0 + max_trial_s)`.
+  timestamp, t0 + max_trial_s)`: the interval visits, errors and the strategy are counted in.
+- **Trial span** (metrics v2, the lab sheet's trial): from t0 to the ENTRY when it was measured;
+  otherwise to the ceiling, capped by the end of the recording —
+  `max(min(t0 + max_trial_s, last detection), trial end)`, so it is never shorter than the trial
+  and never empty. `trial_span_s` = span end − t0. The distance, the target-quadrant time and the
+  outside time are measured over it.
 - **Visits:** per hole, from the subject bbox per processed frame: cover = `area(bbox ∩ hole ROI)
   / area(hole ROI)`. A visit opens after `visit_enter_frames` consecutive frames with cover ≥
   `visit_min_cover` and closes after `visit_exit_frames` consecutive frames below it, both
@@ -362,8 +385,14 @@ registration of `BARNES_SPEC` in `registry._builtin_specs()`.
   `round(Δframe / median Δframe) − 1` processed frames without detection. With
   `visit_max_speed_cm_s` set, a candidate with no measurable speed on any covered frame is dropped
   and counted in a warning.
-- **Encounter:** first visit to `toca`. `encounter_latency_s` = its start − t0; none →
-  `max_trial_s` with `encounter_censored=True`.
+- **Encounter:** first visit to `toca` (`encounter_source="visit"`). `encounter_latency_s` = its
+  start − t0. **Never after the entry (B11, metrics v2):** without a detected visit, a measured
+  entry IS the encounter (`encounter_source="entry"`, same latency, not censored, warning
+  `barnes.encounter_from_entry`, translated): the window closed on the entry while the nose poke
+  went undetected, and the rat cannot enter without finding the hole. Neither → `max_trial_s`,
+  `encounter_censored=True`, `encounter_source="censored"`. An encounter taken from the entry
+  counts as a visit to the target for the first-hole metrics and the strategy search, but is
+  never added to `visit_sequence` or `visits_by_distance` (no visit was detected).
 - **Entry** (training only; never re-detected in the metrics, ADR-011):
   - `window.stop.reason == "burrow_entry"` → `entry_latency_s = stop.t_s - t0`,
     `entry_censored=False`, `entry_source="window"`, unless `stop.t_s − t0` exceeds
@@ -377,18 +406,22 @@ registration of `BARNES_SPEC` in `registry._builtin_specs()`.
   the trial when there is no encounter); `total_errors` = decoy visits that start before the entry
   (training with an entry) or before the trial end; `perseverative_errors` = decoy visits to a hole
   already visited earlier in the trial (subset of `total_errors`).
-- **Paths:** `primary_path_length_cm` (t0 → encounter) and `entry_path_length_cm` (t0 → entry),
+- **Paths:** `primary_path_length_cm` (t0 → encounter), `entry_path_length_cm` (t0 → entry,
+  unchanged) and `trial_path_length_cm` (t0 → span end, metrics v2; `None` without a pixel scale),
   from the subject centre (`x_center_px`/`y_center_px`, else bbox centre) with `pixelcm_x/y`, not
   counting jumps across gaps longer than `behavioral_analyzer.gap_threshold_s` (same rule as
   `distancia_total_cm`); `None` when the event did not happen.
 - **Quadrant:** `target_quadrant_time_s` =
-  `roi_analyzer.get_time_spent_in_rois(t0, trial_end)["quadrante_alvo"]["seconds"]` (the report's
-  rule, measured over the TRIAL); `target_quadrant_time_pct` = that / (trial end − t0) × 100. It
-  equals the generic ROI table only when window and trial coincide.
+  `roi_analyzer.get_time_spent_in_rois(t0, span_end)["quadrante_alvo"]["seconds"]` (the report's
+  rule, measured over the trial SPAN), clamped to the span; `target_quadrant_time_pct` = that /
+  span × 100; `outside_quadrant_time_s` = span − target (metrics v2), so target + outside = span
+  as in the lab's sheet (time the rat was not detected counts as outside). It equals the generic
+  ROI table only when window and span coincide.
 - **Sequence and histogram:** `visit_sequence` lists every counted visit in time order with
   `VISIT_FIELDS` (times relative to t0; `t_exit_s`/`dwell_s` `None` when still open at the trial
   end); `visits_by_distance` = `{d: count}` for every `d` in `0..n/2` (all keys present, ints).
-- **Strategy** (visits up to and including the first target visit; all of the trial's visits
+- **Strategy** (the holes up to and including the first target hole — with an encounter taken
+  from the entry, the visits before it and then the target at the entry; all of the trial's visits
   without an encounter):
   - `errors_before_target` = `primary_errors`;
   - `n_transitions` = visits − 1; `adjacent_transition_fraction` = share of transitions whose
@@ -396,32 +429,42 @@ registration of `BARNES_SPEC` in `registry._builtin_specs()`.
     transition);
   - `center_crossings` = outside → inside entries of the subject centre into the centre disk
     after t0 (leaving the start box at the centre is not a crossing);
-  - **direct** if there is an encounter, `errors_before_target ≤ strategy_direct_max_errors` and
-    no crossing; else **serial** if `n_transitions ≥ 1`, the adjacent fraction ≥
+  - **direct** if there is an encounter (from a visit or from the entry),
+    `errors_before_target ≤ strategy_direct_max_errors` (2 since metrics v2) and no crossing; else **serial** if `n_transitions ≥ 1`, the adjacent fraction ≥
     `strategy_serial_min_adjacent_fraction` and crossings ≤ `strategy_serial_max_center_crossings`;
     else **random**; `None` when the trial has no visit;
   - `strategy_auto` is always the automatic result; with `inputs.strategy_override`, `strategy` is
     the override and `strategy_source="manual"`, otherwise `strategy = strategy_auto`,
     `strategy_source="auto"` (`None` when `strategy` is `None`).
-- **Probe** (`trial_type == "probe"`): first counted visit → `probe_first_hole_offset`,
-  `probe_first_hole_score = probe_score(offset, probe_score_cap)`;
-  `probe_first_error_latency_s` = first visit's start − t0 when it is a decoy, `None` when it is
-  the target; `probe_attempts_to_target` = visits up to and including the first target visit,
-  `None` when never. All four are `None` in training.
+- **First hole** (EVERY trial since metrics v2; 8.1 computed them in probes only, under a
+  `probe_` prefix): first hole of the search → `first_hole_offset`,
+  `first_hole_score = error_score(offset, probe_score_cap)` (the lab's "Score Erro (1-10)");
+  `first_error_latency_s` = its start − t0 when it is a decoy, `None` when it is the target;
+  `attempts_to_target` = holes up to and including the first target hole, `None` when never. All
+  four are `None` when no hole was visited.
+- **Version:** `version = METRICS_VERSION = 2`. Readers of older summaries map the 8.1 tidy names
+  with `contract.LEGACY_TIDY_COLUMNS` (a v1 value only fills a cell the v2 column leaves empty)
+  and say so: `barnes_aggregates.metrics_version_note()` feeds the Word paragraph, the
+  `barnes_notes` sheet and the unified-report popup, and asks to regenerate the individual
+  reports.
 
 ## 7. `report["protocol_metrics"]` for Barnes (status `ok`)
 
-Keys in order: `contract.METRICS_KEYS` (30 keys); visit entries: `contract.VISIT_FIELDS`.
+Keys in order: `contract.METRICS_KEYS` (34 keys, metrics v2); visit entries:
+`contract.VISIT_FIELDS`.
 
 ```json
 {
-  "status": "ok", "protocol": "barnes", "version": 1, "reason": null,
+  "status": "ok", "protocol": "barnes", "version": 2, "reason": null,
   "trial_type": "training", "n_holes": 18, "t_start_s": 12.4, "start_source": "window",
-  "encounter_latency_s": 38.1, "encounter_censored": false,
+  "encounter_latency_s": 38.1, "encounter_censored": false, "encounter_source": "visit",
   "entry_latency_s": 41.7, "entry_censored": false, "entry_source": "window",
+  "trial_span_s": 41.7,
   "primary_errors": 2, "total_errors": 3, "perseverative_errors": 1,
   "primary_path_length_cm": 412.0, "entry_path_length_cm": 430.5,
+  "trial_path_length_cm": 430.5,
   "target_quadrant_time_s": 11.2, "target_quadrant_time_pct": 26.9,
+  "outside_quadrant_time_s": 30.5,
   "visits_by_distance": {"0": 1, "1": 1, "2": 1, "3": 1, "4": 0, "5": 0, "6": 0,
                          "7": 0, "8": 0, "9": 0, "10": 0},
   "visit_sequence": [
@@ -432,8 +475,8 @@ Keys in order: `contract.METRICS_KEYS` (30 keys); visit entries: `contract.VISIT
   "strategy": "serial", "strategy_source": "auto", "strategy_auto": "serial",
   "strategy_features": {"errors_before_target": 2, "center_crossings": 0,
                         "adjacent_transition_fraction": 1.0, "n_transitions": 2},
-  "probe_first_hole_offset": null, "probe_first_hole_score": null,
-  "probe_first_error_latency_s": null, "probe_attempts_to_target": null
+  "first_hole_offset": 3, "first_hole_score": 4,
+  "first_error_latency_s": 20.0, "attempts_to_target": 3
 }
 ```
 
@@ -450,7 +493,8 @@ int-keyed.
 - **Tidy:** when `profile.protocol is BARNES`, append `spec.tidy_columns(profile.protocol_params)`
   AFTER the `window_*` columns. Values: `tidy_column_source(column)` gives the dotted path into
   `report["protocol_metrics"]` (`strategy_features.center_crossings`, `visits_by_distance.7`).
-  When `status != "ok"`, only `barnes_status` (and `barnes_trial_type` when known) are filled.
+  When `status != "ok"`, only `barnes_status` (and `barnes_trial_type` / `barnes_metrics_version`
+  when the metrics carry them) are filled.
   Generic projects get no `barnes_*` column.
 - **Excel:** sheet `barnes_visits` (`EXCEL_VISITS_SHEET`) with `EXCEL_VISIT_COLUMNS`, one row per
   `visit_sequence` entry; written only for Barnes, even when empty (header only).
