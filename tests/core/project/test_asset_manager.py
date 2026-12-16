@@ -1715,7 +1715,7 @@ class TestNoticesAreReadFromDisk:
         }
         manager = AssetManager()
         manager.remove_video_entry(
-            a["path"],
+            str(a["path"]),
             a,
             True,
             project_data={"batches": [{"videos": [a, b]}]},

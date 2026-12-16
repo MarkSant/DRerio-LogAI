@@ -905,6 +905,10 @@ class ProjectManager:
         # One folder can be visited twice by one removal (the entry's results dir
         # and an aquarium's design folder): it is one key, so it is said once.
         self._removal_kept_folders.update(self.asset_manager.kept_folders)
+        if self.asset_manager.removal_notices:
+            log.info(
+                "project_manager.removal.kept_files", notices=self.asset_manager.removal_notices
+            )
         for notice in self.asset_manager.unreadable_notices:
             if notice not in self._removal_unreadable:
                 self._removal_unreadable.append(notice)
