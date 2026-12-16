@@ -375,6 +375,8 @@ def test_metric_directions_are_the_ones_the_user_confirmed() -> None:
     assert ap.metric_direction("barnes_probe_first_hole_score") == "lower"
     assert ap.metric_direction("barnes_target_quadrant_pct") == "higher"
     assert ap.metric_direction("barnes_target_quadrant_time_s") == "higher"
+    # Its mirror (span - target, metrics v2): the hub confirmed lower is better.
+    assert ap.metric_direction("barnes_outside_quadrant_time_s") == "lower"
     # A generic metric has no "better" side: the report never picks one.
     assert ap.metric_direction("total_distance_cm") is None
     assert ap.metric_direction("latency_to_Meio_s") is None

@@ -14989,3 +14989,13 @@ msgstr ""
 #: src/zebtrack/coordinators/_unified_report_mixin.py
 msgid "Barnes metrics of an older version"
 msgstr ""
+
+#: src/zebtrack/analysis/protocols/barnes/metrics.py
+#, python-brace-format
+msgid "The analysis window stops {window} s after the start, sooner than the Barnes trial ceiling of {ceiling} s: a rat the window stopped watching before it entered is still reported as censored at {ceiling} s. Use the same ceiling in both."
+msgstr ""
+
+#: src/zebtrack/analysis/protocols/barnes/metrics.py
+#, python-brace-format
+msgid "The analysis window runs until {window} s after the start, past the Barnes trial ceiling of {ceiling} s: the Barnes metrics stop at {ceiling} s and an entry after it is censored. Use the same ceiling in both."
+msgstr ""

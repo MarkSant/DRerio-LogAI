@@ -17520,6 +17520,16 @@ msgstr "O teto da tentativa de Barnes deve ser maior que 0 e no máximo {maximum
 msgid "Barnes metrics of an older version"
 msgstr "Métricas de Barnes de uma versão anterior"
 
+#: src/zebtrack/analysis/protocols/barnes/metrics.py
+#, python-brace-format
+msgid "The analysis window stops {window} s after the start, sooner than the Barnes trial ceiling of {ceiling} s: a rat the window stopped watching before it entered is still reported as censored at {ceiling} s. Use the same ceiling in both."
+msgstr "A janela de análise termina {window} s após o início, antes do teto da tentativa de Barnes de {ceiling} s: um rato que a janela deixou de observar antes de entrar ainda é relatado como censurado em {ceiling} s. Use o mesmo teto nos dois."
+
+#: src/zebtrack/analysis/protocols/barnes/metrics.py
+#, python-brace-format
+msgid "The analysis window runs until {window} s after the start, past the Barnes trial ceiling of {ceiling} s: the Barnes metrics stop at {ceiling} s and an entry after it is censored. Use the same ceiling in both."
+msgstr "A janela de análise vai até {window} s após o início, além do teto da tentativa de Barnes de {ceiling} s: as métricas de Barnes param em {ceiling} s e uma entrada depois dele é censurada. Use o mesmo teto nos dois."
+
 #~ msgid "Detector parameters updated."
 #~ msgstr "Parâmetros do detector atualizados."
 

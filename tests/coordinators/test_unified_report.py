@@ -2247,3 +2247,75 @@ def test_a_retake_of_aquarium_two_alone_replaces_only_aquarium_two(coordinator, 
     s2 = _two_aquarium_session(tmp_path, "S2-1", (("A", 4), ("A", 2)), 1_800_000_000)
     marks = _run_sessions(coordinator, tmp_path, [s1, s2])
     assert marks == {111.0: "", 112.0: "S2-1.mp4", 211.0: "", 212.0: ""}
+
+
+# =============================================================================
+# TESTS: Barnes metrics of an older version (TASK-089 S6)
+# =============================================================================
+
+
+def _barnes_rows(*versions: Any) -> pd.DataFrame:
+    """Unified-report rows of computed Barnes trials; ``None`` = an 8.1 summary."""
+    return pd.DataFrame(
+        {
+            "experiment_id": [f"video{i}" for i in range(1, len(versions) + 1)],
+            "barnes_status": ["ok"] * len(versions),
+            "barnes_metrics_version": list(versions),
+        }
+    )
+
+
+def _barnes_warnings(coordinator) -> list[Any]:
+    return [
+        call[0][1]
+        for call in coordinator._publish_event.call_args_list
+        if call[0][0] == UIEvents.UI_SHOW_WARNING
+    ]
+
+
+def test_a_report_with_8_1_barnes_trials_warns_the_user(coordinator):
+    coordinator._warn_barnes_metrics_versions(_barnes_rows(None, 2))
+
+    (payload,) = _barnes_warnings(coordinator)
+    assert payload.title == "Barnes metrics of an older version"
+    assert payload.message.startswith(
+        "1 of 2 Barnes trials in this report were measured with version 1"
+    )
+    assert payload.message.endswith("update them: video1.")
+
+
+def test_a_report_of_current_barnes_trials_says_nothing(coordinator):
+    coordinator._warn_barnes_metrics_versions(_barnes_rows(2, 2))
+
+    assert _barnes_warnings(coordinator) == []
+
+
+def test_a_generic_report_says_nothing(coordinator, sample_summary_df):
+    coordinator._warn_barnes_metrics_versions(sample_summary_df)
+
+    assert _barnes_warnings(coordinator) == []
+
+
+def test_generating_the_unified_report_checks_the_barnes_versions(coordinator, tmp_path):
+    video_results = tmp_path / "video1_results"
+    video_results.mkdir()
+    parquet_path = video_results / "video1_summary.parquet"
+    _barnes_rows(None).to_parquet(parquet_path, index=False)
+    coordinator.project_manager.find_video_entry = Mock(
+        return_value={
+            "parquet_files": {"summary": str(parquet_path)},
+            "metadata": {"group_id": "control", "experiment_id": "video1"},
+        }
+    )
+
+    with patch.object(
+        coordinator,
+        "_warn_barnes_metrics_versions",
+        wraps=coordinator._warn_barnes_metrics_versions,
+    ) as check:
+        coordinator.generate_unified_report([str(tmp_path / "video1.mp4")])
+
+    check.assert_called_once()
+    assert [p.title for p in _barnes_warnings(coordinator)] == [
+        "Barnes metrics of an older version"
+    ]

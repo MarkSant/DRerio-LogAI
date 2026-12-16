@@ -274,6 +274,8 @@ METRIC_DIRECTIONS: Final[Mapping[str, MetricDirection]] = {
     "barnes_trial_path_length_cm": "lower",
     "barnes_target_quadrant_time_s": "higher",
     "barnes_target_quadrant_pct": "higher",
+    # Trial span minus the target-quadrant time (S6): its mirror, so less is better.
+    "barnes_outside_quadrant_time_s": "lower",
 }
 
 

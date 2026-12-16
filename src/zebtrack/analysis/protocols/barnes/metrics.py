@@ -29,6 +29,7 @@ into ``str`` (CONTRACTS §7). Pure: no Tk, no I/O.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from typing import Any, Final
 
@@ -97,6 +98,65 @@ def _spec_has_kind(node: Any, kind: str) -> bool:
     if isinstance(node, list | tuple):
         return any(_spec_has_kind(item, kind) for item in node)
     return False
+
+
+def _window_ceiling_s(spec: Any) -> float | None:
+    """The ceiling a window spec (JSON form) puts on its STOP, in seconds after START.
+
+    A ``delay`` after ``start`` that is the STOP itself or a direct child of a
+    top-level ``first_of``: whatever else the stop waits for, it fires by then.
+    ``None`` when the window has no such line (an edited window may have none).
+    """
+    if not isinstance(spec, Mapping):
+        return None
+    stop = spec.get("stop")
+    nodes: list[Any] = [stop]
+    if isinstance(stop, Mapping) and stop.get("kind") == "first_of":
+        children = stop.get("children")
+        nodes = list(children) if isinstance(children, list | tuple) else []
+    ceilings = [
+        float(node["seconds"])
+        for node in nodes
+        if isinstance(node, Mapping)
+        and node.get("kind") == "delay"
+        and node.get("after") == "start"
+        and isinstance(node.get("seconds"), int | float)
+        and not isinstance(node.get("seconds"), bool)
+    ]
+    return min(ceilings) if ceilings else None
+
+
+def _warn_ceiling_mismatch(context: ProtocolContext, params: BarnesParams) -> None:
+    """Warn when the window's own ceiling is not the Barnes trial ceiling.
+
+    ``max_trial_s`` re-applies an UNEDITED Barnes window only (the wizard); an edited
+    window, or a ceiling changed where no window is rebuilt, can disagree with it.
+    Sooner: a rat the window stopped watching is still censored at ``max_trial_s``,
+    a time nobody observed. Later: the metrics stop at ``max_trial_s`` anyway.
+    """
+    window = context.window
+    ceiling = _window_ceiling_s(window.spec) if window is not None else None
+    if ceiling is None or math.isclose(ceiling, params.max_trial_s, abs_tol=1e-6):
+        return
+    logger.warning(
+        "barnes.window_ceiling_mismatch", window_s=ceiling, max_trial_s=params.max_trial_s
+    )
+    if ceiling < params.max_trial_s:
+        message = _(
+            "The analysis window stops {window} s after the start, sooner than the Barnes "
+            "trial ceiling of {ceiling} s: a rat the window stopped watching before it "
+            "entered is still reported as censored at {ceiling} s. Use the same ceiling in "
+            "both."
+        )
+    else:
+        message = _(
+            "The analysis window runs until {window} s after the start, past the Barnes "
+            "trial ceiling of {ceiling} s: the Barnes metrics stop at {ceiling} s and an "
+            "entry after it is censored. Use the same ceiling in both."
+        )
+    context.warnings.append(
+        message.format(window=f"{ceiling:g}", ceiling=f"{params.max_trial_s:g}")
+    )
 
 
 def _entry(
@@ -383,6 +443,7 @@ def compute_barnes_metrics(context: ProtocolContext) -> dict[str, Any]:
         )
         return _unavailable(UnavailableReason.NO_TRAJECTORY)
     t0, start_source, trial_end = bounds
+    _warn_ceiling_mismatch(context, params)
     if start_source is StartSource.RECORDING:
         context.warnings.append(
             _(

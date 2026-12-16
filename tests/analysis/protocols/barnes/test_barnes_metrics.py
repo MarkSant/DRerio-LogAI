@@ -1004,3 +1004,113 @@ def test_full_analysis_reports_the_barnes_metrics_with_the_report_rule():
     quadrant = report["analise_roi"]["tempo_gasto_por_roi"]["quadrante_alvo"]["seconds"]
     assert quadrant > 0
     assert metrics["target_quadrant_time_s"] == quadrant
+
+
+# --- the window's ceiling vs the Barnes trial ceiling (TASK-089 S6) ------------------
+
+
+def _preset_spec(max_s: float, **arguments: Any) -> dict[str, Any]:
+    from zebtrack.core.conditions.presets import barnes_maze_preset_v2
+
+    return barnes_maze_preset_v2(max_s=max_s, **arguments).model_dump(mode="json", by_alias=True)
+
+
+SOONER_WARNING = (
+    "The analysis window stops 180 s after the start, sooner than the Barnes trial ceiling "
+    "of 240 s: a rat the window stopped watching before it entered is still reported as "
+    "censored at 240 s. Use the same ceiling in both."
+)
+LATER_WARNING = (
+    "The analysis window runs until 300 s after the start, past the Barnes trial ceiling of "
+    "240 s: the Barnes metrics stop at 240 s and an entry after it is censored. Use the same "
+    "ceiling in both."
+)
+
+
+def test_a_window_whose_ceiling_matches_max_trial_s_says_nothing():
+    script = rat(4, 5, 6)
+
+    _result, warnings = run(
+        script, window=window(1.0, script.t, reason="delay", spec=_preset_spec(240.0))
+    )
+
+    assert warnings == []
+
+
+def test_a_window_that_stops_sooner_than_max_trial_s_is_warned():
+    script = rat(4, 5, 6)
+
+    result, warnings = run(
+        script, window=window(1.0, script.t, reason="delay", spec=_preset_spec(180.0))
+    )
+
+    assert warnings == [SOONER_WARNING]
+    assert result["entry_latency_s"] == 240.0  # still the protocol's value: said, not changed
+
+
+def test_a_window_that_outlasts_max_trial_s_is_warned():
+    script = rat(4, 5, 6)
+
+    _result, warnings = run(
+        script, window=window(1.0, script.t, reason="delay", spec=_preset_spec(300.0))
+    )
+
+    assert warnings == [LATER_WARNING]
+
+
+def test_the_warning_follows_a_project_ceiling():
+    script = rat(4, 5, 6)
+
+    _result, warnings = run(
+        script,
+        window=window(1.0, script.t, reason="delay", spec=_preset_spec(180.0)),
+        params={"max_trial_s": 180.0},
+    )
+
+    assert warnings == []
+
+
+@pytest.mark.parametrize(
+    "stop",
+    [
+        {"kind": "delay", "after": "start", "seconds": 180.0},
+        {"kind": "first_of", "children": [{"kind": "delay", "after": "start", "seconds": 180.0}]},
+        {
+            "kind": "first_of",
+            "children": [
+                {"kind": "delay", "after": "start", "seconds": 400.0},
+                {"kind": "delay", "after": "start", "seconds": 180.0},
+            ],
+        },
+    ],
+)
+def test_the_window_ceiling_is_the_earliest_delay_after_start(stop):
+    script = rat(4, 5, 6)
+
+    _result, warnings = run(
+        script, window=window(1.0, script.t, reason="delay", spec={"stop": stop})
+    )
+
+    assert SOONER_WARNING in warnings
+
+
+@pytest.mark.parametrize(
+    "stop",
+    [
+        {"kind": "delay", "after": {"kind": "end_of_stream"}, "seconds": 180.0},
+        {"kind": "delay", "after": "start", "seconds": True},
+        {"kind": "delay", "after": "start"},
+        {"kind": "all_of", "children": [{"kind": "delay", "after": "start", "seconds": 180.0}]},
+        {"kind": "first_of", "children": "garbage"},
+        "garbage",
+    ],
+)
+def test_lines_that_are_not_a_ceiling_are_not_read_as_one(stop):
+    script = rat(4, 5, 6)
+
+    _result, warnings = run(
+        script, window=window(1.0, script.t, reason="delay", spec={"stop": stop})
+    )
+
+    assert SOONER_WARNING not in warnings
+    assert not [w for w in warnings if w.startswith("The analysis window stops")]
