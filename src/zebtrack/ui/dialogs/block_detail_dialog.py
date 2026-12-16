@@ -45,6 +45,11 @@ if TYPE_CHECKING:
 
 log = structlog.get_logger(__name__)
 
+#: ``DataFrame.attrs`` keys of the partial report's frame: the videos a more recent one
+#: replaced, and (per replaced summary file) the video kept in their place.
+SUPERSEDED_VIDEOS_ATTR = "superseded_videos"
+REPLACED_SUMMARIES_ATTR = "replaced_summaries"
+
 
 def _block_label(day_num, group_name) -> str:
     """Human-readable name of a Day x Group block.
@@ -463,6 +468,15 @@ class BlockDetailDialog(Toplevel):
     def _session_folders_for_subject(self, subject: str) -> list[tuple[int | None, Path]]:
         """EVERY registered session folder of the (day, group, subject), with its trial.
 
+        The folders of :meth:`_session_videos_for_subject`, without their video entry.
+        """
+        return [
+            (trial, folder) for trial, folder, _video in self._session_videos_for_subject(subject)
+        ]
+
+    def _session_videos_for_subject(self, subject: str) -> list[tuple[int | None, Path, dict]]:
+        """EVERY registered session of the (day, group, subject): trial, folder, video entry.
+
         This used to return only the first entry of a subject, so a second video in a
         block (a second trial, above all) was silently left out of the partial report
         (bug B9). One folder is listed once even when two entries point at it. In a
@@ -473,7 +487,7 @@ class BlockDetailDialog(Toplevel):
         project_data = self._project_data()
         trials_on = trial_policy.trials_enabled(project_data)
         target_day = f"Dia_{self.day_num}"
-        found: list[tuple[int | None, Path]] = []
+        found: list[tuple[int | None, Path, dict]] = []
         seen: set[Path] = set()
         for batch in project_data.get("batches", []):
             for video in batch.get("videos", []):
@@ -495,10 +509,37 @@ class BlockDetailDialog(Toplevel):
                 trial = (
                     self._trial_of_session(video, candidate, project_data) if trials_on else None
                 )
-                found.append((trial, candidate))
+                found.append((trial, candidate, video))
         if trials_on:
             found.sort(key=lambda item: item[0] or 0)
         return found
+
+    def _session_candidate(
+        self, subject: str, summary_path: Path, trial: int | None
+    ) -> dict[str, Any] | None:
+        """The video whose session owns ``summary_path``, shaped as ``latest_per_cell`` reads it.
+
+        A COPY (``path`` plus the block's group, day, subject and the session's trial):
+        the project's own entry is never written. ``None`` without trials, or when no
+        registered session owns that summary (it then has no cell and is always kept).
+        """
+        if trial is None:
+            return None
+        for session_trial, folder, video in self._session_videos_for_subject(subject):
+            if session_trial != trial:
+                continue
+            if summary_path.parent == folder or folder in summary_path.parents:
+                candidate: dict[str, Any] = {
+                    "path": str(video.get("path") or ""),
+                    "metadata": {
+                        "group": self.group_name,
+                        "day": self.day_num,
+                        "subject": subject,
+                    },
+                }
+                trial_policy.set_trial(candidate, trial)
+                return candidate
+        return None
 
     @staticmethod
     def _trial_of_session(video: dict, folder: Path, project_data: dict) -> int | None:
@@ -1445,6 +1486,8 @@ class BlockDetailDialog(Toplevel):
 
         all_data = []
         parsed_summary_files = []
+        # (video, index in all_data, summary file) of the sessions that produced rows.
+        produced: list[tuple[dict[str, Any], int, Path]] = []
         for item in summary_files:
             subject, summary_path = item[0], item[1]
             trial = item[2] if len(item) > 2 else None
@@ -1458,6 +1501,10 @@ class BlockDetailDialog(Toplevel):
                 df["source_file"] = summary_path.name
                 all_data.append(df)
                 parsed_summary_files.append(item)
+                if not df.empty:
+                    candidate = self._session_candidate(subject, summary_path, trial)
+                    if candidate is not None:
+                        produced.append((candidate, len(all_data) - 1, summary_path))
             except Exception as e:
                 log.warning(
                     "block_detail.partial_report.read_failed",
@@ -1472,6 +1519,8 @@ class BlockDetailDialog(Toplevel):
         if not non_empty_dfs:
             raise ValueError(_("No valid data found (every file was empty)"))
 
+        superseded, replaced_summaries = self._mark_replaced_sessions(all_data, produced)
+
         with warnings.catch_warnings():
             warnings.filterwarnings(
                 "ignore",
@@ -1480,7 +1529,49 @@ class BlockDetailDialog(Toplevel):
             )
             unified_df = pd.concat(non_empty_dfs, ignore_index=True)
 
+        # pandas keeps ``attrs`` through the writers' reads; what the report must SAY about
+        # the replaced videos travels with the frame, so the 3-tuple of this method stays.
+        unified_df.attrs[SUPERSEDED_VIDEOS_ATTR] = superseded
+        unified_df.attrs[REPLACED_SUMMARIES_ATTR] = replaced_summaries
         return all_data, unified_df, parsed_summary_files
+
+    def _mark_replaced_sessions(
+        self,
+        all_data: list,
+        produced: list[tuple[dict[str, Any], int, Path]],
+    ) -> tuple[list[Any], dict[str, str]]:
+        """Keep the MOST RECENT video of each trial; mark the others in ``superseded_by``.
+
+        The user's decision for a trial recorded twice: the earlier video stays recorded
+        (its rows stay in the consolidated spreadsheet, marked) but enters no statistic.
+        Only sessions that produced rows compete, so a retake whose analysis came out
+        empty never hides the video that did. The ONE rule is
+        ``trial_policy.latest_per_cell``. Returns the replaced videos and, per replaced
+        summary file, the video kept in its place; both empty without trials.
+        """
+        project_data = self._project_data()
+        if not trial_policy.trials_enabled(project_data):
+            return [], {}
+        for df in all_data:
+            df[trial_policy.SUPERSEDED_COLUMN] = None
+        kept, superseded = trial_policy.latest_per_cell(
+            [candidate for candidate, _index, _summary in produced], project_data
+        )
+        if not superseded:
+            return [], {}
+        kept_ids = {id(candidate) for candidate in kept}
+        replaced = [
+            (index, summary)
+            for candidate, index, summary in produced
+            if id(candidate) not in kept_ids
+        ]
+        # Both lists follow ``produced``'s order: one item per replaced candidate.
+        replaced_summaries: dict[str, str] = {}
+        for (index, summary), video in zip(replaced, superseded, strict=True):
+            kept_name = Path(video.kept_path).name
+            all_data[index][trial_policy.SUPERSEDED_COLUMN] = kept_name
+            replaced_summaries[str(summary)] = kept_name
+        return superseded, replaced_summaries
 
     @staticmethod
     def _get_partial_report_stats_columns(unified_df) -> list[str]:
@@ -1555,18 +1646,28 @@ class BlockDetailDialog(Toplevel):
     def _write_partial_report_excel(self, path: Path, all_data, unified_df) -> None:
         import pandas as pd
 
+        from zebtrack.analysis.reporters.trial_aggregates import drop_superseded
+
         with pd.ExcelWriter(path, engine="openpyxl") as writer:
             # Sheet names are a persistence contract, like the por_animal sheet:
             # third-party scripts open these workbooks by sheet name, so they
             # must not change with ui.language.
+            # Every recorded row, the replaced videos included (marked in ``superseded_by``).
             unified_df.to_excel(writer, sheet_name="Dados Consolidados", index=False)
 
-            stats_cols = self._get_partial_report_stats_columns(unified_df)
+            # Every statistic below reads the rows a more recent video did NOT replace.
+            analysis_df = drop_superseded(unified_df)
+            stats_cols = self._get_partial_report_stats_columns(analysis_df)
             if len(all_data) > 1 and stats_cols:
-                summary_stats = unified_df.groupby("animal")[stats_cols].mean()
+                summary_stats = analysis_df.groupby("animal")[stats_cols].mean()
                 summary_stats.to_excel(writer, sheet_name="Resumo por Animal")  # i18n: not-ui
 
             notes_df = self._block_notes_frame()
+            replaced_rows = self._replaced_note_rows(unified_df)
+            if replaced_rows:
+                import pandas as pd
+
+                notes_df = pd.concat([notes_df, pd.DataFrame(replaced_rows)], ignore_index=True)
             if not notes_df.empty:
                 notes_df.to_excel(writer, sheet_name="Notas", index=False)  # i18n: not-ui
 
@@ -1574,9 +1675,31 @@ class BlockDetailDialog(Toplevel):
             from zebtrack.analysis.reporters.barnes_aggregates import barnes_sheets
 
             for sheet_name, sheet in barnes_sheets(
-                unified_df, group_col="grupo", day_col="dia"
+                analysis_df, group_col="grupo", day_col="dia"
             ).items():
                 sheet.to_excel(writer, sheet_name=sheet_name, index=False)
+
+    @staticmethod
+    def _replaced_rule() -> str:
+        """The rule the report states for a trial recorded in more than one video."""
+        return _(
+            "A trial recorded in more than one video keeps only its MOST RECENT video: "
+            "the live capture time, else the live session folder's time, else the "
+            "file's modification time; a tie goes to the path that sorts last. The "
+            "replaced videos stay in the consolidated spreadsheet, marked in "
+            "'superseded_by', and enter no statistic."
+        )
+
+    @staticmethod
+    def _replaced_note_rows(unified_df) -> list[dict[str, str]]:
+        """The rule and each replaced video as ``Notas`` rows; ``[]`` when none was replaced."""
+        from zebtrack.analysis.reporters.trial_aggregates import superseded_note_rows
+
+        superseded = unified_df.attrs.get(SUPERSEDED_VIDEOS_ATTR) or []
+        rows = superseded_note_rows(superseded)
+        if rows:
+            rows[0] = dict(rows[0], note=BlockDetailDialog._replaced_rule())
+        return rows
 
     def _block_notes_frame(self):
         """This block's notes as a table, one row per note (block note first)."""
@@ -1638,6 +1761,12 @@ class BlockDetailDialog(Toplevel):
         from docx import Document
 
         from zebtrack.analysis.reporters.barnes_aggregates import is_barnes_frame
+        from zebtrack.analysis.reporters.trial_aggregates import drop_superseded, superseded_lines
+
+        superseded = unified_df.attrs.get(SUPERSEDED_VIDEOS_ATTR) or []
+        replaced_summaries: dict[str, str] = unified_df.attrs.get(REPLACED_SUMMARIES_ATTR) or {}
+        # Every statistic below reads the rows a more recent video did NOT replace.
+        analysis_df = drop_superseded(unified_df)
 
         document = Document()
         document.add_heading(
@@ -1689,10 +1818,9 @@ class BlockDetailDialog(Toplevel):
         if repeated:
             document.add_paragraph(
                 _(
-                    "NOTE — these animals have more than one session in the same trial "
-                    "(or with no trial declared): {animals}. Every session is included; "
-                    "the summary table averages them per animal. Check the 'Sessions "
-                    "included' table."
+                    "NOTE — these animals have more than one session and no trial to "
+                    "tell them apart: {animals}. Every session is included; the summary "
+                    "table averages them per animal. Check the 'Sessions included' table."
                 ).format(animals=", ".join(repeated))
             )
             if is_barnes_frame(unified_df):
@@ -1706,6 +1834,11 @@ class BlockDetailDialog(Toplevel):
                         "animals weigh more than the others."
                     )
                 )
+
+        if superseded:
+            document.add_paragraph(self._replaced_rule())
+            for line in superseded_lines(superseded):
+                document.add_paragraph(line, style="List Bullet")
 
         planned_trials = self._trials_per_day()
         missing = self._subjects_missing_trials(parsed_summary_files, planned_trials)
@@ -1726,12 +1859,16 @@ class BlockDetailDialog(Toplevel):
 
         document.add_heading(_("Sessions included"), level=2)
         with_trial = any(len(item) > 2 for item in parsed_summary_files)
-        session_table = document.add_table(rows=1, cols=3 if with_trial else 2)
+        session_table = document.add_table(
+            rows=1, cols=(3 if with_trial else 2) + (1 if replaced_summaries else 0)
+        )
         session_table.style = "Table Grid"
         session_table.rows[0].cells[0].text = _("Animal")
         session_table.rows[0].cells[1].text = _("Source file")
         if with_trial:
             session_table.rows[0].cells[2].text = _("Trial")
+        if replaced_summaries:
+            session_table.rows[0].cells[-1].text = _("Replaced by")
 
         for item in parsed_summary_files:
             row_cells = session_table.add_row().cells
@@ -1739,6 +1876,8 @@ class BlockDetailDialog(Toplevel):
             row_cells[1].text = item[1].name
             if with_trial:
                 row_cells[2].text = str(item[2]) if len(item) > 2 else "-"
+            if replaced_summaries:
+                row_cells[-1].text = replaced_summaries.get(str(item[1]), "")
 
         # Barnes projects only (nothing is written for any other): the per-animal
         # headline metrics, then the block aggregates, before the wide landscape table.
@@ -1747,12 +1886,12 @@ class BlockDetailDialog(Toplevel):
             render_barnes_per_animal,
         )
 
-        render_barnes_per_animal(document, unified_df)
-        render_barnes_aggregates(document, unified_df, group_col="grupo", day_col="dia")
+        render_barnes_per_animal(document, analysis_df)
+        render_barnes_aggregates(document, analysis_df, group_col="grupo", day_col="dia")
 
-        stats_cols = self._get_partial_report_stats_columns(unified_df)
+        stats_cols = self._get_partial_report_stats_columns(analysis_df)
         if stats_cols:
-            summary_stats = unified_df.groupby("animal")[stats_cols].mean().reset_index()
+            summary_stats = analysis_df.groupby("animal")[stats_cols].mean().reset_index()
             self._render_partial_summary_table(document, summary_stats, stats_cols)
 
         self._render_block_notes_section(document, subjects_in_report)
@@ -1784,17 +1923,20 @@ class BlockDetailDialog(Toplevel):
 
     @staticmethod
     def _subjects_with_repeated_sessions(parsed_summary_files: list[tuple]) -> list[str]:
-        """Animals that appear more than once for the SAME trial (or with no trial).
+        """Animals with more than one session and NO trial to tell them apart.
 
-        With trials, one session per trial is the design; two for one trial, or two
-        without any trial, is a second video of the same cell, and the report averages
-        them. It says so instead of doing it in silence.
+        With trials, a second video of a trial is not a repetition any more: the most
+        recent one replaces the earlier (:meth:`_mark_replaced_sessions`). What is left
+        is a project without trials, where two sessions of an animal are both in the
+        report and the summary table averages them; the report says so instead of
+        doing it in silence.
         """
-        counts: dict[tuple[str, int | None], int] = {}
+        counts: dict[str, int] = {}
         for item in parsed_summary_files:
-            key = (str(item[0]), item[2] if len(item) > 2 else None)
-            counts[key] = counts.get(key, 0) + 1
-        return sorted({subject for (subject, _trial), count in counts.items() if count > 1})
+            if len(item) > 2 and item[2] is not None:
+                continue
+            counts[str(item[0])] = counts.get(str(item[0]), 0) + 1
+        return sorted(subject for subject, count in counts.items() if count > 1)
 
     # Beyond this many columns a Word table stops being readable: each column
     # collapses to a few millimetres and every header wraps one character per
@@ -1966,6 +2108,26 @@ class BlockDetailDialog(Toplevel):
             write_fallback_used,
         )
 
+    @staticmethod
+    def _warn_replaced_videos(unified_df) -> None:
+        """Say which videos a more recent one replaced; silent when none was."""
+        from zebtrack.analysis.reporters.trial_aggregates import superseded_lines
+
+        superseded = unified_df.attrs.get(SUPERSEDED_VIDEOS_ATTR) or []
+        if not superseded:
+            return
+        lines = superseded_lines(superseded)
+        detail = "\n".join(f"- {line}" for line in lines[:10])
+        extra = "" if len(lines) <= 10 else f"\n(+{len(lines) - 10})"
+        messagebox.showwarning(
+            _("Trials recorded more than once"),
+            _(
+                "Each of these trials has more than one video. The report uses only "
+                "the most recent one; the others stay in the consolidated spreadsheet, "
+                "marked in 'superseded_by', and enter no statistic:\n\n{detail}{extra}"
+            ).format(detail=detail, extra=extra),
+        )
+
     def _notify_partial_report_success(
         self,
         excel_output_name: str,
@@ -2082,6 +2244,7 @@ class BlockDetailDialog(Toplevel):
             all_data, unified_df, parsed_summary_files = self._build_partial_report_dataset(
                 summary_files
             )
+            self._warn_replaced_videos(unified_df)
             (
                 excel_output_name,
                 excel_output_path,

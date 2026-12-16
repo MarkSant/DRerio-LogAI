@@ -14571,7 +14571,7 @@ msgstr ""
 
 #: src/zebtrack/ui/dialogs/block_detail_dialog.py
 #, python-brace-format
-msgid "NOTE — these animals have more than one session in the same trial (or with no trial declared): {animals}. Every session is included; the summary table averages them per animal. Check the 'Sessions included' table."
+msgid "NOTE — these animals have more than one session and no trial to tell them apart: {animals}. Every session is included; the summary table averages them per animal. Check the 'Sessions included' table."
 msgstr ""
 
 #: src/zebtrack/ui/dialogs/block_detail_dialog.py
@@ -14586,6 +14586,19 @@ msgstr ""
 #: src/zebtrack/ui/dialogs/block_detail_dialog.py
 #, python-brace-format
 msgid "{animal} ({done} of {total})"
+msgstr ""
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+msgid "A trial recorded in more than one video keeps only its MOST RECENT video: the live capture time, else the live session folder's time, else the file's modification time; a tie goes to the path that sorts last. The replaced videos stay in the consolidated spreadsheet, marked in 'superseded_by', and enter no statistic."
+msgstr ""
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+msgid "Replaced by"
+msgstr ""
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+#, python-brace-format
+msgid "Each of these trials has more than one video. The report uses only the most recent one; the others stay in the consolidated spreadsheet, marked in 'superseded_by', and enter no statistic:\n\n{detail}{extra}"
 msgstr ""
 
 #: src/zebtrack/ui/wizard/aggregation_choices.py

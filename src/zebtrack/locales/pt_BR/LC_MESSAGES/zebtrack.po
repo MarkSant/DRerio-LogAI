@@ -17105,8 +17105,8 @@ msgstr "Parcialmente gravado"
 
 #: src/zebtrack/ui/dialogs/block_detail_dialog.py
 #, python-brace-format
-msgid "NOTE — these animals have more than one session in the same trial (or with no trial declared): {animals}. Every session is included; the summary table averages them per animal. Check the 'Sessions included' table."
-msgstr "NOTA — estes animais têm mais de uma sessão na mesma tentativa (ou sem tentativa declarada): {animals}. Todas as sessões estão incluídas; a tabela-resumo calcula a média delas por animal. Confira a tabela 'Sessões incluídas'."
+msgid "NOTE — these animals have more than one session and no trial to tell them apart: {animals}. Every session is included; the summary table averages them per animal. Check the 'Sessions included' table."
+msgstr "NOTA — estes animais têm mais de uma sessão e nenhuma tentativa que as distinga: {animals}. Todas as sessões estão incluídas; a tabela-resumo calcula a média delas por animal. Confira a tabela 'Sessões incluídas'."
 
 #: src/zebtrack/ui/dialogs/block_detail_dialog.py
 msgid "In the Barnes Maze tables each of these sessions is listed on its own line, and the block means, standard errors and sheets count every session as a separate observation, so these animals weigh more than the others."
@@ -17121,6 +17121,19 @@ msgstr "NOTA — estes animais não gravaram todas as tentativas; por isso as m�
 #, python-brace-format
 msgid "{animal} ({done} of {total})"
 msgstr "{animal} ({done} de {total})"
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+msgid "A trial recorded in more than one video keeps only its MOST RECENT video: the live capture time, else the live session folder's time, else the file's modification time; a tie goes to the path that sorts last. The replaced videos stay in the consolidated spreadsheet, marked in 'superseded_by', and enter no statistic."
+msgstr "Uma tentativa gravada em mais de um vídeo fica só com o vídeo MAIS RECENTE: o instante de captura ao vivo, senão o horário da pasta da sessão ao vivo, senão a data de modificação do arquivo; um empate fica com o caminho que vem por último na ordem. Os vídeos substituídos continuam na planilha consolidada, marcados em 'superseded_by', e não entram em nenhuma estatística."
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+msgid "Replaced by"
+msgstr "Substituído por"
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+#, python-brace-format
+msgid "Each of these trials has more than one video. The report uses only the most recent one; the others stay in the consolidated spreadsheet, marked in 'superseded_by', and enter no statistic:\n\n{detail}{extra}"
+msgstr "Cada uma destas tentativas tem mais de um vídeo. O relatório usa só o mais recente; os outros continuam na planilha consolidada, marcados em 'superseded_by', e não entram em nenhuma estatística:\n\n{detail}{extra}"
 
 #: src/zebtrack/ui/wizard/aggregation_choices.py
 msgid "Raw (one row per video)"

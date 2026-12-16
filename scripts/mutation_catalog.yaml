@@ -8182,11 +8182,11 @@ _load_registry()"
         replace: 'and True'
       - id: per-animal-table-missing
         description: "o relatorio parcial perde a tabela Barnes por animal"
-        find: 'render_barnes_per_animal(document, unified_df)'
+        find: 'render_barnes_per_animal(document, analysis_df)'
         replace: 'pass'
       - id: block-aggregates-missing
         description: "o relatorio parcial perde os agregados Barnes do bloco"
-        find: 'render_barnes_aggregates(document, unified_df, group_col="grupo", day_col="dia")'
+        find: 'render_barnes_aggregates(document, analysis_df, group_col="grupo", day_col="dia")'
         replace: 'pass'
       - id: partial-sheets-not-written
         description: "as abas de agregados Barnes nao entram no xlsx parcial"
@@ -9586,14 +9586,46 @@ _load_registry()"
         description: "o animal com so algumas tentativas gravadas sai do relatorio parcial"
         find: "or self._subject_trials_done(subject)"
         replace: "or False"
-      - id: one-session-per-trial-is-a-repetition
-        description: "uma sessao por tentativa passa a ser avisada como repeticao"
-        find: "return sorted({subject for (subject, _trial), count in counts.items() if count > 1})"
-        replace: "return sorted({subject for (subject, _trial), count in counts.items() if count > 0})"
-      - id: repetition-ignores-the-trial
-        description: "sessoes de tentativas diferentes passam a contar como repeticao"
-        find: "key = (str(item[0]), item[2] if len(item) > 2 else None)"
-        replace: "key = (str(item[0]), None)"
+      - id: trial-sessions-counted-as-repetition
+        description: "duas sessoes da mesma tentativa voltam a ser avisadas como repeticao"
+        find: "if len(item) > 2 and item[2] is not None:\n                continue\n            counts["
+        replace: "if False:\n                continue\n            counts["
+      - id: excel-reads-replaced-rows
+        description: "as estatisticas do Excel passam a ler as linhas do video substituido"
+        find: "analysis_df = drop_superseded(unified_df)\n            stats_cols"
+        replace: "analysis_df = unified_df\n            stats_cols"
+      - id: word-reads-replaced-rows
+        description: "as estatisticas do Word passam a ler as linhas do video substituido"
+        find: "analysis_df = drop_superseded(unified_df)\n\n        document = Document()"
+        replace: "analysis_df = unified_df\n\n        document = Document()"
+      - id: retake-without-rows-competes
+        description: "um video sem linhas passa a substituir o que produziu linhas"
+        find: "if not df.empty:\n                    candidate"
+        replace: "if True:\n                    candidate"
+      - id: replacement-column-without-trials
+        description: "um projeto sem tentativas ganha a coluna superseded_by"
+        find: "if not trial_policy.trials_enabled(project_data):\n            return [], {}\n        for df in all_data:"
+        replace: "if False:\n            return [], {}\n        for df in all_data:"
+      - id: replacement-warning-silenced
+        description: "o aviso de video substituido nunca aparece"
+        find: "if not superseded:\n            return\n        lines = superseded_lines(superseded)"
+        replace: "if True:\n            return\n        lines = superseded_lines(superseded)"
+      - id: replaced-by-column-blank
+        description: "a tabela de sessoes deixa de dizer quem substituiu cada video"
+        find: "row_cells[-1].text = replaced_summaries.get(str(item[1]), \"\")"
+        replace: "row_cells[-1].text = \"\""
+      - id: replacement-rule-of-another-sheet
+        description: "a nota do Excel volta a dizer que o video fica na aba Data"
+        find: "rows[0] = dict(rows[0], note=BlockDetailDialog._replaced_rule())"
+        replace: "rows[0] = rows[0]"
+      - id: candidate-without-its-video-path
+        description: "o candidato perde o caminho do video e a recencia fica desconhecida"
+        find: "\"path\": str(video.get(\"path\") or \"\"),\n                    \"metadata\": {\n                        \"group\": self.group_name,"
+        replace: "\"path\": \"\",\n                    \"metadata\": {\n                        \"group\": self.group_name,"
+      - id: candidate-without-its-trial
+        description: "o candidato perde a tentativa e cai na padrao"
+        find: "trial_policy.set_trial(candidate, trial)"
+        replace: "pass"
       - id: barnes-weight-note-in-a-generic-block
         description: "um bloco generico passa a receber a nota sobre as tabelas do Barnes"
         find: "if is_barnes_frame(unified_df):"

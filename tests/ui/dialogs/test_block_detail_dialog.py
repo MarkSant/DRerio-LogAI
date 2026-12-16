@@ -1002,14 +1002,16 @@ def test_the_word_report_without_trials_has_no_trial_column(tmp_path):
     assert len(Document(out).tables[0].rows[0].cells) == 2
 
 
-def test_repeated_sessions_of_one_cell_are_named_in_the_report(tmp_path):
+def test_repeated_sessions_are_those_with_no_trial_to_tell_them_apart(tmp_path):
+    # two sessions of one TRIAL are not a repetition any more: the most recent replaces
+    # the earlier one before the report is written
     parsed = [
         ("1", tmp_path / "a.xlsx", 1),
         ("1", tmp_path / "b.xlsx", 1),
         ("2", tmp_path / "c.xlsx", 1),
     ]
 
-    assert BlockDetailDialog._subjects_with_repeated_sessions(parsed) == ["1"]
+    assert BlockDetailDialog._subjects_with_repeated_sessions(parsed) == []
     # one session per trial is the design, not a repetition
     assert (
         BlockDetailDialog._subjects_with_repeated_sessions(
@@ -1158,7 +1160,7 @@ def test_a_barnes_block_counts_a_repeated_animal_once_per_session_and_says_so(tm
     assert curves[curves["metric"] == "encounter_latency_s"]["n"].tolist() == [3]
 
     text = _word_text(out)
-    assert "R1" in text and "more than one session in the same trial" in text
+    assert "R1" in text and "more than one session and no trial to tell them apart" in text
     assert "count every session as a separate observation" in text
     assert "summary table averages them per animal" in text
 
@@ -1182,7 +1184,7 @@ def test_a_generic_block_note_does_not_talk_about_barnes(tmp_path):
     dialog._write_partial_report_word(out, "partial.xlsx", parsed, all_data, unified)
 
     text = _word_text(out)
-    assert "more than one session in the same trial" in text
+    assert "more than one session and no trial to tell them apart" in text
     assert "summary table averages them per animal" in text
     assert "Barnes" not in text
 
@@ -1227,3 +1229,219 @@ def test_missing_trials_are_counted_by_distinct_trial_not_by_session(tmp_path):
     assert BlockDetailDialog._subjects_missing_trials(parsed, 3) == [("2", 1)]
     assert BlockDetailDialog._subjects_missing_trials(parsed, None) == []
     assert BlockDetailDialog._subjects_missing_trials([("2", tmp_path / "a.xlsx")], 3) == []
+
+
+# ---------------------------------------------------------------------------
+# TASK-089 (S4, user decision): a trial recorded twice keeps its MOST RECENT video
+# ---------------------------------------------------------------------------
+
+
+def _stamp_video(tmp_path, entry: dict, at: float) -> None:
+    """Give ``entry`` a real video file whose modification time is ``at`` (its recency)."""
+    import os
+
+    video = tmp_path / "rec" / (entry["path"].rsplit("/", 1)[-1])
+    video.parent.mkdir(exist_ok=True)
+    video.write_bytes(b"x")
+    os.utime(video, (at, at))
+    entry["path"] = str(video)
+
+
+def _lab_block_with_a_retake(tmp_path, *, retake_is_newer: bool = True, retake_rows: int = 1):
+    """Subject 1 has trials 1-3; trial 2 was recorded AGAIN (distance 999) in ``retake``."""
+    dialog = _lab_block(tmp_path, trials=True, subjects=2, recorded={"1": [1, 2, 3], "2": [1]})
+    videos = dialog.project_manager.project_data["batches"][0]["videos"]
+    original = next(v for v in videos if v["path"].endswith("s1_tNone.mp4".replace("None", "2")))
+    folder = tmp_path / "Grupo_Controle" / "Dia_01" / "Sujeito_01" / "Tentativa_2_retake"
+    folder.mkdir(parents=True)
+    pd.DataFrame({"total_distance_cm": [999.0] * retake_rows}).to_excel(
+        folder / "4_Relatorio_retake.xlsx", index=False
+    )
+    retake = {
+        "path": "C:/rec/s1_retake.mp4",
+        "results_dir": str(folder),
+        "metadata": {"group": "Controle", "day": "Dia_1", "subject": "1", "trial": 2},
+    }
+    videos.append(retake)
+    _stamp_video(tmp_path, original, 2_000_000_000.0 if not retake_is_newer else 1_000_000_000.0)
+    _stamp_video(tmp_path, retake, 1_000_000_000.0 if not retake_is_newer else 2_000_000_000.0)
+    return dialog, original, retake
+
+
+def _built(dialog):
+    files = dialog._collect_partial_report_summary_files(
+        dialog._get_completed_subjects_for_partial_report()
+    )
+    return dialog._build_partial_report_dataset(files)
+
+
+def test_a_retaken_trial_keeps_only_its_most_recent_video(tmp_path):
+    dialog, original, retake = _lab_block_with_a_retake(tmp_path)
+
+    _all, unified, _parsed = _built(dialog)
+
+    replaced = unified[unified["superseded_by"].notna() & (unified["superseded_by"] != "")]
+    assert list(replaced["total_distance_cm"]) == [12.0]  # the ORIGINAL trial 2 of subject 1
+    assert set(replaced["superseded_by"]) == {"s1_retake.mp4"}
+    assert unified["total_distance_cm"].tolist().count(999.0) == 1  # the retake is not replaced
+    assert len(unified) == 5  # recorded, never deleted
+
+
+def test_the_most_recent_video_wins_whatever_the_listing_order(tmp_path):
+    dialog, original, retake = _lab_block_with_a_retake(tmp_path, retake_is_newer=False)
+
+    _all, unified, _parsed = _built(dialog)
+
+    replaced = unified[unified["superseded_by"].notna() & (unified["superseded_by"] != "")]
+    assert list(replaced["total_distance_cm"]) == [999.0]  # the retake is the OLDER one now
+    assert set(replaced["superseded_by"]) == {"s1_t2.mp4"}
+
+
+def test_the_replaced_video_enters_no_statistic_of_the_excel_report(tmp_path):
+    dialog, _original, _retake = _lab_block_with_a_retake(tmp_path)
+    all_data, unified, _parsed = _built(dialog)
+    out = tmp_path / "partial.xlsx"
+
+    dialog._write_partial_report_excel(out, all_data, unified)
+
+    with pd.ExcelFile(out) as workbook:
+        per_animal = workbook.parse("Resumo por Animal", index_col=0)
+        consolidated = workbook.parse("Dados Consolidados")
+        notes = workbook.parse("Notas")
+    # subject 1: trials 1 (11), 2 (retake 999), 3 (13) -> the replaced 12 is not averaged in
+    assert per_animal.loc[1, "total_distance_cm"] == (11.0 + 999.0 + 13.0) / 3
+    assert len(consolidated) == 5 and "superseded_by" in consolidated.columns
+    assert "superseded_by" in set(notes["subject"].astype(str))  # the rule is in the workbook
+    assert notes["note"].astype(str).str.contains("s1_t2.mp4").any()
+    # the rule is the one of THIS workbook (its sheet is "consolidated spreadsheet")
+    assert notes["note"].astype(str).str.contains("consolidated spreadsheet").any()
+
+
+def test_a_retake_that_produced_no_rows_replaces_nothing(tmp_path):
+    dialog, _original, _retake = _lab_block_with_a_retake(tmp_path, retake_rows=0)
+
+    _all, unified, _parsed = _built(dialog)
+
+    assert not (unified["superseded_by"].fillna("") != "").any()
+    assert 12.0 in unified["total_distance_cm"].tolist()
+
+
+def test_without_trials_nothing_is_replaced_and_no_column_appears(tmp_path):
+    dialog = _lab_block(tmp_path, trials=False)
+    second = tmp_path / "again"
+    second.mkdir()
+    pd.DataFrame({"total_distance_cm": [5.0]}).to_excel(second / "4_Relatorio_x.xlsx", index=False)
+    dialog.project_manager.project_data["batches"][0]["videos"].append(
+        {
+            "path": "C:/rec/again.mp4",
+            "results_dir": str(second),
+            "metadata": {"group": "Controle", "day": "Dia_1", "subject": "1"},
+        }
+    )
+
+    _all, unified, _parsed = _built(dialog)
+
+    assert "superseded_by" not in unified.columns
+    assert len(unified) == 3  # both sessions of animal 1, as before
+
+
+def test_the_word_report_names_each_replaced_video_and_its_replacement(tmp_path):
+    dialog, _original, _retake = _lab_block_with_a_retake(tmp_path)
+    all_data, unified, parsed = _built(dialog)
+    out = tmp_path / "partial.docx"
+
+    dialog._write_partial_report_word(out, "partial.xlsx", parsed, all_data, unified)
+
+    text = _word_text(out)
+    assert "s1_t2.mp4 was replaced by the more recent s1_retake.mp4" in text
+    assert "MOST RECENT" in text
+    # the old repetition note must not claim every session is included
+    assert "Every session is included" not in text
+    table = Document(out).tables[0]
+    marked = [
+        [cell.text for cell in row.cells] for row in table.rows[1:] if "s1_t2" in row.cells[1].text
+    ]
+    assert marked and "s1_retake.mp4" in marked[0][-1]
+
+
+def test_the_partial_report_warns_before_it_replaces_a_video(tmp_path):
+    dialog, _original, _retake = _lab_block_with_a_retake(tmp_path)
+    dialog.winfo_exists = MagicMock(return_value=True)
+    dialog._publish_project_views_refresh = MagicMock()
+    dialog._notify_partial_report_success = MagicMock()
+    dialog._prompt_open_partial_report_files = MagicMock()
+
+    with patch("zebtrack.ui.dialogs.block_detail_dialog.messagebox.showwarning") as warn:
+        dialog.generate_partial_report()
+
+    assert warn.call_count == 1
+    title, message = warn.call_args.args
+    assert title == "Trials recorded more than once"
+    assert "s1_t2.mp4" in message and "s1_retake.mp4" in message
+
+
+def test_a_block_without_a_retake_shows_no_replacement_warning(tmp_path):
+    dialog = _lab_block(tmp_path, trials=True)
+    dialog._publish_project_views_refresh = MagicMock()
+    dialog._notify_partial_report_success = MagicMock()
+    dialog._prompt_open_partial_report_files = MagicMock()
+
+    with patch("zebtrack.ui.dialogs.block_detail_dialog.messagebox.showwarning") as warn:
+        dialog.generate_partial_report()
+
+    warn.assert_not_called()
+
+
+def test_a_barnes_block_counts_a_retaken_trial_once(tmp_path):
+    from zebtrack.analysis.reporters.barnes_aggregates import learning_curves, to_internal_columns
+
+    dialog, _original, _retake = _lab_block_with_a_retake(tmp_path)
+    for subject, trial in [(1, 1), (1, 2), (1, 3), (2, 1)]:
+        _barnes_summary(
+            tmp_path,
+            f"Grupo_Controle/Dia_01/Sujeito_0{subject}/Tentativa_{trial}/"
+            f"4_Relatorio_s{subject}_t{trial}.xlsx",
+            encounter=10.0 * trial,
+        )
+    _barnes_summary(
+        tmp_path,
+        "Grupo_Controle/Dia_01/Sujeito_01/Tentativa_2_retake/4_Relatorio_retake.xlsx",
+        encounter=99.0,
+    )
+    all_data, unified, parsed = _built(dialog)
+    out = tmp_path / "partial.xlsx"
+
+    dialog._write_partial_report_excel(out, all_data, unified)
+
+    from zebtrack.analysis.reporters.trial_aggregates import drop_superseded
+
+    curves = learning_curves(
+        to_internal_columns(drop_superseded(unified)), group_col="grupo", day_col="dia"
+    )
+    assert curves[curves["metric"] == "encounter_latency_s"]["n"].tolist() == [4]  # not 5
+    with pd.ExcelFile(out) as workbook:
+        sheet = next(name for name in workbook.sheet_names if "learning" in name.lower())
+        counted = workbook.parse(sheet)
+    assert 5 not in counted.select_dtypes("number").to_numpy().tolist()
+
+
+def test_the_repetition_note_now_only_covers_sessions_with_no_trial_to_tell_them_apart(tmp_path):
+    _unified_df, out = _barnes_block_with_a_repeated_animal(tmp_path)
+
+    text = _word_text(out)
+
+    assert "no trial to tell them apart" in text
+    assert "in the same trial" not in text
+
+
+def test_the_word_summary_table_does_not_average_the_replaced_video(tmp_path):
+    dialog, _original, _retake = _lab_block_with_a_retake(tmp_path)
+    all_data, unified, parsed = _built(dialog)
+    out = tmp_path / "partial.docx"
+
+    dialog._write_partial_report_word(out, "partial.xlsx", parsed, all_data, unified)
+
+    cells = [c.text for table in Document(out).tables for row in table.rows for c in row.cells]
+    # animal 1: (11 + 999 + 13) / 3 = 341; with the replaced 12 it would be 258.75
+    assert "341" in cells
+    assert "258.75" not in cells
