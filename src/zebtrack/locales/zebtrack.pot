@@ -14973,10 +14973,6 @@ msgid "Barnes Maze Trial"
 msgstr ""
 
 #: src/zebtrack/ui/components/behavioral_config_widget.py
-msgid "A trial ends when the rat enters the escape hole or at this ceiling, whichever comes first; a rat that never enters is censored at it. The Barnes analysis window follows this value."
-msgstr ""
-
-#: src/zebtrack/ui/components/behavioral_config_widget.py
 msgid "Trial ceiling (s):"
 msgstr ""
 
@@ -14992,10 +14988,57 @@ msgstr ""
 
 #: src/zebtrack/analysis/protocols/barnes/metrics.py
 #, python-brace-format
-msgid "The analysis window stops {window} s after the start, sooner than the Barnes trial ceiling of {ceiling} s: a rat the window stopped watching before it entered is still reported as censored at {ceiling} s. Use the same ceiling in both."
+msgid "The analysis window stops at most {window} s after the start, but the Barnes trial ceiling of this project is {ceiling} s; the Barnes metrics use the shorter, {used} s, for the censoring and the trial span."
 msgstr ""
 
 #: src/zebtrack/analysis/protocols/barnes/metrics.py
 #, python-brace-format
-msgid "The analysis window runs until {window} s after the start, past the Barnes trial ceiling of {ceiling} s: the Barnes metrics stop at {ceiling} s and an entry after it is censored. Use the same ceiling in both."
+msgid "The time in the target quadrant ({seconds:.2f} s) came out longer than the trial span ({span:.2f} s); it was capped at the span."
+msgstr ""
+
+#: src/zebtrack/analysis/protocols/barnes/metrics.py
+#, python-brace-format
+msgid "The rat was already in {roi} at the trial start (the visit began before START), so the latency of that visit was not measured."
+msgstr ""
+
+#: src/zebtrack/analysis/protocols/barnes/metrics.py
+#, python-brace-format
+msgid "The analysis window stopped {stop:.2f} s after the start, before the end of the Barnes trial ({end:.2f} s: the burrow entry or the ceiling). The trial span, the trial path and the quadrant times end at the window's stop, so target + outside quadrant time is not the lab's measure."
+msgstr ""
+
+#: src/zebtrack/analysis/protocols/barnes/metrics.py
+msgid "No hole visit was detected in this Barnes trial, only the burrow entry: the first hole, its score, the first-error latency, the attempts to the target and the automatic search strategy were not measured. Check the hole ROIs of this video."
+msgstr ""
+
+#: src/zebtrack/ui/components/behavioral_config_widget.py
+msgid "A trial ends when the rat enters the escape hole or at this ceiling, whichever comes first; a rat that never enters is censored at it. The project wizard re-applies an unedited Barnes analysis window with this value. Where a window's own ceiling differs, the Barnes metrics use the shorter of the two and the report says so."
+msgstr ""
+
+#: src/zebtrack/ui/wizard/calibration_step.py
+#, python-brace-format
+msgid "The Barnes analysis window will be re-applied with this ceiling ({field} s)."
+msgstr ""
+
+#: src/zebtrack/ui/wizard/calibration_step.py
+#, python-brace-format
+msgid "The analysis window of this project stops at most {window} s after the start, but the trial ceiling is {field} s. The window is kept as it is; the Barnes metrics will use the shorter, {used} s, and the report will say so. Edit the analysis window in the last step of the wizard to change it."
+msgstr ""
+
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+#, python-brace-format
+msgid "{video} ({path}: its summary could not be read)"
+msgstr ""
+
+#: src/zebtrack/ui/dialogs/live_analysis_dialog.py
+msgid "Barnes Trial Ceiling"
+msgstr ""
+
+#: src/zebtrack/ui/dialogs/live_analysis_dialog.py
+#, python-brace-format
+msgid "The analysis window stops the session at most {window} s after the start, before the Barnes trial ceiling of {field} s. A live session that stops early cannot be recorded again: the time after {window} s is lost, and the Barnes metrics will use {window} s.\n\nStart anyway?"
+msgstr ""
+
+#: src/zebtrack/ui/dialogs/live_analysis_dialog.py
+#, python-brace-format
+msgid "The analysis window runs until {window} s after the start, past the Barnes trial ceiling of {field} s: the Barnes metrics will stop at {field} s.\n\nStart anyway?"
 msgstr ""

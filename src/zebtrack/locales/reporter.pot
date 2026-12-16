@@ -787,11 +787,6 @@ msgstr ""
 msgid "The Barnes trials of this report were measured with version 1 of the Barnes metrics (DRerio 8.1); this version computes version {version}."
 msgstr ""
 
-#: src/zebtrack/analysis/reporters/barnes_aggregates.py
-#, python-brace-format
-msgid "Version 1 scored the first hole, the first-error latency and the attempts to the target in probe trials only and called a search 'direct' with up to 3 errors (now 2), so its values are not comparable with the newer ones. Regenerate the individual reports of these videos to update them: {videos}."
-msgstr ""
-
 #: src/zebtrack/analysis/reporters/barnes_section.py
 #, python-brace-format
 msgid "{latency} (no nose poke detected: the entry is the encounter)"
@@ -807,4 +802,46 @@ msgstr ""
 
 #: src/zebtrack/analysis/reporters/barnes_section.py
 msgid "Time outside the target quadrant"
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/barnes_section.py
+msgid "Of the trial span, time with no detection (counted as outside)"
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/barnes_aggregates.py
+#, python-brace-format
+msgid "These metrics of a version-1 trial differ from version {version} or are missing: the encounter latency (version 1 censored it at the ceiling when the nose poke was not detected; now the burrow entry stands in for it); the primary errors (counted up to that encounter); the search strategy ('direct' allowed 3 errors, now 2); the time in the target quadrant (measured over the analysis window, now over the trial span); the first hole, its score, the first-error latency and the attempts to the target (probe trials only in version 1); and the trial span, the distance over it, the time outside the target quadrant and the undetected time, which version 1 does not have, so their n is smaller."
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/barnes_aggregates.py
+#, python-brace-format
+msgid "Regenerate the individual reports of these videos to update them: {videos}."
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/barnes_aggregates.py
+msgid "Regenerate the individual reports of the version-1 videos to update them; this report cannot name them (their summaries have no group, day, subject or experiment id)."
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/barnes_aggregates.py
+#, python-brace-format
+msgid "These trials have no trial number, so they are left out of the learning curves by session; the learning curves by day include them: {videos}."
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/barnes_aggregates.py
+#, python-brace-format
+msgid "Barnes section unavailable: the Barnes aggregates could not be computed ({error}). The rest of this report is complete; the log has the details."
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/barnes_aggregates.py
+#, python-brace-format
+msgid "trials: {trials}\nanimals: {animals}"
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/barnes_aggregates.py
+#, python-brace-format
+msgid "[encounter from the entry: {count}/{n}]"
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/barnes_aggregates.py
+msgid "Training trials with a strategy, per group and day. Unlike the curves, these counts are TRIALS (a strategy belongs to a trial); the Animals column says how many animals they come from."
 msgstr ""
