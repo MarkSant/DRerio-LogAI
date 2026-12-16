@@ -17360,6 +17360,53 @@ msgstr "Vídeos deixados de fora do relatório"
 #: src/zebtrack/coordinators/_unified_report_mixin.py
 msgid "The report has {included} summaries. These videos have no summary or trajectory, so they are not in it:\n\n{detail}{extra}\n\nGenerate their trajectories and create the report again to include them."
 msgstr "O relatório tem {included} sumários. Estes vídeos não têm sumário nem trajetória, então não estão nele:\n\n{detail}{extra}\n\nGere as trajetórias deles e crie o relatório de novo para incluí-los."
+#: src/zebtrack/core/project/asset_manager.py
+#, python-brace-format
+msgid "Nothing was deleted from '{folder}': it could not be read ({error})."
+msgstr "Nada foi apagado de '{folder}': a pasta não pôde ser lida ({error})."
+
+#: src/zebtrack/core/project/asset_manager.py
+#, python-brace-format
+msgid "Not deleted from '{folder}': {files}. The folder is shared with another video's results, and these files cannot be attributed to the video that was removed."
+msgstr "Arquivos não apagados em '{folder}': {files}. A pasta é compartilhada com os resultados de outro vídeo, e não é possível atribuir estes arquivos ao vídeo que foi removido."
+
+#: src/zebtrack/coordinators/multi_aquarium_coordinator.py
+msgid "Results folder not changed"
+msgstr "Pasta de resultados não alterada"
+
+#: src/zebtrack/coordinators/multi_aquarium_coordinator.py
+#, python-brace-format
+msgid "Aquarium {number} of {video} stays in '{old}': the folder '{new}' already holds another video's results ({files}). Nothing was moved or overwritten. The group, subject and day you chose for it were not applied."
+msgstr "O aquário {number} de {video} permanece em '{old}': a pasta '{new}' já guarda os resultados de outro vídeo ({files}). Nada foi movido nem sobrescrito. O grupo, o sujeito e o dia escolhidos para ele não foram aplicados."
+
+#: src/zebtrack/coordinators/multi_aquarium_coordinator.py
+#, python-brace-format
+msgid "Aquarium {number} of {video} stays in '{old}': the folder '{new}' already holds files with the same names ({files}). Nothing was moved or overwritten. The group, subject and day you chose for it were not applied."
+msgstr "O aquário {number} de {video} permanece em '{old}': a pasta '{new}' já guarda arquivos com os mesmos nomes ({files}). Nada foi movido nem sobrescrito. O grupo, o sujeito e o dia escolhidos para ele não foram aplicados."
+
+#: src/zebtrack/coordinators/multi_aquarium_coordinator.py
+#, python-brace-format
+msgid "Aquarium {number} of {video} stays in '{old}': its files could not be moved to '{new}' ({error}). The group, subject and day you chose for it were not applied."
+msgstr "O aquário {number} de {video} permanece em '{old}': não foi possível mover seus arquivos para '{new}' ({error}). O grupo, o sujeito e o dia escolhidos para ele não foram aplicados."
+
+#: src/zebtrack/coordinators/project_lifecycle_coordinator.py
+msgid "Some files were not deleted"
+msgstr "Alguns arquivos não foram apagados"
+
+#: src/zebtrack/coordinators/multi_aquarium_coordinator.py
+#, python-brace-format
+msgid "Aquarium {number} of {video} stays in '{old}': {files} could belong to another video that shares the folder, so nothing was moved. The group, subject and day you chose for it were not applied."
+msgstr "O aquário {number} de {video} permanece em '{old}': {files} pode(m) pertencer a outro vídeo que compartilha a pasta, por isso nada foi movido. O grupo, o sujeito e o dia escolhidos para ele não foram aplicados."
+
+#: src/zebtrack/coordinators/multi_aquarium_coordinator.py
+#, python-brace-format
+msgid "Aquarium {number} of {video}: moving its files to '{new}' failed ({error}) and these could not be put back in '{old}': {files}. They are now in '{new}'; the rest of its files are in '{old}'. Move them back by hand. The group, subject and day you chose for it were not applied."
+msgstr "O aquário {number} de {video}: mover seus arquivos para '{new}' falhou ({error}) e estes não puderam ser devolvidos a '{old}': {files}. Eles estão agora em '{new}'; o restante dos arquivos está em '{old}'. Devolva-os à mão. O grupo, o sujeito e o dia escolhidos para ele não foram aplicados."
+
+#: src/zebtrack/coordinators/multi_aquarium_coordinator.py
+#, python-brace-format
+msgid "A partial copy of {file} was left in '{new}' and can be deleted: the original is intact in '{old}'."
+msgstr "Uma cópia parcial de {file} ficou em '{new}' e pode ser apagada: o original está intacto em '{old}'."
 
 #~ msgid "Detector parameters updated."
 #~ msgstr "Parâmetros do detector atualizados."
