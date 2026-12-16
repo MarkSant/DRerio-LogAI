@@ -1586,3 +1586,84 @@ def test_an_unresolved_duplicate_loses_the_levels_never_the_report(tmp_path):
         notes = workbook.parse("Notas")
     assert notes["note"].astype(str).str.contains("Trial aggregation").any()
     assert "Trial aggregation:" in _word_text(docx)
+
+
+def _count_notifications(dialog) -> tuple[Any, Any]:
+    dialog.winfo_exists = MagicMock(return_value=True)
+    dialog._publish_project_views_refresh = MagicMock()
+    dialog._notify_partial_report_success = MagicMock()
+    dialog._prompt_open_partial_report_files = MagicMock()
+    return dialog._notify_partial_report_success, dialog._publish_project_views_refresh
+
+
+def test_the_word_report_counts_only_the_sessions_it_kept(tmp_path):
+    dialog, _original, _retake = _lab_block_with_a_retake(tmp_path)
+
+    text = _word_of(dialog, tmp_path)
+
+    # Five sessions were recorded, one of them replaced by a more recent video.
+    assert "Aggregated sessions: 4" in text
+    assert "Sessions replaced by a more recent video: 1" in text
+
+
+def test_a_block_without_a_retake_states_no_replaced_sessions(tmp_path):
+    dialog = _lab_block(tmp_path, trials=True)
+
+    text = _word_of(dialog, tmp_path)
+
+    assert "Aggregated sessions: 5" in text
+    assert "replaced by a more recent video" not in text
+
+
+def test_the_partial_report_notification_counts_the_kept_sessions(tmp_path):
+    dialog, _original, _retake = _lab_block_with_a_retake(tmp_path)
+    notify, _refresh = _count_notifications(dialog)
+
+    with patch("zebtrack.ui.dialogs.block_detail_dialog.messagebox.showwarning"):
+        dialog.generate_partial_report()
+
+    assert notify.call_args.args[2] == 4
+
+
+def _run_mark_batch_complete(dialog):
+    """Run ``mark_batch_complete`` with its worker inline; return what each thread did.
+
+    ``after`` callbacks are only collected, so what runs on the worker thread and what is
+    deferred to the Tk thread stay distinguishable.
+    """
+    master = MagicMock()
+    deferred: list[Any] = []
+    master.after.side_effect = lambda _delay, callback: deferred.append(callback)
+    dialog.master = master
+    dialog.live_batch_coordinator = MagicMock()
+    dialog.live_batch_coordinator.mark_block_complete.return_value = True
+    dialog._publish_project_views_refresh = MagicMock()
+
+    class _Inline:
+        def __init__(self, target, **_kwargs):
+            self._target = target
+
+        def start(self):
+            self._target()
+
+    with (
+        patch("zebtrack.ui.dialogs.block_detail_dialog.threading.Thread", _Inline),
+        patch("zebtrack.ui.dialogs.block_detail_dialog.messagebox") as box,
+    ):
+        box.askyesno.return_value = True
+        dialog.mark_batch_complete()
+        warned_on_worker = box.showwarning.call_count
+        for callback in deferred:
+            callback()
+    return box, warned_on_worker
+
+
+def test_marking_the_batch_complete_counts_only_the_kept_sessions(tmp_path):
+    dialog, _original, _retake = _lab_block_with_a_retake(tmp_path)
+
+    box, _warned = _run_mark_batch_complete(dialog)
+
+    persisted = dialog.live_batch_coordinator.mark_block_complete.call_args.kwargs
+    assert persisted["session_count"] == 4
+    done = next(c for c in box.showinfo.call_args_list if c.args[0] == "Batch Complete")
+    assert "🐟 4 aggregated sessions" in done.args[1]

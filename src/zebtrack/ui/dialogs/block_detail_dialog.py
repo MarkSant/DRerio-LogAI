@@ -1574,6 +1574,14 @@ class BlockDetailDialog(Toplevel):
         return superseded, replaced_summaries
 
     @staticmethod
+    def _session_counts(all_data: list, unified_df) -> tuple[int, int]:
+        """``(kept, replaced)``: the sessions the statistics read and the ones a more
+        recent video replaced. Every count the report or a notice shows is ``kept``;
+        the replaced ones are stated separately, never folded into it."""
+        replaced = len(unified_df.attrs.get(REPLACED_SUMMARIES_ATTR) or {})
+        return len(all_data) - replaced, replaced
+
+    @staticmethod
     def _get_partial_report_stats_columns(unified_df) -> list[str]:
         import pandas as pd
 
@@ -1839,7 +1847,14 @@ class BlockDetailDialog(Toplevel):
                 timestamp=datetime.now().strftime("%d/%m/%Y %H:%M:%S")
             )
         )
-        document.add_paragraph(_("Aggregated sessions: {count}").format(count=len(all_data)))
+        kept_sessions, replaced_sessions = self._session_counts(all_data, unified_df)
+        document.add_paragraph(_("Aggregated sessions: {count}").format(count=kept_sessions))
+        if replaced_sessions:
+            document.add_paragraph(
+                _("Sessions replaced by a more recent video: {count}").format(
+                    count=replaced_sessions
+                )
+            )
         document.add_paragraph(_("Consolidated spreadsheet: {name}").format(name=excel_name))
 
         # A ressalva vai para DENTRO do documento, não só para o popup: quem lê o
@@ -2312,6 +2327,7 @@ class BlockDetailDialog(Toplevel):
                 summary_files
             )
             self._warn_replaced_videos(unified_df)
+            kept_sessions, _replaced = self._session_counts(all_data, unified_df)
             (
                 excel_output_name,
                 excel_output_path,
@@ -2329,7 +2345,7 @@ class BlockDetailDialog(Toplevel):
                 "block_detail.partial_report.success",
                 excel_output=str(excel_output_path),
                 word_output=str(word_output_path),
-                session_count=len(all_data),
+                session_count=kept_sessions,
             )
 
             self._publish_project_views_refresh(
@@ -2341,7 +2357,7 @@ class BlockDetailDialog(Toplevel):
             self._notify_partial_report_success(
                 excel_output_name,
                 word_output_name,
-                len(all_data),
+                kept_sessions,
                 write_fallback_used,
             )
             self._prompt_open_partial_report_files(
@@ -2482,11 +2498,12 @@ class BlockDetailDialog(Toplevel):
                     unified_df,
                 )
 
+                kept_sessions, _replaced = self._session_counts(all_data, unified_df)
                 persisted = self.live_batch_coordinator.mark_block_complete(
                     group_name,
                     day_num,
                     unified_excel=excel_output_path,
-                    session_count=len(all_data),
+                    session_count=kept_sessions,
                 )
 
                 log.info(
@@ -2494,7 +2511,7 @@ class BlockDetailDialog(Toplevel):
                     day=day_num,
                     group=group_name,
                     excel_output=str(excel_output_path),
-                    session_count=len(all_data),
+                    session_count=kept_sessions,
                     persisted=persisted,
                 )
 
@@ -2514,7 +2531,7 @@ class BlockDetailDialog(Toplevel):
                         block=_block_label(day_num, group_name),
                         excel=excel_output_name,
                         word=word_output_name,
-                        count=len(all_data),
+                        count=kept_sessions,
                         folder=reports_dir,
                     )
                     if write_fallback_used:

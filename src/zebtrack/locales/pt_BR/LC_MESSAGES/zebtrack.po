@@ -10989,6 +10989,11 @@ msgstr "Gerado em: {timestamp}"
 msgid "Aggregated sessions: {count}"
 msgstr "Sessões agregadas: {count}"
 
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+#, python-brace-format
+msgid "Sessions replaced by a more recent video: {count}"
+msgstr "Sessões substituídas por um vídeo mais recente: {count}"
+
 #: src/zebtrack/ui/dialogs/block_detail_dialog.py:1495
 #, python-brace-format
 msgid "Consolidated spreadsheet: {name}"

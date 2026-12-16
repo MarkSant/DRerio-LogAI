@@ -9018,6 +9018,11 @@ msgstr ""
 msgid "Aggregated sessions: {count}"
 msgstr ""
 
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+#, python-brace-format
+msgid "Sessions replaced by a more recent video: {count}"
+msgstr ""
+
 #: src/zebtrack/ui/dialogs/block_detail_dialog.py:1495
 #, python-brace-format
 msgid "Consolidated spreadsheet: {name}"

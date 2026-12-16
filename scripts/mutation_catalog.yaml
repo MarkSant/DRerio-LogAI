@@ -9841,6 +9841,32 @@ _load_registry()"
         find: "            aquarium_id = (aquarium_ids or {}).get(video_path)"
         replace: "            aquarium_id = next(iter((aquarium_ids or {}).values()), None)"
 
+  block_report_kept_session_counts:
+    source: src/zebtrack/ui/dialogs/block_detail_dialog.py
+    tests:
+      - tests/ui/dialogs/test_block_detail_dialog.py
+    mutations:
+      - id: kept-count-includes-the-replaced
+        description: "o relatorio e os avisos contam tambem as sessoes substituidas"
+        find: "        return len(all_data) - replaced, replaced"
+        replace: "        return len(all_data), replaced"
+      - id: replaced-line-written-only-without-replacements
+        description: "a linha de sessoes substituidas some quando ha substituicao"
+        find: "        if replaced_sessions:"
+        replace: "        if not replaced_sessions:"
+      - id: partial-notice-counts-all-sessions
+        description: "o aviso de sucesso do parcial conta as sessoes substituidas"
+        find: "                word_output_name,\n                kept_sessions,"
+        replace: "                word_output_name,\n                len(all_data),"
+      - id: batch-complete-persists-all-sessions
+        description: "o grid grava no projeto uma contagem que inclui as substituidas"
+        find: "                    unified_excel=excel_output_path,\n                    session_count=kept_sessions,"
+        replace: "                    unified_excel=excel_output_path,\n                    session_count=len(all_data),"
+      - id: batch-complete-popup-counts-all-sessions
+        description: "o popup de lote concluido conta as sessoes substituidas"
+        find: "                        count=kept_sessions,\n                        folder=reports_dir,"
+        replace: "                        count=len(all_data),\n                        folder=reports_dir,"
+
   # --- TASK-089 S2 ---
   wizard_trial_pattern_combination:
     source: src/zebtrack/ui/wizard/models.py
