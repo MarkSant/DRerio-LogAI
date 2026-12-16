@@ -7061,8 +7061,8 @@ _load_registry()"
         replace: "if False:\n        return None, None, EntrySource.NOT_APPLICABLE"
       - id: quadrant-pct-not-percent
         description: "porcentagem no quadrante-alvo sai como fracao"
-        find: "return seconds, seconds / (trial_end - t0) * 100.0"
-        replace: "return seconds, seconds / (trial_end - t0)"
+        find: "return seconds, seconds / span * 100.0, span - seconds"
+        replace: "return seconds, seconds / span, span - seconds"
       - id: target-revisit-perseverative
         description: "revisita ao alvo conta como perseveracao"
         find: "repeat = not is_target and visit.offset in seen"
@@ -7072,13 +7072,13 @@ _load_registry()"
         find: "encounter_t is None or visit.t_enter_s < encounter_t,"
         replace: "encounter_t is None or visit.t_enter_s <= encounter_t,"
       - id: probe-target-is-an-error
-        description: "probe que vai direto ao alvo ganha latencia de primeiro erro"
-        find: "first_error = None if first.offset == 0 else first.t_enter_s - t0"
-        replace: "first_error = first.t_enter_s - t0"
+        description: "tentativa que vai direto ao alvo ganha latencia de primeiro erro (v2: toda tentativa)"
+        find: "first_error = None if offset == 0 else t_enter - t0"
+        replace: "first_error = t_enter - t0"
       - id: probe-attempts-zero-based
         description: "tentativas ate o alvo contadas a partir de zero"
-        find: "(order for order, visit in enumerate(visits, start=1) if visit.offset == 0), None"
-        replace: "(order for order, visit in enumerate(visits, start=0) if visit.offset == 0), None"
+        find: "attempts = next((order for order, hole in enumerate(holes, start=1) if hole[0] == 0), None)"
+        replace: "attempts = next((order for order, hole in enumerate(holes, start=0) if hole[0] == 0), None)"
       - id: t0-ignores-window-start
         description: "t0 vira a primeira deteccao mesmo com START da janela"
         find: "t0, source = float(window.start.t_s), StartSource.WINDOW"
@@ -7113,8 +7113,8 @@ _load_registry()"
         replace: "search_end = trial_end"
       - id: search-past-target
         description: "transicoes depois do alvo entram na estrategia"
-        find: "search = visits if encounter is None else visits[: visits.index(encounter) + 1]"
-        replace: "search = visits"
+        find: "search = holes if first_target is None else holes[: first_target + 1]"
+        replace: "search = holes"
       - id: histogram-not-counting
         description: "histograma por distancia marca presenca em vez de contar"
         find: "visits_by_distance[abs(visit.offset)] += 1"
@@ -7133,7 +7133,7 @@ _load_registry()"
         replace: "if latency >= params.max_trial_s:"
       - id: quadrant-over-the-window
         description: "tempo no quadrante medido na janela inteira, nao no ensaio"
-        find: "context.roi_analyzer.get_time_spent_in_rois(t0, trial_end)"
+        find: "context.roi_analyzer.get_time_spent_in_rois(t0, span_end)"
         replace: "context.roi_analyzer.get_time_spent_in_rois()"
       - id: duplicate-names-silent
         description: "ROIs de Barnes com nome repetido nao geram aviso"
@@ -7361,8 +7361,8 @@ _load_registry()"
         replace: "min_reference_frames=10,"
       - id: v1-match-ignores-edits
         description: "#633: uma janela v1 editada e reconhecida como v1 e oferecida para troca"
-        find: "return arguments if rebuilt == spec else None"
-        replace: "return arguments"
+        find: "rebuilt = barnes_maze_preset(**arguments)\n    except (ValueError, ValidationError):\n        return None\n    return arguments if rebuilt == spec else None"
+        replace: "rebuilt = barnes_maze_preset(**arguments)\n    except (ValueError, ValidationError):\n        return None\n    return arguments"
 
   barnes_entry_runtime:
     source: src/zebtrack/core/recording/condition_runtime.py
@@ -8032,16 +8032,16 @@ _load_registry()"
     mutations:
       - id: failed-trials-enter-curves
         description: "ensaios sem status ok entram nas curvas"
-        find: 'mask = internal["barnes_status"].astype("string") == "ok"'
-        replace: 'mask = internal["barnes_status"].astype("string") != "ok"'
+        find: 'mask = frame["barnes_status"].astype("string") == "ok"'
+        replace: 'mask = frame["barnes_status"].astype("string") != "ok"'
       - id: trial-type-not-filtered
         description: "treino e sonda se misturam nas curvas"
-        find: 'mask &= internal["barnes_trial_type"].astype("string") == trial_type'
+        find: 'mask &= frame["barnes_trial_type"].astype("string") == trial_type'
         replace: 'pass'
       - id: censored-counted-as-observed
         description: "a media observada inclui as latencias censuradas"
-        find: '"mean_observed": _mean(values.where(~censored)),'
-        replace: '"mean_observed": _mean(values),'
+        find: '"mean_observed": _mean(_animal_values(block, values.where(~censored))),'
+        replace: '"mean_observed": _mean(_animal_values(block, values)),'
       - id: censored-count-lost
         description: "o numero de ensaios censurados deixa de ser contado"
         find: '"n_censored": int((censored & present).sum()),'
@@ -8091,21 +8091,17 @@ _load_registry()"
         find: |-
           if not is_barnes_frame(df):
                   return False
-              frame = to_internal_columns(df)
-              document.add_heading(_("Barnes Maze Results"), level=2)
+              columns: dict[str, Any] = {
         replace: |-
-          frame = to_internal_columns(df)
-              document.add_heading(_("Barnes Maze Results"), level=2)
+          columns: dict[str, Any] = {
       - id: generic-frame-gets-per-animal
         description: "um quadro generico recebe a tabela por animal"
         find: |-
           if not is_barnes_frame(df):
                   return False
-              frame = to_internal_columns(df)
-              document.add_heading(_("Barnes Maze Results per Animal"), level=2)
+              frame = _with_v2_names(_without_superseded(to_internal_columns(df)))
         replace: |-
-          frame = to_internal_columns(df)
-              document.add_heading(_("Barnes Maze Results per Animal"), level=2)
+          frame = _with_v2_names(_without_superseded(to_internal_columns(df)))
       - id: null-group-not-bucketed
         description: "grupo nulo deixa de virar o balde (sem grupo)"
         find: 'labelled[group_col] = labelled[group_col].astype(object).where(~missing, _("(no group)"))'
