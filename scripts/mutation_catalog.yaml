@@ -9461,6 +9461,14 @@ _load_registry()"
         description: "o grupo \"01\" e o grupo 1 voltam a ser duas celulas no aviso de duplicadas"
         find: "    return subject_key(value)\n"
         replace: "    return str(value).strip()\n"
+      - id: partial-identity-is-a-cell
+        description: "dois videos sem sujeito no mesmo dia viram uma celula e um substitui o outro"
+        find: "    if group is None or day is None or subject is None:\n        return None"
+        replace: "    if group is None and day is None and subject is None:\n        return None"
+      - id: subjectless-is-a-cell
+        description: "um video sem sujeito ganha celula"
+        find: "    if group is None or day is None or subject is None:\n        return None"
+        replace: "    if group is None or day is None:\n        return None"
       - id: oldest-video-kept
         description: "a celula passa a manter o video MAIS ANTIGO"
         find: "        winner = max(indexes, key=rank)"

@@ -431,23 +431,23 @@ CellKey = tuple[str, str, str, int]
 
 
 def _cell_key(entry: object, project_data: Mapping[str, Any] | None) -> CellKey | None:
-    """``(group, day, subject, trial)`` of ``entry``, or ``None`` when it has no cell."""
+    """``(group, day, subject, trial)`` of ``entry``, or ``None`` when it has no cell.
+
+    A cell needs the FULL identity: two videos that share a day but have no
+    subject are not known to be one animal's trial, so neither may replace the
+    other (nor be warned about as a duplicate).
+    """
     if not isinstance(entry, Mapping):
         return None
     group = _design_value(entry, _DESIGN_GROUP_KEYS)
     day = _design_value(entry, _DESIGN_DAY_KEYS)
     subject = _design_value(entry, _DESIGN_SUBJECT_KEYS)
-    if group is None and day is None and subject is None:
+    if group is None or day is None or subject is None:
         return None
     trial = resolve_entry_trial(entry, project_data)
     if trial is None:
         return None
-    return (
-        "" if group is None else group_key(group),
-        "" if day is None else day_key(day),
-        "" if subject is None else subject_key(subject),
-        trial,
-    )
+    return (group_key(group), day_key(day), subject_key(subject), trial)
 
 
 @dataclass(frozen=True)
@@ -477,7 +477,8 @@ def latest_per_cell(
     * a video with no known time is the oldest;
     * a tie goes to the path that sorts last (case-folded), never to the order
       of ``entries``;
-    * an entry with no cell (no design or no trial) is always kept.
+    * an entry with no cell (group, day or subject unknown, or no trial) is
+      always kept.
 
     ``kept`` keeps the order of ``entries``. ``superseded`` lists each replaced
     video with the one that replaced it, in the order of ``entries``. Without
@@ -540,8 +541,8 @@ def duplicate_cells(
     """``(group, day, subject, trial) -> paths`` for the cells holding more than one video.
 
     The day is :func:`day_key` (``1``, ``"1"``, ``"Dia_01"`` and ``"Day01"`` are one
-    day) and a numeric subject loses its padding, as its folder does. An entry with
-    no group, day or subject has no cell. Empty when the project has no trials. The
+    day) and a numeric subject loses its padding, as its folder does. An entry
+    missing its group, day or subject has no cell. Empty when the project has no trials. The
     app warns about these cells; :func:`latest_per_cell` keeps the most recent
     video of each; neither renumbers them.
     """

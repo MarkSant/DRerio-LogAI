@@ -538,6 +538,22 @@ def test_duplicate_cells_keys_the_group_like_the_subject() -> None:
     assert tp.group_key(" CTRL ") == "CTRL"
 
 
+@pytest.mark.parametrize(
+    "missing", [{"group": None}, {"day": None}, {"subject": None}, {"group": "", "subject": ""}]
+)
+def test_a_video_without_its_full_identity_has_no_cell(missing: dict[str, Any]) -> None:
+    """Two videos missing a group, day or subject are not known to be one animal's trial."""
+    project = _project(per_day=2)
+    design = {"group": "GC", "day": 1, "subject": 1, **missing}
+    entries = [
+        {"path": "a.mp4", "metadata": {**design, "trial": 1}},
+        {"path": "b.mp4", "metadata": {**design, "trial": 1}},
+    ]
+    clock = _clock({"a.mp4": 1.0, "b.mp4": 2.0})
+    assert tp.duplicate_cells(entries, project) == {}
+    assert tp.latest_per_cell(entries, project, recorded_at=clock) == (entries, [])
+
+
 # --- latest_per_cell --------------------------------------------------------------
 
 
