@@ -1445,3 +1445,144 @@ def test_the_word_summary_table_does_not_average_the_replaced_video(tmp_path):
     # animal 1: (11 + 999 + 13) / 3 = 341; with the replaced 12 it would be 258.75
     assert "341" in cells
     assert "258.75" not in cells
+
+
+# ---------------------------------------------------------------------------
+# TASK-089 (S4): the block report carries S3's aggregation levels
+# ---------------------------------------------------------------------------
+
+_LEVEL_SHEETS = {"animal_day", "group_day_trial", "group_day", "learning_curve", "wide_by_animal"}
+
+
+def _excel_of(dialog, tmp_path):
+    all_data, unified, _parsed = _built(dialog)
+    out = tmp_path / "partial.xlsx"
+    dialog._write_partial_report_excel(out, all_data, unified)
+    return out
+
+
+def test_the_excel_report_of_a_trials_block_has_every_aggregation_level(tmp_path):
+    dialog = _lab_block(tmp_path, trials=True)
+
+    with pd.ExcelFile(_excel_of(dialog, tmp_path)) as workbook:
+        assert _LEVEL_SHEETS <= set(workbook.sheet_names)
+        per_animal_day = workbook.parse("animal_day")
+        group_day_trial = workbook.parse("group_day_trial")
+
+    # identity columns keep the dialog's own names: grupo, animal, dia
+    assert {"grupo", "animal", "dia", "n_trials", "total_distance_cm"} <= set(
+        per_animal_day.columns
+    )
+    assert dict(zip(per_animal_day["animal"], per_animal_day["n_trials"], strict=True)) == {
+        1: 3,
+        2: 2,
+    }
+    assert dict(
+        zip(per_animal_day["animal"], per_animal_day["total_distance_cm"], strict=True)
+    ) == {
+        1: 12.0,  # (11 + 12 + 13) / 3
+        2: 21.5,
+    }
+    assert sorted(group_day_trial["trial"]) == [1, 2, 3]
+
+
+def test_a_retaken_trial_is_one_trial_of_the_aggregation_levels(tmp_path):
+    dialog, _original, _retake = _lab_block_with_a_retake(tmp_path)
+
+    with pd.ExcelFile(_excel_of(dialog, tmp_path)) as workbook:
+        per_animal_day = workbook.parse("animal_day")
+
+    first = per_animal_day[per_animal_day["animal"] == 1].iloc[0]
+    assert first["n_trials"] == 3  # not 4: the replaced video is out
+    assert first["total_distance_cm"] == (11.0 + 999.0 + 13.0) / 3
+
+
+def test_the_excel_report_without_trials_has_no_aggregation_sheet(tmp_path):
+    dialog = _lab_block(tmp_path, trials=False)
+
+    with pd.ExcelFile(_excel_of(dialog, tmp_path)) as workbook:
+        assert not _LEVEL_SHEETS & set(workbook.sheet_names)
+        assert "Notas" not in workbook.sheet_names
+
+
+def test_only_the_levels_the_project_enabled_are_written(tmp_path):
+    from zebtrack.analysis.aggregation_policy import AGGREGATION_KEY, AGGREGATION_VERSION
+
+    dialog = _lab_block(tmp_path, trials=True)
+    dialog.project_manager.project_data[AGGREGATION_KEY] = {
+        "version": AGGREGATION_VERSION,
+        "levels": {
+            "per_animal_day": False,
+            "group_day_trial": False,
+            "learning_curve": False,
+            "wide": False,
+        },
+    }
+
+    with pd.ExcelFile(_excel_of(dialog, tmp_path)) as workbook:
+        assert _LEVEL_SHEETS & set(workbook.sheet_names) == {"group_day"}
+
+
+def test_the_notes_sheet_says_what_each_level_is(tmp_path):
+    dialog = _lab_block(tmp_path, trials=True)
+
+    with pd.ExcelFile(_excel_of(dialog, tmp_path)) as workbook:
+        notes = workbook.parse("Notas")
+
+    rows = notes[notes["scope"] == "aggregation"]
+    assert {"animal_day", "group_day_trial", "group_day"} <= set(rows["subject"].astype(str))
+
+
+def test_the_word_report_of_a_trials_block_has_the_levels_section(tmp_path):
+    dialog = _lab_block(tmp_path, trials=True)
+    all_data, unified, parsed = _built(dialog)
+    out = tmp_path / "partial.docx"
+
+    dialog._write_partial_report_word(out, "partial.xlsx", parsed, all_data, unified)
+
+    headings = [
+        p.text
+        for p in Document(out).paragraphs
+        if p.style is not None and p.style.name.startswith("Heading")
+    ]
+    assert "Trials: aggregation levels" in headings
+    assert "Per animal and day (animal_day)" in headings
+
+
+def test_the_word_report_without_trials_has_no_levels_section(tmp_path):
+    dialog = _lab_block(tmp_path, trials=False)
+    all_data, unified, parsed = _built(dialog)
+    out = tmp_path / "partial.docx"
+
+    dialog._write_partial_report_word(out, "partial.xlsx", parsed, all_data, unified)
+
+    assert "aggregation levels" not in _word_text(out)
+
+
+def _unresolved_duplicate_frame(dialog):
+    """Two videos of one cell that reach the report unmarked (nothing replaced them)."""
+    all_data, unified, parsed = _built(_lab_block_with_a_retake_unmarked(dialog))
+    return all_data, unified, parsed
+
+
+def _lab_block_with_a_retake_unmarked(dialog):
+    # No ``recorded_at`` means no entry resolves: patch the candidate lookup so neither
+    # video is a candidate and the duplicate is NOT resolved by ``latest_per_cell``.
+    dialog._session_candidate = lambda *args, **kwargs: None
+    return dialog
+
+
+def test_an_unresolved_duplicate_loses_the_levels_never_the_report(tmp_path):
+    dialog, _original, _retake = _lab_block_with_a_retake(tmp_path)
+    all_data, unified, parsed = _unresolved_duplicate_frame(dialog)
+    xlsx, docx = tmp_path / "partial.xlsx", tmp_path / "partial.docx"
+
+    dialog._write_partial_report_excel(xlsx, all_data, unified)
+    dialog._write_partial_report_word(docx, "partial.xlsx", parsed, all_data, unified)
+
+    with pd.ExcelFile(xlsx) as workbook:
+        assert not _LEVEL_SHEETS & set(workbook.sheet_names)
+        assert "Dados Consolidados" in workbook.sheet_names
+        notes = workbook.parse("Notas")
+    assert notes["note"].astype(str).str.contains("Trial aggregation").any()
+    assert "Trial aggregation:" in _word_text(docx)

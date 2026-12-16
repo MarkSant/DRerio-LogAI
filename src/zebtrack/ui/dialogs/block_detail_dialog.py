@@ -1662,12 +1662,16 @@ class BlockDetailDialog(Toplevel):
                 summary_stats = analysis_df.groupby("animal")[stats_cols].mean()
                 summary_stats.to_excel(writer, sheet_name="Resumo por Animal")  # i18n: not-ui
 
+            # Trials projects only: the levels of S3's aggregation, and what each one is.
+            _aggregation, aggregates, aggregation_error = self._trial_levels(unified_df)
             notes_df = self._block_notes_frame()
-            replaced_rows = self._replaced_note_rows(unified_df)
-            if replaced_rows:
-                import pandas as pd
-
-                notes_df = pd.concat([notes_df, pd.DataFrame(replaced_rows)], ignore_index=True)
+            extra_rows = self._aggregation_note_rows(aggregates, aggregation_error)
+            extra_rows += self._replaced_note_rows(unified_df)
+            if extra_rows:
+                notes_df = pd.concat(
+                    [notes_df, pd.DataFrame(extra_rows, columns=list(NOTE_COLUMNS))],
+                    ignore_index=True,
+                )
             if not notes_df.empty:
                 notes_df.to_excel(writer, sheet_name="Notas", index=False)  # i18n: not-ui
 
@@ -1678,6 +1682,59 @@ class BlockDetailDialog(Toplevel):
                 analysis_df, group_col="grupo", day_col="dia"
             ).items():
                 sheet.to_excel(writer, sheet_name=sheet_name, index=False)
+
+            # Trials projects only; the sheet names are persistence tokens, in English.
+            levels = aggregates.sheets if aggregates is not None else {}
+            for level_name, level_sheet in levels.items():
+                level_sheet.to_excel(writer, sheet_name=level_name, index=False)
+
+    def _trial_levels(self, unified_df) -> tuple[Any, Any, str | None]:
+        """``(aggregation, levels, error)``: S3's trial levels of the block's rows.
+
+        ``levels`` is ``None`` without trials, and also when computing them failed: that
+        loses the levels, never the report, and ``error`` says so (it goes into both
+        reports and the log). The identity columns are this report's own names.
+        """
+        from zebtrack.analysis.aggregation_policy import resolve_report_aggregation
+        from zebtrack.analysis.reporters.trial_aggregates import compute_trial_aggregates
+
+        aggregation = resolve_report_aggregation(self._project_data())
+        if not aggregation.enabled:
+            return aggregation, None, None
+        try:
+            aggregates = compute_trial_aggregates(
+                unified_df,
+                aggregation,
+                group_col="grupo",
+                subject_col="animal",
+                day_col="dia",
+            )
+        except (ValueError, TypeError, KeyError) as e:
+            log.error("block_detail.partial_report.trial_aggregation_failed", exc_info=True)
+            return aggregation, None, _("Trial aggregation: {error}").format(error=e)
+        return aggregation, aggregates, None
+
+    @staticmethod
+    def _aggregation_note_rows(aggregates: Any, error: str | None) -> list[dict[str, str]]:
+        """What each level is, as ``Notas`` rows, and the reason the levels are missing."""
+        from zebtrack.analysis.reporters.trial_aggregates import (
+            AGGREGATION_NOTE_SCOPE,
+            aggregation_note_rows,
+        )
+
+        rows = aggregation_note_rows(aggregates)
+        if error is not None:
+            rows.append(
+                {
+                    "day": "",
+                    "group": "",
+                    "scope": AGGREGATION_NOTE_SCOPE,
+                    "subject": "aggregation_error",
+                    "note": error,
+                    "updated_at": "",
+                }
+            )
+        return rows
 
     @staticmethod
     def _replaced_rule() -> str:
@@ -1761,7 +1818,11 @@ class BlockDetailDialog(Toplevel):
         from docx import Document
 
         from zebtrack.analysis.reporters.barnes_aggregates import is_barnes_frame
-        from zebtrack.analysis.reporters.trial_aggregates import drop_superseded, superseded_lines
+        from zebtrack.analysis.reporters.trial_aggregates import (
+            drop_superseded,
+            render_trial_aggregates,
+            superseded_lines,
+        )
 
         superseded = unified_df.attrs.get(SUPERSEDED_VIDEOS_ATTR) or []
         replaced_summaries: dict[str, str] = unified_df.attrs.get(REPLACED_SUMMARIES_ATTR) or {}
@@ -1893,6 +1954,12 @@ class BlockDetailDialog(Toplevel):
         if stats_cols:
             summary_stats = analysis_df.groupby("animal")[stats_cols].mean().reset_index()
             self._render_partial_summary_table(document, summary_stats, stats_cols)
+
+        # Trials projects only: S3's aggregation levels after the per-animal table.
+        aggregation, aggregates, aggregation_error = self._trial_levels(unified_df)
+        if aggregation_error is not None:
+            document.add_paragraph(aggregation_error)
+        render_trial_aggregates(document, aggregates, aggregation)
 
         self._render_block_notes_section(document, subjects_in_report)
 

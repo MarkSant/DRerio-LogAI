@@ -9626,6 +9626,30 @@ _load_registry()"
         description: "o candidato perde a tentativa e cai na padrao"
         find: "trial_policy.set_trial(candidate, trial)"
         replace: "pass"
+      - id: levels-not-written-to-excel
+        description: "as abas dos niveis de agregacao deixam de entrar no xlsx do bloco"
+        find: "level_sheet.to_excel(writer, sheet_name=level_name, index=False)"
+        replace: "pass"
+      - id: levels-missing-from-word
+        description: "o relatorio Word do bloco perde a secao dos niveis de agregacao"
+        find: "render_trial_aggregates(document, aggregates, aggregation)"
+        replace: "pass"
+      - id: levels-failure-not-said-in-word
+        description: "a falha dos niveis deixa de ser dita no Word"
+        find: "if aggregation_error is not None:\n            document.add_paragraph(aggregation_error)"
+        replace: "if False:\n            document.add_paragraph(aggregation_error)"
+      - id: levels-failure-not-said-in-notes
+        description: "a falha dos niveis deixa de ser dita na aba Notas"
+        find: "if error is not None:\n            rows.append("
+        replace: "if False:\n            rows.append("
+      - id: level-notes-missing-from-excel
+        description: "a aba Notas deixa de dizer o que e cada nivel"
+        find: "extra_rows = self._aggregation_note_rows(aggregates, aggregation_error)"
+        replace: "extra_rows = []"
+      - id: levels-count-the-group-as-the-animal
+        description: "os niveis passam a tratar o grupo como o animal"
+        find: "subject_col=\"animal\",\n                day_col=\"dia\","
+        replace: "subject_col=\"grupo\",\n                day_col=\"dia\","
       - id: barnes-weight-note-in-a-generic-block
         description: "um bloco generico passa a receber a nota sobre as tabelas do Barnes"
         find: "if is_barnes_frame(unified_df):"
