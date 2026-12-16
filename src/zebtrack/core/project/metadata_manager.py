@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 import structlog
 
+from zebtrack.core.project.output_registration_manager import LEGACY_NO_SUBJECT_DIRNAME
 from zebtrack.core.services import trial_policy
 
 if TYPE_CHECKING:
@@ -442,6 +443,11 @@ class MetadataManager:
         subject the folder rule writes is accepted: a number (``Sujeito_01``) or
         text kept as written (``Sujeito_S05``; digits only missed every text
         subject, which then never showed as done, INVENTORY B8).
+
+        ``Sujeito_Indefinido`` is NOT a subject: it is where the resolver puts a
+        result whose subject is unknown. Before B8's relaxed pattern it never
+        matched; counting it let the Progress grid show more recorded animals than
+        the block has (TASK-089 S5, the B8 side effect).
         """
         group_re = re.compile(r"^Grupo_(.+)$")
         day_re = re.compile(r"^Dia_0*(\d+)$")
@@ -456,6 +462,8 @@ class MetadataManager:
                     continue
                 day_num = int(day_match.group(1))
                 for subject_entry in MetadataManager._child_dirs(Path(day_entry.path)):
+                    if subject_entry.name == LEGACY_NO_SUBJECT_DIRNAME:
+                        continue
                     subject_match = subject_re.match(subject_entry.name)
                     if not subject_match:
                         continue

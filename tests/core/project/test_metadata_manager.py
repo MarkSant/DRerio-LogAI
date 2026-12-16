@@ -483,6 +483,19 @@ class TestCompletedSessionsOnDisk:
     def test_without_a_project_there_are_no_sessions(self):
         assert MetadataManager.get_completed_sessions(None) == set()
 
+    def test_the_undefined_subject_folder_is_not_a_subject(self, tmp_path):
+        """TASK-089 S5 (B8 side effect): ``Sujeito_Indefinido`` is where a result with
+        no subject lands, never one of the block's animals. Counting it let the
+        Progress grid read more recorded animals than the block has."""
+        root = tmp_path / "proj"
+        root.mkdir()
+        self._session(root, "Grupo_Ctrl", "Dia_01", "Sujeito_Indefinido", "live_1")
+        self._session(root, "Grupo_Ctrl", "Dia_01", "Sujeito_Indefinido", "Tentativa_1", "l")
+        self._session(root, "Grupo_Ctrl", "Dia_01", "Sujeito_01", "live_1")
+
+        assert MetadataManager.get_completed_sessions(root) == {(1, "Ctrl", "1")}
+        assert MetadataManager.get_completed_trials(root) == set()
+
 
 class TestCompletedTrials:
     """Completed sessions and trials of a trials project (TASK-089, CONTRACTS §3.6)."""

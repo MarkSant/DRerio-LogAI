@@ -116,7 +116,7 @@ class TestLivePlannedPlaceholderZoneFlags:
             "subjects_per_group": 1,
         }
 
-    def _capture_placeholders(self, validation_manager):
+    def _capture_placeholders(self, validation_manager, all_videos=()):
         captured: list[dict] = []
         with patch.object(
             validation_manager,
@@ -125,10 +125,38 @@ class TestLivePlannedPlaceholderZoneFlags:
         ):
             validation_manager._add_live_planned_session_placeholders(
                 hierarchy={},
-                all_videos=[],
+                all_videos=list(all_videos),
                 normalized_search="",
             )
         return captured
+
+    @pytest.mark.parametrize("recorded_subject", ["1", "01", 1, 1.0, " 1 "])
+    def test_a_recorded_subject_matches_its_planned_row_whatever_its_spelling(
+        self, validation_manager, mock_controller, mock_zone_data, recorded_subject
+    ):
+        """TASK-089 S5: planned ``"01"`` and recorded ``"1"`` / ``1.0`` are one subject
+        (``trial_policy.subject_key``), so a recorded session hides its placeholder."""
+        self._setup_live(mock_controller, mock_zone_data)
+        recorded = {
+            "path": "live_1.mp4",
+            "metadata": {"group": "G1", "day": "Dia_1", "subject_id": recorded_subject},
+        }
+
+        assert self._capture_placeholders(validation_manager, [recorded]) == []
+
+    def test_a_recorded_trial_hides_only_its_own_planned_trial(
+        self, validation_manager, mock_controller, mock_zone_data
+    ):
+        self._setup_live(mock_controller, mock_zone_data)
+        mock_controller.project_manager.project_data["trials_per_day"] = 3
+        recorded = {
+            "path": "live_1.mp4",
+            "metadata": {"group": "G1", "day": "Dia_1", "subject_id": 1.0, "trial": 2},
+        }
+
+        captured = self._capture_placeholders(validation_manager, [recorded])
+
+        assert sorted(video["trial"] for video in captured) == [1, 3]
 
     def test_placeholders_reflect_global_arena_and_rois(
         self, validation_manager, mock_controller, mock_zone_data
