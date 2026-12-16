@@ -470,6 +470,25 @@ class TestConfirmationTrials:
         assert "1 cell(s) hold more than one video" in step.summary_text
         assert "GC1-1_copy-1.mp4" in step.summary_text
 
+    def test_videos_without_a_detected_design_are_warned_about(self, tkinter_root, tmp_path):
+        root = tmp_path / "exp"
+        for group in ("Control", "Treatment"):
+            (root / group).mkdir(parents=True)
+            (root / group / "Day1_Subject1-1.mp4").touch()
+        data = _wizard_data_after_detection(tkinter_root, root, {"trial_pattern": r"-(\d+)\.\w+$"})
+        step = _confirmation(tkinter_root, data, tmp_path)
+
+        assert "2 video(s) have no group, day or subject detected" in step.summary_text
+        assert "Day1_Subject1-1.mp4" in step.summary_text
+
+    def test_a_fully_detected_design_has_no_undetected_warning(self, tkinter_root, tmp_path):
+        folder = tmp_path / "v"
+        folder.mkdir()
+        data = _wizard_data_after_detection(tkinter_root, _lab_folder(folder), LAB_PATTERNS)
+        step = _confirmation(tkinter_root, data, tmp_path)
+
+        assert "no group, day or subject detected" not in step.summary_text
+
     def test_a_pattern_reading_the_subject_digits_is_flagged(self, tkinter_root, tmp_path):
         folder = tmp_path / "v"
         folder.mkdir()

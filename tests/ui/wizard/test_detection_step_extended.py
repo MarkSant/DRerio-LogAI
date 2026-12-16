@@ -179,6 +179,18 @@ def _lab_folder(tmp_path: Path, extra: tuple[str, ...] = ()) -> Path:
     return folder
 
 
+def _folder_design_folder(tmp_path: Path) -> Path:
+    """Folders name the group; no subject can be told from the file names (no cell)."""
+    folder = tmp_path / "exp"
+    for group in ("Control", "Treatment"):
+        (folder / group).mkdir(parents=True)
+        for subject in (1, 2):
+            for trial in (1, 2):
+                (folder / group / f"Day1_Subject{subject}-{trial}.mp4").touch()
+    (folder / "Control" / "Day1_Subject1.mp4").touch()
+    return folder
+
+
 def _detect(root, folder: Path, patterns: dict | None) -> DetectionStep:
     wizard_data = {
         "video_paths": [str(folder)],
@@ -268,8 +280,8 @@ class TestDetectionTrials:
 
         overview = step.trial_overview
         assert overview is not None
-        assert list(overview.duplicates) == [("GC", "Day01", "S01", 2)]
-        assert len(overview.duplicates[("GC", "Day01", "S01", 2)]) == 2
+        assert list(overview.duplicates) == [("GC", "Dia_1", "S01", 2)]
+        assert len(overview.duplicates[("GC", "Dia_1", "S01", 2)]) == 2
         text = _results(step)
         assert "1 cell(s) hold more than one video" in text
         assert "GC · Day01 · S01 · trial 2" in text
@@ -293,6 +305,26 @@ class TestDetectionTrials:
 
         assert "not anchored" in _results(flagged)
         assert "not anchored" not in _results(anchored)
+
+    def test_videos_without_a_detected_design_are_listed_with_what_it_costs(
+        self, tkinter_root, tmp_path
+    ):
+        step = _detect(
+            tkinter_root, _folder_design_folder(tmp_path), {"trial_pattern": r"-(\d+)\.\w+$"}
+        )
+
+        overview = step.trial_overview
+        assert overview is not None
+        assert len(overview.undetected) == 9
+        text = _results(step)
+        assert "9 video(s) have no group, day or subject detected" in text
+        assert "the report counts each as its own animal" in text
+        assert "Day1_Subject1.mp4" in text
+
+    def test_a_fully_detected_design_has_no_undetected_warning(self, tkinter_root, tmp_path):
+        step = _detect(tkinter_root, _lab_folder(tmp_path), LAB_PATTERNS)
+
+        assert "no group, day or subject detected" not in _results(step)
 
     def test_the_end_anchored_pattern_misses_every_video_and_says_so(self, tkinter_root, tmp_path):
         patterns = {**LAB_PATTERNS, "trial_pattern": r"-(\d+)$"}

@@ -7,18 +7,18 @@ day 1, animals x 3 trials). The pattern is searched on the FULL path, so it is
 
 from __future__ import annotations
 
-from pathlib import PureWindowsPath
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
 import pytest
 
 from zebtrack.ui.wizard.trial_overview import (
-    TrialOverview,
     build_trial_overview,
     format_duplicate_lines,
     format_missed_lines,
     format_trials_summary,
     format_unanchored_lines,
+    format_undetected_lines,
     trial_pattern_of,
     trials_declared,
     with_trial_pattern,
@@ -162,8 +162,10 @@ class TestBuildTrialOverview:
 
         assert overview is not None
         assert overview.duplicates == {
-            ("GC", "Day01", "S01", 2): (f"{BASE}GC1-2.mp4", f"{other}GC1-2.mp4")
+            ("GC", "Dia_1", "S01", 2): (f"{BASE}GC1-2.mp4", f"{other}GC1-2.mp4")
         }
+        # The cell is keyed by the policy's normalised labels; the user sees their own.
+        assert overview.duplicate_labels == {("GC", "Dia_1", "S01", 2): ("GC", "Day01", "S01")}
         flagged = [r for r in overview.rows if r.duplicate]
         assert [(r.path, r.effective_trial) for r in flagged] == [
             (f"{BASE}GC1-2.mp4", 2),
@@ -284,12 +286,13 @@ class TestFormatting:
         ]
 
     def test_a_duplicate_cell_is_named_with_its_videos_and_says_nothing_is_renumbered(self):
-        overview = TrialOverview(
-            pattern=TRIAL,
-            rows=(),
-            missed=(),
-            duplicates={("GC", "Day01", "S01", 2): (f"{BASE}GC1-2.mp4", "C:/lab/repeat/GC1-2.mp4")},
+        other = "C:/lab/repeat/"
+        design = _design(*LAB)
+        design["subject_mappings"].update(_design("GC1-2.mp4", folder=other)["subject_mappings"])
+        overview = build_trial_overview(
+            [*[_video(n) for n in LAB], _video("GC1-2.mp4", other)], design, PATTERNS
         )
+        assert overview is not None
 
         assert format_duplicate_lines(overview) == [
             "⚠ 1 cell(s) hold more than one video. Nothing is renumbered: "
@@ -400,3 +403,60 @@ class TestUnanchoredPattern:
         (line,) = format_unanchored_lines(overview)
 
         assert "in 3 of 3 video(s)" in line
+
+
+class TestUndetectedDesign:
+    """A video without group, day AND subject has no cell: it is listed, never silent."""
+
+    def _overview(self, names, design_names):
+        overview = build_trial_overview(
+            [_video(n) for n in names], _design(*design_names), PATTERNS
+        )
+        assert overview is not None
+        return overview
+
+    def test_a_fully_detected_design_lists_nothing(self):
+        overview = self._overview(LAB, LAB)
+
+        assert overview.undetected == ()
+        assert format_undetected_lines(overview) == []
+
+    def test_a_video_without_a_design_is_listed_in_scan_order(self):
+        overview = self._overview([*LAB, "GC9-1.mp4", "GC9-2.mp4"], LAB)
+
+        assert [Path(p).name for p in overview.undetected] == ["GC9-1.mp4", "GC9-2.mp4"]
+
+    def test_a_multi_subject_file_has_no_subject_so_it_is_listed(self):
+        design = {
+            "subject_mappings": {
+                f"{BASE}GC1-1.mp4": [
+                    {"group": "GC", "day": "Day01", "subject": "S01"},
+                    {"group": "GC", "day": "Day01", "subject": "S02"},
+                ]
+            }
+        }
+
+        overview = build_trial_overview([_video("GC1-1.mp4")], design, PATTERNS)
+
+        assert overview is not None
+        assert [Path(p).name for p in overview.undetected] == ["GC1-1.mp4"]
+
+    def test_the_warning_says_what_it_costs(self):
+        overview = self._overview([*LAB, "GC9-1.mp4"], LAB)
+
+        lines = format_undetected_lines(overview)
+
+        assert lines[0] == (
+            "⚠ 1 video(s) have no group, day or subject detected, so their trials cannot be "
+            "tied to an animal: they get no duplicate check and the report counts each as "
+            "its own animal:"
+        )
+        assert lines[1] == "    GC9-1.mp4"
+
+    def test_a_long_list_is_cut_like_the_other_warnings(self):
+        names = [f"GC{n}-1.mp4" for n in range(10, 18)]
+        overview = self._overview(names, [])
+
+        (_, listing) = format_undetected_lines(overview)
+
+        assert listing.endswith(", and 3 more")

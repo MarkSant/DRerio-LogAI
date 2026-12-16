@@ -14953,3 +14953,8 @@ msgstr ""
 #, python-brace-format
 msgid "A partial copy of {file} was left in '{new}' and can be deleted: the original is intact in '{old}'."
 msgstr ""
+
+#: src/zebtrack/ui/wizard/trial_overview.py
+#, python-brace-format
+msgid "⚠ {count} video(s) have no group, day or subject detected, so their trials cannot be tied to an animal: they get no duplicate check and the report counts each as its own animal:"
+msgstr ""

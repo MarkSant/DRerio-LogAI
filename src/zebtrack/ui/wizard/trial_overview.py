@@ -44,6 +44,7 @@ __all__ = [
     "format_missed_lines",
     "format_trials_summary",
     "format_unanchored_lines",
+    "format_undetected_lines",
     "trial_pattern_of",
     "trials_declared",
     "with_trial_pattern",
@@ -136,7 +137,18 @@ class TrialOverview:
     #: Paths the pattern did not match (they are trial 1 by default), in scan order.
     missed: tuple[str, ...]
     #: ``(group, day, subject, trial) -> paths`` for every cell holding more than one video.
+    #: ``(group_key, day_key, subject_key, trial) -> paths`` for every cell holding more than
+    #: one video: the policy's NORMALISED labels (``Dia_1`` for ``Day01``), so two spellings
+    #: of one day are one cell.
     duplicates: Mapping[tuple[str, str, str, int], tuple[str, ...]] = field(default_factory=dict)
+    #: The labels the user knows (``GC``, ``Day01``, ``S01``) for each cell of ``duplicates``,
+    #: taken from its first video: what the warning shows.
+    duplicate_labels: Mapping[tuple[str, str, str, int], tuple[str, str, str]] = field(
+        default_factory=dict
+    )
+    #: Paths of the videos with no group, day OR subject: they have no cell, so no duplicate
+    #: check, and the report counts each as its own animal.
+    undetected: tuple[str, ...] = ()
 
     @property
     def video_count(self) -> int:
@@ -237,7 +249,26 @@ def build_trial_overview(
         )
         for entry in entries
     )
-    return TrialOverview(pattern=pattern, rows=rows, missed=missed, duplicates=duplicates)
+    by_path = {row.path: row for row in rows}
+    labels = {
+        cell: (
+            by_path[paths[0]].group,
+            by_path[paths[0]].day,
+            by_path[paths[0]].subject,
+        )
+        for cell, paths in duplicates.items()
+    }
+    undetected = tuple(
+        row.path for row in rows if _NOT_DETECTED in (row.group, row.day, row.subject)
+    )
+    return TrialOverview(
+        pattern=pattern,
+        rows=rows,
+        missed=missed,
+        duplicates=duplicates,
+        duplicate_labels=labels,
+        undetected=undetected,
+    )
 
 
 def _listed(paths: Iterable[str]) -> str:
@@ -275,7 +306,9 @@ def format_duplicate_lines(overview: TrialOverview) -> list[str]:
             "fix the file names or the trial pattern."
         ).format(count=len(overview.duplicates))
     ]
-    for (group, day, subject, trial), paths in sorted(overview.duplicates.items()):
+    for cell, paths in sorted(overview.duplicates.items()):
+        trial = cell[3]
+        group, day, subject = overview.duplicate_labels.get(cell, cell[:3])
         lines.append(
             _("    • {group} · {day} · {subject} · trial {trial}: {paths}").format(
                 group=group or _NOT_DETECTED,
@@ -286,6 +319,25 @@ def format_duplicate_lines(overview: TrialOverview) -> list[str]:
             )
         )
     return lines
+
+
+def format_undetected_lines(overview: TrialOverview) -> list[str]:
+    """The warning for the videos whose group, day or subject was not detected.
+
+    A trial belongs to an animal on a day: without all three the video has no cell, so it
+    gets no duplicate check and the report counts it as its own animal. Said out loud
+    here, because nothing else on screen would show it.
+    """
+    if not overview.undetected:
+        return []
+    return [
+        _(
+            "⚠ {count} video(s) have no group, day or subject detected, so their trials "
+            "cannot be tied to an animal: they get no duplicate check and the report counts "
+            "each as its own animal:"
+        ).format(count=len(overview.undetected)),
+        f"    {_listed(overview.undetected)}",
+    ]
 
 
 def _number_in(text: str) -> int | None:
