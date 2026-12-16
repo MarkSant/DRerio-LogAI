@@ -624,6 +624,7 @@ class OutputRegistrationManager:
         day: str | None = None,
         subject_id: str | None = None,
         polygon_source: str | None = None,
+        trial: int | None = None,
     ) -> bool:
         """Update project metadata with freshly generated analysis artifacts.
 
@@ -643,6 +644,8 @@ class OutputRegistrationManager:
             group: Experimental group.
             day: Experiment day.
             subject_id: Subject identifier.
+            trial: The live session's trial (TASK-089), stored on the entry through
+                ``trial_policy.set_trial``; ``None`` (no trials) stores nothing.
 
         Returns:
             True if registration successful, False otherwise.
@@ -681,6 +684,10 @@ class OutputRegistrationManager:
         if polygon_source:
             # Always overwrite — the source reflects the most recent recording.
             metadata["polygon_source"] = polygon_source
+        trial_changed = False
+        if trial is not None and trial_policy.trial_of_entry(video_entry) != trial:
+            trial_policy.set_trial(video_entry, trial)
+            trial_changed = True
 
         # Update flags, parquet mapping and persist as needed using helpers.
         # Pass results_dir so the disk-fallback can pick up the arena/ROI
@@ -720,6 +727,8 @@ class OutputRegistrationManager:
             )
             if project_path:
                 save_project_fn()
+        elif trial_changed and project_path:
+            save_project_fn()
 
         return True
 

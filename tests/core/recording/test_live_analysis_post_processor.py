@@ -1747,3 +1747,18 @@ class TestArenaFallbackAndMultiDetection:
         host = _MultiHost(tmp_path, recorder=None, detector=None)
 
         assert host._run_multi_aquarium_detection(np.zeros((4, 4, 3)), 1, SimpleNamespace()) == []
+
+
+class TestSessionTrialRegistration:
+    """TASK-089 S5: the session's trial is registered on its video entry."""
+
+    def test_a_trial_session_registers_its_trial(self):
+        host = DummyPostProcessor(
+            project_data={}, polygon=None, analysis_params={"group": "GC", "trial": 2}
+        )
+        assert host._session_trial_kwargs() == {"trial": 2}
+
+    @pytest.mark.parametrize("params", [{}, {"group": "GC"}, None])
+    def test_a_session_without_trials_registers_no_trial(self, params):
+        host = DummyPostProcessor(project_data={}, polygon=None, analysis_params=params)
+        assert host._session_trial_kwargs() == {}

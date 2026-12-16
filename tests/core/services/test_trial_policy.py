@@ -642,3 +642,35 @@ def test_no_warning_is_logged_for_a_project_without_trials(
         tp.trials_enabled({"project_type": "pre-recorded"})
         tp.resolve_entry_trial({"path": "a.mp4"}, {})
     assert logs == []
+
+
+# --- set_trials_per_day (TASK-089 S5: the only writer of the live count) -----------------
+
+
+@pytest.mark.parametrize("count", [2, 3, 10])
+def test_set_trials_per_day_writes_a_count_above_one_as_an_integer(count: int) -> None:
+    project: dict[str, Any] = {"num_groups": 1}
+    tp.set_trials_per_day(project, count)
+    assert project == {"num_groups": 1, "trials_per_day": count}
+    assert tp.trials_per_day(project) == count
+
+
+@pytest.mark.parametrize("count", [None, 1])
+def test_set_trials_per_day_one_or_none_removes_the_key(count: int | None) -> None:
+    project: dict[str, Any] = {"num_groups": 1, "trials_per_day": 3}
+    tp.set_trials_per_day(project, count)
+    assert project == {"num_groups": 1}
+
+
+def test_set_trials_per_day_never_adds_a_key_to_a_project_without_trials() -> None:
+    project: dict[str, Any] = {"num_groups": 1}
+    tp.set_trials_per_day(project, 1)
+    assert project == {"num_groups": 1}
+
+
+@pytest.mark.parametrize("count", [0, -2, True, 2.0, "3"])
+def test_set_trials_per_day_rejects_an_invalid_count(count: Any) -> None:
+    project: dict[str, Any] = {"trials_per_day": 3}
+    with pytest.raises(ValueError):
+        tp.set_trials_per_day(project, count)
+    assert project == {"trials_per_day": 3}

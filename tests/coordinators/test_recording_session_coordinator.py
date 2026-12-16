@@ -1,3 +1,4 @@
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -393,3 +394,150 @@ def test_the_recording_service_reports_through_the_coordinator(
             payloads.UpdateButtonStatePayload(button_name="record", state="disabled"),
         ),
     ]
+
+
+class TestLegacyStartPathTrials:
+    """TASK-089 S5: ``details["trial"]`` on the legacy start path (CONTRACTS §4.1)."""
+
+    @pytest.fixture
+    def trials(self, coordinator, tmp_path):
+        pm = coordinator.project_manager
+        pm.project_path = str(tmp_path)
+        pm.project_data = {"trials_per_day": 3}
+        pm.get_completed_trials.return_value = {(1, "G1", "1", 1)}
+        trial_dir = tmp_path / "Grupo_G1" / "Dia_01" / "Sujeito_01"
+
+        def _resolve(_experiment_id, *, metadata):
+            return str(trial_dir / f"Tentativa_{metadata['trial']}")
+
+        pm.resolve_results_directory.side_effect = _resolve
+        coordinator.view = MagicMock()
+        coordinator._handle_external_trigger = MagicMock(return_value=False)
+        coordinator._schedule_recording = MagicMock()
+        return coordinator
+
+    @staticmethod
+    def _context(coordinator) -> dict:
+        return coordinator._schedule_recording.call_args.args[0]
+
+    def test_an_explicit_trial_lands_in_its_trial_folder(self, trials, tmp_path):
+        trials.view.ask_recording_details_unified.return_value = {
+            "day": 1,
+            "group": "G1",
+            "cobaia": "1",
+            "trial": 1,
+        }
+
+        assert trials.start_recording() is True
+
+        context = self._context(trials)
+        assert context["trial"] == 1
+        assert context["experiment_id"] == "day1_G1_1_t1"
+        folder = Path(context["output_folder"])
+        assert folder.parent == tmp_path / "Grupo_G1" / "Dia_01" / "Sujeito_01" / "Tentativa_1"
+        assert folder.name == context["session_folder_name"]
+        assert folder.name.startswith("live_") and folder.is_dir()
+        resolve = trials.project_manager.resolve_results_directory
+        assert resolve.call_args.kwargs["metadata"]["trial"] == 1
+
+    def test_without_a_chosen_trial_the_next_missing_one_is_recorded(self, trials):
+        trials.view.ask_recording_details_unified.return_value = {
+            "day": 1,
+            "group": "G1",
+            "cobaia": "1",
+        }
+
+        assert trials.start_recording() is True
+        assert self._context(trials)["trial"] == 2
+
+    def test_a_complete_cell_without_a_trial_is_refused(self, trials):
+        trials.project_manager.get_completed_trials.return_value = {
+            (1, "G1", "1", trial) for trial in (1, 2, 3)
+        }
+        trials.view.ask_recording_details_unified.return_value = {
+            "day": 1,
+            "group": "G1",
+            "cobaia": "1",
+        }
+
+        assert trials.start_recording() is False
+        trials._schedule_recording.assert_not_called()
+        published = trials.event_bus.publish.call_args.args[0]
+        assert published.data.title == "Every trial is recorded"
+
+    def test_a_project_without_trials_keeps_the_legacy_folder(self, coordinator, tmp_path):
+        coordinator.project_manager.project_path = str(tmp_path)
+        coordinator.view = MagicMock()
+        coordinator.view.ask_recording_details_unified.return_value = {
+            "day": 1,
+            "group": "G1",
+            "cobaia": "1",
+            "trial": 2,
+        }
+        coordinator._handle_external_trigger = MagicMock(return_value=False)
+        coordinator._schedule_recording = MagicMock()
+
+        assert coordinator.start_recording() is True
+
+        context = coordinator._schedule_recording.call_args.args[0]
+        assert Path(context["output_folder"]) == tmp_path / "D1_GG1_S1"
+        assert "trial" not in context and "experiment_id" not in context
+        coordinator.project_manager.get_completed_trials.assert_not_called()
+        coordinator.project_manager.resolve_results_directory.assert_not_called()
+
+    def test_the_armed_trigger_keeps_the_trial(self, trials):
+        trials.view.ask_recording_details_unified.return_value = {
+            "day": 1,
+            "group": "G1",
+            "cobaia": "1",
+            "trial": 3,
+        }
+        armed: dict = {}
+
+        def _arm(context, _enabled):
+            armed.update(context)
+            trials._pending_external_trigger = context
+            return True
+
+        trials._handle_external_trigger = MagicMock(side_effect=_arm)
+
+        assert trials.start_recording() is False
+        assert armed["trial"] == 3
+
+        trials.trigger_recording(1)
+        assert self._context(trials)["trial"] == 3
+
+
+def test_schedule_live_analysis_names_the_trial_session_folder(coordinator, tmp_path):
+    folder = tmp_path / "Tentativa_2" / "live_20261216_101010"
+    context = {
+        "is_live_analysis": True,
+        "output_folder": str(folder),
+        "session_folder_name": folder.name,
+        "experiment_id": "day1_G1_1_t2",
+        "group": "G1",
+        "day": 1,
+        "cobaia": "1",
+        "trial": 2,
+    }
+    coordinator.live_camera_service.start_session.return_value = True
+
+    coordinator._schedule_recording(context, {}, trigger_source="manual")
+
+    kwargs = coordinator.live_camera_service.start_session.call_args.kwargs
+    assert Path(kwargs["output_base_dir"]) == folder.parent
+    assert kwargs["session_folder_name"] == folder.name
+    assert kwargs["experiment_id"] == "day1_G1_1_t2"
+    assert kwargs["analysis_config"]["trial"] == 2
+
+
+def test_schedule_live_analysis_without_a_trial_is_the_call_it_always_was(coordinator):
+    context = {"is_live_analysis": True, "output_folder": "out", "group": "G1", "cobaia": "1"}
+    coordinator.live_camera_service.start_session.return_value = True
+
+    coordinator._schedule_recording(context, {}, trigger_source="manual")
+
+    kwargs = coordinator.live_camera_service.start_session.call_args.kwargs
+    assert kwargs["output_base_dir"] == "out"
+    assert "session_folder_name" not in kwargs
+    assert "trial" not in kwargs["analysis_config"]

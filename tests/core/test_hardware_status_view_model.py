@@ -857,6 +857,15 @@ def test_live_project_session_forwards_every_argument(view_model):
     )
 
 
+def test_live_project_session_forwards_a_chosen_trial(view_model):
+    """TASK-089 S5: ``trial=`` travels only when chosen (CONTRACTS §4.1)."""
+    coordinator = view_model.live_camera_session_coordinator
+
+    view_model.start_live_project_session(1, "GC", "1", trial=3)
+
+    assert coordinator.start_live_project_session.call_args.kwargs["trial"] == 3
+
+
 def test_session_calls_degrade_without_coordinators(view_model):
     view_model.live_camera_session_coordinator = None
     view_model.recording_session_coordinator = None

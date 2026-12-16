@@ -18,6 +18,7 @@ Architecture:
 
 from __future__ import annotations
 
+import datetime
 import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -30,6 +31,7 @@ from zebtrack.coordinators.base_coordinator import (
     CoordinatorError,
     CoordinatorValidationError,
 )
+from zebtrack.core.services import live_trial
 from zebtrack.core.services.processing_interval_resolver import resolve_processing_offset
 from zebtrack.core.state_manager import StateCategory
 from zebtrack.i18n import _
@@ -269,6 +271,7 @@ class RecordingSessionCoordinator(BaseCoordinator):
         if context is None and (day is not None or output_path is None):
             # Legacy code path from RecordingSessionOrchestrator
             # OR called from UI without any parameters - need to ask user
+            explicit_trial: int | None = None
             if not all((day, group, cobaia)):
                 if not self.view:
                     raise RecordingSessionCoordinatorError(
@@ -280,6 +283,18 @@ class RecordingSessionCoordinator(BaseCoordinator):
                     log.warning("recording_session_coordinator.recording.cancelled_by_user")
                     return False
                 day, group, cobaia = details["day"], details["group"], details["cobaia"]
+                # ``details["trial"]`` (TASK-089, CONTRACTS §4.1): optional, read
+                # through the one rule.
+                explicit_trial = live_trial.session_trial(details)
+
+            project_data = project_data or self.project_manager.project_data or {}
+
+            # Trial (TASK-089): the same rule as the Progress grid's start path.
+            choice = self._resolve_live_trial(project_data, day, group, cobaia, explicit_trial)
+            if choice.cell_complete:
+                self._publish_trial_cell_complete(day, group, cobaia)
+                return False
+            trial = choice.trial
 
             # Save session details if valid
             if day is not None and group is not None:
@@ -288,12 +303,15 @@ class RecordingSessionCoordinator(BaseCoordinator):
             # Create output folder
             folder_name = f"D{day}_G{group}_S{cobaia}"
             output_folder = os.path.join(str(self.project_manager.project_path or ""), folder_name)
+            if trial is not None:
+                # With trials the session goes where the Progress grid counts it:
+                # ``Grupo_X/Dia_YY/Sujeito_ZZ/Tentativa_N/live_<ts>/`` (CONTRACTS §3.5).
+                folder_name, output_folder = self._trial_session_folder(day, group, cobaia, trial)
             os.makedirs(output_folder, exist_ok=True)
 
             # Setup Arduino if needed
             from zebtrack.core.services.external_trigger_gate import normalize_arduino_port
 
-            project_data = project_data or self.project_manager.project_data or {}
             arduino_enabled = bool(project_data.get("use_arduino"))
 
             # Build recording context
@@ -306,6 +324,10 @@ class RecordingSessionCoordinator(BaseCoordinator):
                 "arduino_enabled": arduino_enabled,
                 "arduino_port": normalize_arduino_port(project_data.get("arduino_port")),
             }
+            if trial is not None:
+                context["experiment_id"] = live_trial.live_experiment_id(day, group, cobaia, trial)
+                context["session_folder_name"] = folder_name
+                live_trial.stamp_session_trial(context, trial)
 
             # Inject camera dimensions AND index into context (if camera available)
             camera_width = None
@@ -401,6 +423,60 @@ class RecordingSessionCoordinator(BaseCoordinator):
             )
 
         return True
+
+    def _resolve_live_trial(
+        self,
+        project_data: dict[str, Any],
+        day: Any,
+        group: Any,
+        cobaia: Any,
+        explicit: int | None,
+    ) -> live_trial.LiveTrialChoice:
+        """The trial this start records: the rule both live start paths share."""
+        return live_trial.resolve_live_trial(
+            project_data,
+            live_trial.completed_trials_for(self.project_manager, project_data),
+            day=day,
+            group=group,
+            subject=cobaia,
+            explicit=explicit,
+        )
+
+    def _publish_trial_cell_complete(self, day: Any, group: Any, cobaia: Any) -> None:
+        """Tell the user why a start without a trial was refused (every trial recorded)."""
+        if not self.event_bus:
+            return
+        self.event_bus.publish(
+            Event(
+                type=UIEvents.UI_SHOW_ERROR,
+                data=payloads.ErrorOccurredPayload(
+                    title=_("Every trial is recorded"),
+                    message=live_trial.cell_complete_message(day, group, cobaia),
+                ),
+            )
+        )
+
+    def _trial_session_folder(
+        self, day: Any, group: Any, cobaia: Any, trial: int
+    ) -> tuple[str, str]:
+        """``(folder_name, folder)`` of a trial session: ``.../Tentativa_N/live_<ts>``.
+
+        The SAME folder the Progress grid's start path writes and
+        ``get_completed_trials`` counts; the resolver appends ``Tentativa_N`` from
+        the trial in the metadata (read as explicit).
+        """
+        design: dict[str, Any] = {
+            "group": group,
+            "day": f"Dia_{day}",
+            "subject_id": str(cobaia),
+        }
+        live_trial.stamp_session_trial(design, trial)
+        trial_dir = self.project_manager.resolve_results_directory(
+            live_trial.live_experiment_id(day, group, cobaia, trial),
+            metadata=design,
+        )
+        folder_name = f"live_{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}"
+        return folder_name, str(Path(trial_dir) / folder_name)
 
     def _clear_pending_recording_context(self):
         """Clear pending recording context."""
@@ -709,6 +785,20 @@ class RecordingSessionCoordinator(BaseCoordinator):
                 "subject_id": context.get("cobaia"),
                 "camera_index": camera_index,
             }
+            # The trial goes into the session metadata next to subject_id, only
+            # with trials (TASK-089, CONTRACTS §4.1).
+            session_trial = live_trial.session_trial(context)
+            live_trial.stamp_session_trial(analysis_config, session_trial)
+            # A trial session folder is named, not invented by the session manager:
+            # it is ``Tentativa_N/live_<ts>/`` itself (see ``_trial_session_folder``).
+            # Without a trial the call is exactly the one it always was.
+            folder_kwargs: dict[str, Any] = {"output_base_dir": output_folder}
+            session_folder_name = context.get("session_folder_name")
+            if session_trial is not None and session_folder_name and output_folder:
+                folder_kwargs = {
+                    "output_base_dir": str(Path(str(output_folder)).parent),
+                    "session_folder_name": session_folder_name,
+                }
 
             # Prepara a aba "Análise" (zera contadores, re-inscreve o canvas e
             # religa o modo de análise) ANTES de iniciar a sessão — mesmo
@@ -730,7 +820,7 @@ class RecordingSessionCoordinator(BaseCoordinator):
                 ),
                 display_interval_frames=1,  # Default
                 record_video=True,
-                output_base_dir=output_folder,
+                **folder_kwargs,
                 animals_per_aquarium=1,
                 use_external_preview=False,  # Use integrated canvas in Analysis tab
                 analysis_config=analysis_config,

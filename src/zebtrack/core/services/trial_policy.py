@@ -81,6 +81,7 @@ __all__ = [
     "parse_trial_dirname",
     "resolve_entry_trial",
     "set_trial",
+    "set_trials_per_day",
     "subject_key",
     "trial_dirname",
     "trial_of_entry",
@@ -164,6 +165,27 @@ def trials_per_day(project_data: Mapping[str, Any] | None) -> int | None:
         log.warning("trial_policy.trials_per_day.invalid", value=repr(raw))
         return None
     return count if count >= 2 else None
+
+
+def set_trials_per_day(project_data: MutableMapping[str, Any], count: int | None) -> None:
+    """Declare ``count`` trials per subject per day on a live project (the only writer).
+
+    ``None`` or ``1`` mean "no trials" and REMOVE the key: a project without trials
+    never carries it (absent means undeclared), so creating one through the wizard
+    writes exactly what it wrote before trials existed. ``2`` and above are stored as
+    a JSON integer at the top level (``CONTRACTS.md`` §2.1).
+
+    Raises:
+        ValueError: ``count`` is not an ``int >= 1`` (``bool`` included).
+    """
+    if count is None:
+        project_data.pop(TRIALS_PER_DAY_KEY, None)
+        return
+    value = _require_trial(count)
+    if value == 1:
+        project_data.pop(TRIALS_PER_DAY_KEY, None)
+        return
+    project_data[TRIALS_PER_DAY_KEY] = value
 
 
 def trial_pattern(project_data: Mapping[str, Any] | None) -> str | None:

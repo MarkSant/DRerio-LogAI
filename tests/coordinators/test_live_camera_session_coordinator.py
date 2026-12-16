@@ -1207,3 +1207,178 @@ class TestManualWindowMark:
     def test_no_window_running_reports_false(self, coordinator):
         coordinator.live_camera_service.push_manual_condition_event = Mock(return_value=False)
         assert coordinator.mark_manual_window_event() is False
+
+
+class TestLiveProjectSessionTrials:
+    """TASK-089 S5: the Progress grid's start path takes the trial (CONTRACTS §4.1)."""
+
+    TRIAL_DIR = "/mock/project/Grupo_G1/Dia_01/Sujeito_01/Tentativa_2"
+
+    @pytest.fixture
+    def trials_coordinator(self, coordinator):
+        pm = coordinator.project_manager
+        pm.get_project_type.return_value = "live"
+        pm.project_data = {"camera_index": 0, "trials_per_day": 3}
+        pm.get_completed_trials.return_value = {(1, "G1", "1", 1)}
+        pm.resolve_results_directory.return_value = self.TRIAL_DIR
+        coordinator.live_camera_service.start_session.return_value = True
+        return coordinator
+
+    @staticmethod
+    def _start(coordinator, **kwargs):
+        return coordinator.start_live_project_session(
+            day=1, group="G1", subject="1", camera_index_override=0, **kwargs
+        )
+
+    def test_the_next_missing_trial_names_folder_metadata_and_id(self, trials_coordinator):
+        assert self._start(trials_coordinator, zones_validated=True) is True
+
+        kwargs = trials_coordinator.live_camera_service.start_session.call_args.kwargs
+        assert kwargs["experiment_id"] == "day1_G1_1_t2"
+        assert kwargs["analysis_config"]["trial"] == 2
+        assert Path(kwargs["output_base_dir"]) == Path(self.TRIAL_DIR)
+        assert kwargs["session_folder_name"].startswith("live_")
+        resolve = trials_coordinator.project_manager.resolve_results_directory
+        assert resolve.call_args.kwargs["metadata"] == {
+            "group": "G1",
+            "day": "Dia_1",
+            "subject_id": "1",
+            "trial": 2,
+        }
+        assert trials_coordinator._active_wizard_data["trial"] == 2
+
+    def test_an_explicit_trial_is_recorded_even_when_already_done(self, trials_coordinator):
+        self._start(trials_coordinator, trial=1, zones_validated=True)
+
+        kwargs = trials_coordinator.live_camera_service.start_session.call_args.kwargs
+        assert kwargs["experiment_id"] == "day1_G1_1_t1"
+        assert kwargs["analysis_config"]["trial"] == 1
+
+    def test_a_complete_cell_without_a_trial_is_refused_with_a_reason(
+        self, trials_coordinator, mock_event_bus
+    ):
+        trials_coordinator.project_manager.get_completed_trials.return_value = {
+            (1, "G1", "01", trial) for trial in (1, 2, 3)
+        }
+
+        assert self._start(trials_coordinator, zones_validated=True) is False
+
+        trials_coordinator.live_camera_service.start_session.assert_not_called()
+        assert trials_coordinator._active_live_session_id is None
+        event = mock_event_bus.publish.call_args[0][0]
+        assert event.type == UIEvents.UI_SHOW_ERROR
+
+    def test_a_project_without_trials_starts_exactly_as_before(self, coordinator):
+        pm = coordinator.project_manager
+        pm.get_project_type.return_value = "live"
+        pm.project_data = {"camera_index": 0}
+        pm.resolve_results_directory.return_value = "/mock/project/Grupo_G1/Dia_01/Sujeito_01"
+        coordinator.live_camera_service.start_session.return_value = True
+
+        self._start(coordinator, trial=2, zones_validated=True)
+
+        pm.get_completed_trials.assert_not_called()
+        kwargs = coordinator.live_camera_service.start_session.call_args.kwargs
+        assert kwargs["experiment_id"] == "day1_G1_1"
+        assert "trial" not in kwargs["analysis_config"]
+        assert pm.resolve_results_directory.call_args.kwargs["metadata"] == {
+            "group": "G1",
+            "day": "Dia_1",
+            "subject_id": "1",
+        }
+        assert "trial" not in coordinator._active_wizard_data
+
+    def test_the_zone_deferral_keeps_the_trial_and_replays_it(self, trials_coordinator):
+        calibration = trials_coordinator.live_calibration_coordinator
+        calibration.ensure_zones_before_recording.return_value = False
+        calibration.calibration_in_progress = False
+        calibration.pending_zone_confirmation = True
+
+        assert self._start(trials_coordinator, zones_validated=False) is False
+        assert trials_coordinator._pending_live_context["trial"] == 2
+        assert trials_coordinator._pending_live_context["experiment_id"] == "day1_G1_1_t2"
+
+        # Meanwhile trial 2 got recorded elsewhere: the replay must not re-suggest.
+        trials_coordinator.project_manager.get_completed_trials.return_value = {
+            (1, "G1", "1", 1),
+            (1, "G1", "1", 2),
+        }
+        trials_coordinator.root = None
+        replay = Mock(return_value=True)
+        trials_coordinator.start_live_project_session = replay
+        trials_coordinator._on_resume_requested()
+
+        assert replay.call_args.kwargs["trial"] == 2
+        assert replay.call_args.kwargs["zones_validated"] is True
+
+    def test_the_armed_trigger_keeps_the_trial_and_fires_it(self, trials_coordinator):
+        def _arm(_project_data, context):
+            trials_coordinator._pending_trigger_context = dict(context)
+            return False
+
+        trials_coordinator._external_trigger_allows_start = Mock(side_effect=_arm)
+
+        assert self._start(trials_coordinator, zones_validated=True) is False
+        assert trials_coordinator._pending_trigger_context["trial"] == 2
+        assert trials_coordinator._pending_trigger_context["folder_name"] == "day1_G1_1_t2"
+
+        fire = Mock(return_value=True)
+        trials_coordinator.start_live_project_session = fire
+        trials_coordinator.on_arduino_event(1)
+
+        assert fire.call_args.kwargs["trial"] == 2
+        assert fire.call_args.kwargs["external_trigger_armed"] is True
+
+    def test_the_batch_registration_carries_the_trial(self, coordinator):
+        coordinator._active_wizard_data = {
+            "experimental_group": "G1",
+            "experiment_day": "Dia_1",
+            "subject_id": "1",
+            "trial": 3,
+        }
+        coordinator._active_live_session_id = "day1_G1_1_t3"
+        coordinator._find_video_in_live_session = Mock(return_value=Path("/tmp/live.mp4"))
+        batch = Mock()
+        coordinator.live_batch_coordinator = batch
+
+        coordinator._register_batch_session()
+
+        assert batch.register_session.call_args.kwargs["metadata"]["trial"] == 3
+
+    def test_the_fallback_persist_stores_the_trial_on_the_entry(self, coordinator, tmp_path):
+        coordinator_any: Any = coordinator
+        video = tmp_path / "live_1" / "live_1.mp4"
+        video.parent.mkdir()
+        coordinator.project_manager.project_data = {"batches": []}
+
+        coordinator_any._persist_session_to_project_data_fallback(
+            video_path=video,
+            experiment_id="day1_G1_1_t2",
+            metadata={"group": "G1", "day": "Dia_1", "subject_id": "1", "trial": 2},
+        )
+        entry = coordinator.project_manager.project_data["batches"][0]["videos"][0]
+        assert entry["trial"] == 2
+        assert entry["metadata"]["trial"] == 2
+
+        # A second registration of the same video (a retake of the entry) keeps it.
+        coordinator_any._persist_session_to_project_data_fallback(
+            video_path=video,
+            experiment_id="day1_G1_1_t2",
+            metadata={"group": "G1", "day": "Dia_1", "subject_id": "1", "trial": 3},
+        )
+        assert entry["metadata"]["trial"] == 3
+
+    def test_the_fallback_persist_without_a_trial_writes_no_key(self, coordinator, tmp_path):
+        coordinator_any: Any = coordinator
+        video = tmp_path / "live_1" / "live_1.mp4"
+        video.parent.mkdir()
+        coordinator.project_manager.project_data = {"batches": []}
+
+        coordinator_any._persist_session_to_project_data_fallback(
+            video_path=video,
+            experiment_id="day1_G1_1",
+            metadata={"group": "G1", "day": "Dia_1", "subject_id": "1"},
+        )
+        entry = coordinator.project_manager.project_data["batches"][0]["videos"][0]
+        assert "trial" not in entry
+        assert "trial" not in entry["metadata"]

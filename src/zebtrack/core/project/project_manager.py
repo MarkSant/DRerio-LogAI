@@ -1263,8 +1263,9 @@ class ProjectManager:
         day: str | None = None,
         subject_id: str | None = None,
         polygon_source: str | None = None,
+        trial: int | None = None,
     ) -> bool:
-        """Update project metadata with analysis artifacts."""
+        """Update project metadata with analysis artifacts (``trial``: TASK-089, live)."""
         return self.output_registration_manager.register_processing_outputs(
             video_path,
             project_path=self.project_path,
@@ -1282,6 +1283,7 @@ class ProjectManager:
             day=day,
             subject_id=subject_id,
             polygon_source=polygon_source,
+            trial=trial,
         )
 
     # =========================================================================

@@ -491,10 +491,14 @@ class HardwareStatusViewModel:
         subject: str,
         duration_s: float | None = None,
         *,
+        trial: int | None = None,
         camera_index_override: int | None = None,
         camera_friendly_name_override: str | None = None,
     ) -> Any:
         if self.live_camera_session_coordinator:
+            # ``trial`` (TASK-089) travels only when chosen: without it the
+            # coordinator suggests the next trial, or ignores it without trials.
+            trial_kwargs = {} if trial is None else {"trial": trial}
             return self.live_camera_session_coordinator.start_live_project_session(
                 day=day,
                 group=group,
@@ -502,6 +506,7 @@ class HardwareStatusViewModel:
                 duration_s=duration_s,
                 camera_index_override=camera_index_override,
                 camera_friendly_name_override=camera_friendly_name_override,
+                **trial_kwargs,
             )
         return None
 

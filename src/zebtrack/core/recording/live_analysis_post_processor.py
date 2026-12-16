@@ -22,6 +22,7 @@ from zebtrack.analysis.analysis_service import resolve_sharp_turn_threshold
 from zebtrack.analysis.protocols import protocol_inputs_of_entry
 from zebtrack.core.services.experiment_profile import resolve_experiment_profile
 from zebtrack.core.services.live_calibration_scale import resolve_live_pixel_per_cm
+from zebtrack.core.services.live_trial import session_trial
 from zebtrack.core.services.roi_rule_resolver import resolve_roi_rule
 from zebtrack.i18n import _
 
@@ -359,6 +360,17 @@ class LiveAnalysisPostProcessorMixin:
 
         return outputs
 
+    def _session_trial_kwargs(self) -> dict[str, int]:
+        """``{"trial": n}`` for a session of a trials project, else ``{}`` (TASK-089).
+
+        The start path stamped the trial on the session metadata
+        (``live_trial.stamp_session_trial``); the registration stores it on the
+        video entry, where the reports read it. Without trials the registration
+        call is exactly the one it always was.
+        """
+        trial = session_trial(self._analysis_params or {})
+        return {} if trial is None else {"trial": trial}
+
     def _publish_project_views_refresh(self, reason: str) -> None:
         """Publish a project-views refresh after live output changes."""
         if not self.event_bus:
@@ -422,6 +434,7 @@ class LiveAnalysisPostProcessorMixin:
             day=analysis_params.get("day"),
             subject_id=analysis_params.get("subject_id"),
             polygon_source=analysis_params.get("polygon_source"),
+            **self._session_trial_kwargs(),
         )
 
         if multi_zone_data is None:
@@ -884,6 +897,7 @@ class LiveAnalysisPostProcessorMixin:
                     day=self._analysis_params.get("day"),
                     subject_id=self._analysis_params.get("subject_id"),
                     polygon_source=self._analysis_params.get("polygon_source"),
+                    **self._session_trial_kwargs(),
                 )
 
                 # Fora da guarda também: sem o refresh a aba continuaria com a
