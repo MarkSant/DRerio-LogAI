@@ -10,7 +10,7 @@ This document tracks all major agent interventions, technical debt resolutions, 
 
 __ID:__ TASK-089
 __Agent:__ Claude Code (Opus 5.5) — hub + sub-sessões em worktrees
-__Status:__ In Progress 🔄 (S0, S1, S7 mesclados em 2026-12-15; S2, S3, S4, S1b a lançar)
+__Status:__ In Progress 🔄 (S0, S1, S7, S2 mesclados em 2026-12-15; S3, S4, S1b em revisão)
 __Branch:__ hub `claude/barnes-maze-protocol-audit-b66457` (a partir de `main`, 64f44211); cada
 sessão trabalha na sua própria branch, mesclada pelo hub com aprovação do usuário.
 __Description:__
@@ -40,6 +40,9 @@ __Progresso:__
   `Tentativa_N`, tentativas concluídas; B7 não unificado (paralelo mantém `<stem>/`), mas o
   sequencial recusa pasta de outro vídeo (decisão do usuário). Riscos restantes de pasta
   compartilhada → nova etapa S1b; nome do relatório por aquário → S3 (CONTRACTS §7.1).
+- S2 ✅ (2026-12-15, merge `1c0cef27`): padrão de tentativa no assistente, prévia pelo
+  enriquecimento real, avisos (vídeos sem tentativa, células duplicadas, padrão sem âncora),
+  escolha dos níveis estatísticos, templates v6 (v5 sem tentativas inalterado).
 
 ### [2026-12-02] Nightly "Flaky Tests Detected" with no test run (#749)
 

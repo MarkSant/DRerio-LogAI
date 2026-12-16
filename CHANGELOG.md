@@ -66,6 +66,13 @@ zebrafish-em-aquário. Plano e contratos em `docs/tasks/v8.1/barnes/`; decisão 
   `Grupo_X/Dia_YY/Sujeito_ZZ/Tentativa_N/` (pré-gravado e multi-aquário, paralelo, sequencial e
   lote) e uma célula só conta como concluída com todas as tentativas. Projeto sem tentativas:
   nada muda.
+- **Tentativa no assistente** (TASK-089, S2): padrão "Tentativa" ao lado de grupo/dia/sujeito
+  (ex.: `-(\d+)\.\w+$` para `GC1-2.mp4`, procurado no caminho completo), com prévia por arquivo
+  calculada pelo mesmo enriquecimento que o projeto grava, aviso dos vídeos que o padrão não
+  reconheceu (caem na tentativa 1), das células com mais de um vídeo e de um padrão sem âncora
+  que parece ler os dígitos do dia/sujeito. Na confirmação, com tentativas, a escolha dos níveis
+  estatísticos do relatório (tudo ligado por padrão). Templates schema 6 guardam o padrão e a
+  escolha; um template sem tentativas continua salvo como hoje (schema 5).
 - `scripts/barnes_validation.py` (TASK-089, S7): `import-wide` lê a planilha larga do
   laboratório (um animal por linha, blocos Dia × Treino) para o formato longo; `--censor-at`
   aplica o mesmo teto às latências e à janela da análise; `calibrate --split-by subject
