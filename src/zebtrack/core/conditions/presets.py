@@ -269,9 +269,10 @@ def barnes_maze_preset_v2_arguments(spec: WindowSpec | None) -> dict[str, Any] |
         "entry_absent_s": entry.absent_s,
         "entry_min_reference_frames": entry.min_reference_frames,
     }
-    if arguments["k_frames"] is None or arguments["entry_hold_s"] is None:
+    if arguments["k_frames"] is None:
         return None
     try:
+        # An entry held in frames has no entry_hold_s: the rebuild refuses it.
         rebuilt = barnes_maze_preset_v2(**arguments)
     except (ValueError, ValidationError):
         return None

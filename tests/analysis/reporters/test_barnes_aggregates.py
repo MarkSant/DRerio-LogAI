@@ -752,3 +752,18 @@ def test_the_per_animal_table_lists_the_trial_and_the_first_hole_score():
     first, second = ([c.text for c in r.cells] for r in table.rows[1:])
     assert (first[1], first[7]) == ("2", "4")
     assert (second[1], second[7]) == ("N/A", "N/A")
+
+
+def test_a_censored_flag_without_a_latency_is_not_a_censored_trial():
+    """``n_censored`` counts trials whose latency IS the ceiling, never an empty cell."""
+    frame = pd.DataFrame(
+        [
+            tidy_row("A", "Dia_1", "1", encounter=20.0),
+            tidy_row("A", "Dia_1", "2", encounter=None, encounter_censored=True),
+        ]
+    )
+
+    curves = learning_curves(frame)
+
+    latency = curves[curves["metric"] == "encounter_latency_s"].iloc[0]
+    assert (latency["n"], latency["n_trials"], latency["n_censored"]) == (1, 1, 0)

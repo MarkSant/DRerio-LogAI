@@ -93,6 +93,20 @@ def test_the_barnes_table_states_latencies_errors_and_the_automatic_strategy(tmp
     assert "Visits by hole distance" in _docx_text(out)
 
 
+def test_an_encounter_taken_from_the_entry_says_so(tmp_path):
+    """Metrics v2 (B11): no nose poke was detected, so the encounter is the entry."""
+    context = barnes_context(scripted_rat(3, 2, 0))
+    metrics = context.report["protocol_metrics"]
+    metrics["encounter_source"] = "entry"
+
+    barnes_rows = _barnes_rows(_word(context, tmp_path))
+
+    assert barnes_rows["Encounter latency (first nose poke in the escape hole)"] == (
+        f"{metrics['encounter_latency_s']:.2f} s "
+        "(no nose poke detected: the entry is the encounter)"
+    )
+
+
 def test_a_manual_correction_is_marked_with_the_automatic_result(tmp_path):
     context = barnes_context(
         scripted_rat(3, 2, 0), protocol_inputs={"barnes": {"strategy_override": "random"}}

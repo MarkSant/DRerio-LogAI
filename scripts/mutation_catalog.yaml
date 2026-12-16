@@ -11176,10 +11176,10 @@ _load_registry()"
         description: "uma janela v2 editada e reconhecida como preset e reaplicada"
         find: "    return arguments if rebuilt == spec else None\n\n\ndef external_trigger_preset("
         replace: "    return arguments\n\n\ndef external_trigger_preset("
-      - id: v2-frame-held-entry-accepted
-        description: "entrada com hold em quadros passa por preset v2"
-        find: "if arguments[\"k_frames\"] is None or arguments[\"entry_hold_s\"] is None:"
-        replace: "if arguments[\"k_frames\"] is None:"
+      - id: v2-burrow-roi-not-read
+        description: "a toca de uma janela v2 nao e lida e a reaplicacao troca a ROI"
+        find: "        \"burrow_roi\": entry.roi,"
+        replace: "        \"burrow_roi\": BARNES_BURROW_ROI,"
   barnes_window_with_ceiling:
     source: src/zebtrack/analysis/protocols/barnes/spec.py
     tests:
