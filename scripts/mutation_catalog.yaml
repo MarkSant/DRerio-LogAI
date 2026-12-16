@@ -9668,6 +9668,22 @@ _load_registry()"
         description: "a regra exclusiva da origem leva os arquivos dos outros aquarios"
         find: "videos_in_folder(old_dir, video_path, registered),\n                aquarium_id=aquarium_id,"
         replace: "videos_in_folder(old_dir, video_path, registered),"
+      - id: refused-video-marked-assigned
+        description: "um video com aquario recusado deixa de poder ser oferecido de novo"
+        find: "            if not refused:\n                self._assigned_videos.add(vpath)"
+        replace: "            self._assigned_videos.add(vpath)"
+      - id: assigned-video-offered-again
+        description: "um video sem recusa deixa de ser marcado como atribuido"
+        find: "            if not refused:\n                self._assigned_videos.add(vpath)"
+        replace: "            if refused:\n                self._assigned_videos.add(vpath)"
+      - id: refusal-flag-lost
+        description: "a recusa deixa de ser informada a quem atribui"
+        find: "        return bool(refused)"
+        replace: "        return False"
+      - id: first-config-day-default
+        description: "o dia padrao do video deixa de ser 1"
+        find: '"1" if key == "day" else ""'
+        replace: '""'
       - id: foreign-target-allowed
         description: "mover para uma pasta com resultados de outro video deixa de ser recusado"
         find: 'return [], ("foreign", foreign)'

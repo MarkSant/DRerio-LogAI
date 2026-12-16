@@ -856,6 +856,43 @@ class TestAssignmentKeepsTheDesignOfRefusedAquariums:
             "design": [(0, "G", "S0", "1"), (1, "G", "S1", "1")]
         }
 
+    def test_a_video_with_a_refused_aquarium_can_be_offered_again(self, coordinator, tmp_path):
+        self._run(coordinator, tmp_path, taken_for=[1])
+
+        assert str(tmp_path / "A.mp4") not in coordinator._assigned_videos
+
+    def test_a_video_whose_aquariums_all_moved_is_not_offered_again(self, coordinator, tmp_path):
+        self._run(coordinator, tmp_path, taken_for=[])
+
+        assert str(tmp_path / "A.mp4") in coordinator._assigned_videos
+
+    def test_apply_to_all_retries_a_refused_video_once_its_folder_is_free(
+        self, coordinator, tmp_path
+    ):
+        _multi, entry, _olds, targets, _publish = self._run(coordinator, tmp_path, taken_for=[1])
+        for stray in targets[1].iterdir():
+            stray.unlink()
+        coordinator.project_manager.resolve_results_directory.side_effect = [targets[0], targets[1]]
+        payload = {
+            "configs": [
+                {"aquarium_id": 0, "group": "G", "subject_id": "S0", "day": "1"},
+                {"aquarium_id": 1, "group": "G", "subject_id": "S1", "day": "1"},
+            ],
+            "apply_to_all": True,
+        }
+
+        with (
+            patch.object(coordinator, "_publish_event"),
+            patch(
+                "zebtrack.core.project.zone_manager.ZoneManager.multi_aquarium_zone_data_to_dict",
+                return_value={},
+            ),
+        ):
+            coordinator._on_aquarium_assignment_completed(payload)
+
+        assert entry["multi_aquarium_outputs"]["1"]["results_dir"] == str(targets[1])
+        assert str(tmp_path / "A.mp4") in coordinator._assigned_videos
+
     def test_a_refused_aquarium_keeps_its_old_group_subject_and_day(self, coordinator, tmp_path):
         multi, entry, olds, targets, publish = self._run(coordinator, tmp_path, taken_for=[1])
 
@@ -1991,3 +2028,21 @@ class TestAquariumsOfOneVideoInOneFolder:
         assert stayed == [] and self._warnings(publish) == []
         assert len(list(new_dir.iterdir())) == 4
         assert not old_dir.exists()
+
+
+class TestFirstConfigMetadata:
+    def test_the_first_aquarium_gives_the_video_its_group_subject_and_day(self):
+        metadata: dict = {"group": "Old"}
+
+        MultiAquariumCoordinator._apply_first_config_metadata(
+            metadata, [{"group": "", "subject_id": "S"}, {"group": "Z"}]
+        )
+
+        assert metadata == {"group": "Old", "subject": "S", "day": "1"}
+
+    def test_no_configs_changes_nothing(self):
+        metadata = {"group": "Old"}
+
+        MultiAquariumCoordinator._apply_first_config_metadata(metadata, [])
+
+        assert metadata == {"group": "Old"}

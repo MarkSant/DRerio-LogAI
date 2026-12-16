@@ -636,6 +636,7 @@ class MultiAquariumCoordinator(BaseCoordinator):
 
             entry = self.project_manager.find_video_entry(path=vpath)
             before = self._assignment_snapshot(multi_data, entry)
+            refused = False
 
             # Apply assignment configs to aquariums
             for config in configs:
@@ -665,18 +666,7 @@ class MultiAquariumCoordinator(BaseCoordinator):
 
                 # Propagate assignment metadata to entry["metadata"] for UI visibility
                 # Use first aquarium's config as the video-level metadata
-                metadata = entry.setdefault("metadata", {})
-                if configs:
-                    first_config = configs[0]
-                    group_val = first_config.get("group", "")
-                    subject_val = first_config.get("subject_id", "")
-                    day_val = first_config.get("day", "1")
-                    if group_val:
-                        metadata["group"] = group_val
-                    if subject_val:
-                        metadata["subject"] = subject_val
-                    if day_val:
-                        metadata["day"] = day_val
+                self._apply_first_config_metadata(entry.setdefault("metadata", {}), configs)
 
                 # Update metadata in multi_aquarium_outputs if they exist
                 multi_outputs = entry.get("multi_aquarium_outputs")
@@ -691,9 +681,12 @@ class MultiAquariumCoordinator(BaseCoordinator):
                 # Relocate folders if needed. An aquarium whose files stayed where they
                 # were keeps its previous design: the metadata must never point to a
                 # folder the files are not in.
-                self._relocate_and_keep_refused(vpath, multi_data, entry, configs, before)
+                refused = self._relocate_and_keep_refused(vpath, multi_data, entry, configs, before)
 
-            self._assigned_videos.add(vpath)
+            # A video with a refused aquarium stays offerable: "apply to all" retries it
+            # once the user has freed the folder that blocked it.
+            if not refused:
+                self._assigned_videos.add(vpath)
 
         # Só grava em disco quando há projeto; o fluxo de vídeo único de teste
         # opera em memória (``project_path is None`` → ``save_project`` lançaria
@@ -1098,6 +1091,17 @@ class MultiAquariumCoordinator(BaseCoordinator):
             },
         }
 
+    @staticmethod
+    def _apply_first_config_metadata(metadata: dict, configs: list[dict]) -> None:
+        """The first aquarium's group, subject and day become the video-level metadata."""
+        if not configs:
+            return
+        first_config = configs[0]
+        for field, key in (("group", "group"), ("subject", "subject_id"), ("day", "day")):
+            value = first_config.get(key, "1" if key == "day" else "")
+            if value:
+                metadata[field] = value
+
     def _relocate_and_keep_refused(
         self,
         video_path: Path | str,
@@ -1105,13 +1109,17 @@ class MultiAquariumCoordinator(BaseCoordinator):
         entry: dict,
         configs: list[dict],
         before: dict[str, Any],
-    ) -> None:
-        """Relocate the folders, then put back the design of the aquariums that stayed."""
+    ) -> bool:
+        """Relocate the folders, then put back the design of the aquariums that stayed.
+
+        Returns whether any aquarium stayed.
+        """
         refused = self._relocate_multi_aquarium_folders(video_path, entry, configs)
         if refused:
             self._restore_refused_assignments(
                 video_path, multi_data, entry, configs, refused, before
             )
+        return bool(refused)
 
     def _restore_refused_assignments(
         self,
