@@ -105,8 +105,9 @@ def test_a_manual_correction_is_marked_with_the_automatic_result(tmp_path):
 
 
 def test_a_censored_latency_is_a_lower_bound_and_never_zero(tmp_path):
-    # the rat never reaches the escape hole: the encounter is censored at the ceiling
-    context = barnes_context(scripted_rat(3, 2, -2))
+    # the rat never reaches the escape hole and no window sees an entry: the encounter
+    # is censored at the ceiling
+    context = barnes_context(scripted_rat(3, 2, -2), with_window=False)
 
     out = _word(context, tmp_path)
 
@@ -452,10 +453,10 @@ def test_a_missing_value_is_na_and_never_zero_in_the_word_table(tmp_path):
         primary_errors=None,
         total_errors=None,
         perseverative_errors=None,
-        probe_first_hole_score=None,
-        probe_attempts_to_target=None,
-        probe_first_error_latency_s=None,
-        probe_first_hole_offset=None,
+        first_hole_score=None,
+        attempts_to_target=None,
+        first_error_latency_s=None,
+        first_hole_offset=None,
     )
 
     rows = _barnes_rows(_word(context, tmp_path))

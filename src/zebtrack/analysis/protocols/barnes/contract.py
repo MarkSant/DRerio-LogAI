@@ -41,6 +41,7 @@ __all__ = [
     "HOLE_ROI_PREFIX",
     "LAYOUT_METADATA_KEY",
     "LAYOUT_SCHEMA_VERSION",
+    "LEGACY_TIDY_COLUMNS",
     "METRICS_KEYS",
     "METRICS_VERSION",
     "OPPOSITE_HOLE_ROI",
@@ -55,6 +56,7 @@ __all__ = [
     "BarnesRoiKind",
     "BarnesRoiName",
     "BarnesVideoInputs",
+    "EncounterSource",
     "EntrySource",
     "SearchStrategy",
     "StartSource",
@@ -62,6 +64,7 @@ __all__ = [
     "TrialType",
     "barnes_tidy_columns",
     "circular_offset",
+    "error_score",
     "expected_roi_names",
     "hole_roi_name",
     "infer_n_holes",
@@ -69,7 +72,6 @@ __all__ = [
     "parse_barnes_params",
     "parse_barnes_roi_name",
     "parse_barnes_video_inputs",
-    "probe_score",
     "tidy_column_source",
 ]
 
@@ -95,7 +97,10 @@ LAYOUT_METADATA_KEY: Final = "barnes_layout"
 LAYOUT_SCHEMA_VERSION: Final = 1
 
 #: ``report["protocol_metrics"]["version"]`` of the Barnes metrics.
-METRICS_VERSION: Final = 1
+#: 2 (TASK-089): the first-hole metrics in every trial under names without
+#: ``probe_``, "direct" at <= 2 errors, the encounter filled from the entry, and the
+#: trial span (start to entry, or to the ceiling) for path and quadrant times.
+METRICS_VERSION: Final = 2
 
 #: STOP reason of the analysis window when the rat entered the escape hole
 #: (``BurrowEntry`` trigger, preset v2). Added to ``WindowReason`` by ``barnes-entry``.
@@ -143,6 +148,18 @@ class StartSource(StrEnum):
     WINDOW = "window"
     #: No window START: the first timestamp of the trajectory (warned).
     RECORDING = "recording"
+
+
+class EncounterSource(StrEnum):
+    """Where ``encounter_latency_s`` came from."""
+
+    #: The first detected visit (nose poke) to the escape hole.
+    VISIT = "visit"
+    #: No visit to the escape hole was detected before the burrow entry: the entry
+    #: itself is the encounter (the rat cannot enter without finding the hole).
+    ENTRY = "entry"
+    #: Neither happened before the end of the trial: censored at ``max_trial_s``.
+    CENSORED = "censored"
 
 
 class EntrySource(StrEnum):
@@ -286,11 +303,12 @@ def infer_n_holes(roi_names: Iterable[str]) -> int | None:
     return n_holes
 
 
-def probe_score(offset: int, cap: int) -> int:
-    """Probe error score of the first hole visited: ``min(abs(offset) + 1, cap)``.
+def error_score(offset: int, cap: int) -> int:
+    """Error score of the first hole visited: ``min(abs(offset) + 1, cap)``.
 
-    Target = 1, +1 per hole away. On the lab's current 18-hole table the opposite
-    hole (distance 9) scores exactly 10, the protocol's "opposite = 10". On a 20-hole
+    The lab's "Score Erro (1 - 10)", scored in EVERY trial (metrics v2): target = 1,
+    +1 per hole away. On the lab's current 18-hole table the opposite hole
+    (distance 9) scores exactly 10, the protocol's "opposite = 10". On a 20-hole
     table it would be 11, so ``cap = 10`` (the default) keeps the protocol's scale.
     """
     if cap < 1:
@@ -328,11 +346,14 @@ class BarnesParams(BaseModel):
     center_radius_ratio: float = Field(default=0.5, gt=0.0, lt=1.0)
 
     # -- trial ---------------------------------------------------------------
-    #: Protocol ceiling: an entry that never happens is censored at this latency.
+    #: Protocol ceiling: an entry that never happens is censored at this latency,
+    #: and the trial span ends here without an entry. User-editable; the analysis
+    #: window's ceiling follows it (``spec.barnes_window_with_ceiling``).
     max_trial_s: float = Field(default=240.0, gt=0.0)
     #: Trial type of a video that does not declare its own.
     default_trial_type: TrialType = TrialType.TRAINING
-    #: Probe score ceiling (see :func:`probe_score`).
+    #: Error score ceiling (see :func:`error_score`). The name predates metrics v2,
+    #: when only probes were scored; it is a persisted key, so it stays.
     probe_score_cap: int = Field(default=10, ge=1)
 
     # -- hole visits (nose pokes) ------------------------------------------
@@ -360,7 +381,8 @@ class BarnesParams(BaseModel):
 
     # -- search strategy -----------------------------------------------------
     #: Direct: at most this many errors before the target, no centre crossing.
-    strategy_direct_max_errors: int = Field(default=3, ge=0)
+    #: 2 = at most 3 holes counting the target (user decision, TASK-089).
+    strategy_direct_max_errors: int = Field(default=2, ge=0)
     #: Serial: at least this fraction of hole-to-hole transitions are adjacent.
     strategy_serial_min_adjacent_fraction: float = Field(default=2.0 / 3.0, gt=0.0, le=1.0)
     #: Serial: at most this many centre crossings.
@@ -649,18 +671,22 @@ METRICS_KEYS: Final[tuple[str, ...]] = (
     "n_holes",  # int
     "t_start_s",  # float, absolute on the trajectory's timestamp clock
     "start_source",  # StartSource token
-    "encounter_latency_s",  # float; = max_trial_s when censored
+    "encounter_latency_s",  # float; = max_trial_s when censored; <= entry_latency_s
     "encounter_censored",  # bool
+    "encounter_source",  # EncounterSource token
     "entry_latency_s",  # float | None; = max_trial_s when censored; None for probe/unavailable
     "entry_censored",  # bool | None (None for probe/unavailable)
     "entry_source",  # EntrySource token
-    "primary_errors",  # int: decoy-hole visits before the first target visit
+    "trial_span_s",  # float: START -> entry, else START -> min(ceiling, end of recording)
+    "primary_errors",  # int: decoy-hole visits before the encounter
     "total_errors",  # int: decoy-hole visits until entry (training) or trial end (probe)
     "perseverative_errors",  # int: decoy visits to a hole already visited (subset of total)
-    "primary_path_length_cm",  # float | None: path START -> first target visit
-    "entry_path_length_cm",  # float | None: path START -> entry
-    "target_quadrant_time_s",  # float: time in quadrante_alvo within the trial
-    "target_quadrant_time_pct",  # float 0-100 of the trial length
+    "primary_path_length_cm",  # float | None: path START -> encounter
+    "entry_path_length_cm",  # float | None: path START -> entry (None when censored)
+    "trial_path_length_cm",  # float | None: path over the trial span (None: no calibration)
+    "target_quadrant_time_s",  # float | None: time in quadrante_alvo over the trial span
+    "target_quadrant_time_pct",  # float | None: 0-100 of the trial span
+    "outside_quadrant_time_s",  # float | None: trial span - target_quadrant_time_s
     "visits_by_distance",  # dict[int, int]: distance 0..n/2 -> visits (every distance present)
     "visit_sequence",  # list[dict] with VISIT_FIELDS
     "strategy",  # SearchStrategy token | None (effective: manual if overridden)
@@ -668,10 +694,12 @@ METRICS_KEYS: Final[tuple[str, ...]] = (
     "strategy_auto",  # SearchStrategy token | None (always the automatic result)
     "strategy_features",  # dict: errors_before_target, center_crossings,
     #                       adjacent_transition_fraction (float|None), n_transitions
-    "probe_first_hole_offset",  # int | None (probe only)
-    "probe_first_hole_score",  # int | None (probe only; probe_score())
-    "probe_first_error_latency_s",  # float | None (probe; None if the 1st visit is the target)
-    "probe_attempts_to_target",  # int | None (probe; visits up to and incl. the 1st target visit)
+    # Every trial (v2; probe only and ``probe_``-prefixed in v1). ``None`` without a
+    # first hole. An encounter taken from the entry counts as a target visit there.
+    "first_hole_offset",  # int | None
+    "first_hole_score",  # int | None: error_score(), the lab's "Score Erro (1 - 10)"
+    "first_error_latency_s",  # float | None (None when the first hole is the target)
+    "attempts_to_target",  # int | None: holes up to and incl. the 1st target hole
 )
 
 #: Fields of each ``visit_sequence`` entry (also the ``barnes_visits`` sheet).
@@ -694,29 +722,44 @@ EXCEL_VISIT_COLUMNS: Final[tuple[str, ...]] = ("experiment_id", *VISIT_FIELDS)
 #: Scalar tidy columns and the ``protocol_metrics`` key each one reads, in order.
 _SCALAR_TIDY_COLUMNS: tuple[tuple[str, str], ...] = (
     ("barnes_status", "status"),
+    ("barnes_metrics_version", "version"),
     ("barnes_trial_type", "trial_type"),
     ("barnes_encounter_latency_s", "encounter_latency_s"),
     ("barnes_encounter_censored", "encounter_censored"),
+    ("barnes_encounter_source", "encounter_source"),
     ("barnes_entry_latency_s", "entry_latency_s"),
     ("barnes_entry_censored", "entry_censored"),
     ("barnes_entry_source", "entry_source"),
+    ("barnes_trial_span_s", "trial_span_s"),
     ("barnes_primary_errors", "primary_errors"),
     ("barnes_total_errors", "total_errors"),
     ("barnes_perseverative_errors", "perseverative_errors"),
     ("barnes_primary_path_cm", "primary_path_length_cm"),
     ("barnes_entry_path_cm", "entry_path_length_cm"),
+    ("barnes_trial_path_length_cm", "trial_path_length_cm"),
     ("barnes_target_quadrant_time_s", "target_quadrant_time_s"),
     ("barnes_target_quadrant_pct", "target_quadrant_time_pct"),
+    ("barnes_outside_quadrant_time_s", "outside_quadrant_time_s"),
     ("barnes_strategy", "strategy"),
     ("barnes_strategy_source", "strategy_source"),
     ("barnes_strategy_auto", "strategy_auto"),
     ("barnes_center_crossings", "strategy_features.center_crossings"),
     ("barnes_adjacent_fraction", "strategy_features.adjacent_transition_fraction"),
-    ("barnes_probe_first_hole_offset", "probe_first_hole_offset"),
-    ("barnes_probe_first_hole_score", "probe_first_hole_score"),
-    ("barnes_probe_first_error_latency_s", "probe_first_error_latency_s"),
-    ("barnes_probe_attempts_to_target", "probe_attempts_to_target"),
+    ("barnes_first_hole_offset", "first_hole_offset"),
+    ("barnes_first_hole_score", "first_hole_score"),
+    ("barnes_first_error_latency_s", "first_error_latency_s"),
+    ("barnes_attempts_to_target", "attempts_to_target"),
 )
+
+#: Tidy columns of metrics v1 (DRerio 8.1) and their v2 name. An 8.1 summary next
+#: to a v2 one in a unified or partial report is read through this map; the v1
+#: values were measured in probes only, so a report that mixes the versions says so.
+LEGACY_TIDY_COLUMNS: Final[Mapping[str, str]] = {
+    "barnes_probe_first_hole_offset": "barnes_first_hole_offset",
+    "barnes_probe_first_hole_score": "barnes_first_hole_score",
+    "barnes_probe_first_error_latency_s": "barnes_first_error_latency_s",
+    "barnes_probe_attempts_to_target": "barnes_attempts_to_target",
+}
 
 
 def barnes_tidy_columns(n_holes: int) -> tuple[str, ...]:

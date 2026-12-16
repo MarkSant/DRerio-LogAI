@@ -11,9 +11,17 @@ Timing:
 
 * ``t0`` (``t_start_s``) is the window's START; without one, the first detection
   (``start_source="recording"``, warned);
-* the trial ends at ``min(window STOP or last detection, t0 + max_trial_s)``;
+* the trial ends at ``min(window STOP or last detection, t0 + max_trial_s)``: the
+  visits, errors and strategy are counted up to there;
 * the entry is NEVER re-detected here: it is the window's STOP when its reason is
-  ``burrow_entry`` (ADR-011, one evaluator).
+  ``burrow_entry`` (ADR-011, one evaluator);
+* the TRIAL SPAN (metrics v2) runs from ``t0`` to the entry, or, without a measured
+  entry, to ``min(t0 + max_trial_s, last detection)``. The trial path and the
+  quadrant times are measured over it, so target + outside quadrant = the span: the
+  lab sheet's "Distancia" and "Tempo Quadrante (Toca/Fora)";
+* the encounter is never after the entry: without a detected visit to ``toca``
+  before a measured entry, the entry is the encounter (``encounter_source="entry"``,
+  warned).
 
 ``visits_by_distance`` has ``int`` keys in memory; a JSON round-trip turns them
 into ``str`` (CONTRACTS §7). Pure: no Tk, no I/O.
@@ -32,14 +40,15 @@ from zebtrack.analysis.protocols.barnes.contract import (
     QUADRANT_ROI,
     STOP_REASON_BURROW_ENTRY,
     BarnesParams,
+    EncounterSource,
     EntrySource,
     StartSource,
     TrialType,
+    error_score,
     infer_n_holes,
     max_offset,
     parse_barnes_params,
     parse_barnes_video_inputs,
-    probe_score,
 )
 from zebtrack.analysis.protocols.barnes.layout import ResolvedLayout, resolve_layout
 from zebtrack.analysis.protocols.barnes.strategy import (
@@ -122,17 +131,18 @@ def _entry(
 
 
 def _quadrant_time(
-    context: ProtocolContext, layout: ResolvedLayout, t0: float, trial_end: float
-) -> tuple[float | None, float | None]:
-    """``(target_quadrant_time_s, target_quadrant_time_pct)`` over the TRIAL.
+    context: ProtocolContext, layout: ResolvedLayout, t0: float, span_end: float
+) -> tuple[float | None, float | None, float | None]:
+    """``(target_quadrant_time_s, target_quadrant_time_pct, outside_quadrant_time_s)``.
 
-    The report's ROI analyser (its rule and debounce) measured over
-    ``[t0, trial_end]`` — the same span as the percentage's denominator, so the
+    The report's ROI analyser (its rule and debounce) measured over the trial span
+    ``[t0, span_end]`` — the same span as the percentage's denominator, so the
     percentage stays within 0-100 even when the window (or the recording, without
-    one) outlasts ``max_trial_s``.
+    one) outlasts ``max_trial_s``. Outside = span - target, so the two add up to the
+    span as in the lab's sheet (time the rat was not detected counts as outside).
     """
     times: Mapping[str, Mapping[str, float]] = (
-        context.roi_analyzer.get_time_spent_in_rois(t0, trial_end)
+        context.roi_analyzer.get_time_spent_in_rois(t0, span_end)
         if context.roi_analyzer is not None
         else {}
     )
@@ -143,9 +153,10 @@ def _quadrant_time(
                 "The Barnes ROI {roi} is missing; the time in the target quadrant was not computed."
             ).format(roi=QUADRANT_ROI)
         )
-        return None, None
-    seconds = float(entry["seconds"])
-    return seconds, seconds / (trial_end - t0) * 100.0
+        return None, None, None
+    span = span_end - t0
+    seconds = min(float(entry["seconds"]), span)
+    return seconds, seconds / span * 100.0, span - seconds
 
 
 def _visit_rows(
@@ -180,18 +191,34 @@ def _visit_rows(
     return rows, perseverative
 
 
-def _probe(
-    visits: list[HoleVisit], t0: float, params: BarnesParams
+def _search_holes(
+    visits: list[HoleVisit], encounter_t: float | None, source: EncounterSource
+) -> list[tuple[int, float]]:
+    """``(offset, t_enter_s)`` of the holes of the trial, in order.
+
+    The detected visits; with an encounter taken from the entry, the visits before it
+    and then the target at the entry: the rat found the hole there, so the first-hole
+    metrics and the strategy see it as a visit to the target.
+    """
+    holes = [(visit.offset, visit.t_enter_s) for visit in visits]
+    if source is EncounterSource.ENTRY and encounter_t is not None:
+        holes = [hole for hole in holes if hole[1] < encounter_t] + [(0, encounter_t)]
+    return holes
+
+
+def _first_hole(
+    holes: list[tuple[int, float]], t0: float, params: BarnesParams
 ) -> tuple[int | None, int | None, float | None, int | None]:
-    """``(first offset, first score, first-error latency, attempts to target)``."""
-    if not visits:
+    """``(first offset, first score, first-error latency, attempts to target)``.
+
+    Every trial (metrics v2). ``None`` everywhere when no hole was visited.
+    """
+    if not holes:
         return None, None, None, None
-    first = visits[0]
-    first_error = None if first.offset == 0 else first.t_enter_s - t0
-    attempts = next(
-        (order for order, visit in enumerate(visits, start=1) if visit.offset == 0), None
-    )
-    return first.offset, probe_score(first.offset, params.probe_score_cap), first_error, attempts
+    offset, t_enter = holes[0]
+    first_error = None if offset == 0 else t_enter - t0
+    attempts = next((order for order, hole in enumerate(holes, start=1) if hole[0] == 0), None)
+    return offset, error_score(offset, params.probe_score_cap), first_error, attempts
 
 
 def _effective_params(context: ProtocolContext, params: BarnesParams) -> BarnesParams | None:
@@ -223,6 +250,50 @@ def _effective_params(context: ProtocolContext, params: BarnesParams) -> BarnesP
         ).format(effective=effective, declared=params.n_holes)
     )
     return params.model_copy(update={"n_holes": effective})
+
+
+def _encounter(
+    context: ProtocolContext,
+    visits: list[HoleVisit],
+    entry_t: float | None,
+) -> tuple[float | None, EncounterSource]:
+    """``(encounter time, source)``; the encounter never follows the entry.
+
+    The first detected visit to ``toca``. Without one, a measured entry is the
+    encounter (B11: the window closed on the entry while the nose poke went
+    undetected, and the encounter came out censored at the ceiling), warned.
+    """
+    target = next((visit for visit in visits if visit.offset == 0), None)
+    if target is not None:
+        return target.t_enter_s, EncounterSource.VISIT
+    if entry_t is None:
+        return None, EncounterSource.CENSORED
+    logger.warning("barnes.encounter_from_entry", entry_t=entry_t)
+    context.warnings.append(
+        _(
+            "No nose poke in the escape hole was detected before the burrow entry; the "
+            "encounter is the entry (the rat cannot enter without finding the hole)."
+        )
+    )
+    return entry_t, EncounterSource.ENTRY
+
+
+def _span_end(
+    samples: SubjectSamples,
+    t0: float,
+    entry_t: float | None,
+    trial_end: float,
+    params: BarnesParams,
+) -> float:
+    """End of the trial span: the entry; else the ceiling, capped by the recording.
+
+    The recording ends at its last detection, or later when the window saw more of
+    it (``trial_end``, never past the ceiling): the span is never shorter than the
+    trial the visits are counted in, so it is never empty.
+    """
+    if entry_t is not None:
+        return entry_t
+    return max(min(t0 + params.max_trial_s, float(samples.t_s[-1])), trial_end)
 
 
 def _trial_bounds(
@@ -333,12 +404,12 @@ def compute_barnes_metrics(context: ProtocolContext) -> dict[str, Any]:
             ).format(count=len(unmeasured))
         )
 
-    encounter = next((visit for visit in visits if visit.offset == 0), None)
-    encounter_t = None if encounter is None else encounter.t_enter_s
     entry_latency, entry_censored, entry_source = _entry(context, trial_type, t0, params)
     entry_t: float | None = None
     if entry_source is EntrySource.WINDOW and entry_latency is not None:
         entry_t = t0 + entry_latency
+    encounter_t, encounter_source = _encounter(context, visits, entry_t)
+    span_end = _span_end(samples, t0, entry_t, trial_end, params)
 
     visit_rows, perseverative = _visit_rows(visits, t0, encounter_t)
     primary_cutoff = encounter_t if encounter_t is not None else np.inf
@@ -363,38 +434,42 @@ def compute_barnes_metrics(context: ProtocolContext) -> dict[str, Any]:
             gap_threshold_s=gap_threshold_s,
         )
 
-    quadrant_s, quadrant_pct = _quadrant_time(context, layout, t0, trial_end)
+    quadrant_s, quadrant_pct, outside_s = _quadrant_time(context, layout, t0, span_end)
 
     visits_by_distance = {d: 0 for d in range(max_offset(params.n_holes) + 1)}
     for visit in visits:
         visits_by_distance[abs(visit.offset)] += 1
 
-    search = visits if encounter is None else visits[: visits.index(encounter) + 1]
+    # The search: the holes up to and including the first target hole (all of them
+    # when the target was never found).
+    holes = _search_holes(visits, encounter_t, encounter_source)
+    first_target = next((i for i, hole in enumerate(holes) if hole[0] == 0), None)
+    search = holes if first_target is None else holes[: first_target + 1]
     search_end = trial_end if encounter_t is None else encounter_t
-    span = (samples.t_s >= t0) & (samples.t_s <= search_end)
+    search_span = (samples.t_s >= t0) & (samples.t_s <= search_end)
     crossings = count_center_crossings(
-        layout.in_center_disk(samples.cx[span], samples.cy[span], params.center_radius_ratio)
+        layout.in_center_disk(
+            samples.cx[search_span], samples.cy[search_span], params.center_radius_ratio
+        )
     )
     features = strategy_features(
-        [visit.offset for visit in search],
+        [offset for offset, _t in search],
         errors_before_target=primary_errors,
         center_crossings=crossings,
         params=params,
     )
     strategy_auto = classify_strategy(
-        features, found_target=encounter is not None, n_visits=len(visits), params=params
+        features, found_target=encounter_t is not None, n_visits=len(holes), params=params
     )
     strategy, strategy_source = resolve_strategy(strategy_auto, inputs.strategy_override)
 
-    probe: tuple[int | None, int | None, float | None, int | None] = (None, None, None, None)
-    if trial_type is TrialType.PROBE:
-        probe = _probe(visits, t0, params)
+    first_hole = _first_hole(holes, t0, params)
 
     logger.info(
         "barnes.metrics.computed",
         trial_type=trial_type.value,
         visits=len(visits),
-        encounter=encounter is not None,
+        encounter_source=encounter_source.value,
         entry_source=entry_source.value,
         strategy=None if strategy is None else strategy.value,
     )
@@ -409,24 +484,28 @@ def compute_barnes_metrics(context: ProtocolContext) -> dict[str, Any]:
         "start_source": start_source.value,
         "encounter_latency_s": (params.max_trial_s if encounter_t is None else encounter_t - t0),
         "encounter_censored": encounter_t is None,
+        "encounter_source": encounter_source.value,
         "entry_latency_s": entry_latency,
         "entry_censored": entry_censored,
         "entry_source": entry_source.value,
+        "trial_span_s": span_end - t0,
         "primary_errors": primary_errors,
         "total_errors": total_errors,
         "perseverative_errors": perseverative_errors,
         "primary_path_length_cm": path_to(encounter_t),
         "entry_path_length_cm": path_to(entry_t),
+        "trial_path_length_cm": path_to(span_end),
         "target_quadrant_time_s": quadrant_s,
         "target_quadrant_time_pct": quadrant_pct,
+        "outside_quadrant_time_s": outside_s,
         "visits_by_distance": visits_by_distance,
         "visit_sequence": visit_rows,
         "strategy": None if strategy is None else strategy.value,
         "strategy_source": None if strategy_source is None else strategy_source.value,
         "strategy_auto": None if strategy_auto is None else strategy_auto.value,
         "strategy_features": features.as_dict(),
-        "probe_first_hole_offset": probe[0],
-        "probe_first_hole_score": probe[1],
-        "probe_first_error_latency_s": probe[2],
-        "probe_attempts_to_target": probe[3],
+        "first_hole_offset": first_hole[0],
+        "first_hole_score": first_hole[1],
+        "first_error_latency_s": first_hole[2],
+        "attempts_to_target": first_hole[3],
     }

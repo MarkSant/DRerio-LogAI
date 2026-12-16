@@ -80,6 +80,16 @@ def _quadrant_text(seconds: float, pct: float | None) -> str:
     return f"{float(seconds):.2f} s ({share})"
 
 
+def _encounter_text(metrics: Mapping[str, Any]) -> str:
+    """The encounter latency; one taken from the entry says so (metrics v2)."""
+    text = _latency(metrics.get("encounter_latency_s"), metrics.get("encounter_censored"))
+    if metrics.get("encounter_source") == "entry":
+        return _("{latency} (no nose poke detected: the entry is the encounter)").format(
+            latency=text
+        )
+    return text
+
+
 def _seconds(value: float | None) -> str:
     return _NOT_AVAILABLE if value is None else f"{float(value):.2f} s"
 
@@ -161,7 +171,7 @@ def _metric_rows(metrics: Mapping[str, Any]) -> list[tuple[str, str]]:
         (_("Trial type"), _trial_label(metrics.get("trial_type"))),
         (
             _("Encounter latency (first nose poke in the escape hole)"),
-            _latency(metrics.get("encounter_latency_s"), metrics.get("encounter_censored")),
+            _encounter_text(metrics),
         ),
     ]
     if not probe:
@@ -179,13 +189,28 @@ def _metric_rows(metrics: Mapping[str, Any]) -> list[tuple[str, str]]:
     )
     if not probe:
         rows.append((_("Path to the entry"), _centimetres(metrics.get("entry_path_length_cm"))))
+    rows.extend(
+        [
+            (
+                _("Trial span (start to the entry, or to the ceiling)"),
+                _seconds(metrics.get("trial_span_s")),
+            ),
+            (_("Distance over the trial span"), _centimetres(metrics.get("trial_path_length_cm"))),
+        ]
+    )
     quadrant_s = metrics.get("target_quadrant_time_s")
     quadrant_pct = metrics.get("target_quadrant_time_pct")
-    rows.append(
-        (
-            _("Time in the target quadrant"),
-            _NOT_AVAILABLE if quadrant_s is None else _quadrant_text(quadrant_s, quadrant_pct),
-        )
+    rows.extend(
+        [
+            (
+                _("Time in the target quadrant"),
+                _NOT_AVAILABLE if quadrant_s is None else _quadrant_text(quadrant_s, quadrant_pct),
+            ),
+            (
+                _("Time outside the target quadrant"),
+                _seconds(metrics.get("outside_quadrant_time_s")),
+            ),
+        ]
     )
     rows.append((_("Search strategy"), _strategy_text(metrics)))
     fraction = features.get("adjacent_transition_fraction")
@@ -202,22 +227,22 @@ def _metric_rows(metrics: Mapping[str, Any]) -> list[tuple[str, str]]:
             ),
         )
     )
-    if probe:
-        offset = metrics.get("probe_first_hole_offset")
-        rows.extend(
-            [
-                (
-                    _("First hole visited (offset from the target)"),
-                    _NOT_AVAILABLE if offset is None else f"{int(offset):+d}",
-                ),
-                (_("First hole score"), _count(metrics.get("probe_first_hole_score"))),
-                (
-                    _("Latency to the first error"),
-                    _seconds(metrics.get("probe_first_error_latency_s")),
-                ),
-                (_("Attempts until the target"), _count(metrics.get("probe_attempts_to_target"))),
-            ]
-        )
+    # Every trial since metrics v2 (the lab scores the first hole in training too).
+    offset = metrics.get("first_hole_offset")
+    rows.extend(
+        [
+            (
+                _("First hole visited (offset from the target)"),
+                _NOT_AVAILABLE if offset is None else f"{int(offset):+d}",
+            ),
+            (_("First hole score"), _count(metrics.get("first_hole_score"))),
+            (
+                _("Latency to the first error"),
+                _seconds(metrics.get("first_error_latency_s")),
+            ),
+            (_("Attempts until the target"), _count(metrics.get("attempts_to_target"))),
+        ]
+    )
     return rows
 
 

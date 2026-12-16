@@ -1506,8 +1506,11 @@ def test_recompute_overrides_change_the_outcome_through_barnes_params(results_ro
         blind = recomputer.run_case(0, {"visit_enter_frames": 99})
 
     assert default["encounter_censored"] is False
-    assert blind["encounter_censored"] is True
-    assert blind["encounter_latency_s"] == 240.0
+    # No visit is ever detected: the measured entry is the encounter (metrics v2, B11),
+    # later than the poke the default rule sees.
+    assert blind["encounter_censored"] is False
+    assert blind["encounter_latency_s"] == pytest.approx(blind["entry_latency_s"])
+    assert blind["encounter_latency_s"] > default["encounter_latency_s"]
     assert blind["primary_errors"] == 0
 
 

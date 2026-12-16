@@ -85,6 +85,7 @@ __all__ = [
     "DuplicateTrialError",
     "TrialAggregates",
     "aggregation_note_rows",
+    "animal_key",
     "censored_companion",
     "collapse_trials",
     "compute_trial_aggregates",
@@ -92,6 +93,7 @@ __all__ = [
     "per_animal_rows",
     "recordings_caveat",
     "render_trial_aggregates",
+    "session_label",
     "superseded_lines",
     "superseded_note_rows",
     "superseded_rule",
@@ -242,6 +244,22 @@ def _token(value: object) -> str:
 
 def _truthy(value: object) -> bool:
     return value is True or value == 1 or str(value).strip().lower() == "true"
+
+
+def animal_key(group: object, subject: object) -> str | None:
+    """The key of the animal ``(group, subject)``; ``None`` when either is missing.
+
+    The cell key of ``trial_policy.latest_per_cell``: ``subject_key`` ("01", 1 and
+    1.0 are one animal, their folder is Sujeito_01) and ``group_key`` ("A" and " A "
+    are one group). A row with no key is never merged with another one: the caller
+    counts it as its own animal. Every reader that counts animals (these levels, the
+    Barnes aggregates) keys them here.
+    """
+    if _missing(group) or _missing(subject):
+        return None
+    # A repr, not a NUL-joined string: pandas hashes object strings as C strings,
+    # so "A\x00 1" and "A\x00 2" were ONE animal.
+    return repr((group_key(group), subject_key(subject)))
 
 
 def censored_companion(metric: str, columns: Iterable[str]) -> str | None:
@@ -419,16 +437,15 @@ def _prepare(df: pd.DataFrame, columns: FrameColumns) -> _Prepared:
             "N/A" if group_text is None else group_label_of.setdefault(group_text, group)
         )
         subject_labels.append("N/A" if _missing(subject) else subject)
-        if group_text is None or _missing(subject):
+        key = animal_key(group, subject)
+        if key is None:
             # Never merge two rows of unknown identity into one animal.
             animals.append(repr(("#row", position)))
             identified.append(False)
             anonymous += 1
         else:
             identified.append(True)
-            # A repr, not a NUL-joined string: pandas hashes object strings as C
-            # strings, so "A\x00 1" and "A\x00 2" were ONE animal.
-            animals.append(repr((group_text, subject_key(subject))))
+            animals.append(key)
 
     frame = pd.DataFrame(
         {
@@ -583,7 +600,12 @@ def _sessions(frame: pd.DataFrame) -> list[tuple[Any, Any]]:
     return sorted(pairs, key=lambda p: (_sort_key(p[0]), _sort_key(p[1])))
 
 
-def _session_label(day: Any, trial: Any) -> str:
+def session_label(day: Any, trial: Any) -> str:
+    """``D<day>-T<trial>`` of a session (``NA`` for a missing part): ``D1-T2``.
+
+    The day is read as the levels read it (``1``, ``"01"`` and ``"Dia_1"`` are day 1).
+    """
+    day = _day_value(day)
     day_text = "NA" if day is None else _token(day)
     trial_text = "NA" if trial is None else str(trial)
     return f"D{day_text}-T{trial_text}"
@@ -595,7 +617,7 @@ def _learning_curve(prepared: _Prepared, cols: FrameColumns):
     for (group, day, trial), cell in _cells(prepared.frame, ("_group", "_day", "_trial")):
         row: dict[str, Any] = {
             cols.group: group,
-            "session": _session_label(day, trial),
+            "session": session_label(day, trial),
             "session_index": order[(day, trial)],
             cols.day: _identity(day),
             cols.trial: _identity(trial),

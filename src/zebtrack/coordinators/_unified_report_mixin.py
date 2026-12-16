@@ -343,6 +343,7 @@ class UnifiedReportMixin:
 
         try:
             final_df, schema_mismatch, all_columns = self._align_and_concatenate_unified_dfs(dfs)
+            self._warn_barnes_metrics_versions(final_df)
             self._export_unified_reports(
                 final_df,
                 unified_dir,
@@ -562,6 +563,23 @@ class UnifiedReportMixin:
                     "'superseded_by', and enter no statistic:\n\n{detail}{extra}"
                 ).format(detail=detail, extra=extra),
             ),
+        )
+
+    def _warn_barnes_metrics_versions(self, final_df: pd.DataFrame) -> None:
+        """Tell the user when Barnes trials of metrics version 1 (8.1) are in the report.
+
+        The Barnes section of the ``.docx`` and the ``barnes_notes`` sheet carry the
+        same note; a generic project, or a Barnes one measured with one version, gets
+        nothing.
+        """
+        from zebtrack.analysis.reporters.barnes_aggregates import metrics_version_note
+
+        note = metrics_version_note(final_df)
+        if note is None:
+            return
+        self._publish_event(
+            UIEvents.UI_SHOW_WARNING,
+            payloads.MessagePayload(title=_("Barnes metrics of an older version"), message=note),
         )
 
     def _pixel_unit_caveats(self, pixel_unit_videos: list[str], total: int) -> list[str]:

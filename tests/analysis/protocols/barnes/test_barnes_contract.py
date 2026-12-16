@@ -19,7 +19,7 @@ def test_persisted_tokens_are_frozen():
     assert c.HOLE_ROI_PREFIX == "buraco_"
     assert c.LAYOUT_METADATA_KEY == "barnes_layout"
     assert c.LAYOUT_SCHEMA_VERSION == 1
-    assert c.METRICS_VERSION == 1
+    assert c.METRICS_VERSION == 2
     assert c.STOP_REASON_BURROW_ENTRY == "burrow_entry"
     assert c.ASSISTANT_ID == "barnes_layout"
     assert c.EXCEL_VISITS_SHEET == "barnes_visits"
@@ -33,6 +33,14 @@ def test_persisted_tokens_are_frozen():
         "unavailable",
         "not_applicable",
     ]
+    assert [s.value for s in c.EncounterSource] == ["visit", "entry", "censored"]
+    # 8.1 summaries are read through this map; its tokens are frozen too.
+    assert dict(c.LEGACY_TIDY_COLUMNS) == {
+        "barnes_probe_first_hole_offset": "barnes_first_hole_offset",
+        "barnes_probe_first_hole_score": "barnes_first_hole_score",
+        "barnes_probe_first_error_latency_s": "barnes_first_error_latency_s",
+        "barnes_probe_attempts_to_target": "barnes_attempts_to_target",
+    }
 
 
 # --- offsets and names -------------------------------------------------------
@@ -68,8 +76,8 @@ def test_infer_n_holes_from_partial_names(names, expected):
     assert c.infer_n_holes(names) == expected
 
 
-def test_probe_score_of_the_opposite_hole_is_ten_on_eighteen_holes():
-    assert c.probe_score(c.max_offset(18), c.BarnesParams().probe_score_cap) == 10
+def test_error_score_of_the_opposite_hole_is_ten_on_eighteen_holes():
+    assert c.error_score(c.max_offset(18), c.BarnesParams().probe_score_cap) == 10
 
 
 def test_max_offset():
@@ -195,13 +203,13 @@ def test_the_opposite_name_does_not_exist_with_an_odd_count():
     ("offset", "cap", "score"),
     [(0, 10, 1), (1, 10, 2), (-1, 10, 2), (8, 10, 9), (9, 10, 10), (10, 10, 10), (10, 11, 11)],
 )
-def test_probe_score(offset, cap, score):
-    assert c.probe_score(offset, cap) == score
+def test_error_score(offset, cap, score):
+    assert c.error_score(offset, cap) == score
 
 
-def test_probe_score_refuses_a_zero_cap():
+def test_error_score_refuses_a_zero_cap():
     with pytest.raises(ValueError):
-        c.probe_score(1, 0)
+        c.error_score(1, 0)
 
 
 # --- params ------------------------------------------------------------------
@@ -228,7 +236,8 @@ def test_params_defaults_are_the_protocol_values():
     assert params.entry_hold_s == 0.5
     assert params.entry_absent_s == 3.0
     assert params.entry_min_reference_frames == 10
-    assert params.strategy_direct_max_errors == 3
+    # 2 errors = at most 3 holes counting the target (TASK-089, user decision).
+    assert params.strategy_direct_max_errors == 2
     assert params.strategy_serial_min_adjacent_fraction == pytest.approx(2 / 3)
     assert params.strategy_serial_max_center_crossings == 1
     assert params.strategy_adjacent_max_step == 2
@@ -432,7 +441,14 @@ def test_layout_validation():
 
 def test_metrics_keys_start_with_the_shared_protocol_shape():
     assert c.METRICS_KEYS[:4] == ("status", "protocol", "version", "reason")
-    assert len(c.METRICS_KEYS) == len(set(c.METRICS_KEYS)) == 30
+    assert len(c.METRICS_KEYS) == len(set(c.METRICS_KEYS)) == 34
+    assert not [key for key in c.METRICS_KEYS if key.startswith("probe_")]
+    assert c.METRICS_KEYS[-4:] == (
+        "first_hole_offset",
+        "first_hole_score",
+        "first_error_latency_s",
+        "attempts_to_target",
+    )
 
 
 def test_visit_fields_and_sheet_columns():
@@ -455,9 +471,24 @@ def test_tidy_columns_for_twenty_holes():
     columns = c.barnes_tidy_columns(20)
 
     assert columns[0] == "barnes_status"
-    assert columns[1] == "barnes_trial_type"
+    assert columns[1] == "barnes_metrics_version"
+    assert columns[2] == "barnes_trial_type"
     assert columns[-11:] == tuple(f"barnes_visits_d{d:02d}" for d in range(11))
-    assert len(columns) == 23 + 11
+    assert len(columns) == 28 + 11
+    assert not [column for column in columns if column.startswith("barnes_probe_")]
+    for column in (
+        "barnes_encounter_source",
+        "barnes_trial_span_s",
+        "barnes_trial_path_length_cm",
+        "barnes_outside_quadrant_time_s",
+        "barnes_first_hole_offset",
+        "barnes_first_hole_score",
+        "barnes_first_error_latency_s",
+        "barnes_attempts_to_target",
+    ):
+        assert column in columns
+    # Every v2 name an 8.1 column maps to is a real tidy column.
+    assert set(c.LEGACY_TIDY_COLUMNS.values()) <= set(columns)
     assert all(column.startswith("barnes_") for column in columns)
     assert len(set(columns)) == len(columns)
 

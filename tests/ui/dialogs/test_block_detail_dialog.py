@@ -704,11 +704,12 @@ def test_partial_word_report_has_barnes_results_per_animal_and_aggregates(tmp_pa
         r.cells[0].text: [c.text for c in r.cells]
         for table in document.tables
         for r in table.rows
-        if r.cells[0].text in {"R1", "R2"} and len(r.cells) == 7
+        if r.cells[0].text in {"R1", "R2"} and len(r.cells) == 8
     }
+    # Animal, Trial type, Encounter, Entry, Primary, Total, First hole score, Strategy
     assert rows["R1"][2] == "20.00"
     assert rows["R2"][2] == "≥ 240.00 s (censored)"
-    assert rows["R2"][6] == "Random (corrected)"
+    assert rows["R2"][7] == "Random (corrected)"
     # a censored latency is never averaged into the generic per-animal means
     cells = [c.text for table in document.tables for r in table.rows for c in r.cells]
     assert not [text for text in cells if "Barnes Encounter Latency" in text]
@@ -1157,7 +1158,10 @@ def test_a_barnes_block_counts_a_repeated_animal_once_per_session_and_says_so(tm
     from zebtrack.analysis.reporters.barnes_aggregates import to_internal_columns
 
     curves = learning_curves(to_internal_columns(unified_df), group_col="grupo", day_col="dia")
-    assert curves[curves["metric"] == "encounter_latency_s"]["n"].tolist() == [3]
+    latency = curves[curves["metric"] == "encounter_latency_s"]
+    # Metrics v2 (TASK-089 S6): n is the number of animals; the three sessions stay as trials.
+    assert latency["n"].tolist() == [2]
+    assert latency["n_trials"].tolist() == [3]
 
     text = _word_text(out)
     assert "R1" in text and "more than one session and no trial to tell them apart" in text
@@ -1418,7 +1422,9 @@ def test_a_barnes_block_counts_a_retaken_trial_once(tmp_path):
     curves = learning_curves(
         to_internal_columns(drop_superseded(unified)), group_col="grupo", day_col="dia"
     )
-    assert curves[curves["metric"] == "encounter_latency_s"]["n"].tolist() == [4]  # not 5
+    latency = curves[curves["metric"] == "encounter_latency_s"]
+    assert latency["n_trials"].tolist() == [4]  # not 5: the retake replaced trial 2
+    assert latency["n"].tolist() == [2]  # two animals
     with pd.ExcelFile(out) as workbook:
         sheet = next(name for name in workbook.sheet_names if "learning" in name.lower())
         counted = workbook.parse(sheet)

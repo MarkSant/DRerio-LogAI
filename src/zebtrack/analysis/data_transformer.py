@@ -145,24 +145,35 @@ DISPLAY_COLUMN_MAPPING = {
     # Barnes maze protocol (ADR-014). English, and NOT _(): exported column
     # headers, like every entry above.
     "barnes_status": "Barnes Status",
+    "barnes_metrics_version": "Barnes Metrics Version",
     "barnes_trial_type": "Barnes Trial Type",
     "barnes_encounter_latency_s": "Barnes Encounter Latency (s)",
     "barnes_encounter_censored": "Barnes Encounter Censored",
+    "barnes_encounter_source": "Barnes Encounter Source",
     "barnes_entry_latency_s": "Barnes Entry Latency (s)",
     "barnes_entry_censored": "Barnes Entry Censored",
     "barnes_entry_source": "Barnes Entry Source",
+    "barnes_trial_span_s": "Barnes Trial Span (s)",
     "barnes_primary_errors": "Barnes Primary Errors",
     "barnes_total_errors": "Barnes Total Errors",
     "barnes_perseverative_errors": "Barnes Perseverative Errors",
     "barnes_primary_path_cm": "Barnes Path to Encounter (cm)",
     "barnes_entry_path_cm": "Barnes Path to Entry (cm)",
+    "barnes_trial_path_length_cm": "Barnes Trial Path (cm)",
     "barnes_target_quadrant_time_s": "Barnes Target Quadrant Time (s)",
     "barnes_target_quadrant_pct": "Barnes Target Quadrant Time (%)",
+    "barnes_outside_quadrant_time_s": "Barnes Outside Quadrant Time (s)",
     "barnes_strategy": "Barnes Strategy",
     "barnes_strategy_source": "Barnes Strategy Source",
     "barnes_strategy_auto": "Barnes Strategy (automatic)",
     "barnes_center_crossings": "Barnes Center Crossings",
     "barnes_adjacent_fraction": "Barnes Adjacent Transitions (fraction)",
+    "barnes_first_hole_offset": "Barnes First Hole Offset",
+    "barnes_first_hole_score": "Barnes First Hole Score",
+    "barnes_first_error_latency_s": "Barnes First Error Latency (s)",
+    "barnes_attempts_to_target": "Barnes Attempts to Target",
+    # Metrics v1 (DRerio 8.1) names: an 8.1 summary in a unified or partial report
+    # still gets its header, and ``barnes_aggregates`` reads it back by this name.
     "barnes_probe_first_hole_offset": "Barnes Probe First Hole Offset",
     "barnes_probe_first_hole_score": "Barnes Probe First Hole Score",
     "barnes_probe_first_error_latency_s": "Barnes Probe First Error Latency (s)",
@@ -356,8 +367,9 @@ def barnes_columns(
     Empty for a project that is not Barnes: a generic project gets no ``barnes_*``
     column at all. For a Barnes project every column of the spec is present and
     the schema never depends on the video. With ``status != "ok"`` only
-    ``barnes_status`` (and ``barnes_trial_type`` when the metrics carry one) is
-    filled: censoring and "unavailable" are ``None``, never ``0``.
+    ``barnes_status`` (and ``barnes_trial_type`` / ``barnes_metrics_version`` when
+    the metrics carry them) is filled: censoring and "unavailable" are ``None``,
+    never ``0``.
     """
     profile = resolve_experiment_profile(behavioral_config=behavioral_config)
     if profile.protocol is not ProtocolId.BARNES:
@@ -375,8 +387,12 @@ def barnes_columns(
     if "barnes_status" in values:
         values["barnes_status"] = status
     if status != "ok":
-        if "barnes_trial_type" in values:
-            values["barnes_trial_type"] = metrics.get("trial_type")
+        for column, key in (
+            ("barnes_trial_type", "trial_type"),
+            ("barnes_metrics_version", "version"),
+        ):
+            if column in values:
+                values[column] = metrics.get(key)
         return values
     for column in columns:
         if column == "barnes_status":

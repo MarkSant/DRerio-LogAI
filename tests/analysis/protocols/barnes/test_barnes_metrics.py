@@ -75,7 +75,7 @@ def test_direct_trial_with_an_entry_reads_like_the_protocol():
     assert result == {
         "status": "ok",
         "protocol": "barnes",
-        "version": 1,
+        "version": 2,
         "reason": None,
         "trial_type": "training",
         "n_holes": 20,
@@ -83,16 +83,20 @@ def test_direct_trial_with_an_entry_reads_like_the_protocol():
         "start_source": "window",
         "encounter_latency_s": pytest.approx(1.0),
         "encounter_censored": False,
+        "encounter_source": "visit",
         "entry_latency_s": pytest.approx(2.5),
         "entry_censored": False,
         "entry_source": "window",
+        "trial_span_s": pytest.approx(2.5),
         "primary_errors": 0,
         "total_errors": 0,
         "perseverative_errors": 0,
         "primary_path_length_cm": pytest.approx(150.0),
         "entry_path_length_cm": pytest.approx(150.0),
+        "trial_path_length_cm": pytest.approx(150.0),
         "target_quadrant_time_s": 1.25,
         "target_quadrant_time_pct": pytest.approx(50.0),
+        "outside_quadrant_time_s": pytest.approx(1.25),
         "visits_by_distance": zeros(d0=1),
         "visit_sequence": [
             {
@@ -117,23 +121,41 @@ def test_direct_trial_with_an_entry_reads_like_the_protocol():
             "adjacent_transition_fraction": None,
             "n_transitions": 0,
         },
-        "probe_first_hole_offset": None,
-        "probe_first_hole_score": None,
-        "probe_first_error_latency_s": None,
-        "probe_attempts_to_target": None,
+        # Scored in training too since metrics v2: straight to the target.
+        "first_hole_offset": 0,
+        "first_hole_score": 1,
+        "first_error_latency_s": None,
+        "attempts_to_target": 1,
     }
     assert tuple(result["visit_sequence"][0]) == VISIT_FIELDS
     assert warnings == []
 
 
-def test_three_errors_without_crossing_the_centre_is_still_direct():
+def test_two_errors_without_crossing_the_centre_is_direct():
+    """The boundary of "direct" (TASK-089): at most 3 holes counting the target."""
+    script = rat(2, 1, 0)
+
+    result, _warnings = run(script, window=entry_at(script))
+
+    assert offsets(result) == [2, 1, 0]
+    assert result["primary_errors"] == 2
+    assert result["strategy_features"]["center_crossings"] == 0
+    assert result["strategy"] == result["strategy_auto"] == "direct"
+
+
+def test_three_errors_without_crossing_the_centre_is_no_longer_direct():
+    """4 holes counting the target: serial since metrics v2 (direct in 8.1)."""
     script = rat(3, 2, 1, 0)
 
     result, _warnings = run(script, window=entry_at(script))
 
     assert offsets(result) == [3, 2, 1, 0]
     assert result["primary_errors"] == 3
-    assert result["strategy"] == "direct"
+    assert result["strategy_features"]["center_crossings"] == 0
+    assert result["strategy"] == "serial"
+    # The project may still declare the 8.1 rule: the parameter decides, not the code.
+    legacy, _more = run(script, window=entry_at(script), params={"strategy_direct_max_errors": 3})
+    assert legacy["strategy"] == "direct"
     assert result["visits_by_distance"] == zeros(d0=1, d1=1, d2=1, d3=1)
     first = result["visit_sequence"][0]
     assert first["roi"] == "buraco_+03"
@@ -355,10 +377,10 @@ def test_probe_trial_scores_the_first_hole():
     assert result["entry_latency_s"] is None
     assert result["entry_censored"] is None
     assert result["entry_source"] == "not_applicable"
-    assert result["probe_first_hole_offset"] == 3
-    assert result["probe_first_hole_score"] == 4
-    assert result["probe_first_error_latency_s"] == pytest.approx(1.0)
-    assert result["probe_attempts_to_target"] == 3
+    assert result["first_hole_offset"] == 3
+    assert result["first_hole_score"] == 4
+    assert result["first_error_latency_s"] == pytest.approx(1.0)
+    assert result["attempts_to_target"] == 3
 
 
 def test_probe_that_goes_straight_to_the_target():
@@ -367,10 +389,10 @@ def test_probe_that_goes_straight_to_the_target():
     )
 
     assert result["trial_type"] == "probe"
-    assert result["probe_first_hole_offset"] == 0
-    assert result["probe_first_hole_score"] == 1
-    assert result["probe_first_error_latency_s"] is None
-    assert result["probe_attempts_to_target"] == 1
+    assert result["first_hole_offset"] == 0
+    assert result["first_hole_score"] == 1
+    assert result["first_error_latency_s"] is None
+    assert result["attempts_to_target"] == 1
 
 
 def test_probe_score_is_capped_and_the_target_may_never_be_found():
@@ -383,10 +405,10 @@ def test_probe_score_is_capped_and_the_target_may_never_be_found():
     )
 
     assert default_cap["visit_sequence"][0]["roi"] == "buraco_oposto"
-    assert default_cap["probe_first_hole_offset"] == 10
-    assert default_cap["probe_first_hole_score"] == 10
-    assert default_cap["probe_attempts_to_target"] is None
-    assert small_cap["probe_first_hole_score"] == 5
+    assert default_cap["first_hole_offset"] == 10
+    assert default_cap["first_hole_score"] == 10
+    assert default_cap["attempts_to_target"] is None
+    assert small_cap["first_hole_score"] == 5
 
 
 def test_probe_without_any_visit_has_no_probe_metric():
@@ -397,8 +419,10 @@ def test_probe_without_any_visit_has_no_probe_metric():
     )
 
     assert result["visit_sequence"] == []
-    assert result["probe_first_hole_offset"] is None
-    assert result["probe_first_hole_score"] is None
+    assert result["first_hole_offset"] is None
+    assert result["first_hole_score"] is None
+    assert result["first_error_latency_s"] is None
+    assert result["attempts_to_target"] is None
     assert result["strategy"] is None
     assert result["strategy_source"] is None
     assert result["strategy_auto"] is None
@@ -413,7 +437,20 @@ def test_the_video_trial_type_overrides_the_project_default():
     )
 
     assert result["trial_type"] == "training"
-    assert result["probe_first_hole_offset"] is None
+    assert result["first_hole_offset"] == 0
+
+
+def test_a_training_trial_scores_its_first_hole_like_the_lab_sheet():
+    """The lab fills "Score Erro (1-10)" in training: v2 scores every trial."""
+    script = rat(3, -5, 0)
+
+    result, _warnings = run(script, window=entry_at(script))
+
+    assert result["trial_type"] == "training"
+    assert result["first_hole_offset"] == 3
+    assert result["first_hole_score"] == 4
+    assert result["first_error_latency_s"] == pytest.approx(1.0)
+    assert result["attempts_to_target"] == 3
 
 
 # --- quadrant ------------------------------------------------------------------
@@ -489,7 +526,7 @@ def test_without_the_quadrant_roi_the_quadrant_metrics_are_none():
 
 
 def _unavailable(reason: str) -> dict[str, Any]:
-    return {"status": "unavailable", "protocol": "barnes", "version": 1, "reason": reason}
+    return {"status": "unavailable", "protocol": "barnes", "version": 2, "reason": reason}
 
 
 def test_no_rois_is_refused():
@@ -526,7 +563,9 @@ def test_visits_the_slowdown_filter_cannot_judge_are_warned():
     assert result["visit_sequence"] == []
     assert warnings == [
         "2 possible hole visit(s) were left out of the Barnes metrics: the slowdown filter "
-        "(visit_max_speed_cm_s) could not measure the speed around them (tracking gaps)."
+        "(visit_max_speed_cm_s) could not measure the speed around them (tracking gaps).",
+        # The poke was dropped, the entry was measured: the entry is the encounter.
+        ENTRY_WARNING,
     ]
 
 
@@ -650,8 +689,8 @@ def test_eighteen_hole_probe_opposite_scores_ten():
 
     assert result["n_holes"] == 18
     assert result["visit_sequence"][0]["roi"] == "buraco_oposto"
-    assert result["probe_first_hole_offset"] == 9
-    assert result["probe_first_hole_score"] == 10
+    assert result["first_hole_offset"] == 9
+    assert result["first_hole_score"] == 10
     assert list(result["visits_by_distance"]) == list(range(10))
     assert result["visits_by_distance"][9] == 1
     assert warnings == []
@@ -711,7 +750,7 @@ def test_eighteen_hole_names_in_a_twenty_hole_project_use_eighteen():
     )
 
     assert result["n_holes"] == 18
-    assert result["probe_first_hole_score"] == 10
+    assert result["first_hole_score"] == 10
     assert list(result["visits_by_distance"]) == list(range(10))
     assert warnings == [
         "The Barnes ROIs of this video describe a table of 18 holes, but the project "
@@ -729,6 +768,182 @@ def test_without_any_decoy_name_there_is_no_table():
         "The Barnes metrics were not computed: no decoy hole ROI (buraco_+01, buraco_-01, "
         "...) was found."
     ]
+
+
+# --- encounter and entry (B11) ------------------------------------------------------
+
+ENTRY_WARNING = (
+    "No nose poke in the escape hole was detected before the burrow entry; the encounter "
+    "is the entry (the rat cannot enter without finding the hole)."
+)
+
+
+def test_an_entry_without_a_detected_poke_is_the_encounter():
+    """B11: the window closed on the entry, the poke went undetected, and the
+    encounter came out censored at the ceiling while the entry was 3.2 s."""
+    script = rat(4, 5)
+
+    result, warnings = run(script, window=entry_at(script), quadrant_s=1.0)
+
+    assert offsets(result) == [4, 5]
+    assert result["entry_latency_s"] == pytest.approx(3.2)
+    assert result["encounter_latency_s"] == pytest.approx(3.2)
+    assert result["encounter_censored"] is False
+    assert result["encounter_source"] == "entry"
+    assert result["primary_errors"] == result["total_errors"] == 2
+    assert result["primary_path_length_cm"] == result["entry_path_length_cm"]
+    assert [v["before_encounter"] for v in result["visit_sequence"]] == [True, True]
+    # The entry is the first target hole: 4, 5, then the target.
+    assert result["first_hole_offset"] == 4
+    assert result["first_hole_score"] == 5
+    assert result["first_error_latency_s"] == pytest.approx(1.0)
+    assert result["attempts_to_target"] == 3
+    assert result["strategy_features"] == {
+        "errors_before_target": 2,
+        "center_crossings": 0,
+        "adjacent_transition_fraction": 0.5,
+        "n_transitions": 2,
+    }
+    assert result["strategy"] == "direct"
+    # Never in the visit list: it was not detected as a visit.
+    assert result["visits_by_distance"][0] == 0
+    assert warnings == [ENTRY_WARNING]
+
+
+def test_a_rat_that_enters_without_any_detected_visit_went_straight_in():
+    script = RatScript(TABLE.center).stay(1.0).move(TABLE.ring_xy(0, radius=100.0), 1.0)
+
+    result, warnings = run(script, window=entry_at(script))
+
+    assert result["visit_sequence"] == []
+    assert result["encounter_source"] == "entry"
+    assert result["encounter_latency_s"] == pytest.approx(result["entry_latency_s"])
+    assert (result["first_hole_offset"], result["first_hole_score"]) == (0, 1)
+    assert result["first_error_latency_s"] is None
+    assert result["attempts_to_target"] == 1
+    assert result["strategy"] == "direct"
+    assert warnings == [ENTRY_WARNING]
+
+
+def test_a_detected_poke_keeps_its_own_time_before_the_entry():
+    script = rat(0, dwell_s=2.0)
+
+    result, warnings = run(script, window=entry_at(script, 3.5))
+
+    assert result["encounter_source"] == "visit"
+    assert result["encounter_latency_s"] == pytest.approx(1.0)
+    assert result["encounter_latency_s"] < result["entry_latency_s"]
+    assert warnings == []
+
+
+@pytest.mark.parametrize("probe", [False, True])
+def test_without_a_measured_entry_the_encounter_stays_censored(probe):
+    script = rat(4, 5)
+    spec = V2_SPEC if not probe else None
+    kwargs: dict[str, Any] = {"inputs": {"trial_type": "probe"}} if probe else {}
+
+    result, warnings = run(
+        script, window=window(1.0, script.t, reason="delay", spec=spec), **kwargs
+    )
+
+    assert result["encounter_source"] == "censored"
+    assert result["encounter_censored"] is True
+    assert result["encounter_latency_s"] == 240.0
+    assert ENTRY_WARNING not in warnings
+
+
+# --- trial span (lab sheet: "Distancia", "Tempo Quadrante (Toca/Fora)") -----------
+
+
+def test_the_span_ends_at_the_entry():
+    script = rat(4, 5)
+    context = make_context(
+        script.frame(), TABLE.rois(), table=TABLE, window=entry_at(script), quadrant_s=1.2
+    )
+
+    result = compute_barnes_metrics(context)
+
+    analyser = context.roi_analyzer
+    assert isinstance(analyser, FakeRoiAnalyzer)
+    assert analyser.spans == [(1.0, pytest.approx(4.2))]
+    assert result["trial_span_s"] == pytest.approx(3.2)
+    assert result["trial_path_length_cm"] == pytest.approx(result["entry_path_length_cm"])
+    assert result["target_quadrant_time_s"] == 1.2
+    assert result["outside_quadrant_time_s"] == pytest.approx(2.0)
+    assert result["target_quadrant_time_pct"] == pytest.approx(1.2 / 3.2 * 100.0)
+
+
+def test_without_an_entry_the_span_runs_to_the_end_of_the_recording():
+    script = rat(4, 5, 6)
+
+    result, _warnings = run(
+        script, window=window(1.0, script.t, reason="delay", spec=V2_SPEC), quadrant_s=0.8
+    )
+
+    assert result["entry_censored"] is True
+    assert result["entry_path_length_cm"] is None
+    assert result["trial_span_s"] == pytest.approx(script.t - 1.0)
+    # Centre -> +4 (150 cm), then two rim chords +4 -> +5 -> +6 (~46.9 cm each).
+    chord = 2 * 150.0 * math.sin(math.pi / 20)
+    assert result["trial_path_length_cm"] == pytest.approx(150.0 + 2 * chord, abs=1e-6)
+    assert result["target_quadrant_time_s"] + result["outside_quadrant_time_s"] == pytest.approx(
+        result["trial_span_s"]
+    )
+
+
+def test_without_an_entry_the_span_stops_at_the_ceiling():
+    script = rat(4, 5, 0)
+
+    result, _warnings = run(
+        script,
+        window=window(1.0, script.t, reason="delay", spec=V2_SPEC),
+        params={"max_trial_s": 3.0},
+        quadrant_s=0.5,
+    )
+
+    assert result["trial_span_s"] == pytest.approx(3.0)
+    assert result["outside_quadrant_time_s"] == pytest.approx(2.5)
+    assert result["entry_path_length_cm"] is None
+    assert result["trial_path_length_cm"] is not None
+
+
+def test_a_window_that_stops_on_the_first_touch_does_not_shorten_the_span():
+    """A v1 window (stops on the touch) cannot see the entry: the span runs to the
+    ceiling, capped by the recording, like a trial without an entry."""
+    script = rat(0).stay(5.0)
+
+    result, _warnings = run(script, window=window(1.0, 2.0, reason="roi_edge", spec=V1_SPEC))
+
+    assert result["entry_source"] == "unavailable"
+    assert result["trial_span_s"] == pytest.approx(script.t - 1.0)
+
+
+def test_the_quadrant_never_exceeds_the_span():
+    script = rat(0, dwell_s=2.0)
+
+    result, _warnings = run(script, window=entry_at(script, 3.5), quadrant_s=10.0)
+
+    assert result["target_quadrant_time_s"] == pytest.approx(2.5)
+    assert result["target_quadrant_time_pct"] == pytest.approx(100.0)
+    assert result["outside_quadrant_time_s"] == pytest.approx(0.0)
+
+
+def test_without_a_calibration_the_trial_path_is_not_a_number():
+    script = rat(0)
+
+    result, _warnings = run(script, window=entry_at(script), pixelcm=0.0)
+
+    assert result["trial_path_length_cm"] is None
+    assert result["trial_span_s"] > 0
+
+
+def test_a_single_detection_still_has_a_span():
+    script = RatScript(TABLE.center)
+
+    result, _warnings = run(script, window=window(0.0, 0.0001, reason="delay"))
+
+    assert result["trial_span_s"] == pytest.approx(0.0001)
+    assert result["trial_path_length_cm"] == 0.0
 
 
 # --- serialisation and dispatch ---------------------------------------------------

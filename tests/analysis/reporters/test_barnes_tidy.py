@@ -61,23 +61,22 @@ def test_the_columns_carry_the_protocol_metrics_of_the_report():
     assert row["barnes_visits_d09"] == 0
 
 
-def test_probe_columns_are_empty_in_training_and_set_in_a_probe():
+def test_first_hole_columns_are_set_in_every_trial():
+    """Metrics v2: the lab scores the first hole in training too; no ``probe_`` column."""
     training = barnes_context(scripted_rat(2, 0)).tidy_data.iloc[0]
     probe = barnes_context(
         scripted_rat(2, 0), protocol_inputs={"barnes": {"trial_type": "probe"}}
     ).tidy_data.iloc[0]
 
-    for column in (
-        "barnes_probe_first_hole_offset",
-        "barnes_probe_first_hole_score",
-        "barnes_probe_first_error_latency_s",
-        "barnes_probe_attempts_to_target",
-    ):
-        assert pd.isna(training[column])
+    for row in (training, probe):
+        assert row["barnes_first_hole_offset"] == 2
+        assert row["barnes_first_hole_score"] == 3
+        assert row["barnes_first_error_latency_s"] == pytest.approx(1.0)
+        assert row["barnes_attempts_to_target"] == 2
+        assert row["barnes_metrics_version"] == 2
+        assert not [c for c in row.index if str(c).startswith("barnes_probe_")]
+    assert training["barnes_trial_type"] == "training"
     assert probe["barnes_trial_type"] == "probe"
-    assert probe["barnes_probe_first_hole_offset"] == 2
-    assert probe["barnes_probe_first_hole_score"] == 3
-    assert probe["barnes_probe_attempts_to_target"] == 2
     # a probe has no escape box: the entry is not applicable, and it is NOT zero
     assert pd.isna(probe["barnes_entry_latency_s"])
     assert probe["barnes_entry_source"] == "not_applicable"

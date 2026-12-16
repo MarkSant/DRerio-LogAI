@@ -9,14 +9,17 @@ import pandas as pd
 import pytest
 from docx import Document
 from matplotlib.patches import Rectangle
-from tests.analysis.reporters.barnes_report_builders import tidy_row
+from tests.analysis.reporters.barnes_report_builders import legacy_v1_row, tidy_row
 
 from zebtrack.analysis.data_transformer import DataTransformer
 from zebtrack.analysis.reporters.barnes_aggregates import (
+    TRIAL_CURVES_SHEET,
+    VERSION_NOTES_SHEET,
     barnes_sheets,
     is_barnes_frame,
     learning_curve_figure,
     learning_curves,
+    metrics_version_note,
     probe_comparison,
     probe_figure,
     render_barnes_aggregates,
@@ -24,6 +27,7 @@ from zebtrack.analysis.reporters.barnes_aggregates import (
     strategy_distribution,
     strategy_figure,
     to_internal_columns,
+    trial_learning_curves,
 )
 
 pytestmark = pytest.mark.unit
@@ -300,7 +304,7 @@ def test_the_strategy_probe_and_curve_figures_draw_something():
     probe = probe_figure(probe_comparison(df))
 
     assert curve is not None
-    assert len(curve.axes) == 4
+    assert len(curve.axes) == 6
     # the censored point is drawn hollow and labelled "1/1"
     assert "1/1" in [t.get_text() for ax in curve.axes for t in ax.texts]
     assert strategy is not None
@@ -335,9 +339,9 @@ def test_the_per_animal_table_marks_censoring_corrections_and_failures():
     assert written is True
     assert rows["R1"][2] == "20.00"
     assert rows["R2"][2] == "≥ 240.00 s (censored)"
-    assert rows["R2"][6] == "Random (corrected)"
+    assert rows["R2"][7] == "Random (corrected)"
     assert rows["R3"][1] == "Status: unavailable"
-    assert rows["R3"][2:] == ["N/A"] * 5
+    assert rows["R3"][2:] == ["N/A"] * 6
 
 
 def test_the_per_animal_table_reads_the_partial_reports_display_columns():
@@ -424,8 +428,9 @@ def test_the_curve_draws_no_error_bar_where_the_sem_is_undefined():
 
     assert undefined is not None
     assert partly is not None
-    assert _error_bars(undefined) == [0, 0, 0, 0]  # n=1 everywhere: no SEM, no bar
-    assert _error_bars(partly) == [1, 1, 1, 1]  # only the n=2 point has one
+    assert _error_bars(undefined) == [0] * 6  # n=1 everywhere: no SEM, no bar
+    # only the n=2 point has one; no row scores a first hole, so that panel is empty
+    assert _error_bars(partly) == [1, 1, 1, 1, 0, 1]
 
 
 def test_the_probe_figure_has_no_error_bar_for_a_single_probe_and_no_bar_for_no_data():
@@ -487,3 +492,263 @@ def test_an_undated_trial_never_breaks_the_word_section():
         for line in ax.get_lines():
             xs = np.asarray(line.get_xdata(), dtype=float)
             assert ((xs >= 0) & (xs <= 1)).all()  # days 1 and 2 only
+
+
+# --- n = animals, the most recent video replaces, trials (TASK-089 S6) ------------------
+
+
+def test_n_counts_animals_and_an_animals_trials_are_averaged_first():
+    df = _frame(
+        tidy_row("CTL", "Dia_1", "1", encounter=10.0, trial=1),
+        tidy_row("CTL", "Dia_1", "1", encounter=30.0, trial=2),
+        tidy_row("CTL", "Dia_1", "2", encounter=60.0, trial=1),
+    )
+
+    point = _curve(learning_curves(df), "CTL", "Dia_1", "encounter_latency_s")
+
+    assert point["n"] == 2  # animals 1 and 2, never 3 trials
+    assert point["n_trials"] == 3
+    assert point["mean"] == pytest.approx((20.0 + 60.0) / 2)  # animal 1 = mean(10, 30)
+    assert point["sem"] == pytest.approx(20.0)  # std(20, 60) / sqrt(2)
+
+
+def test_the_same_animal_is_one_animal_however_its_subject_is_spelled():
+    df = _frame(
+        {**tidy_row("CTL", "Dia_1", "x", encounter=10.0), "subject": "01"},
+        {**tidy_row("CTL", "Dia_1", "x", encounter=30.0), "subject": 1},
+    )
+
+    assert _curve(learning_curves(df), "CTL", "Dia_1", "encounter_latency_s")["n"] == 1
+
+
+def test_a_row_without_a_subject_is_its_own_animal():
+    df = _frame(
+        {**tidy_row("CTL", "Dia_1", "x", encounter=10.0), "subject": None},
+        {**tidy_row("CTL", "Dia_1", "x", encounter=30.0), "subject": None},
+    )
+
+    assert _curve(learning_curves(df), "CTL", "Dia_1", "encounter_latency_s")["n"] == 2
+
+
+def test_the_partial_reports_animal_column_is_the_subject():
+    df = pd.DataFrame(
+        [
+            {
+                **tidy_row("CTL", "Dia_1", "1", encounter=10.0),
+                "grupo": "CTL",
+                "dia": 1,
+                "animal": "R1",
+            },
+            {
+                **tidy_row("CTL", "Dia_1", "2", encounter=30.0),
+                "grupo": "CTL",
+                "dia": 1,
+                "animal": "R1",
+            },
+        ]
+    ).drop(columns=["subject", "group_id", "day"])
+
+    curves = learning_curves(df, group_col="grupo", day_col="dia")
+
+    assert curves.loc[curves["metric"] == "encounter_latency_s", "n"].tolist() == [1]
+
+
+def test_a_replaced_video_enters_no_barnes_statistic():
+    kept = tidy_row("CTL", "Dia_1", "1", encounter=20.0, trial=1)
+    replaced = {**tidy_row("CTL", "Dia_1", "1", encounter=200.0, trial=1), "superseded_by": "b.mp4"}
+    df = _frame({**kept, "superseded_by": None}, replaced)
+    # The partial report reads the column under its display name.
+    shown = df.rename(columns={"superseded_by": "Superseded by"})
+
+    for frame in (df, shown):
+        point = _curve(learning_curves(frame), "CTL", "Dia_1", "encounter_latency_s")
+        assert (point["n"], point["n_trials"]) == (1, 1)
+        assert point["mean"] == pytest.approx(20.0)
+    document = Document()
+    render_barnes_per_animal(document, df.assign(animal="R1"))
+    assert len(document.tables[0].rows) == 2  # header + the kept video only
+
+
+def test_the_trial_curves_follow_the_sessions_in_recording_order():
+    df = _frame(
+        tidy_row("CTL", "Dia_2", "1", encounter=5.0, trial=1),
+        tidy_row("CTL", "Dia_1", "1", encounter=40.0, trial=2),
+        tidy_row("CTL", "Dia_1", "1", encounter=60.0, trial=1),
+        tidy_row("CTL", "Dia_1", "2", encounter=240.0, encounter_censored=True, trial=1),
+        tidy_row("CBD", "Dia_1", "3", encounter=30.0, trial=1),
+    )
+
+    curves = trial_learning_curves(df)
+    encounter = curves[curves["metric"] == "encounter_latency_s"]
+
+    assert list(encounter["session"]) == ["D1-T1", "D1-T2", "D2-T1", "D1-T1"]
+    assert list(encounter["group"]) == ["CTL", "CTL", "CTL", "CBD"]
+    assert list(encounter["session_index"]) == [1, 2, 3, 1]
+    first = encounter.iloc[0]
+    assert (first["n"], first["n_trials"], first["n_censored"]) == (2, 2, 1)
+    assert first["mean"] == pytest.approx(150.0)  # animals 1 (60) and 2 (240, censored)
+    assert first["mean_observed"] == pytest.approx(60.0)
+    assert (first["day"], first["trial"]) == ("Dia_1", 1)
+
+
+def test_without_trials_there_are_no_trial_curves():
+    df = _frame(tidy_row("CTL", "Dia_1", "1"), tidy_row("CTL", "Dia_2", "1"))
+
+    assert trial_learning_curves(df).empty
+    assert TRIAL_CURVES_SHEET not in barnes_sheets(df)
+    document = Document()
+    render_barnes_aggregates(document, df)
+    assert "Learning curves by trial" not in _text(document)
+
+
+def test_with_trials_the_workbook_and_the_word_section_have_the_trial_curves():
+    df = _frame(
+        tidy_row("CTL", "Dia_1", "1", encounter=40.0, trial=1),
+        tidy_row("CTL", "Dia_1", "1", encounter=20.0, trial=2),
+    )
+
+    sheets = barnes_sheets(df)
+    document = Document()
+    render_barnes_aggregates(document, df)
+
+    assert list(sheets) == [
+        "barnes_learning_curves",
+        TRIAL_CURVES_SHEET,
+        "barnes_strategy",
+    ]
+    assert set(sheets[TRIAL_CURVES_SHEET]["session"]) == {"D1-T1", "D1-T2"}
+    text = _text(document)
+    assert "Learning curves by trial" in text
+    assert "D1-T2" in text
+    # one day (no day figure), two sessions (a session figure), strategy bars
+    assert len(document.inline_shapes) == 2
+    figure = learning_curve_figure(trial_learning_curves(df))
+    assert figure is not None
+    assert [t.get_text() for t in figure.axes[0].get_xticklabels()] == ["D1-T1", "D1-T2"]
+
+
+def test_the_strategy_distribution_says_how_many_animals_it_covers():
+    df = _frame(
+        tidy_row("CTL", "Dia_1", "1", strategy="direct", trial=1),
+        tidy_row("CTL", "Dia_1", "1", strategy="serial", trial=2),
+        tidy_row("CTL", "Dia_1", "2", strategy="serial", trial=1),
+    )
+
+    dist = strategy_distribution(df)
+
+    assert set(dist["n_trials"]) == {3}
+    assert set(dist["n_animals"]) == {2}
+
+
+def test_an_animal_with_two_probes_counts_once():
+    df = _frame(
+        _probe_row("1", probe_offset=1, probe_score=2, probe_attempts=2),
+        _probe_row("1", probe_offset=3, probe_score=4, probe_attempts=4),
+        _probe_row("2", probe_offset=0, probe_score=1, probe_attempts=1),
+    )
+
+    score = probe_comparison(df).set_index("metric").loc["first_hole_score"]
+
+    assert score["n"] == 2
+    assert score["mean"] == pytest.approx((3.0 + 1.0) / 2)
+
+
+# --- metrics versions: 8.1 summaries next to v2 ones -------------------------------------
+
+
+def _mixed_frame() -> pd.DataFrame:
+    return _frame(
+        _probe_row("1", probe_offset=2, probe_score=3, probe_attempts=3),
+        legacy_v1_row(_probe_row("2", probe_offset=4, probe_score=5, probe_attempts=5)),
+        legacy_v1_row(tidy_row("CTL", "Dia_1", "3", probe_offset=1, probe_score=2)),
+    )
+
+
+def test_a_v1_summary_is_read_under_the_v2_names():
+    df = _mixed_frame()
+    assert "barnes_probe_first_hole_score" in df.columns
+
+    score = probe_comparison(df).set_index("metric").loc["first_hole_score"]
+
+    assert score["n"] == 2  # animal 1 (v2) and animal 2 (8.1, a probe)
+    assert score["mean"] == pytest.approx(4.0)
+
+
+def test_the_display_names_of_a_v1_summary_are_read_too():
+    shown = DataTransformer().prepare_for_display(_mixed_frame())
+    assert "Barnes Probe First Hole Score" in shown.columns
+
+    by_group = probe_comparison(shown, group_col="Group", subject_col="Subject")
+    score = by_group.set_index("metric").loc["first_hole_score"]
+
+    assert score["n"] == 2
+
+
+def test_a_report_mixing_metric_versions_says_so_everywhere():
+    df = _mixed_frame()
+
+    note = metrics_version_note(df)
+    sheets = barnes_sheets(df)
+    document = Document()
+    render_barnes_aggregates(document, df)
+
+    assert note is not None
+    assert note.startswith("2 of 3 Barnes trials in this report were measured with version 1")
+    assert "CTL_Dia_6_2, CTL_Dia_1_3" in note
+    assert "Regenerate the individual reports" in note
+    assert sheets[VERSION_NOTES_SHEET].to_dict("records") == [
+        {"topic": "metrics_version", "note": note}
+    ]
+    assert note in _text(document)
+
+
+def test_a_report_of_version_one_only_says_so_too():
+    df = _frame(legacy_v1_row(tidy_row("CTL", "Dia_1", "1")))
+
+    note = metrics_version_note(df)
+
+    assert note is not None
+    assert note.startswith("The Barnes trials of this report were measured with version 1")
+
+
+def test_a_version_two_report_has_no_version_note():
+    df = _frame(tidy_row("CTL", "Dia_1", "1"), _probe_row("2", probe_score=3))
+
+    assert metrics_version_note(df) is None
+    assert VERSION_NOTES_SHEET not in barnes_sheets(df)
+    assert metrics_version_note(pd.DataFrame({"group_id": ["A"]})) is None
+
+
+def test_only_computed_trials_count_for_the_version_note():
+    failed_v1 = legacy_v1_row(tidy_row("CTL", "Dia_1", "1", status="unavailable"))
+    replaced_v1 = {**legacy_v1_row(tidy_row("CTL", "Dia_1", "2")), "superseded_by": "new.mp4"}
+
+    assert metrics_version_note(_frame(tidy_row("CTL", "Dia_1", "3"), failed_v1)) is None
+    assert metrics_version_note(_frame(tidy_row("CTL", "Dia_1", "3"), replaced_v1)) is None
+
+
+def test_a_v2_value_is_never_overwritten_by_a_v1_column():
+    row = _probe_row("1", probe_offset=2, probe_score=3, probe_attempts=3)
+    both = {**row, "barnes_probe_first_hole_score": 9}
+
+    score = probe_comparison(_frame(both)).set_index("metric").loc["first_hole_score"]
+
+    assert score["mean"] == pytest.approx(3.0)
+
+
+def test_the_per_animal_table_lists_the_trial_and_the_first_hole_score():
+    df = _frame(
+        {**tidy_row("CTL", "Dia_1", "1", probe_score=4, trial=2), "animal": "R1"},
+        {**tidy_row("CTL", "Dia_1", "1", probe_score=None), "animal": "R2", "trial": None},
+    )
+    document = Document()
+
+    render_barnes_per_animal(document, df)
+
+    table = document.tables[0]
+    header = [c.text for c in table.rows[0].cells]
+    assert header[:3] == ["Animal", "Trial", "Trial type"]
+    assert header[7] == "First hole score"
+    first, second = ([c.text for c in r.cells] for r in table.rows[1:])
+    assert (first[1], first[7]) == ("2", "4")
+    assert (second[1], second[7]) == ("N/A", "N/A")

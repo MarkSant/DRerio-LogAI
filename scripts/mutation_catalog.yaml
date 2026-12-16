@@ -10297,12 +10297,12 @@ _load_registry()"
         replace: "        log.error(\"trial_aggregates.collapse_failed\", exc_info=True)\n        return df"
       - id: subjects-of-a-group-merged
         description: "os animais de um grupo viram UM animal (n = 1, o bug do separador NUL)"
-        find: "animals.append(repr((group_text, subject_key(subject))))"
-        replace: "animals.append(repr((group_text,)))"
+        find: "    return repr((group_key(group), subject_key(subject)))"
+        replace: "    return repr((group_key(group),))"
       - id: subject-key-is-raw-text
         description: "o sujeito \"01\", 1 e 1.0 viram tres animais (chave pelo texto cru)"
-        find: "animals.append(repr((group_text, subject_key(subject))))"
-        replace: "animals.append(repr((group_text, str(subject).strip())))"
+        find: "    return repr((group_key(group), subject_key(subject)))"
+        replace: "    return repr((group_key(group), str(subject).strip()))"
       - id: group-key-is-raw-text
         description: "o grupo \"A\" e \" A \" viram dois grupos na chave do animal"
         find: "        group_text = None if _missing(group) else group_key(group)"
