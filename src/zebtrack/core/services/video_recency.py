@@ -68,7 +68,12 @@ def _anchor_time(anchor: Path) -> float | None:
 def _ledger_time(video: Path) -> float | None:
     folder = video.parent
     own = folder / f"{_ANCHOR_PREFIX}{video.stem}{_ANCHOR_SUFFIX}"
-    if own.is_file():
+    try:
+        has_own = own.is_file()
+    except OSError:  # unreadable folder: this clock is unknown, never an error
+        log.warning("video_recency.anchor.unreachable", path=str(own))
+        return None
+    if has_own:
         return _anchor_time(own)
     try:
         anchors = sorted(folder.glob(f"{_ANCHOR_PREFIX}*{_ANCHOR_SUFFIX}"))
@@ -87,12 +92,17 @@ def _folder_time(video: Path) -> float | None:
         return None
     try:
         return datetime.strptime(match.group(1), _STAMP_FORMAT).timestamp()
-    except ValueError:
+    except (ValueError, OSError, OverflowError):
+        # A stamp the platform cannot convert (Windows raises OSError for 1900)
+        # leaves the folder undated; the file time still answers.
         return None
 
 
 def video_recorded_at(path: str | os.PathLike[str]) -> Recency | None:
-    """When ``path`` was recorded, by the most trusted source available; else ``None``."""
+    """When ``path`` was recorded, by the most trusted source available; else ``None``.
+
+    Never raises: a source that cannot be read gives way to the next one.
+    """
     if not str(path):
         return None
     video = Path(path)

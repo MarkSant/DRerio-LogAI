@@ -9506,6 +9506,14 @@ _load_registry()"
         description: "uma ancora sem primeiro quadro vira o horario 0"
         find: "    if isinstance(value, bool) or not isinstance(value, int | float):\n        return None"
         replace: "    if isinstance(value, bool) or not isinstance(value, int | float):\n        return 0.0"
+      - id: unreachable-anchor-raises
+        description: "uma pasta ilegivel derruba a selecao do video mais recente"
+        find: "    except OSError:  # unreadable folder: this clock is unknown, never an error"
+        replace: "    except LookupError:  # unreadable folder: this clock is unknown, never an error"
+      - id: unconvertible-stamp-raises
+        description: "um carimbo live_19000101 (OSError no Windows) derruba o relatorio"
+        find: "    except (ValueError, OSError, OverflowError):"
+        replace: "    except ValueError:"
   trial_aggregates_levels:
     source: src/zebtrack/analysis/reporters/trial_aggregates.py
     tests:
