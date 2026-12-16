@@ -1,0 +1,16 @@
+{
+  "_comment": "TASK-089 S5: the Trial dimension in the live flow (wizard, start paths, block dialog). Appended by hand to the .pot/.po (CONTRACTS section 8); kept here for the next full regeneration.",
+  "Every trial is recorded": "Todas as tentativas já foram gravadas",
+  "Every trial of Animal {subject} ({group}, day {day}) is already recorded.\n\nTo record one again, open the block in the Progress grid and use 'Redo trial…' to choose which trial: the new recording replaces that trial's earlier one in the reports.": "Todas as tentativas do Animal {subject} ({group}, dia {day}) já foram gravadas.\n\nPara gravar uma de novo, abra o bloco na grade de Progresso e use 'Refazer tentativa…' para escolher qual: a nova gravação substitui a anterior dessa tentativa nos relatórios.",
+  "Redo trial": "Refazer tentativa",
+  "Which trial of Animal {subject} do you want to record again (1-{last})?\nRecorded: {done}.\n\nThe new recording replaces that trial's earlier one in the reports; the earlier one stays on disk.": "Qual tentativa do Animal {subject} você quer gravar de novo (1-{last})?\nGravadas: {done}.\n\nA nova gravação substitui a anterior dessa tentativa nos relatórios; a anterior continua no disco.",
+  "🔁 Redo trial…": "🔁 Refazer tentativa…",
+  "▶️ Start Trial {trial}": "▶️ Iniciar Tentativa {trial}",
+  "Next missing trial": "Próxima tentativa pendente",
+  "Trial:": "Tentativa:",
+  "  • Trials per day: {trials} (one Tentativa_N folder each)": "  • Tentativas por dia: {trials} (uma pasta Tentativa_N cada)",
+  "Trials per Day\n\nHow many times each animal is recorded on the same day.\n\n• 1 (default): one recording per animal per day, as usual\n• 3: e.g. three sequential Barnes maze trials\n\nWith more than one, each recording is saved in its own Tentativa_N folder and the reports count animals, not trials.": "Tentativas por Dia\n\nQuantas vezes cada animal é gravado no mesmo dia.\n\n• 1 (padrão): uma gravação por animal por dia, como sempre\n• 3: p. ex. três tentativas seguidas no labirinto de Barnes\n\nCom mais de uma, cada gravação fica em sua própria pasta Tentativa_N e os relatórios contam animais, não tentativas.",
+  "Trials per Day:": "Tentativas por Dia:",
+  "trials/animal/day": "tentativas/animal/dia",
+  "📊 Total: {sessions} recordings ({animals} animals x {days} days x {trials} trials)": "📊 Total: {sessions} gravações ({animals} animais x {days} dias x {trials} tentativas)"
+}

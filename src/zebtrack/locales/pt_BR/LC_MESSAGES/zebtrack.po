@@ -17494,6 +17494,64 @@ msgstr "Uma cópia parcial de {file} ficou em '{new}' e pode ser apagada: o orig
 msgid "⚠ {count} video(s) have no group, day or subject detected, so their trials cannot be tied to an animal: they get no duplicate check and the report counts each as its own animal:"
 msgstr "⚠ {count} vídeo(s) sem grupo, dia ou sujeito detectado, então suas tentativas não podem ser ligadas a um animal: eles não têm checagem de duplicatas e o relatório conta cada um como um animal próprio:"
 
+#: src/zebtrack/coordinators/live_camera_session_coordinator.py
+#: src/zebtrack/coordinators/recording_session_coordinator.py
+msgid "Every trial is recorded"
+msgstr "Todas as tentativas já foram gravadas"
+
+#: src/zebtrack/core/services/live_trial.py
+#, python-brace-format
+msgid "Every trial of Animal {subject} ({group}, day {day}) is already recorded.\n\nTo record one again, open the block in the Progress grid and use 'Redo trial…' to choose which trial: the new recording replaces that trial's earlier one in the reports."
+msgstr "Todas as tentativas do Animal {subject} ({group}, dia {day}) já foram gravadas.\n\nPara gravar uma de novo, abra o bloco na grade de Progresso e use 'Refazer tentativa…' para escolher qual: a nova gravação substitui a anterior dessa tentativa nos relatórios."
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+msgid "Redo trial"
+msgstr "Refazer tentativa"
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+#, python-brace-format
+msgid "Which trial of Animal {subject} do you want to record again (1-{last})?\nRecorded: {done}.\n\nThe new recording replaces that trial's earlier one in the reports; the earlier one stays on disk."
+msgstr "Qual tentativa do Animal {subject} você quer gravar de novo (1-{last})?\nGravadas: {done}.\n\nA nova gravação substitui a anterior dessa tentativa nos relatórios; a anterior continua no disco."
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+msgid "🔁 Redo trial…"
+msgstr "🔁 Refazer tentativa…"
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+#, python-brace-format
+msgid "▶️ Start Trial {trial}"
+msgstr "▶️ Iniciar Tentativa {trial}"
+
+#: src/zebtrack/ui/dialogs/start_recording_dialog.py
+msgid "Next missing trial"
+msgstr "Próxima tentativa pendente"
+
+#: src/zebtrack/ui/dialogs/start_recording_dialog.py
+msgid "Trial:"
+msgstr "Tentativa:"
+
+#: src/zebtrack/ui/wizard/confirmation_step.py
+#, python-brace-format
+msgid "  • Trials per day: {trials} (one Tentativa_N folder each)"
+msgstr "  • Tentativas por dia: {trials} (uma pasta Tentativa_N cada)"
+
+#: src/zebtrack/ui/wizard/experimental_design_step.py
+msgid "Trials per Day\n\nHow many times each animal is recorded on the same day.\n\n• 1 (default): one recording per animal per day, as usual\n• 3: e.g. three sequential Barnes maze trials\n\nWith more than one, each recording is saved in its own Tentativa_N folder and the reports count animals, not trials."
+msgstr "Tentativas por Dia\n\nQuantas vezes cada animal é gravado no mesmo dia.\n\n• 1 (padrão): uma gravação por animal por dia, como sempre\n• 3: p. ex. três tentativas seguidas no labirinto de Barnes\n\nCom mais de uma, cada gravação fica em sua própria pasta Tentativa_N e os relatórios contam animais, não tentativas."
+
+#: src/zebtrack/ui/wizard/experimental_design_step.py
+msgid "Trials per Day:"
+msgstr "Tentativas por Dia:"
+
+#: src/zebtrack/ui/wizard/experimental_design_step.py
+msgid "trials/animal/day"
+msgstr "tentativas/animal/dia"
+
+#: src/zebtrack/ui/wizard/experimental_design_step.py
+#, python-brace-format
+msgid "📊 Total: {sessions} recordings ({animals} animals x {days} days x {trials} trials)"
+msgstr "📊 Total: {sessions} gravações ({animals} animais x {days} dias x {trials} tentativas)"
+
 #~ msgid "Detector parameters updated."
 #~ msgstr "Parâmetros do detector atualizados."
 
