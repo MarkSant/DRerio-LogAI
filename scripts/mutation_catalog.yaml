@@ -9544,7 +9544,7 @@ _load_registry()"
         replace: "mine = split_by_ownership(folder, own)[0]"
       - id: registered-files-always-deleted
         description: "um arquivo registrado numa pasta compartilhada e apagado sem a regra de nome"
-        find: "            if rule is not None and not rule.fullmatch(path.name):\n"
+        find: "            if rule is not None and rule.fullmatch(path.name):\n"
         replace: "            if False:\n"
       - id: registered-guard-never-shared
         description: "nenhuma pasta conta como compartilhada para os arquivos registrados"
@@ -9552,12 +9552,12 @@ _load_registry()"
         replace: "            if True:\n"
       - id: unreadable-registered-folder-deletes
         description: "uma pasta ilegivel deixa de proteger os arquivos registrados"
-        find: 'return re.compile(r"(?!)")'
+        find: 'return re.compile(r".*")'
         replace: "return None"
       - id: registered-rule-tolerant
-        description: "os arquivos registrados passam a seguir a regra tolerante (homonimos)"
-        find: "        return unambiguous_video_output(\n            video_path,\n            videos_in_folder(folder, video_path, registered),\n            aquarium_id=aquarium_id,"
-        replace: "        return own_video_output(\n            video_path,\n            aquarium_id=aquarium_id,"
+        description: "os arquivos de outro video numa pasta compartilhada deixam de ser mantidos"
+        find: "        return claimed_by_others(video_path, videos_in_folder(folder, video_path, registered))"
+        replace: "        return None"
       - id: emptied-folder-reported
         description: "uma pasta que ficou vazia depois da cascata ainda e avisada"
         find: "            if names:\n                notices.append("
@@ -9592,12 +9592,8 @@ _load_registry()"
         replace: "[],\n                    aquarium_id=aquarium_id if shares_folder else None,"
       - id: registered-files-other-entries-ignored
         description: "os arquivos registrados do aquario deixam de ver os outros videos da pasta"
-        find: "                list(other_entries or []),\n                extra_stems=entry_stems(video_entry),"
-        replace: "                [],\n                extra_stems=entry_stems(video_entry),"
-      - id: registered-files-experiment-id-ignored
-        description: "os arquivos registrados do aquario deixam de usar o experiment_id"
-        find: "                list(other_entries or []),\n                extra_stems=entry_stems(video_entry),"
-        replace: "                list(other_entries or []),"
+        find: "                list(other_entries or []),\n            )\n\n        # Remove the aquarium key"
+        replace: "                [],\n            )\n\n        # Remove the aquarium key"
       - id: kept-files-unannounced
         description: "o que ficou na pasta compartilhada deixa de ser avisado"
         find: "        self.kept_folders[str(folder)] = None"

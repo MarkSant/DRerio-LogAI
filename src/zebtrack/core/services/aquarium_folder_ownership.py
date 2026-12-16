@@ -210,6 +210,42 @@ def _same_video(first: Path | str, second: Path | str, case_insensitive: bool) -
     return normal(first) == normal(second)
 
 
+def _rival_patterns(
+    video_path: Path | str, sharers: Iterable[dict[str, Any]], ignore: bool
+) -> list[str]:
+    """The name rules of the sharers that are not this video, as pattern sources."""
+    return [
+        own_video_output(
+            other_path,
+            case_insensitive=ignore,
+            extra_stems=entry_stems(other),
+            bare_name=not other.get("multi_aquarium_outputs"),
+        ).pattern
+        for other in sharers
+        if (other_path := str(other.get("path") or ""))
+        and not _same_video(other_path, video_path, ignore)
+    ]
+
+
+def claimed_by_others(
+    video_path: Path | str,
+    sharers: Iterable[dict[str, Any]],
+    *,
+    case_insensitive: bool | None = None,
+) -> re.Pattern[str] | None:
+    """What another video in the folder could have written (``fullmatch``), or ``None``.
+
+    The union of the sharers' name rules, this video's own entry excluded. A name it
+    matches must not be deleted on this video's behalf (it may be that video's, or
+    both's: a homonym); anything else a video registers is its own.
+    """
+    ignore = CASE_INSENSITIVE_NAMES if case_insensitive is None else case_insensitive
+    rivals = _rival_patterns(video_path, sharers, ignore)
+    if not rivals:
+        return None
+    return re.compile("|".join(f"(?:{pattern})" for pattern in rivals), _flags(ignore))
+
+
 def unambiguous_video_output(
     video_path: Path | str,
     sharers: Iterable[dict[str, Any]],
@@ -232,17 +268,7 @@ def unambiguous_video_output(
     mine = own_video_output(
         video_path, aquarium_id=aquarium_id, case_insensitive=ignore, extra_stems=extra_stems
     )
-    rivals = [
-        own_video_output(
-            other_path,
-            case_insensitive=ignore,
-            extra_stems=entry_stems(other),
-            bare_name=not other.get("multi_aquarium_outputs"),
-        ).pattern
-        for other in sharers or []
-        if (other_path := str(other.get("path") or ""))
-        and not _same_video(other_path, video_path, ignore)
-    ]
+    rivals = _rival_patterns(video_path, sharers or [], ignore)
     if not rivals:
         return mine
     claimed = "|".join(f"(?:{pattern})" for pattern in rivals)

@@ -1620,23 +1620,43 @@ class TestHomonymsInOneFolder:
 
         assert not report.exists()
 
-    def test_a_registered_file_the_name_rule_cannot_attribute_is_kept_in_a_shared_folder(
-        self, tmp_path
-    ):
+    def test_a_registered_file_another_video_claims_is_kept_in_a_shared_folder(self, tmp_path):
         shared = tmp_path / "Grupo_A" / "Dia_01" / "Sujeito_1"
         shared.mkdir(parents=True)
-        custom = shared / "custom_name.docx"
-        custom.write_bytes(b"x")
-        (shared / "3_CoordMovimento_B_aq1.parquet").write_bytes(b"x")
-        a = self._entry(tmp_path / "A.mp4", shared, parquet_files={"report": str(custom)})
+        theirs = shared / "3_CoordMovimento_B_aq1.parquet"
+        theirs.write_bytes(b"x")
+        a = self._entry(tmp_path / "A.mp4", shared, parquet_files={"trajectory": str(theirs)})
         b = self._entry(tmp_path / "B.mp4", shared)
-
         manager = AssetManager()
 
         self._remove_video(manager, a, [a, b])
 
-        assert custom.exists()
-        assert custom.name in manager.removal_notices[0]
+        assert theirs.exists()
+        assert theirs.name in manager.removal_notices[0]
+
+    def test_the_videos_own_registered_files_go_even_when_the_name_rule_does_not_know_them(
+        self, tmp_path
+    ):
+        shared = tmp_path / "Grupo_A" / "Dia_01" / "Sujeito_1"
+        shared.mkdir(parents=True)
+        registered = {
+            "summary": shared / "A_summary.parquet",
+            "backup": shared / "A_aq1_BACKUP.json",
+            "tmp": shared / "3_CoordMovimento_A.parquet.tmp",
+            "custom": shared / "custom_name.docx",
+        }
+        for path in registered.values():
+            path.write_bytes(b"x")
+        a = {
+            "path": str(tmp_path / "A.mp4"),
+            "results_dir": str(shared),
+            "parquet_files": {key: str(path) for key, path in registered.items()},
+        }
+        b = {"path": str(tmp_path / "B.mp4"), "results_dir": str(shared)}
+
+        self._remove_video(AssetManager(), a, [a, b])
+
+        assert not any(path.exists() for path in registered.values())
 
     def test_a_folder_that_cannot_be_read_protects_the_registered_files(
         self, tmp_path, monkeypatch
@@ -1661,7 +1681,7 @@ class TestHomonymsInOneFolder:
     def test_an_aquarium_removal_sees_the_other_videos_that_share_its_folder(self, tmp_path):
         shared = tmp_path / "Grupo_A" / "Dia_01" / "Sujeito_1"
         shared.mkdir(parents=True)
-        custom = shared / "custom_name.docx"
+        custom = shared / "3_CoordMovimento_B_aq1.parquet"
         custom.write_bytes(b"x")
         a = self._entry(tmp_path / "A.mp4", shared)
         a["multi_aquarium_outputs"]["0"]["parquet_files"] = {"report": str(custom)}
@@ -1688,7 +1708,7 @@ class TestHomonymsInOneFolder:
     def test_a_registered_file_kept_outside_the_results_folders_is_still_announced(self, tmp_path):
         shared = tmp_path / "elsewhere"
         shared.mkdir()
-        custom = shared / "custom_name.docx"
+        custom = shared / "3_CoordMovimento_B_aq1.parquet"
         custom.write_bytes(b"x")
         a = {"path": str(tmp_path / "A.mp4"), "parquet_files": {"report": str(custom)}}
         b = self._entry(tmp_path / "B.mp4", shared)
@@ -1706,7 +1726,7 @@ class TestNoticesAreReadFromDisk:
     def test_a_kept_file_deleted_afterwards_leaves_nothing_to_report(self, tmp_path):
         shared = tmp_path / "elsewhere"
         shared.mkdir()
-        custom = shared / "custom_name.docx"
+        custom = shared / "3_CoordMovimento_B_aq1.parquet"
         custom.write_bytes(b"x")
         a = {"path": str(tmp_path / "A.mp4"), "parquet_files": {"report": str(custom)}}
         b = {

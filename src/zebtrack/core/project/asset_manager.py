@@ -28,6 +28,7 @@ from zebtrack.core.detection import ZoneData
 from zebtrack.core.project.roi_template_manager import ROITemplateManager
 from zebtrack.core.project.types import AssetType
 from zebtrack.core.services.aquarium_folder_ownership import (
+    claimed_by_others,
     entry_stems,
     foreign_results,
     own_video_output,
@@ -961,9 +962,7 @@ class AssetManager:
         if delete_files:
             # Delete associated parquet/output files: the ones in a folder another video
             # shares only when the name rule says they are this video's own.
-            self._delete_registered_files(
-                parquet_files.values(), video_path, registered, extra_stems=stems
-            )
+            self._delete_registered_files(parquet_files.values(), video_path, registered)
             # Delete the video file itself
             if self.delete_file_if_exists(video_path):
                 changed = True
@@ -1074,7 +1073,6 @@ class AssetManager:
                         (aq_data.get("parquet_files") or {}).values(),
                         video_path,
                         registered,
-                        extra_stems=stems,
                     )
 
         clear_zone_data_fn(str(video_path))
@@ -1175,7 +1173,6 @@ class AssetManager:
                 (aq_data.get("parquet_files") or {}).values(),
                 video_entry.get("path") or "",
                 list(other_entries or []),
-                extra_stems=entry_stems(video_entry),
             )
 
         # Remove the aquarium key
@@ -1210,16 +1207,14 @@ class AssetManager:
         paths: Iterable[Any],
         video_path: Path | str,
         registered: list[dict[str, Any]],
-        *,
-        extra_stems: Iterable[str] = (),
     ) -> None:
-        """Delete the files an entry registers; in a folder another video shares, only its own.
+        """Delete the files an entry registers, except what another video may own.
 
         A registered path is no proof of ownership: two homonyms in one design folder
-        register the same trajectory. In a shared folder a file is deleted only when
-        the video's unambiguous name rule claims it; the rest is kept and named in
-        ``removal_notices``. A folder nobody else uses loses its registered files as
-        always.
+        register the same trajectory. In a folder another video shares, a file whose
+        name another video's rule also claims is kept and named in
+        ``removal_notices``; every other registered file (the summary, a backup, a
+        temp leftover) is this video's own and goes, as it always did.
         """
         rules: dict[str, re.Pattern[str] | None] = {}
         kept: dict[str, list[str]] = {}
@@ -1229,11 +1224,9 @@ class AssetManager:
             path = Path(str(raw))
             key = os.path.normcase(os.path.abspath(str(path.parent)))
             if key not in rules:
-                rules[key] = self._shared_folder_rule(
-                    path.parent, video_path, registered, extra_stems=extra_stems
-                )
+                rules[key] = self._kept_rule(path.parent, video_path, registered)
             rule = rules[key]
-            if rule is not None and not rule.fullmatch(path.name):
+            if rule is not None and rule.fullmatch(path.name):
                 kept.setdefault(str(path.parent), []).append(path.name)
                 continue
             self.delete_file_if_exists(path)
@@ -1255,29 +1248,25 @@ class AssetManager:
         ).format(folder=folder, files=", ".join(names))
 
     @staticmethod
-    def _shared_folder_rule(
+    def _kept_rule(
         folder: Path,
         video_path: Path | str,
         registered: list[dict[str, Any]],
-        *,
-        aquarium_id: int | None = None,
-        extra_stems: Iterable[str] = (),
     ) -> re.Pattern[str] | None:
-        """``None`` for a folder only this video uses, else what only this video can claim."""
+        """The names to keep in ``folder``; ``None`` when every registered file goes.
+
+        ``None`` for a folder only this video uses. In a shared folder, the names
+        another video's rule claims. A folder that cannot be read keeps everything.
+        """
         if not folder.is_dir():
             return None
-        own = own_video_output(video_path, aquarium_id=aquarium_id, extra_stems=extra_stems)
+        own = own_video_output(video_path)
         try:
             if not foreign_results(folder, video_path, registered, own=own):
                 return None
         except OSError:
-            return re.compile(r"(?!)")
-        return unambiguous_video_output(
-            video_path,
-            videos_in_folder(folder, video_path, registered),
-            aquarium_id=aquarium_id,
-            extra_stems=extra_stems,
-        )
+            return re.compile(r".*")
+        return claimed_by_others(video_path, videos_in_folder(folder, video_path, registered))
 
     def _remove_aquarium_folder(
         self,

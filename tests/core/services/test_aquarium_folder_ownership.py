@@ -8,6 +8,7 @@ import pytest
 
 from zebtrack.core.services.aquarium_folder_ownership import (
     PER_VIDEO_PREFIXES,
+    claimed_by_others,
     entry_stems,
     foreign_results,
     foreign_trajectories,
@@ -369,3 +370,39 @@ class TestUnambiguousVideoOutput:
 
         assert rule.fullmatch("3_CoordMovimento_CECT_4.parquet")
         assert rule.fullmatch("3_CoordMovimento_CECT_4_aq1.parquet") is None
+
+
+class TestClaimedByOthers:
+    @staticmethod
+    def _entry(path: str, **extra: Any) -> dict[str, Any]:
+        return {"path": path, **extra}
+
+    def test_what_another_video_could_have_written_is_claimed(self):
+        entries = [self._entry("/p/A.mp4"), self._entry("/p/B.mp4")]
+
+        rule = claimed_by_others("/p/A.mp4", entries)
+
+        assert rule is not None
+        assert rule.fullmatch("3_CoordMovimento_B_aq1.parquet")
+        assert rule.fullmatch("3_CoordMovimento_B.parquet")
+        assert rule.fullmatch("A_summary.parquet") is None
+        assert rule.fullmatch("custom_name.docx") is None
+
+    def test_a_homonym_claims_the_names_of_this_video_too(self):
+        entries = [self._entry("/p/x/A.mp4"), self._entry("/p/y/A.mp4")]
+
+        rule = claimed_by_others("/p/x/A.mp4", entries)
+
+        assert rule is not None and rule.fullmatch("3_CoordMovimento_A_aq1.parquet")
+
+    def test_nobody_else_means_nothing_is_claimed(self):
+        assert claimed_by_others("/p/A.mp4", [self._entry("/p/A.mp4"), {}]) is None
+
+    def test_a_multi_aquarium_video_never_claims_the_bare_names(self):
+        multi = self._entry("/p/B.mp4", multi_aquarium_outputs={"0": {}})
+
+        rule = claimed_by_others("/p/A.mp4", [self._entry("/p/A.mp4"), multi])
+
+        assert rule is not None
+        assert rule.fullmatch("3_CoordMovimento_B_aq1.parquet")
+        assert rule.fullmatch("3_CoordMovimento_B.parquet") is None
