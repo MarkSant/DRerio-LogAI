@@ -17494,6 +17494,32 @@ msgstr "Uma cópia parcial de {file} ficou em '{new}' e pode ser apagada: o orig
 msgid "⚠ {count} video(s) have no group, day or subject detected, so their trials cannot be tied to an animal: they get no duplicate check and the report counts each as its own animal:"
 msgstr "⚠ {count} vídeo(s) sem grupo, dia ou sujeito detectado, então suas tentativas não podem ser ligadas a um animal: eles não têm checagem de duplicatas e o relatório conta cada um como um animal próprio:"
 
+#: src/zebtrack/analysis/protocols/barnes/metrics.py
+msgid "No nose poke in the escape hole was detected before the burrow entry; the encounter is the entry (the rat cannot enter without finding the hole)."
+msgstr "Nenhuma investigação da toca com o focinho foi detectada antes da entrada na toca; o encontro é a entrada (o rato não entra sem achar o buraco)."
+
+#: src/zebtrack/ui/components/behavioral_config_widget.py
+msgid "Barnes Maze Trial"
+msgstr "Tentativa do Labirinto de Barnes"
+
+#: src/zebtrack/ui/components/behavioral_config_widget.py
+msgid "A trial ends when the rat enters the escape hole or at this ceiling, whichever comes first; a rat that never enters is censored at it. The Barnes analysis window follows this value."
+msgstr "Uma tentativa termina quando o rato entra na toca ou neste teto, o que vier primeiro; um rato que nunca entra é censurado nele. A janela de análise de Barnes acompanha este valor."
+
+#: src/zebtrack/ui/components/behavioral_config_widget.py
+msgid "Trial ceiling (s):"
+msgstr "Teto da tentativa (s):"
+
+#: src/zebtrack/ui/components/behavioral_config_widget.py
+#: src/zebtrack/ui/wizard/calibration_step.py
+#, python-brace-format
+msgid "The Barnes trial ceiling must be greater than 0 and at most {maximum} s"
+msgstr "O teto da tentativa de Barnes deve ser maior que 0 e no máximo {maximum} s"
+
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+msgid "Barnes metrics of an older version"
+msgstr "Métricas de Barnes de uma versão anterior"
+
 #~ msgid "Detector parameters updated."
 #~ msgstr "Parâmetros do detector atualizados."
 

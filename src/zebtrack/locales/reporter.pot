@@ -748,3 +748,63 @@ msgstr ""
 #: src/zebtrack/analysis/reporters/trial_aggregates.py
 msgid "Left out of every statistic because their trial is unknown (first, last and best need the trial number): {videos}."
 msgstr ""
+
+#: src/zebtrack/analysis/reporters/barnes_aggregates.py
+msgid "Learning curves (mean ± SEM over animals; hollow = censored trials, k/n)"
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/barnes_aggregates.py
+msgid "Session"
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/barnes_aggregates.py
+msgid "Distance over the trial span (cm)"
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/barnes_aggregates.py
+msgid "Animals"
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/barnes_aggregates.py
+msgid "Training trials, mean ± SEM per group and day over the animals (n = animals: each animal's trials are averaged first). A censored latency (the event did not happen before the end of the trial) is counted at the trial ceiling: it is a lower bound, not a measurement. The number of censored trials is shown next to each latency."
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/barnes_aggregates.py
+msgid "Learning curves by trial"
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/barnes_aggregates.py
+msgid "Training trials, mean ± SEM per group and session (D<day>-T<trial>, in recording order) over the animals."
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/barnes_aggregates.py
+#, python-brace-format
+msgid "{old} of {total} Barnes trials in this report were measured with version 1 of the Barnes metrics (DRerio 8.1), the others with version {version}."
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/barnes_aggregates.py
+#, python-brace-format
+msgid "The Barnes trials of this report were measured with version 1 of the Barnes metrics (DRerio 8.1); this version computes version {version}."
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/barnes_aggregates.py
+#, python-brace-format
+msgid "Version 1 scored the first hole, the first-error latency and the attempts to the target in probe trials only and called a search 'direct' with up to 3 errors (now 2), so its values are not comparable with the newer ones. Regenerate the individual reports of these videos to update them: {videos}."
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/barnes_section.py
+#, python-brace-format
+msgid "{latency} (no nose poke detected: the entry is the encounter)"
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/barnes_section.py
+msgid "Trial span (start to the entry, or to the ceiling)"
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/barnes_section.py
+msgid "Distance over the trial span"
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/barnes_section.py
+msgid "Time outside the target quadrant"
+msgstr ""

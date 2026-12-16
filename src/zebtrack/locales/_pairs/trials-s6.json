@@ -1,0 +1,9 @@
+{
+  "_comment": "TASK-089 S6: Barnes metrics v2 and the editable trial ceiling (UI domain).",
+  "No nose poke in the escape hole was detected before the burrow entry; the encounter is the entry (the rat cannot enter without finding the hole).": "Nenhuma investigação da toca com o focinho foi detectada antes da entrada na toca; o encontro é a entrada (o rato não entra sem achar o buraco).",
+  "Barnes Maze Trial": "Tentativa do Labirinto de Barnes",
+  "A trial ends when the rat enters the escape hole or at this ceiling, whichever comes first; a rat that never enters is censored at it. The Barnes analysis window follows this value.": "Uma tentativa termina quando o rato entra na toca ou neste teto, o que vier primeiro; um rato que nunca entra é censurado nele. A janela de análise de Barnes acompanha este valor.",
+  "Trial ceiling (s):": "Teto da tentativa (s):",
+  "The Barnes trial ceiling must be greater than 0 and at most {maximum} s": "O teto da tentativa de Barnes deve ser maior que 0 e no máximo {maximum} s",
+  "Barnes metrics of an older version": "Métricas de Barnes de uma versão anterior"
+}

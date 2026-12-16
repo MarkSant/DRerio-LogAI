@@ -1,0 +1,16 @@
+{
+  "_comment": "TASK-089 S6: Barnes metrics v2 in the Word reports (reporter domain). 'Animals' and 'Session' reuse the UI pairs' Portuguese.",
+  "_domain": "reporter",
+  "Learning curves (mean ± SEM over animals; hollow = censored trials, k/n)": "Curvas de aprendizagem (média ± EPM sobre os animais; vazado = tentativas censuradas, k/n)",
+  "Distance over the trial span (cm)": "Distância no intervalo da tentativa (cm)",
+  "Training trials, mean ± SEM per group and day over the animals (n = animals: each animal's trials are averaged first). A censored latency (the event did not happen before the end of the trial) is counted at the trial ceiling: it is a lower bound, not a measurement. The number of censored trials is shown next to each latency.": "Tentativas de treino, média ± EPM por grupo e dia sobre os animais (n = animais: primeiro se calcula a média das tentativas de cada animal). Uma latência censurada (o evento não ocorreu antes do fim da tentativa) é contada no teto da tentativa: é um limite inferior, não uma medida. O número de tentativas censuradas aparece ao lado de cada latência.",
+  "Learning curves by trial": "Curvas de aprendizagem por tentativa",
+  "Training trials, mean ± SEM per group and session (D<day>-T<trial>, in recording order) over the animals.": "Tentativas de treino, média ± EPM por grupo e sessão (D<dia>-T<tentativa>, na ordem de gravação) sobre os animais.",
+  "{old} of {total} Barnes trials in this report were measured with version 1 of the Barnes metrics (DRerio 8.1), the others with version {version}.": "{old} de {total} tentativas de Barnes deste relatório foram medidas com a versão 1 das métricas de Barnes (DRerio 8.1), as demais com a versão {version}.",
+  "The Barnes trials of this report were measured with version 1 of the Barnes metrics (DRerio 8.1); this version computes version {version}.": "As tentativas de Barnes deste relatório foram medidas com a versão 1 das métricas de Barnes (DRerio 8.1); esta versão calcula a versão {version}.",
+  "Version 1 scored the first hole, the first-error latency and the attempts to the target in probe trials only and called a search 'direct' with up to 3 errors (now 2), so its values are not comparable with the newer ones. Regenerate the individual reports of these videos to update them: {videos}.": "A versão 1 pontuava o primeiro buraco, a latência do primeiro erro e as tentativas até o alvo só nas tentativas de sonda e chamava de 'direta' uma busca com até 3 erros (agora 2), por isso seus valores não são comparáveis com os mais novos. Gere novamente os relatórios individuais destes vídeos para atualizá-los: {videos}.",
+  "{latency} (no nose poke detected: the entry is the encounter)": "{latency} (nenhuma investigação com o focinho detectada: a entrada é o encontro)",
+  "Trial span (start to the entry, or to the ceiling)": "Intervalo da tentativa (do início à entrada, ou ao teto)",
+  "Distance over the trial span": "Distância no intervalo da tentativa",
+  "Time outside the target quadrant": "Tempo fora do quadrante-alvo"
+}
