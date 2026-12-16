@@ -10953,3 +10953,294 @@ _load_registry()"
         description: "os resultados da deteccao deixam de avisar dos videos sem desenho detectado"
         find: "                + format_undetected_lines(self.trial_overview)\n"
         replace: ""
+
+  # --- TASK-089 S5 ---
+  s5_live_trial_rule:
+    source: src/zebtrack/core/services/live_trial.py
+    tests:
+      - tests/core/services/test_live_trial.py
+    mutations:
+      - id: explicit-trial-without-trials-kept
+        description: "um projeto sem tentativas grava uma tentativa"
+        find: "        return LiveTrialChoice(trial=None)\n    if explicit is not None:"
+        replace: "        return LiveTrialChoice(trial=1)\n    if explicit is not None:"
+      - id: explicit-trial-ignored
+        description: "a tentativa escolhida perde para a sugerida"
+        find: "            return LiveTrialChoice(trial=chosen)"
+        replace: "            pass"
+      - id: complete-cell-not-flagged
+        description: "a celula completa deixa de ser recusada"
+        find: "return LiveTrialChoice(trial=None, cell_complete=True)"
+        replace: "return LiveTrialChoice(trial=None)"
+      - id: other-cells-count-as-done
+        description: "tentativas de outra cobaia contam como feitas"
+        find: "        if key == cell and trial is not None:"
+        replace: "        if trial is not None:"
+      - id: experiment-id-without-trial
+        description: "o id da sessao perde o sufixo _tN"
+        find: "return base if trial is None else f\"{base}_t{trial}\""
+        replace: "return base"
+      - id: no-trial-stamps-a-key
+        description: "sem tentativa o metadado ganha a chave trial"
+        find: "    if trial is None:\n        return\n    trial_policy.set_trial("
+        replace: "    if trial is None:\n        metadata[\"trial\"] = None\n        return\n    trial_policy.set_trial("
+      - id: scan-disk-without-trials
+        description: "um projeto sem tentativas varre o disco"
+        find: "    if trial_policy.trials_per_day(project_data) is None:\n        return set()\n    get_completed"
+        replace: "    get_completed"
+  s5_live_start_outcome:
+    source: src/zebtrack/core/services/live_start_outcome.py
+    tests:
+      - tests/core/services/test_live_start_outcome.py
+    mutations:
+      - id: zone-wait-not-explained
+        description: "esperar zonas vira erro generico"
+        find: "if getattr(calibration, \"pending_zone_confirmation\", False) is True:"
+        replace: "if False:"
+      - id: trigger-wait-not-explained
+        description: "aguardar o gatilho vira erro generico"
+        find: "if callable(probe) and probe() is True:"
+        replace: "if False:"
+      - id: mock-refusal-swallows-error
+        description: "um mock passa por recusa ja explicada"
+        find: "return getattr(coordinator, \"last_start_refused\", False) is True"
+        replace: "return bool(getattr(coordinator, \"last_start_refused\", False))"
+      - id: no-coordinator-explained
+        description: "sem coordinator o erro some"
+        find: "    if coordinator is None:\n        return False"
+        replace: "    if coordinator is None:\n        return True"
+  s5_trials_per_day_writer:
+    source: src/zebtrack/core/services/trial_policy.py
+    tests:
+      - tests/core/services/test_trial_policy.py
+    mutations:
+      - id: one-trial-stored
+        description: "1 tentativa por dia fica gravada no projeto"
+        find: "    if value == 1:\n        project_data.pop(TRIALS_PER_DAY_KEY, None)\n        return\n    project_data[TRIALS_PER_DAY_KEY] = value"
+        replace: "    project_data[TRIALS_PER_DAY_KEY] = value"
+      - id: none-keeps-old-count
+        description: "None deixa a contagem antiga no projeto"
+        find: "    if count is None:\n        project_data.pop(TRIALS_PER_DAY_KEY, None)\n        return\n    value = _require_trial(count)"
+        replace: "    if count is None:\n        return\n    value = _require_trial(count)"
+  s5_wizard_persists_trials:
+    source: src/zebtrack/core/project/project_workflow_service.py
+    tests:
+      - tests/core/test_project_workflow_service.py
+    mutations:
+      - id: pre-recorded-gets-trials-per-day
+        description: "um projeto pre-gravado recebe trials_per_day"
+        find: "if not isinstance(project_data, dict) or kwargs.get(\"project_type\") != \"live\":"
+        replace: "if not isinstance(project_data, dict):"
+      - id: trials-per-day-never-written
+        description: "o wizard nao grava as tentativas"
+        find: "        trial_policy.set_trials_per_day(project_data, count)\n        return True"
+        replace: "        return True"
+  s5_grid_start_path:
+    source: src/zebtrack/coordinators/live_camera_session_coordinator.py
+    tests:
+      - tests/coordinators/test_live_camera_session_coordinator.py
+    mutations:
+      - id: refusal-not-recorded
+        description: "a recusa nao marca last_start_refused (popup duplo)"
+        find: "            self.last_start_refused = True\n            return False"
+        replace: "            return False"
+      - id: refusal-flag-sticks
+        description: "a recusa anterior silencia a falha seguinte"
+        find: "        self.last_start_refused = False\n        # Validate project type"
+        replace: "        # Validate project type"
+      - id: complete-cell-records-anyway
+        description: "a celula completa grava mesmo assim"
+        find: "        if choice.cell_complete:\n            self._publish_trial_cell_complete("
+        replace: "        if False:\n            self._publish_trial_cell_complete("
+      - id: replay-drops-the-trial
+        description: "o replay das zonas/gatilho perde a tentativa"
+        find: "        trial = live_trial.session_trial(context)\n        return {} if trial is None else {\"trial\": trial}"
+        replace: "        return {}"
+  s5_legacy_start_path:
+    source: src/zebtrack/coordinators/recording_session_coordinator.py
+    tests:
+      - tests/coordinators/test_recording_session_coordinator.py
+    mutations:
+      - id: legacy-complete-cell-records
+        description: "o seletor legado grava a celula completa"
+        find: "            if choice.cell_complete:\n                self._publish_trial_cell_complete(day, group, cobaia)\n                return False\n"
+        replace: ""
+      - id: legacy-trial-folder-ignored
+        description: "a sessao legada nao vai para Tentativa_N"
+        find: "            if trial is not None:\n                # With trials the session goes"
+        replace: "            if False:\n                # With trials the session goes"
+      - id: legacy-trial-not-in-metadata
+        description: "a sessao legada nao leva a tentativa ao metadado"
+        find: "            live_trial.stamp_session_trial(analysis_config, session_trial)"
+        replace: "            pass"
+  s5_progress_grid_counts:
+    source: src/zebtrack/ui/builders/project_widgets.py
+    tests:
+      - tests/ui/components/test_widget_factory.py
+    mutations:
+      - id: unplanned-subjects-counted
+        description: "a celula conta sujeitos fora do bloco"
+        find: "                if done_day == day and group == group_name\n            }\n            & planned\n        )"
+        replace: "                if done_day == day and group == group_name\n            }\n        )"
+      - id: partial-trials-grey
+        description: "uma celula so com tentativas parciais fica cinza"
+        find: "elif completed_count == 0 and trials_done == 0:"
+        replace: "elif completed_count == 0:"
+  s5_no_subject_folder_not_counted:
+    source: src/zebtrack/core/project/metadata_manager.py
+    tests:
+      - tests/core/project/test_metadata_manager.py
+    mutations:
+      - id: sujeito-indefinido-counted
+        description: "Sujeito_Indefinido conta como animal gravado"
+        find: "                    if subject_entry.name == LEGACY_NO_SUBJECT_DIRNAME:\n                        continue\n"
+        replace: ""
+  s5_main_tab_start:
+    source: src/zebtrack/ui/components/dialog_manager.py
+    tests:
+      - tests/ui/components/test_dialog_manager.py
+    mutations:
+      - id: trial-row-trial-dropped
+        description: "a linha de tentativa nao manda a tentativa"
+        find: "trial_kwargs: dict[str, Any] = {} if trial is None else {\"trial\": trial}"
+        replace: "trial_kwargs: dict[str, Any] = {}"
+      - id: button-double-popup
+        description: "o botao mostra erro sobre a recusa/espera"
+        find: "if not success and hardware_vm.live_start_was_explained() is not True:"
+        replace: "if not success:"
+      - id: fallback-double-popup
+        description: "o seletor legado mostra erro sobre a recusa/espera"
+        find: "if not success and explained is not True:"
+        replace: "if not success:"
+  s5_block_dialog_trials:
+    source: src/zebtrack/ui/dialogs/block_detail_dialog.py
+    tests:
+      - tests/ui/dialogs/test_block_detail_dialog.py
+    mutations:
+      - id: chosen-trial-ignored
+        description: "a tentativa escolhida perde para a sugerida"
+        find: "next_trial = trial if trial is not None else self._next_trial_for(subject)"
+        replace: "next_trial = self._next_trial_for(subject)"
+      - id: dialog-double-popup
+        description: "o dialogo mostra erro sobre a recusa/espera"
+        find: "                if live_start_was_explained(self.session_coordinator):"
+        replace: "                if False:"
+      - id: redo-button-missing
+        description: "o botao Refazer tentativa some"
+        find: "        if trials_planned and trials_done:"
+        replace: "        if False:"
+      - id: redo-cancel-starts
+        description: "cancelar Refazer tentativa inicia a sessao"
+        find: "        if trial is None:\n            return\n        self.start_session(subject, trial=trial)"
+        replace: "        self.start_session(subject, trial=trial)"
+  s5_overview_trial_scope:
+    source: src/zebtrack/ui/components/project_overview.py
+    tests:
+      - tests/ui/components/test_project_overview.py
+    mutations:
+      - id: trial-row-has-no-trial
+        description: "a linha de tentativa nao leva a tentativa no escopo"
+        find: "                            \"trial\": trial[\"id\"],\n"
+        replace: ""
+  s5_registration_trial:
+    source: src/zebtrack/core/project/output_registration_manager.py
+    tests:
+      - tests/core/project/test_output_registration_manager.py
+    mutations:
+      - id: registered-entry-loses-trial
+        description: "a entrada registrada perde a tentativa"
+        find: "        if trial is not None and trial_policy.trial_of_entry(video_entry) != trial:"
+        replace: "        if False:"
+  s5_hardware_vm_trial:
+    source: src/zebtrack/core/viewmodels/hardware_status_view_model.py
+    tests:
+      - tests/core/test_hardware_status_view_model.py
+    mutations:
+      - id: vm-drops-trial
+        description: "o view model nao repassa a tentativa"
+        find: "trial_kwargs: dict[str, Any] = {} if trial is None else {\"trial\": trial}"
+        replace: "trial_kwargs: dict[str, Any] = {}"
+      - id: vm-explained-ignores-rule
+        description: "o view model diz que nada foi explicado"
+        find: "        return live_start_was_explained(self.live_camera_session_coordinator)"
+        replace: "        return False"
+  s5_start_recording_dialog_trial:
+    source: src/zebtrack/ui/dialogs/start_recording_dialog.py
+    tests:
+      - tests/ui/dialogs/test_start_recording_dialog.py
+    mutations:
+      - id: dropdown-without-trials
+        description: "o seletor mostra tentativas num projeto sem elas"
+        find: "        if planned is None:\n            return\n        automatic"
+        replace: "        automatic"
+      - id: picked-trial-dropped
+        description: "a tentativa escolhida nao chega aos detalhes"
+        find: "        live_trial.stamp_session_trial(self.result, self.chosen_trial())"
+        replace: "        pass"
+  s5_post_processor_trial:
+    source: src/zebtrack/core/recording/live_analysis_post_processor.py
+    tests:
+      - tests/core/recording/test_live_analysis_post_processor.py
+    mutations:
+      - id: post-analysis-drops-trial
+        description: "a pos-analise registra a sessao sem tentativa"
+        find: "        trial = session_trial(self._analysis_params or {})\n        return {} if trial is None else {\"trial\": trial}"
+        replace: "        return {}"
+  s5_batch_persist_trial:
+    source: src/zebtrack/coordinators/live_batch_coordinator.py
+    tests:
+      - tests/coordinators/test_live_batch_coordinator.py
+    mutations:
+      - id: batch-entry-loses-trial
+        description: "a entrada da sessao ao vivo perde a tentativa"
+        find: "        if session_trial is not None:\n            trial_policy.set_trial(video_entry, session_trial)"
+        replace: "        if False:\n            trial_policy.set_trial(video_entry, session_trial)"
+  s5_planned_subject_spelling:
+    source: src/zebtrack/ui/components/validation_manager.py
+    tests:
+      - tests/ui/components/test_validation_manager.py
+    mutations:
+      - id: 01-and-1-differ
+        description: "o sujeito planejado 01 nao casa com o gravado 1"
+        find: "        return trial_policy.subject_key(value).lower()"
+        replace: "        return str(value).strip().lower()"
+  s5_wizard_trials_step:
+    source: src/zebtrack/ui/wizard/experimental_design_step.py
+    tests:
+      - tests/test_wizard_experimental_design.py
+    mutations:
+      - id: trials-not-in-wizard-data
+        description: "o passo nao entrega as tentativas ao wizard"
+        find: "            trial_policy.TRIALS_PER_DAY_KEY: self.trials_per_day_var.get(),\n"
+        replace: ""
+      - id: total-ignores-trials
+        description: "o total de gravacoes ignora as tentativas"
+        find: "        total_sessions = num_groups * num_days * subjects * trials"
+        replace: "        total_sessions = num_groups * num_days * subjects"
+  s5_wizard_confirmation_trials:
+    source: src/zebtrack/ui/wizard/confirmation_step.py
+    tests:
+      - tests/ui/wizard/test_confirmation_step_extended.py
+    mutations:
+      - id: confirmation-total-ignores-trials
+        description: "a confirmacao conta gravacoes sem tentativas"
+        find: "total_sessions = num_groups * subjects_per_group * experiment_days * (trials or 1)"
+        replace: "total_sessions = num_groups * subjects_per_group * experiment_days"
+  s5_templates_trials:
+    source: src/zebtrack/ui/wizard/templates.py
+    tests:
+      - tests/ui/wizard/test_wizard_templates.py
+    mutations:
+      - id: template-drops-trials
+        description: "o template nao guarda as tentativas por dia"
+        find: "            trial_policy.set_trials_per_day(template, trial_policy.trials_per_day(wizard_data))\n"
+        replace: ""
+  s5_discovery_applies_trials:
+    source: src/zebtrack/ui/wizard/discovery_step.py
+    tests:
+      - tests/ui/wizard/test_wizard_templates.py
+    mutations:
+      - id: applied-template-drops-trials
+        description: "aplicar o template perde as tentativas"
+        find: "        trial_policy.set_trials_per_day(self.wizard_data, trial_policy.trials_per_day(template))\n"
+        replace: ""
