@@ -9737,7 +9737,7 @@ _load_registry()"
     mutations:
       - id: selector-trial-row-tagged-as-subject
         description: "a linha da tentativa passa a ser etiquetada como sujeito (menu de excluir do nivel errado)"
-        find: '                            tags=("trial", _group_id, day_id, subject_id, str(trial)),'
+        find: '                            tags=(TRIAL_TAG, _group_id, day_id, subject_id, str(trial)),'
         replace: '                            tags=("subject", _group_id, day_id, subject_id),'
       - id: selector-trial-badge-needs-any-video
         description: "uma tentativa acende o status quando UM video o tem, nao todos"
@@ -9785,6 +9785,30 @@ _load_registry()"
         description: "o nome do arquivo do video e o unico que o filtro reconhece (experiment_id ignorado)"
         find: "        stems = aquarium_folder_ownership.entry_stems(video)\n"
         replace: "        stems = ()\n"
+
+  video_tree_row_kinds:
+    source: src/zebtrack/ui/video_tree_tags.py
+    tests:
+      - tests/ui/components/test_canvas_manager.py
+      - tests/ui/components/test_trial_project_views.py
+    mutations:
+      - id: trial-row-counts-as-a-video
+        description: "a linha da tentativa deixa de ser estrutural e carregar o quadro tenta abrir 'trial' como video"
+        find: "NON_VIDEO_TAGS: frozenset[str] = HIERARCHY_TAGS | {TRIAL_TAG}"
+        replace: "NON_VIDEO_TAGS: frozenset[str] = HIERARCHY_TAGS"
+      - id: trial-row-gets-a-delete-menu
+        description: "a linha da tentativa ganha o menu de excluir, que nao tem como agir"
+        find: 'HIERARCHY_TAGS: frozenset[str] = frozenset({"group", "day", "subject"})'
+        replace: 'HIERARCHY_TAGS: frozenset[str] = frozenset({"group", "day", "subject", "trial"})'
+  video_frame_structural_rows:
+    source: src/zebtrack/ui/components/canvas/video_frame_manager.py
+    tests:
+      - tests/ui/components/test_canvas_manager.py
+    mutations:
+      - id: frame-guard-only-knows-three-rows
+        description: "carregar o quadro numa linha de tentativa limpa o video ativo e mostra erro"
+        find: "        if video_path in NON_VIDEO_TAGS:"
+        replace: '        if video_path in ("group", "day", "subject"):'
 
   # --- TASK-089 S2 ---
   wizard_trial_pattern_combination:

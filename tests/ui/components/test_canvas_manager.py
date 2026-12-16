@@ -816,6 +816,38 @@ class TestZoneSidebarRefreshOnFrameLoad:
         assert controls.add_zone_to_list.call_count == 0
         controls.set_draw_roi_enabled.assert_called_with(False)
 
+    @pytest.mark.parametrize(
+        "tags",
+        [
+            ("group", "GC"),
+            ("day", "GC", "Dia_1"),
+            ("subject", "GC", "Dia_1", "1"),
+            ("trial", "GC", "Dia_1", "1", "2"),
+        ],
+    )
+    def test_a_structural_row_loads_nothing_and_never_asks_to_discard_edits(
+        self, canvas_manager, mock_gui, tags
+    ):
+        """Double-click / "Load frame" on a group, day, subject or Tentativa row.
+
+        The row is not a video: it must neither clear the active video nor show a load
+        error, and it must not first ask the user to discard pending zone edits.
+        """
+        controls = _arm_zone_sidebar(mock_gui, [])
+        mock_gui.zone_edit_guard = Mock()
+        tree = controls.video_selector_tree
+        tree.selection = Mock(return_value=("item0",))
+        tree.item = Mock(return_value=tags)
+        canvas_manager.video_frame.load_video_frame_to_canvas = Mock(return_value=True)
+        dialogs = mock_gui.dialog_manager
+
+        canvas_manager.load_selected_video_frame()
+
+        canvas_manager.video_frame.load_video_frame_to_canvas.assert_not_called()
+        mock_gui.zone_edit_guard.confirm_pending_zone_edit_before_navigation.assert_not_called()
+        dialogs.show_info.assert_called_once()
+        dialogs.show_error.assert_not_called()
+
     def test_canvas_resize_with_no_selection_never_auto_picks_a_video(self):
         """``redraw_zones`` auto-loads the project's FIRST video when the canvas
         has no background. Showing or resizing the Zones tab must not do that

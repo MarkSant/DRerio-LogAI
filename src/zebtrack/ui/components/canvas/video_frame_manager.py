@@ -21,6 +21,7 @@ from PIL import Image
 from zebtrack.i18n import _
 from zebtrack.ui.components.canvas.overlay_roles import frame_style
 from zebtrack.ui.sentinels import all_tracks_label
+from zebtrack.ui.video_tree_tags import NON_VIDEO_TAGS
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -539,13 +540,6 @@ class VideoFrameManager:
 
     def load_selected_video_frame(self, event=None) -> None:
         """Load the frame from the selected video to the main canvas."""
-        if hasattr(self.gui, "zone_edit_guard") and self.gui.zone_edit_guard:
-            should_continue = self.gui.zone_edit_guard.confirm_pending_zone_edit_before_navigation(
-                context=_("open another video")
-            )
-            if not should_continue:
-                return
-
         tree = self.gui.zone_controls.video_selector_tree if self.gui.zone_controls else None
         if not tree:
             return
@@ -570,13 +564,21 @@ class VideoFrameManager:
 
         video_path = tags[0]
 
-        # Reject non-video hierarchy nodes (group, day, subject)
-        if video_path in ("group", "day", "subject"):
+        # Reject non-video rows (group, day, subject, trial) BEFORE the edit guard:
+        # a row that cannot open a video must not ask the user to discard zone edits.
+        if video_path in NON_VIDEO_TAGS:
             self.dialog_manager.show_info(
                 _("Select a Video"),
                 _("Please choose an item with a video icon (🎬) to load the frame."),
             )
             return
+
+        if hasattr(self.gui, "zone_edit_guard") and self.gui.zone_edit_guard:
+            should_continue = self.gui.zone_edit_guard.confirm_pending_zone_edit_before_navigation(
+                context=_("open another video")
+            )
+            if not should_continue:
+                return
 
         success = self.load_video_frame_to_canvas(video_path, frame_number=0)
 

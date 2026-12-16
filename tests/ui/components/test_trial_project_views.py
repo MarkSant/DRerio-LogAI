@@ -752,6 +752,7 @@ class TestSelectorTreeTrialLevel:
         probe = SimpleNamespace(
             video_selector_tree=tree,
             _HIERARCHY_TAG_PREFIXES=ZoneControlsWidget._HIERARCHY_TAG_PREFIXES,
+            _NON_VIDEO_TAG_PREFIXES=ZoneControlsWidget._NON_VIDEO_TAG_PREFIXES,
         )
 
         assert ZoneControlsWidget._get_hierarchy_node_info(cast(Any, probe), trial) is None

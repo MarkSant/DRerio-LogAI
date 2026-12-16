@@ -25,6 +25,7 @@ from zebtrack.ui.components.project_views.project_view_helpers import (
     video_sort_key,
 )
 from zebtrack.ui.terminology import animal_model_of_gui, term
+from zebtrack.ui.video_tree_tags import TRIAL_TAG
 
 if TYPE_CHECKING:
     from zebtrack.ui.components.dialog_manager import DialogManager
@@ -524,7 +525,7 @@ class VideoSelectorTreeManager:
                             text=f"🔁 {trial_view.trial_title(trial)}",
                             values=(self._video_badges(by_trial[trial]), ""),
                             open=True,
-                            tags=("trial", _group_id, day_id, subject_id, str(trial)),
+                            tags=(TRIAL_TAG, _group_id, day_id, subject_id, str(trial)),
                         )
                         for video_entry in by_trial[trial]:
                             self._insert_selector_video(tree, trial_node, video_entry)
