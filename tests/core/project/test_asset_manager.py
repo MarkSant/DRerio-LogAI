@@ -1700,3 +1700,30 @@ class TestHomonymsInOneFolder:
         assert manager.removal_notices == [
             manager._kept_notice(shared, [custom.name]),
         ]
+
+
+class TestNoticesAreReadFromDisk:
+    def test_a_kept_file_deleted_afterwards_leaves_nothing_to_report(self, tmp_path):
+        shared = tmp_path / "elsewhere"
+        shared.mkdir()
+        custom = shared / "custom_name.docx"
+        custom.write_bytes(b"x")
+        a = {"path": str(tmp_path / "A.mp4"), "parquet_files": {"report": str(custom)}}
+        b = {
+            "path": str(tmp_path / "B.mp4"),
+            "multi_aquarium_outputs": {"0": {"results_dir": str(shared)}},
+        }
+        manager = AssetManager()
+        manager.remove_video_entry(
+            a["path"],
+            a,
+            True,
+            project_data={"batches": [{"videos": [a, b]}]},
+            clear_zone_data_fn=lambda p: None,
+            refresh_last_zone_source_fn=lambda removed_path: None,
+        )
+        assert len(manager.removal_notices) == 1
+
+        custom.unlink()
+
+        assert manager.removal_notices == []

@@ -89,7 +89,9 @@ class ProjectManager:
         self.asset_manager = AssetManager()
         #: What removals kept because another video may own it (see ``AssetManager``),
         #: gathered across a cascade until ``take_removal_notices`` hands them over.
-        self.removal_notices: list[str] = []
+        #: Folders, not texts: the texts are built from the disk at the end.
+        self._removal_kept_folders: dict[str, None] = {}
+        self._removal_unreadable: list[str] = []
 
         # Phase 4.2: New specialized managers
         self.parquet_io_manager = ParquetIOManager()
@@ -900,19 +902,27 @@ class ProjectManager:
 
     def _collect_removal_notices(self) -> None:
         """Keep what the removal just done left on disk, to be shown to the user."""
-        for notice in self.asset_manager.removal_notices:
-            # One folder can be visited twice by one removal (the entry's results dir
-            # and an aquarium's design folder): say it once.
-            if notice not in self.removal_notices:
-                self.removal_notices.append(notice)
+        # One folder can be visited twice by one removal (the entry's results dir
+        # and an aquarium's design folder): it is one key, so it is said once.
+        self._removal_kept_folders.update(self.asset_manager.kept_folders)
+        for notice in self.asset_manager.unreadable_notices:
+            if notice not in self._removal_unreadable:
+                self._removal_unreadable.append(notice)
 
     def take_removal_notices(self) -> list[str]:
         """The notices of the removals since the last call, and forget them.
 
         Each is a translated sentence naming files a removal did not delete
-        because they may belong to another video. The caller shows them.
+        because they may belong to another video. They are built NOW from what is
+        left on disk, so a file a later step of the same cascade deleted is not
+        named, and a folder the cascade emptied is not reported. The caller shows them.
         """
-        notices, self.removal_notices = self.removal_notices, []
+        notices = [
+            *self._removal_unreadable,
+            *self.asset_manager.kept_notices(self._removal_kept_folders),
+        ]
+        self._removal_kept_folders = {}
+        self._removal_unreadable = []
         return notices
 
     # ====================================================================

@@ -9554,6 +9554,14 @@ _load_registry()"
         description: "os arquivos registrados passam a seguir a regra tolerante (homonimos)"
         find: "        return unambiguous_video_output(\n            video_path,\n            videos_in_folder(folder, video_path, registered),\n            aquarium_id=aquarium_id,"
         replace: "        return own_video_output(\n            video_path,\n            aquarium_id=aquarium_id,"
+      - id: emptied-folder-reported
+        description: "uma pasta que ficou vazia depois da cascata ainda e avisada"
+        find: "            if names:\n                notices.append("
+        replace: "            if True:\n                notices.append("
+      - id: unreadable-folder-silent
+        description: "uma pasta ilegivel deixa de ser avisada"
+        find: "            self.unreadable_notices.append("
+        replace: "            [].append("
       - id: every-file-is-own
         description: "todos os arquivos da pasta compartilhada passam a ser apagados"
         find: "mine = split_by_ownership(folder, exclusive)[0]"
@@ -9588,12 +9596,12 @@ _load_registry()"
         replace: "                list(other_entries or []),"
       - id: kept-files-unannounced
         description: "o que ficou na pasta compartilhada deixa de ser avisado"
-        find: "self.removal_notices.append(self._kept_notice(folder, names))"
-        replace: "[].append(self._kept_notice(folder, names))"
+        find: "        self.kept_folders[str(folder)] = None"
+        replace: "        pass"
       - id: registered-kept-unannounced
         description: "o que ficou de arquivos registrados deixa de ser avisado"
-        find: "self.removal_notices.append(self._kept_notice(folder, sorted(names)))"
-        replace: "[].append(self._kept_notice(folder, sorted(names)))"
+        find: "            self.kept_folders[folder] = None"
+        replace: "            pass"
 
       - id: experiment-id-ignored-in-removal
         description: "a remocao deixa de usar o experiment_id do entry como nome proprio"
@@ -9762,14 +9770,18 @@ _load_registry()"
         description: "a remocao de um aquario deixa de guardar o que manteve"
         find: "            other_entries=self.get_all_videos(),\n        )\n        self._collect_removal_notices()"
         replace: "            other_entries=self.get_all_videos(),\n        )\n        pass"
-      - id: same-notice-said-twice
-        description: "o mesmo aviso de pasta entra duas vezes"
-        find: "            if notice not in self.removal_notices:"
+      - id: unreadable-notice-said-twice
+        description: "o mesmo aviso de pasta ilegivel entra duas vezes"
+        find: "            if notice not in self._removal_unreadable:"
         replace: "            if True:"
+      - id: kept-folders-not-gathered
+        description: "as pastas mantidas por um passo da cascata deixam de ser guardadas"
+        find: "        self._removal_kept_folders.update(self.asset_manager.kept_folders)"
+        replace: "        pass"
       - id: notices-handed-over-twice
-        description: "os avisos entregues continuam guardados e saem de novo na proxima remocao"
-        find: "notices, self.removal_notices = self.removal_notices, []"
-        replace: "notices = list(self.removal_notices)"
+        description: "as pastas entregues continuam guardadas e saem de novo na proxima remocao"
+        find: "        self._removal_kept_folders = {}\n        self._removal_unreadable = []\n        return notices"
+        replace: "        return notices"
 
   project_lifecycle_removal_notices:
     source: src/zebtrack/coordinators/project_lifecycle_coordinator.py

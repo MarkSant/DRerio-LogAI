@@ -2285,3 +2285,51 @@ class TestRemovalLeavesAnotherVideosFiles:
         assert len(notices) == 2
         assert {n for n in (1, 2) if any(f"X{n}" in notice for notice in notices)} == {1, 2}
         assert pm.take_removal_notices() == []
+
+
+class TestNoticesDescribeWhatIsLeftAfterTheCascade:
+    """TASK-089 S1b review: a notice never names a file a later step deleted."""
+
+    @staticmethod
+    def _cascade(tmp_path, *, outsider=False):
+        videos = [_video(tmp_path, f"{n}.mp4", group="A", day=1, subject=n) for n in ("A", "B")]
+        extra = [_video(tmp_path, "C.mp4", group="B", day=1, subject="S9")] if outsider else []
+        pm = _disk_project(tmp_path, *videos, *extra)
+        shared = tmp_path / "Grupo_A" / "Dia_01" / "Sujeito_1"
+        shared.mkdir(parents=True)
+        for name in ("3_CoordMovimento_A_aq1.parquet", "3_CoordMovimento_B_aq1.parquet"):
+            (shared / name).write_text("x")
+        if outsider:
+            (shared / "4_Relatorio_G_S_Dia1.docx").write_text("x")
+        for video, subject in zip([*videos, *extra], ("A", "B", "C"), strict=False):
+            pm.find_video_entry(path=video["path"])["multi_aquarium_outputs"] = {  # type: ignore[index]
+                "0": {"subject_id": subject, "results_dir": str(shared), "parquet_files": {}}
+            }
+        return pm, shared
+
+    def test_a_file_a_later_step_deleted_is_not_in_the_notice(self, tmp_path):
+        pm, shared = self._cascade(tmp_path, outsider=True)
+
+        assert pm.remove_day("A", "1", delete_files=True) == (2, 0)
+
+        assert [p.name for p in shared.iterdir()] == ["4_Relatorio_G_S_Dia1.docx"]
+        (notice,) = pm.take_removal_notices()
+        assert "4_Relatorio_G_S_Dia1.docx" in notice
+        assert "3_CoordMovimento" not in notice
+
+    def test_a_folder_the_cascade_empties_is_not_reported(self, tmp_path):
+        pm, shared = self._cascade(tmp_path)
+
+        assert pm.remove_day("A", "1", delete_files=True) == (2, 0)
+
+        assert not shared.exists()
+        assert pm.take_removal_notices() == []
+
+    def test_an_unreadable_folder_visited_twice_is_said_once(self, tmp_path):
+        pm = _disk_project(tmp_path)
+        pm.asset_manager.unreadable_notices = ["Nothing was deleted from 'x'."]
+
+        pm._collect_removal_notices()
+        pm._collect_removal_notices()
+
+        assert pm.take_removal_notices() == ["Nothing was deleted from 'x'."]

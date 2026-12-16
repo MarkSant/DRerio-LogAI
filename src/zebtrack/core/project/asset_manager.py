@@ -83,15 +83,34 @@ class AssetManager:
         "experiment_id": ("experiment_id", "video_name"),
     }
 
-    #: What the LAST removal left on disk and why (translated, one text per folder).
-    #: Reset by every ``remove_video_entry`` / ``remove_aquarium_subject_data`` call;
-    #: the caller that talks to the user reads it right after the call.
-    removal_notices: list[str]
-
     def __init__(self):
         """Initialize AssetManager with ROITemplateManager."""
         self.roi_template_manager = ROITemplateManager()
-        self.removal_notices = []
+        #: Folders the LAST removal left holding files another video may own, and the
+        #: folders it could not read. Reset by every ``remove_video_entry`` /
+        #: ``remove_aquarium_subject_data`` call. What they hold is read from disk
+        #: when the notice is built, never remembered: a later step of the same
+        #: cascade can delete what an earlier one kept.
+        self.kept_folders: dict[str, None] = {}
+        self.unreadable_notices: list[str] = []
+
+    @property
+    def removal_notices(self) -> list[str]:
+        """What the last removal left on disk and why (translated, one text per folder)."""
+        return [*self.unreadable_notices, *self.kept_notices(self.kept_folders)]
+
+    @staticmethod
+    def kept_notices(folders: Iterable[str]) -> list[str]:
+        """One notice per folder that still holds something, listing what holds NOW."""
+        notices: list[str] = []
+        for folder in folders:
+            try:
+                names = sorted(path.name for path in Path(folder).iterdir())
+            except OSError:
+                continue
+            if names:
+                notices.append(AssetManager._kept_notice(folder, names))
+        return notices
 
     @staticmethod
     def _slugify(value: str) -> str:
@@ -933,7 +952,8 @@ class AssetManager:
         """
         normalized_video_path = str(video_path).replace("\\", "/").lower()
         changed = False
-        self.removal_notices = []
+        self.kept_folders = {}
+        self.unreadable_notices = []
 
         parquet_files = dict(video_entry.get("parquet_files") or {})
         registered = self._registered_videos(project_data)
@@ -1117,7 +1137,8 @@ class AssetManager:
         Returns:
             ``True`` if any change was made.
         """
-        self.removal_notices = []
+        self.kept_folders = {}
+        self.unreadable_notices = []
         ma_outputs: dict | None = video_entry.get("multi_aquarium_outputs")
         if not ma_outputs:
             return False
@@ -1223,7 +1244,7 @@ class AssetManager:
                 video=str(video_path),
                 kept=names,
             )
-            self.removal_notices.append(self._kept_notice(folder, sorted(names)))
+            self.kept_folders[folder] = None
 
     @staticmethod
     def _kept_notice(folder: Path | str, names: list[str]) -> str:
@@ -1306,7 +1327,7 @@ class AssetManager:
             log.warning(
                 "asset_manager.aquarium_folder.unreadable", folder=str(folder), error=str(exc)
             )
-            self.removal_notices.append(
+            self.unreadable_notices.append(
                 _("Nothing was deleted from '{folder}': it could not be read ({error}).").format(
                     folder=folder, error=str(exc) or type(exc).__name__
                 )
@@ -1332,7 +1353,7 @@ class AssetManager:
             foreign=foreign,
             kept=names,
         )
-        self.removal_notices.append(self._kept_notice(folder, names))
+        self.kept_folders[str(folder)] = None
         return False
 
     def _refresh_multi_aquarium_flags(self, video_entry: dict) -> None:
