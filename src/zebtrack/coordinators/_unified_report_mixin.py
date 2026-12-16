@@ -140,6 +140,10 @@ def _lead_with_identity(columns: list[str]) -> list[str]:
     return lead + [c for c in columns if c not in lead]
 
 
+# The key of a multi-aquarium summary's own trial cell, read only by the selection.
+_CELL_KEY = "_trial_cell"
+
+
 class UnifiedReportMixin:
     """Mixin providing unified report generation.
 
@@ -239,7 +243,8 @@ class UnifiedReportMixin:
         # this exists without trials.
         found = [(path, self.project_manager.find_video_entry(path=path)) for path in video_paths]
         with_trials = trials_enabled(project_data)
-        # Each video that produced rows -> the indexes of its rows in ``dfs``.
+        # Each cell candidate (a video, or one aquarium of it) that produced rows ->
+        # the indexes of its rows in ``dfs``.
         produced: dict[int, tuple[dict[str, Any], list[int]]] = {}
 
         for path, entry in found:
@@ -265,7 +270,9 @@ class UnifiedReportMixin:
                     pixel_units=pixel_unit_videos,
                 )
                 if len(dfs) > before:
-                    produced.setdefault(id(entry), (entry, []))[1].append(before)
+                    # One candidate per aquarium; a single-aquarium video is its own.
+                    cell = process_entry.get(_CELL_KEY, entry)
+                    produced.setdefault(id(cell), (cell, []))[1].append(before)
 
         superseded = self._mark_superseded_rows(list(produced.values()), dfs, project_data)
 
@@ -430,6 +437,7 @@ class UnifiedReportMixin:
                 subject = out_info.get("subject_id") or video_design.get("subject")
                 if not group:
                     undesigned_aquariums.append(aquarium_label)
+                day = out_info.get("day") or fresh_meta.get("day")
                 entries_to_process.append(
                     {
                         "parquet_files": out_info.get("parquet_files", {}),
@@ -437,7 +445,7 @@ class UnifiedReportMixin:
                             "group": group,
                             "group_id": group or video_design.get("group_id"),
                             "subject": subject,
-                            "day": out_info.get("day") or fresh_meta.get("day"),
+                            "day": day,
                             "experiment_id": aquarium_label,
                             "aquarium_id": int(aq_id) + 1,
                             **({} if trial is None else {TRIAL_COLUMN: trial}),
@@ -445,6 +453,18 @@ class UnifiedReportMixin:
                         },
                         "is_multi": True,
                         "distance_units": out_info.get(SUMMARY_UNITS_KEY),
+                        # Each aquarium is its own (group, day, subject, trial) cell:
+                        # its animal, recorded at the video's time. The video's
+                        # top-level design is aquarium 1's and speaks for no other.
+                        _CELL_KEY: {
+                            "path": entry.get("path") or str(path),
+                            "metadata": {
+                                "group": group,
+                                "subject": subject,
+                                "day": day,
+                                **({} if trial is None else {TRIAL_COLUMN: trial}),
+                            },
+                        },
                     }
                 )
         else:

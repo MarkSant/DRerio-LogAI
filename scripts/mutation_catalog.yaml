@@ -9640,6 +9640,14 @@ _load_registry()"
         description: "um video mais novo sem sumario (ou com sumario colidido) apaga a tentativa analisada"
         find: "                if len(dfs) > before:"
         replace: "                if entry:"
+      - id: aquarium-cell-is-the-video
+        description: "os aquarios de um video viram uma so celula (a do aquario 1)"
+        find: "                    cell = process_entry.get(_CELL_KEY, entry)"
+        replace: "                    cell = entry"
+      - id: aquarium-cell-borrows-aquarium-one
+        description: "a celula de um aquario usa o sujeito do aquario 1"
+        find: "                            \"metadata\": {\n                                \"group\": group,\n                                \"subject\": subject,"
+        replace: "                            \"metadata\": {\n                                \"group\": group,\n                                \"subject\": fresh_meta.get(\"subject\"),"
       - id: missing-summaries-only-logged
         description: "um video registrado sem sumario so vai para o log; o usuario nao sabe"
         find: "            self._warn_missing_summaries(missing_ids, len(dfs))"

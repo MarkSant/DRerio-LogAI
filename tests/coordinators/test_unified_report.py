@@ -2178,3 +2178,72 @@ def test_a_registered_video_without_a_summary_is_named_to_the_user(coordinator, 
         if call[0][0] == UIEvents.UI_SHOW_WARNING
     ]
     assert [w for w in warnings if "CBD3-3" in w.message and "17" in w.message]
+
+
+# --- multi-aquarium: a cell is per AQUARIUM (re-review 1)
+
+
+def _two_aquarium_session(
+    tmp_path: Path, stem: str, designs: tuple[tuple[str, int], tuple[str, int]], when: int
+) -> tuple[str, dict[str, Any]]:
+    """``<stem>.mp4`` with two aquariums whose summaries hold distinct distances."""
+    import os
+
+    outputs: dict[str, Any] = {}
+    for aq, (group, subject) in enumerate(designs):
+        folder = tmp_path / stem / f"aquarium_{aq + 1}"
+        folder.mkdir(parents=True)
+        summary = folder / f"{stem}_aq{aq + 1}_summary.parquet"
+        distance = float(f"{stem[1:]}{aq + 1}".replace("-", ""))
+        pd.DataFrame({"experiment_id": ["x"], "total_distance_cm": [distance]}).to_parquet(
+            summary, index=False
+        )
+        outputs[str(aq)] = {
+            "parquet_files": {"summary": str(summary)},
+            "group": group,
+            "subject_id": str(subject),
+            "day": 1,
+        }
+    video = tmp_path / f"{stem}.mp4"
+    video.write_bytes(b"")
+    os.utime(video, (when, when))
+    first_group, first_subject = designs[0]
+    entry = {
+        "path": str(video),
+        "experiment_id": stem,
+        "metadata": {"group": first_group, "subject": first_subject, "day": 1},
+        "multi_aquarium_outputs": outputs,
+    }
+    return str(video), entry
+
+
+def _run_sessions(coordinator, tmp_path, sessions) -> dict[float, str]:
+    entries = dict(sessions)
+    pm = coordinator.project_manager
+    pm.project_data = dict(TRIAL_PROJECT)
+    pm.find_video_entry = Mock(side_effect=lambda path=None, **_kw: entries.get(path))
+    pm.get_metadata_for_experiment = Mock(
+        side_effect=lambda exp_id, video_path=None: dict(entries[video_path]["metadata"])
+    )
+    pm.get_multi_aquarium_zone_data = Mock(return_value=None)
+    pm.get_zone_data = Mock(return_value=None)
+    with patch.object(pm, "project_path", tmp_path):
+        coordinator.generate_unified_report(list(entries))
+    final = pd.read_parquet(next((tmp_path / "unified_reports").rglob("*_summary_*.parquet")))
+    return dict(zip(final["total_distance_cm"], final["superseded_by"].fillna(""), strict=True))
+
+
+def test_each_aquarium_is_its_own_cell(coordinator, tmp_path) -> None:
+    """S1 (older) aq1 = A/1, aq2 = A/2; S2 (newer) aq1 = A/1, aq2 = A/3. Only
+    S1's aquarium 1 is replaced: A/2 was recorded once and stays."""
+    s1 = _two_aquarium_session(tmp_path, "S1-1", (("A", 1), ("A", 2)), 1_700_000_000)
+    s2 = _two_aquarium_session(tmp_path, "S2-1", (("A", 1), ("A", 3)), 1_800_000_000)
+    marks = _run_sessions(coordinator, tmp_path, [s1, s2])
+    assert marks == {111.0: "S2-1.mp4", 112.0: "", 211.0: "", 212.0: ""}
+
+
+def test_a_retake_of_aquarium_two_alone_replaces_only_aquarium_two(coordinator, tmp_path) -> None:
+    s1 = _two_aquarium_session(tmp_path, "S1-1", (("A", 1), ("A", 2)), 1_700_000_000)
+    s2 = _two_aquarium_session(tmp_path, "S2-1", (("A", 4), ("A", 2)), 1_800_000_000)
+    marks = _run_sessions(coordinator, tmp_path, [s1, s2])
+    assert marks == {111.0: "", 112.0: "S2-1.mp4", 211.0: "", 212.0: ""}
