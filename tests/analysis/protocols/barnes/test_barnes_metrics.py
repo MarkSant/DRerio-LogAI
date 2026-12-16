@@ -53,6 +53,15 @@ def run(script: RatScript | pd.DataFrame, rois=None, **kwargs) -> tuple[dict[str
     return compute_barnes_metrics(context), warnings
 
 
+def span_cut_warning(stop_s: float, end_s: float) -> str:
+    return (
+        f"The analysis window stopped {stop_s:.2f} s after the start, before the end of the "
+        f"Barnes trial ({end_s:.2f} s: the burrow entry or the ceiling). The trial span, the "
+        "trial path and the quadrant times end at the window's stop, so target + outside "
+        "quadrant time is not the lab's measure."
+    )
+
+
 def offsets(result: dict[str, Any]) -> list[int]:
     return [visit["offset"] for visit in result["visit_sequence"]]
 
@@ -97,6 +106,7 @@ def test_direct_trial_with_an_entry_reads_like_the_protocol():
         "target_quadrant_time_s": 1.25,
         "target_quadrant_time_pct": pytest.approx(50.0),
         "outside_quadrant_time_s": pytest.approx(1.25),
+        "trial_span_undetected_s": 0.0,
         "visits_by_distance": zeros(d0=1),
         "visit_sequence": [
             {
@@ -332,6 +342,57 @@ def test_a_visit_open_at_start_starts_at_start():
     assert result["primary_errors"] == 1
 
 
+OPEN_AT_START_WARNING = (
+    "The rat was already in {roi} at the trial start (the visit began before START), so "
+    "the latency of that visit was not measured."
+)
+
+
+def test_a_first_hole_open_at_start_keeps_its_hole_but_not_its_latency():
+    """The visit began before START: hole and score count, a latency of 0 would lie."""
+    script = RatScript(TABLE.hole_xy(2)).stay(1.5).move(TABLE.center, 1.0).poke(TABLE.hole_xy(0))
+
+    result, warnings = run(script, window=entry_at(script))
+
+    assert (result["first_hole_offset"], result["first_hole_score"]) == (2, 3)
+    assert result["first_error_latency_s"] is None
+    assert result["attempts_to_target"] == 2
+    assert OPEN_AT_START_WARNING.format(roi="buraco_+02") in warnings
+
+
+def test_a_first_hole_that_starts_at_start_has_its_latency():
+    script = rat(2, 0)
+
+    result, warnings = run(script, window=entry_at(script))
+
+    assert result["first_error_latency_s"] == pytest.approx(1.0)
+    assert not [w for w in warnings if "already in" in w]
+
+
+def test_a_target_open_at_start_is_found_but_its_latency_is_not_measured():
+    script = RatScript(TABLE.hole_xy(0)).stay(1.5).move(TABLE.center, 1.0).stay(0.5)
+
+    result, warnings = run(script, window=window(1.0, script.t, reason="end_of_stream"))
+
+    assert result["encounter_source"] == "visit"
+    assert result["encounter_censored"] is False
+    assert result["encounter_latency_s"] is None
+    assert result["primary_path_length_cm"] is None
+    assert (result["first_hole_offset"], result["first_hole_score"]) == (0, 1)
+    assert result["primary_errors"] == 0
+    assert OPEN_AT_START_WARNING.format(roi="toca") in warnings
+
+
+def test_a_visit_that_closed_before_start_is_not_open_at_start():
+    script = RatScript(TABLE.hole_xy(2)).stay(0.5).move(TABLE.center, 1.0).poke(TABLE.hole_xy(3))
+
+    result, warnings = run(script, window=window(2.0, script.t, reason="end_of_stream"))
+
+    assert result["first_hole_offset"] == 3
+    assert result["first_error_latency_s"] is not None
+    assert not [w for w in warnings if "already in" in w]
+
+
 def test_without_a_window_the_trial_starts_at_the_first_detection():
     script = RatScript(TABLE.center).move(TABLE.hole_xy(0), 1.0).stay(0.5)
 
@@ -357,7 +418,8 @@ def test_a_v1_window_cannot_detect_the_entry():
     assert result["entry_latency_s"] is None
     assert warnings == [
         "The analysis window of this Barnes trial cannot detect the burrow entry (it has "
-        "no burrow_entry stop); the entry latency was not measured."
+        "no burrow_entry stop); the entry latency was not measured.",
+        span_cut_warning(1.0, 1.6),
     ]
 
 
@@ -566,6 +628,8 @@ def test_visits_the_slowdown_filter_cannot_judge_are_warned():
         "(visit_max_speed_cm_s) could not measure the speed around them (tracking gaps).",
         # The poke was dropped, the entry was measured: the entry is the encounter.
         ENTRY_WARNING,
+        # ... and no visit was left at all: not a perfect run, not measured.
+        NO_VISIT_WARNING,
     ]
 
 
@@ -776,6 +840,11 @@ ENTRY_WARNING = (
     "No nose poke in the escape hole was detected before the burrow entry; the encounter "
     "is the entry (the rat cannot enter without finding the hole)."
 )
+NO_VISIT_WARNING = (
+    "No hole visit was detected in this Barnes trial, only the burrow entry: the first "
+    "hole, its score, the first-error latency, the attempts to the target and the automatic "
+    "search strategy were not measured. Check the hole ROIs of this video."
+)
 
 
 def test_an_entry_without_a_detected_poke_is_the_encounter():
@@ -810,7 +879,8 @@ def test_an_entry_without_a_detected_poke_is_the_encounter():
     assert warnings == [ENTRY_WARNING]
 
 
-def test_a_rat_that_enters_without_any_detected_visit_went_straight_in():
+def test_an_entry_with_no_detected_visit_at_all_is_not_a_perfect_run():
+    """Hole ROIs or visit detection that failed must not read as score 1, direct."""
     script = RatScript(TABLE.center).stay(1.0).move(TABLE.ring_xy(0, radius=100.0), 1.0)
 
     result, warnings = run(script, window=entry_at(script))
@@ -818,11 +888,35 @@ def test_a_rat_that_enters_without_any_detected_visit_went_straight_in():
     assert result["visit_sequence"] == []
     assert result["encounter_source"] == "entry"
     assert result["encounter_latency_s"] == pytest.approx(result["entry_latency_s"])
-    assert (result["first_hole_offset"], result["first_hole_score"]) == (0, 1)
+    assert result["first_hole_offset"] is None
+    assert result["first_hole_score"] is None
     assert result["first_error_latency_s"] is None
-    assert result["attempts_to_target"] == 1
-    assert result["strategy"] == "direct"
-    assert warnings == [ENTRY_WARNING]
+    assert result["attempts_to_target"] is None
+    assert result["strategy"] is None
+    assert result["strategy_auto"] is None
+    assert result["strategy_source"] is None
+    assert warnings == [ENTRY_WARNING, NO_VISIT_WARNING]
+
+
+def test_a_manual_strategy_still_applies_when_no_visit_was_detected():
+    script = RatScript(TABLE.center).stay(1.0).move(TABLE.ring_xy(0, radius=100.0), 1.0)
+
+    result, _warnings = run(script, window=entry_at(script), inputs={"strategy_override": "serial"})
+
+    assert (result["strategy"], result["strategy_source"]) == ("serial", "manual")
+    assert result["strategy_auto"] is None
+
+
+def test_a_detected_decoy_before_the_entry_keeps_the_first_hole_metrics():
+    script = rat(3).move(TABLE.ring_xy(0, radius=100.0), 1.0)
+
+    result, warnings = run(script, window=entry_at(script))
+
+    assert result["encounter_source"] == "entry"
+    assert result["first_hole_offset"] == 3
+    assert result["attempts_to_target"] == 2
+    assert result["strategy_auto"] is not None
+    assert NO_VISIT_WARNING not in warnings
 
 
 def test_a_detected_poke_keeps_its_own_time_before_the_entry():
@@ -907,21 +1001,53 @@ def test_without_an_entry_the_span_stops_at_the_ceiling():
     assert result["trial_path_length_cm"] is not None
 
 
-def test_a_window_that_stops_on_the_first_touch_does_not_shorten_the_span():
-    """A v1 window (stops on the touch) cannot see the entry: the span runs to the
-    ceiling, capped by the recording, like a trial without an entry."""
+def test_a_window_that_stops_on_the_first_touch_cuts_the_span_and_says_so():
+    """A v1 window (stops on the touch) cannot see the entry, and the report's ROI
+    analyser stops at its STOP: the span ends there too, warned (ADR-011)."""
     script = rat(0).stay(5.0)
 
-    result, _warnings = run(script, window=window(1.0, 2.0, reason="roi_edge", spec=V1_SPEC))
+    result, warnings = run(script, window=window(1.0, 2.0, reason="roi_edge", spec=V1_SPEC))
 
     assert result["entry_source"] == "unavailable"
+    assert result["trial_span_s"] == pytest.approx(1.0)
+    assert span_cut_warning(1.0, script.t - 1.0) in warnings
+
+
+def test_a_window_stop_at_the_lab_end_of_the_span_is_not_a_cut():
+    script = rat(4, 5, 0)
+
+    result, warnings = run(script, window=window(1.0, script.t, reason="end_of_stream"))
+
     assert result["trial_span_s"] == pytest.approx(script.t - 1.0)
+    assert not [w for w in warnings if "stopped" in w and "before the end" in w]
 
 
-def test_the_quadrant_never_exceeds_the_span():
+def test_the_path_and_the_undetected_time_stop_at_the_window_stop():
+    script = rat(0).stay(1.0).move(TABLE.center, 1.0).vanish(2.0).stay(1.0)
+
+    cut, _warnings = run(
+        script, window=window(1.0, 3.0, reason="roi_edge", spec=V1_SPEC), gap_threshold_s=0.5
+    )
+    whole, _warnings = run(script, window=window(1.0, None, spec=V1_SPEC), gap_threshold_s=0.5)
+
+    assert cut["trial_span_s"] == pytest.approx(2.0)
+    assert cut["trial_path_length_cm"] == pytest.approx(150.0)
+    assert cut["trial_span_undetected_s"] == 0.0
+    assert whole["trial_path_length_cm"] == pytest.approx(300.0)
+    assert whole["trial_span_undetected_s"] == pytest.approx(2.1)
+
+
+def test_the_quadrant_never_exceeds_the_span_and_a_longer_answer_is_warned():
     script = rat(0, dwell_s=2.0)
 
-    result, _warnings = run(script, window=entry_at(script, 3.5), quadrant_s=10.0)
+    result, warnings = run(
+        script, window=entry_at(script, 3.5), quadrant_s=10.0, cap_quadrant_to_span=False
+    )
+
+    assert warnings == [
+        "The time in the target quadrant (10.00 s) came out longer than the trial span "
+        "(2.50 s); it was capped at the span."
+    ]
 
     assert result["target_quadrant_time_s"] == pytest.approx(2.5)
     assert result["target_quadrant_time_pct"] == pytest.approx(100.0)
@@ -1006,6 +1132,42 @@ def test_full_analysis_reports_the_barnes_metrics_with_the_report_rule():
     assert metrics["target_quadrant_time_s"] == quadrant
 
 
+def test_a_v1_window_through_the_real_roi_analyser_keeps_toca_plus_fora_equal_to_the_span():
+    """Round-1 A1: the report's ROI analyser is cut at the window STOP by
+    ``restrict_to_window``; the span must end there too, or every second after the
+    stop lands in "outside" while the rat sits in the quadrant."""
+    from zebtrack.analysis.analysis_service import AnalysisService
+    from zebtrack.settings import load_settings
+
+    # Into the quadrant (+1), then the burrow at 5 s, where the rat stays 5 s more.
+    script = rat(1, dwell_s=2.0).move(TABLE.hole_xy(0), 1.0).stay(5.0)
+    report, *_rest = AnalysisService(settings_obj=load_settings()).run_full_analysis(
+        trajectory_df=script.frame(),
+        pixelcm_x=1.0,
+        pixelcm_y=1.0,
+        video_height_px=428,
+        arena_polygon_px=TABLE.arena(),
+        rois=TABLE.rois(),
+        fps=10.0,
+        freezing_vel_threshold=1.0,
+        freezing_min_duration=1.0,
+        behavioral_config={"protocol": "barnes", "protocol_params": {"barnes": {"n_holes": 20}}},
+        # Preset v1: the window stops on the first touch of the burrow.
+        window=window(1.0, 5.0, reason="roi_edge", spec=V1_SPEC),
+    )
+
+    metrics = report["protocol_metrics"]
+    analysed = report["analise_roi"]["tempo_gasto_por_roi"]["quadrante_alvo"]["seconds"]
+    assert metrics["trial_span_s"] == pytest.approx(4.0)
+    assert metrics["target_quadrant_time_s"] == pytest.approx(analysed)
+    assert metrics["target_quadrant_time_s"] + metrics["outside_quadrant_time_s"] == (
+        pytest.approx(metrics["trial_span_s"])
+    )
+    # Without the cut the 5 s the rat spent in the burrow after the stop were "outside".
+    assert metrics["outside_quadrant_time_s"] < 1.5
+    assert span_cut_warning(4.0, script.t - 1.0) in report["validacao"]["avisos"]
+
+
 # --- the window's ceiling vs the Barnes trial ceiling (TASK-089 S6) ------------------
 
 
@@ -1016,14 +1178,14 @@ def _preset_spec(max_s: float, **arguments: Any) -> dict[str, Any]:
 
 
 SOONER_WARNING = (
-    "The analysis window stops 180 s after the start, sooner than the Barnes trial ceiling "
-    "of 240 s: a rat the window stopped watching before it entered is still reported as "
-    "censored at 240 s. Use the same ceiling in both."
+    "The analysis window stops at most 180 s after the start, but the Barnes trial ceiling "
+    "of this project is 240 s; the Barnes metrics use the shorter, 180 s, for the censoring "
+    "and the trial span."
 )
 LATER_WARNING = (
-    "The analysis window runs until 300 s after the start, past the Barnes trial ceiling of "
-    "240 s: the Barnes metrics stop at 240 s and an entry after it is censored. Use the same "
-    "ceiling in both."
+    "The analysis window stops at most 300 s after the start, but the Barnes trial ceiling "
+    "of this project is 240 s; the Barnes metrics use the shorter, 240 s, for the censoring "
+    "and the trial span."
 )
 
 
@@ -1045,17 +1207,34 @@ def test_a_window_that_stops_sooner_than_max_trial_s_is_warned():
     )
 
     assert warnings == [SOONER_WARNING]
-    assert result["entry_latency_s"] == 240.0  # still the protocol's value: said, not changed
+    # The window stopped watching at 180 s: censored there, never at 240 s.
+    assert (result["entry_latency_s"], result["entry_censored"]) == (180.0, True)
+    assert (result["encounter_latency_s"], result["encounter_censored"]) == (180.0, True)
+
+
+def test_the_effective_ceiling_bounds_the_span_of_a_long_recording():
+    script = rat(4).stay(5.0)
+
+    result, warnings = run(
+        script,
+        window=window(1.0, script.t, reason="end_of_stream", spec=_preset_spec(3.0)),
+        params={"max_trial_s": 240.0},
+    )
+
+    assert result["trial_span_s"] == pytest.approx(3.0)
+    assert result["entry_latency_s"] == 3.0
+    assert warnings[0].startswith("The analysis window stops at most 3 s after the start")
 
 
 def test_a_window_that_outlasts_max_trial_s_is_warned():
     script = rat(4, 5, 6)
 
-    _result, warnings = run(
+    result, warnings = run(
         script, window=window(1.0, script.t, reason="delay", spec=_preset_spec(300.0))
     )
 
     assert warnings == [LATER_WARNING]
+    assert result["entry_latency_s"] == 240.0
 
 
 def test_the_warning_follows_a_project_ceiling():

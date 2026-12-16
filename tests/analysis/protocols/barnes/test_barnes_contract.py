@@ -441,7 +441,8 @@ def test_layout_validation():
 
 def test_metrics_keys_start_with_the_shared_protocol_shape():
     assert c.METRICS_KEYS[:4] == ("status", "protocol", "version", "reason")
-    assert len(c.METRICS_KEYS) == len(set(c.METRICS_KEYS)) == 34
+    assert len(c.METRICS_KEYS) == len(set(c.METRICS_KEYS)) == 35
+    assert "trial_span_undetected_s" in c.METRICS_KEYS
     assert not [key for key in c.METRICS_KEYS if key.startswith("probe_")]
     assert c.METRICS_KEYS[-4:] == (
         "first_hole_offset",
@@ -474,7 +475,8 @@ def test_tidy_columns_for_twenty_holes():
     assert columns[1] == "barnes_metrics_version"
     assert columns[2] == "barnes_trial_type"
     assert columns[-11:] == tuple(f"barnes_visits_d{d:02d}" for d in range(11))
-    assert len(columns) == 28 + 11
+    assert len(columns) == 29 + 11
+    assert "barnes_trial_span_undetected_s" in columns
     assert not [column for column in columns if column.startswith("barnes_probe_")]
     for column in (
         "barnes_encounter_source",

@@ -73,6 +73,7 @@ __all__ = [
     "parse_barnes_roi_name",
     "parse_barnes_video_inputs",
     "tidy_column_source",
+    "window_ceiling_s",
 ]
 
 logger = structlog.get_logger()
@@ -441,6 +442,35 @@ def parse_barnes_params(raw: Mapping[str, Any] | None) -> tuple[BarnesParams, tu
     return BarnesParams(), tuple(warnings)
 
 
+def window_ceiling_s(spec: Any) -> float | None:
+    """The ceiling an analysis window (``WindowSpec`` JSON) puts on its STOP, in s.
+
+    A ``delay`` after ``start`` that is the STOP itself or a direct child of a
+    top-level ``first_of``: whatever else the stop waits for, it fires by then (the
+    earliest one when there are several). ``None`` when the window has no such line
+    (no window, or an edited one). One reader for the metrics (the effective
+    ceiling), the wizard (does the window follow the trial ceiling?) and the live
+    dialog (warn before Start).
+    """
+    if not isinstance(spec, Mapping):
+        return None
+    stop = spec.get("stop")
+    nodes: list[Any] = [stop]
+    if isinstance(stop, Mapping) and stop.get("kind") == "first_of":
+        children = stop.get("children")
+        nodes = list(children) if isinstance(children, list | tuple) else []
+    ceilings = [
+        float(node["seconds"])
+        for node in nodes
+        if isinstance(node, Mapping)
+        and node.get("kind") == "delay"
+        and node.get("after") == "start"
+        and isinstance(node.get("seconds"), int | float)
+        and not isinstance(node.get("seconds"), bool)
+    ]
+    return min(ceilings) if ceilings else None
+
+
 # ---------------------------------------------------------------------------
 # Per-video inputs (video_entry["protocol_inputs"]["barnes"])
 # ---------------------------------------------------------------------------
@@ -671,13 +701,16 @@ METRICS_KEYS: Final[tuple[str, ...]] = (
     "n_holes",  # int
     "t_start_s",  # float, absolute on the trajectory's timestamp clock
     "start_source",  # StartSource token
-    "encounter_latency_s",  # float; = max_trial_s when censored; <= entry_latency_s
+    "encounter_latency_s",  # float | None; = the effective ceiling when censored;
+    #                         <= entry_latency_s; None when the target visit was
+    #                         already under way at START (not measured)
     "encounter_censored",  # bool
     "encounter_source",  # EncounterSource token
     "entry_latency_s",  # float | None; = max_trial_s when censored; None for probe/unavailable
     "entry_censored",  # bool | None (None for probe/unavailable)
     "entry_source",  # EntrySource token
-    "trial_span_s",  # float: START -> entry, else START -> min(ceiling, end of recording)
+    "trial_span_s",  # float: START -> entry, else START -> min(ceiling, end of
+    #                  recording); never past the window STOP (warned when it cuts it)
     "primary_errors",  # int: decoy-hole visits before the encounter
     "total_errors",  # int: decoy-hole visits until entry (training) or trial end (probe)
     "perseverative_errors",  # int: decoy visits to a hole already visited (subset of total)
@@ -687,6 +720,8 @@ METRICS_KEYS: Final[tuple[str, ...]] = (
     "target_quadrant_time_s",  # float | None: time in quadrante_alvo over the trial span
     "target_quadrant_time_pct",  # float | None: 0-100 of the trial span
     "outside_quadrant_time_s",  # float | None: trial span - target_quadrant_time_s
+    "trial_span_undetected_s",  # float: seconds of the span with no detection (gaps
+    #                             longer than the gap threshold; counted as outside)
     "visits_by_distance",  # dict[int, int]: distance 0..n/2 -> visits (every distance present)
     "visit_sequence",  # list[dict] with VISIT_FIELDS
     "strategy",  # SearchStrategy token | None (effective: manual if overridden)
@@ -695,10 +730,13 @@ METRICS_KEYS: Final[tuple[str, ...]] = (
     "strategy_features",  # dict: errors_before_target, center_crossings,
     #                       adjacent_transition_fraction (float|None), n_transitions
     # Every trial (v2; probe only and ``probe_``-prefixed in v1). ``None`` without a
-    # first hole. An encounter taken from the entry counts as a target visit there.
+    # first hole, and ``None`` when the only "visit" is the target at an encounter
+    # taken from the entry (no hole visit was detected: not measured, warned). With
+    # detected visits, an encounter taken from the entry counts as a target visit.
     "first_hole_offset",  # int | None
     "first_hole_score",  # int | None: error_score(), the lab's "Score Erro (1 - 10)"
-    "first_error_latency_s",  # float | None (None when the first hole is the target)
+    "first_error_latency_s",  # float | None (None when the first hole is the target,
+    #                           or when its visit was already under way at START)
     "attempts_to_target",  # int | None: holes up to and incl. the 1st target hole
 )
 
@@ -740,6 +778,7 @@ _SCALAR_TIDY_COLUMNS: tuple[tuple[str, str], ...] = (
     ("barnes_target_quadrant_time_s", "target_quadrant_time_s"),
     ("barnes_target_quadrant_pct", "target_quadrant_time_pct"),
     ("barnes_outside_quadrant_time_s", "outside_quadrant_time_s"),
+    ("barnes_trial_span_undetected_s", "trial_span_undetected_s"),
     ("barnes_strategy", "strategy"),
     ("barnes_strategy_source", "strategy_source"),
     ("barnes_strategy_auto", "strategy_auto"),

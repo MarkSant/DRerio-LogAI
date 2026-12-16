@@ -163,6 +163,7 @@ DISPLAY_COLUMN_MAPPING = {
     "barnes_target_quadrant_time_s": "Barnes Target Quadrant Time (s)",
     "barnes_target_quadrant_pct": "Barnes Target Quadrant Time (%)",
     "barnes_outside_quadrant_time_s": "Barnes Outside Quadrant Time (s)",
+    "barnes_trial_span_undetected_s": "Barnes Undetected Time in the Span (s)",
     "barnes_strategy": "Barnes Strategy",
     "barnes_strategy_source": "Barnes Strategy Source",
     "barnes_strategy_auto": "Barnes Strategy (automatic)",

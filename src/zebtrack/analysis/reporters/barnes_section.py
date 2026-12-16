@@ -210,6 +210,10 @@ def _metric_rows(metrics: Mapping[str, Any]) -> list[tuple[str, str]]:
                 _("Time outside the target quadrant"),
                 _seconds(metrics.get("outside_quadrant_time_s")),
             ),
+            (
+                _("Of the trial span, time with no detection (counted as outside)"),
+                _seconds(metrics.get("trial_span_undetected_s")),
+            ),
         ]
     )
     rows.append((_("Search strategy"), _strategy_text(metrics)))

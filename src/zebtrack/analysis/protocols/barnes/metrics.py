@@ -11,17 +11,26 @@ Timing:
 
 * ``t0`` (``t_start_s``) is the window's START; without one, the first detection
   (``start_source="recording"``, warned);
-* the trial ends at ``min(window STOP or last detection, t0 + max_trial_s)``: the
+* the CEILING is ``max_trial_s``, or the window's own ceiling (the ``delay`` after
+  START its STOP waits for) when that is shorter: a rat the window stopped watching
+  is censored where the watching stopped (both values warned);
+* the trial ends at ``min(window STOP or last detection, t0 + ceiling)``: the
   visits, errors and strategy are counted up to there;
 * the entry is NEVER re-detected here: it is the window's STOP when its reason is
   ``burrow_entry`` (ADR-011, one evaluator);
 * the TRIAL SPAN (metrics v2) runs from ``t0`` to the entry, or, without a measured
-  entry, to ``min(t0 + max_trial_s, last detection)``. The trial path and the
-  quadrant times are measured over it, so target + outside quadrant = the span: the
-  lab sheet's "Distancia" and "Tempo Quadrante (Toca/Fora)";
+  entry, to ``min(t0 + ceiling, last detection)`` — and never past the window STOP:
+  the window defines what was analysed, and the report's ROI analyser was already cut
+  there. A STOP before the lab's end of the span is warned. The trial path, the
+  quadrant times and the undetected time are measured over it, so target + outside
+  quadrant = the span: the lab sheet's "Distancia" and "Tempo Quadrante (Toca/Fora)";
 * the encounter is never after the entry: without a detected visit to ``toca``
   before a measured entry, the entry is the encounter (``encounter_source="entry"``,
-  warned).
+  warned). When that entry is the ONLY hole the trial has (no visit detected at
+  all), the first-hole metrics and the strategy are not measured (warned);
+* a visit already under way at ``t0`` names the first hole, but its latency (the
+  first-error latency, or the encounter latency for the target) is not measured
+  (``None``, warned): it is never reported as 0.
 
 ``visits_by_distance`` has ``int`` keys in memory; a JSON round-trip turns them
 into ``str`` (CONTRACTS §7). Pure: no Tk, no I/O.
@@ -50,6 +59,7 @@ from zebtrack.analysis.protocols.barnes.contract import (
     max_offset,
     parse_barnes_params,
     parse_barnes_video_inputs,
+    window_ceiling_s,
 )
 from zebtrack.analysis.protocols.barnes.layout import ResolvedLayout, resolve_layout
 from zebtrack.analysis.protocols.barnes.strategy import (
@@ -79,6 +89,9 @@ __all__ = ["compute_barnes_metrics"]
 
 logger = structlog.get_logger()
 
+#: Two instants closer than this are the same instant (float noise, never a frame).
+_TIME_TOL_S: Final = 1e-6
+
 #: ``kind`` of the conditions-engine node that can end a window with
 #: ``burrow_entry`` (``BurrowEntry``, preset v2). A window whose spec has one can
 #: detect an entry, so a STOP for another reason means the entry did not happen.
@@ -100,63 +113,35 @@ def _spec_has_kind(node: Any, kind: str) -> bool:
     return False
 
 
-def _window_ceiling_s(spec: Any) -> float | None:
-    """The ceiling a window spec (JSON form) puts on its STOP, in seconds after START.
+def _effective_ceiling(context: ProtocolContext, params: BarnesParams) -> BarnesParams:
+    """``params`` with ``max_trial_s`` = the EFFECTIVE ceiling of this trial.
 
-    A ``delay`` after ``start`` that is the STOP itself or a direct child of a
-    top-level ``first_of``: whatever else the stop waits for, it fires by then.
-    ``None`` when the window has no such line (an edited window may have none).
-    """
-    if not isinstance(spec, Mapping):
-        return None
-    stop = spec.get("stop")
-    nodes: list[Any] = [stop]
-    if isinstance(stop, Mapping) and stop.get("kind") == "first_of":
-        children = stop.get("children")
-        nodes = list(children) if isinstance(children, list | tuple) else []
-    ceilings = [
-        float(node["seconds"])
-        for node in nodes
-        if isinstance(node, Mapping)
-        and node.get("kind") == "delay"
-        and node.get("after") == "start"
-        and isinstance(node.get("seconds"), int | float)
-        and not isinstance(node.get("seconds"), bool)
-    ]
-    return min(ceilings) if ceilings else None
-
-
-def _warn_ceiling_mismatch(context: ProtocolContext, params: BarnesParams) -> None:
-    """Warn when the window's own ceiling is not the Barnes trial ceiling.
-
-    ``max_trial_s`` re-applies an UNEDITED Barnes window only (the wizard); an edited
-    window, or a ceiling changed where no window is rebuilt, can disagree with it.
-    Sooner: a rat the window stopped watching is still censored at ``max_trial_s``,
-    a time nobody observed. Later: the metrics stop at ``max_trial_s`` anyway.
+    ``min(max_trial_s, the window's own ceiling)``. ``max_trial_s`` re-applies a
+    Barnes window only where the window follows it (the wizard); an edited window, or
+    a project made before the ceiling was editable, can disagree. A window that stops
+    sooner stopped WATCHING the rat there, so censoring at ``max_trial_s`` would
+    report a time nobody observed; a window that runs longer is cut at
+    ``max_trial_s``. Either way the two values and the one used are warned.
     """
     window = context.window
-    ceiling = _window_ceiling_s(window.spec) if window is not None else None
-    if ceiling is None or math.isclose(ceiling, params.max_trial_s, abs_tol=1e-6):
-        return
+    ceiling = window_ceiling_s(window.spec) if window is not None else None
+    if ceiling is None or math.isclose(ceiling, params.max_trial_s, abs_tol=_TIME_TOL_S):
+        return params
+    used = min(ceiling, params.max_trial_s)
     logger.warning(
-        "barnes.window_ceiling_mismatch", window_s=ceiling, max_trial_s=params.max_trial_s
+        "barnes.window_ceiling_mismatch",
+        window_s=ceiling,
+        max_trial_s=params.max_trial_s,
+        used_s=used,
     )
-    if ceiling < params.max_trial_s:
-        message = _(
-            "The analysis window stops {window} s after the start, sooner than the Barnes "
-            "trial ceiling of {ceiling} s: a rat the window stopped watching before it "
-            "entered is still reported as censored at {ceiling} s. Use the same ceiling in "
-            "both."
-        )
-    else:
-        message = _(
-            "The analysis window runs until {window} s after the start, past the Barnes "
-            "trial ceiling of {ceiling} s: the Barnes metrics stop at {ceiling} s and an "
-            "entry after it is censored. Use the same ceiling in both."
-        )
     context.warnings.append(
-        message.format(window=f"{ceiling:g}", ceiling=f"{params.max_trial_s:g}")
+        _(
+            "The analysis window stops at most {window} s after the start, but the Barnes "
+            "trial ceiling of this project is {ceiling} s; the Barnes metrics use the "
+            "shorter, {used} s, for the censoring and the trial span."
+        ).format(window=f"{ceiling:g}", ceiling=f"{params.max_trial_s:g}", used=f"{used:g}")
     )
+    return params.model_copy(update={"max_trial_s": used})
 
 
 def _entry(
@@ -215,8 +200,50 @@ def _quadrant_time(
         )
         return None, None, None
     span = span_end - t0
-    seconds = min(float(entry["seconds"]), span)
+    seconds = float(entry["seconds"])
+    if seconds > span + _TIME_TOL_S:
+        # The analyser counts a row's whole dt once it ends after t0, so a long
+        # tracking gap right before START can push the sum past the span.
+        logger.warning("barnes.quadrant_time_exceeds_span", seconds=seconds, span_s=span)
+        context.warnings.append(
+            _(
+                "The time in the target quadrant ({seconds:.2f} s) came out longer than "
+                "the trial span ({span:.2f} s); it was capped at the span."
+            ).format(seconds=seconds, span=span)
+        )
+        seconds = span
     return seconds, seconds / span * 100.0, span - seconds
+
+
+def _undetected_s(
+    samples: SubjectSamples, t0: float, span_end: float, gap_threshold_s: float
+) -> float:
+    """Seconds of the span ``[t0, span_end]`` with no detection of the rat.
+
+    The intervals between consecutive detections (and from ``t0`` to the first, and
+    from the last to ``span_end``) longer than the gap threshold: the rule that
+    keeps a step out of the path. They count as time OUTSIDE the target quadrant.
+    """
+    inside = samples.t_s[(samples.t_s > t0) & (samples.t_s < span_end)]
+    gaps = np.diff(np.concatenate(([t0], inside, [span_end])))
+    return float(gaps[gaps > gap_threshold_s].sum())
+
+
+def _open_at_start(all_visits: list[HoleVisit], visits: list[HoleVisit], t0: float) -> bool:
+    """Whether the trial's first visit was already under way at ``t0``.
+
+    :func:`visits_in_trial` starts such a visit AT ``t0``; its real start is earlier,
+    so no latency can be measured from it.
+    """
+    if not visits or visits[0].t_enter_s != t0:
+        return False
+    first = visits[0]
+    return any(
+        visit.roi == first.roi
+        and visit.t_enter_s < t0
+        and (visit.t_exit_s is None or visit.t_exit_s > t0)
+        for visit in all_visits
+    )
 
 
 def _visit_rows(
@@ -267,16 +294,18 @@ def _search_holes(
 
 
 def _first_hole(
-    holes: list[tuple[int, float]], t0: float, params: BarnesParams
+    holes: list[tuple[int, float]], t0: float, params: BarnesParams, *, open_at_start: bool
 ) -> tuple[int | None, int | None, float | None, int | None]:
     """``(first offset, first score, first-error latency, attempts to target)``.
 
-    Every trial (metrics v2). ``None`` everywhere when no hole was visited.
+    Every trial (metrics v2). ``None`` everywhere when no hole was visited. A first
+    visit already under way at ``t0`` keeps its hole and score, but its latency is
+    not measured (``None``, never 0).
     """
     if not holes:
         return None, None, None, None
     offset, t_enter = holes[0]
-    first_error = None if offset == 0 else t_enter - t0
+    first_error = None if offset == 0 or open_at_start else t_enter - t0
     attempts = next((order for order, hole in enumerate(holes, start=1) if hole[0] == 0), None)
     return offset, error_score(offset, params.probe_score_cap), first_error, attempts
 
@@ -339,21 +368,35 @@ def _encounter(
 
 
 def _span_end(
+    context: ProtocolContext,
     samples: SubjectSamples,
     t0: float,
     entry_t: float | None,
     trial_end: float,
     params: BarnesParams,
-) -> float:
-    """End of the trial span: the entry; else the ceiling, capped by the recording.
+) -> tuple[float, float | None]:
+    """``(end of the trial span, the lab's end when the window cut it)``.
 
-    The recording ends at its last detection, or later when the window saw more of
-    it (``trial_end``, never past the ceiling): the span is never shorter than the
-    trial the visits are counted in, so it is never empty.
+    The lab's end: the entry; else the ceiling, capped by the recording. The
+    recording ends at its last detection, or later when the window saw more of it
+    (``trial_end``, never past the ceiling): the span is never shorter than the trial
+    the visits are counted in, so it is never empty.
+
+    The window defines what was analysed (ADR-011): the report's ROI analyser was cut
+    at its STOP, so the span never runs past it. ``trial_end`` never does either, so a
+    cut span still covers the whole trial.
     """
-    if entry_t is not None:
-        return entry_t
-    return max(min(t0 + params.max_trial_s, float(samples.t_s[-1])), trial_end)
+    lab_end = (
+        entry_t
+        if entry_t is not None
+        else max(min(t0 + params.max_trial_s, float(samples.t_s[-1])), trial_end)
+    )
+    window = context.window
+    if window is not None and window.stop is not None:
+        stop_t = float(window.stop.t_s)
+        if stop_t < lab_end - _TIME_TOL_S:
+            return stop_t, lab_end
+    return lab_end, None
 
 
 def _trial_bounds(
@@ -436,6 +479,7 @@ def compute_barnes_metrics(context: ProtocolContext) -> dict[str, Any]:
         pixelcm_y=context.pixelcm_y,
         gap_threshold_s=gap_threshold_s,
     )
+    params = _effective_ceiling(context, params)
     bounds = _trial_bounds(context, samples, params)
     if bounds is None:
         context.warnings.append(
@@ -443,7 +487,6 @@ def compute_barnes_metrics(context: ProtocolContext) -> dict[str, Any]:
         )
         return _unavailable(UnavailableReason.NO_TRAJECTORY)
     t0, start_source, trial_end = bounds
-    _warn_ceiling_mismatch(context, params)
     if start_source is StartSource.RECORDING:
         context.warnings.append(
             _(
@@ -470,7 +513,28 @@ def compute_barnes_metrics(context: ProtocolContext) -> dict[str, Any]:
     if entry_source is EntrySource.WINDOW and entry_latency is not None:
         entry_t = t0 + entry_latency
     encounter_t, encounter_source = _encounter(context, visits, entry_t)
-    span_end = _span_end(samples, t0, entry_t, trial_end, params)
+    open_at_start = _open_at_start(detection.visits, visits, t0)
+    if open_at_start:
+        logger.warning("barnes.first_visit_open_at_start", roi=visits[0].roi)
+        context.warnings.append(
+            _(
+                "The rat was already in {roi} at the trial start (the visit began before "
+                "START), so the latency of that visit was not measured."
+            ).format(roi=visits[0].roi)
+        )
+    # The target already under way at START: the encounter happened, unmeasured.
+    encounter_unmeasured = open_at_start and visits[0].offset == 0
+    span_end, lab_end = _span_end(context, samples, t0, entry_t, trial_end, params)
+    if lab_end is not None:
+        logger.warning("barnes.span_cut_by_window", stop_s=span_end - t0, lab_s=lab_end - t0)
+        context.warnings.append(
+            _(
+                "The analysis window stopped {stop:.2f} s after the start, before the end of "
+                "the Barnes trial ({end:.2f} s: the burrow entry or the ceiling). The trial "
+                "span, the trial path and the quadrant times end at the window's stop, so "
+                "target + outside quadrant time is not the lab's measure."
+            ).format(stop=span_end - t0, end=lab_end - t0)
+        )
 
     visit_rows, perseverative = _visit_rows(visits, t0, encounter_t)
     primary_cutoff = encounter_t if encounter_t is not None else np.inf
@@ -504,6 +568,9 @@ def compute_barnes_metrics(context: ProtocolContext) -> dict[str, Any]:
     # The search: the holes up to and including the first target hole (all of them
     # when the target was never found).
     holes = _search_holes(visits, encounter_t, encounter_source)
+    # Only the target at an encounter taken from the entry: no hole visit was
+    # detected at all, so a "perfect run" here would be a detection failure.
+    synthetic_only = encounter_source is EncounterSource.ENTRY and len(holes) == 1
     first_target = next((i for i, hole in enumerate(holes) if hole[0] == 0), None)
     search = holes if first_target is None else holes[: first_target + 1]
     search_end = trial_end if encounter_t is None else encounter_t
@@ -522,9 +589,20 @@ def compute_barnes_metrics(context: ProtocolContext) -> dict[str, Any]:
     strategy_auto = classify_strategy(
         features, found_target=encounter_t is not None, n_visits=len(holes), params=params
     )
+    first_hole = _first_hole(holes, t0, params, open_at_start=open_at_start)
+    if synthetic_only:
+        logger.warning("barnes.no_hole_visit_detected", entry_t=entry_t)
+        context.warnings.append(
+            _(
+                "No hole visit was detected in this Barnes trial, only the burrow entry: "
+                "the first hole, its score, the first-error latency, the attempts to the "
+                "target and the automatic search strategy were not measured. Check the "
+                "hole ROIs of this video."
+            )
+        )
+        strategy_auto = None
+        first_hole = (None, None, None, None)
     strategy, strategy_source = resolve_strategy(strategy_auto, inputs.strategy_override)
-
-    first_hole = _first_hole(holes, t0, params)
 
     logger.info(
         "barnes.metrics.computed",
@@ -543,7 +621,13 @@ def compute_barnes_metrics(context: ProtocolContext) -> dict[str, Any]:
         "n_holes": params.n_holes,
         "t_start_s": t0,
         "start_source": start_source.value,
-        "encounter_latency_s": (params.max_trial_s if encounter_t is None else encounter_t - t0),
+        "encounter_latency_s": (
+            params.max_trial_s
+            if encounter_t is None
+            else None
+            if encounter_unmeasured
+            else encounter_t - t0
+        ),
         "encounter_censored": encounter_t is None,
         "encounter_source": encounter_source.value,
         "entry_latency_s": entry_latency,
@@ -553,12 +637,13 @@ def compute_barnes_metrics(context: ProtocolContext) -> dict[str, Any]:
         "primary_errors": primary_errors,
         "total_errors": total_errors,
         "perseverative_errors": perseverative_errors,
-        "primary_path_length_cm": path_to(encounter_t),
+        "primary_path_length_cm": None if encounter_unmeasured else path_to(encounter_t),
         "entry_path_length_cm": path_to(entry_t),
         "trial_path_length_cm": path_to(span_end),
         "target_quadrant_time_s": quadrant_s,
         "target_quadrant_time_pct": quadrant_pct,
         "outside_quadrant_time_s": outside_s,
+        "trial_span_undetected_s": _undetected_s(samples, t0, span_end, gap_threshold_s),
         "visits_by_distance": visits_by_distance,
         "visit_sequence": visit_rows,
         "strategy": None if strategy is None else strategy.value,
