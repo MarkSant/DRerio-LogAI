@@ -224,8 +224,9 @@ def unambiguous_video_output(
     (:func:`videos_in_folder`). A name their own rule also claims (the same stem on
     another day, or an ``experiment_id`` equal to this stem) cannot be attributed to
     either video, so it is not claimed by any: callers keep it and say so. A sharer's
-    bare ``<prefix><stem>.<ext>`` form is not counted: a multi-aquarium video always
-    writes ``_aq<N>``. The video's own entry never counts as a sharer.
+    bare ``<prefix><stem>.<ext>`` form counts only when the sharer is a single-aquarium
+    video (no ``multi_aquarium_outputs``): a multi-aquarium video always writes
+    ``_aq<N>``. The video's own entry never counts as a sharer.
     """
     ignore = CASE_INSENSITIVE_NAMES if case_insensitive is None else case_insensitive
     mine = own_video_output(
@@ -236,7 +237,7 @@ def unambiguous_video_output(
             other_path,
             case_insensitive=ignore,
             extra_stems=entry_stems(other),
-            bare_name=False,
+            bare_name=not other.get("multi_aquarium_outputs"),
         ).pattern
         for other in sharers or []
         if (other_path := str(other.get("path") or ""))

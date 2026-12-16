@@ -292,7 +292,10 @@ class TestUnambiguousVideoOutput:
         )
 
     def test_a_stem_that_extends_this_one_makes_no_name_ambiguous(self):
-        entries = [self._entry("/p/VID.mp4"), self._entry("/p/VID_aq1.mp4")]
+        entries = [
+            self._entry("/p/VID.mp4"),
+            self._entry("/p/VID_aq1.mp4", multi_aquarium_outputs={"0": {}}),
+        ]
 
         rule = unambiguous_video_output("/p/VID.mp4", entries)
 
@@ -347,3 +350,22 @@ class TestUnambiguousVideoOutput:
         assert unambiguous_video_output("/p/x/A.mp4", entries, case_insensitive=False).fullmatch(
             "3_CoordMovimento_A_aq1.parquet"
         )
+
+    def test_a_single_aquarium_namesake_also_owns_the_bare_names(self):
+        multi = self._entry("/p/Dia_1/CECT_4.mp4", multi_aquarium_outputs={"0": {}})
+        single = self._entry("/p/Dia_2/CECT_4.mp4")
+
+        rule = unambiguous_video_output(multi["path"], [multi, single])
+
+        assert rule.fullmatch("3_CoordMovimento_CECT_4.parquet") is None
+        assert rule.fullmatch("1_ProcessingArea_CECT_4.parquet") is None
+        assert rule.fullmatch("CECT_4.mp4") is None
+
+    def test_a_multi_aquarium_namesake_never_writes_the_bare_names(self):
+        multi = self._entry("/p/Dia_1/CECT_4.mp4", multi_aquarium_outputs={"0": {}})
+        other = self._entry("/p/Dia_2/CECT_4.mp4", multi_aquarium_outputs={"0": {}})
+
+        rule = unambiguous_video_output(multi["path"], [multi, other])
+
+        assert rule.fullmatch("3_CoordMovimento_CECT_4.parquet")
+        assert rule.fullmatch("3_CoordMovimento_CECT_4_aq1.parquet") is None

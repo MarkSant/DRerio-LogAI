@@ -1727,3 +1727,35 @@ class TestNoticesAreReadFromDisk:
         custom.unlink()
 
         assert manager.removal_notices == []
+
+
+class TestSingleAquariumNamesake:
+    """TASK-089 S1b re-review: a standard homonym keeps its bare-named files."""
+
+    def test_removing_the_multi_aquarium_homonym_leaves_the_standard_ones_files(self, tmp_path):
+        shared = tmp_path / "Grupo_A" / "Dia_01" / "Sujeito_1"
+        shared.mkdir(parents=True)
+        standard = [
+            shared / "3_CoordMovimento_CECT_4.parquet",
+            shared / "1_ProcessingArea_CECT_4.parquet",
+        ]
+        for path in standard:
+            path.write_bytes(b"x")
+        multi = {
+            "path": str(tmp_path / "Dia_1" / "CECT_4.mp4"),
+            "multi_aquarium_outputs": {"0": {"results_dir": str(shared), "parquet_files": {}}},
+        }
+        single = {"path": str(tmp_path / "Dia_2" / "CECT_4.mp4"), "results_dir": str(shared)}
+        manager = AssetManager()
+
+        manager.remove_video_entry(
+            str(multi["path"]),
+            multi,
+            True,
+            project_data={"batches": [{"videos": [multi, single]}]},
+            clear_zone_data_fn=lambda p: None,
+            refresh_last_zone_source_fn=lambda removed_path: None,
+        )
+
+        assert all(path.exists() for path in standard)
+        assert manager.removal_notices

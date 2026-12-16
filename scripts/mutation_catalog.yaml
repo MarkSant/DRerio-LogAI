@@ -9431,8 +9431,12 @@ _load_registry()"
         replace: "        and True"
       - id: rival-bare-name-counted
         description: "o nome sem aquario de um rival passa a tornar nomes ambiguos"
-        find: "            bare_name=False,\n"
+        find: "            bare_name=not other.get(\"multi_aquarium_outputs\"),\n"
         replace: "            bare_name=True,\n"
+      - id: standard-namesake-bare-names-ignored
+        description: "o nome sem aquario de um homonimo de aquario unico deixa de ser ambiguo"
+        find: "            bare_name=not other.get(\"multi_aquarium_outputs\"),\n"
+        replace: "            bare_name=False,\n"
       - id: rival-experiment-id-ignored
         description: "o experiment_id de um rival deixa de tornar nomes ambiguos"
         find: "            extra_stems=entry_stems(other),\n"
