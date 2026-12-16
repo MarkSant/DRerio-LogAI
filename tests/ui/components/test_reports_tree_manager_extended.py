@@ -144,10 +144,12 @@ class TestTrialNodeContextMenu:
             }
         )
         manager._assets = MagicMock()
-        manager._collect_descendant_video_paths = MagicMock(
+        manager._collect_descendant_video_paths = MagicMock(  # type: ignore[method-assign]
             return_value=["/v/GC1-2.mp4", "/v/GC1-2b.mp4"]
         )
-        manager._get_item_display_label = MagicMock(return_value="Trial 2")
+        manager._get_item_display_label = MagicMock(  # type: ignore[method-assign]
+            return_value="Trial 2"
+        )
         return manager
 
     def _right_click(self, manager, item_id):
