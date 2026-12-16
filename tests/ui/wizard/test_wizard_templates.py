@@ -1348,3 +1348,81 @@ class TestDiscoveryAppliesTrialTemplates:
 
         assert wizard_data["template_metadata"]["migration_notes"] == [NOTE_TRIAL_PATTERN_DROPPED]
         assert wizard_data["custom_regex_patterns"] == {"group_pattern": "G"}
+
+
+_LIVE_DESIGN: dict[str, Any] = {
+    "project_type": "live",
+    "experiment_days": 1,
+    "num_groups": 1,
+    "subjects_per_group": 15,
+    "group_names": ["GC"],
+}
+
+
+class TestLiveTrialsInTemplates:
+    """TASK-089 S5: a live template carries ``trials_per_day`` (schema 6 only then)."""
+
+    @pytest.fixture(autouse=True)
+    def setup(self, tmp_path: Path):
+        self.manager = TemplateManager(templates_dir=tmp_path)
+        self.tmp_path = tmp_path
+
+    def _save(self, wizard_data: dict) -> dict:
+        destination = self.tmp_path / "live.json"
+        assert self.manager.save_template("L", wizard_data, destination_path=destination)
+        return json.loads(destination.read_text(encoding="utf-8"))
+
+    def test_a_live_template_with_trials_is_v6_with_the_count_and_choices(self):
+        saved = self._save({**_LIVE_DESIGN, "trials_per_day": 3})
+
+        assert saved["schema_version"] == TEMPLATE_SCHEMA_VERSION
+        assert saved["trials_per_day"] == 3
+        assert resolve_report_aggregation(saved) == default_report_aggregation().model_copy(
+            update={"enabled": True}
+        )
+
+    @pytest.mark.parametrize("extra", [{}, {"trials_per_day": 1}])
+    def test_a_live_template_without_trials_is_schema_5_without_the_key(self, extra):
+        saved = self._save({**_LIVE_DESIGN, **extra})
+
+        assert saved["schema_version"] == NO_TRIALS_TEMPLATE_SCHEMA_VERSION
+        assert "trials_per_day" not in saved
+        assert AGGREGATION_KEY not in saved
+
+    def test_the_count_survives_a_save_and_a_load(self):
+        destination = self.tmp_path / "live.json"
+        self.manager.save_template(
+            "L", {**_LIVE_DESIGN, "trials_per_day": 4}, destination_path=destination
+        )
+
+        loaded = self.manager.load_template_from_path(destination)
+
+        assert loaded is not None and loaded["trials_per_day"] == 4
+
+
+@pytest.mark.gui
+class TestDiscoveryAppliesLiveTrialTemplates:
+    @pytest.fixture(autouse=True)
+    def setup(self, wizard_dependencies):
+        self.root = wizard_dependencies["root"]
+
+    def _apply(self, wizard_data: dict, template: dict) -> None:
+        from zebtrack.ui.wizard.discovery_step import DiscoveryStep
+
+        step = DiscoveryStep(self.root, wizard_data)
+        step.build_ui()
+        step._apply_template_data(template, "live.json")
+
+    def test_a_live_trial_template_puts_its_count_in_the_wizard_data(self):
+        wizard_data: dict = {}
+
+        self._apply(wizard_data, {"schema_version": 6, **_LIVE_DESIGN, "trials_per_day": 3})
+
+        assert wizard_data["trials_per_day"] == 3
+
+    def test_a_template_without_trials_clears_an_earlier_count(self):
+        wizard_data: dict = {"trials_per_day": 3}
+
+        self._apply(wizard_data, {"schema_version": 5, **_LIVE_DESIGN})
+
+        assert "trials_per_day" not in wizard_data

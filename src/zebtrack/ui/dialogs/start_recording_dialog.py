@@ -19,6 +19,7 @@ from tkinter import (
 )
 from typing import Any
 
+from zebtrack.core.services import live_trial, trial_policy
 from zebtrack.i18n import _
 from zebtrack.ui.background_task import run_in_background
 
@@ -61,6 +62,8 @@ class StartRecordingDialog(simpledialog.Dialog):
         self._camera_label: Label | None = None
         # Camera enumeration in flight (audit A6-04): a second click is ignored.
         self._camera_detection_pending = False
+        # Trial choice (TASK-089): only in a project that declares trials_per_day.
+        self.trial_var: StringVar | None = None
 
         super().__init__(parent, _("Start a New Recording Session"))
 
@@ -127,7 +130,36 @@ class StartRecordingDialog(simpledialog.Dialog):
                 row=3, column=2, padx=5, pady=(10, 5)
             )
 
+        self._build_trial_choice(master, row=4)
+
         return subject_menu  # Initial focus
+
+    def _automatic_trial_label(self) -> str:
+        return _("Next missing trial")
+
+    def _build_trial_choice(self, master, *, row: int) -> None:
+        """The trial dropdown, only when the project declares trials (TASK-089).
+
+        "Next missing trial" lets the coordinator suggest it; a number records that
+        trial (again, if it is already recorded).
+        """
+        planned = trial_policy.trials_per_day(self.pm.project_data)
+        if planned is None:
+            return
+        automatic = self._automatic_trial_label()
+        self.trial_var = StringVar(value=automatic)
+        Label(master, text=_("Trial:")).grid(row=row, column=0, sticky="w", padx=5, pady=5)
+        options = [automatic, *(str(trial) for trial in range(1, planned + 1))]
+        OptionMenu(master, self.trial_var, *options).grid(row=row, column=1, sticky="ew", padx=5)
+
+    def chosen_trial(self) -> int | None:
+        """The trial picked in the dropdown; ``None`` = automatic or no trials."""
+        if self.trial_var is None:
+            return None
+        picked = self.trial_var.get()
+        if picked == self._automatic_trial_label():
+            return None
+        return trial_policy.parse_trial(picked)
 
     def _format_current_camera(self) -> str:
         """Render the camera label: override (if set) or project default."""
@@ -268,3 +300,6 @@ class StartRecordingDialog(simpledialog.Dialog):
             "camera_friendly_name_override": self._camera_friendly_name_override,
             "persist_camera": persist,
         }
+        # ``trial`` only when one was picked: ``RecordingSessionCoordinator`` reads it
+        # as ``details["trial"]`` (CONTRACTS §4.1).
+        live_trial.stamp_session_trial(self.result, self.chosen_trial())

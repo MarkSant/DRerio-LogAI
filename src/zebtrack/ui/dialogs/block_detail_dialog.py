@@ -805,11 +805,24 @@ class BlockDetailDialog(Toplevel):
                 text=_("📊 View Results"),
                 command=lambda: self.view_results(subject),
             ).pack(side="right", padx=5, pady=10)
-        if not is_completed:
+        if trials_planned and trials_done:
+            # Recording a trial again is allowed (CONTRACTS §4.2): the new session
+            # replaces that trial's earlier one in the reports.
             Button(
                 row,
-                text=_("▶️ Start"),
-                command=lambda: self.start_session(subject),
+                text=_("🔁 Redo trial…"),
+                command=lambda: self._redo_trial(subject),
+            ).pack(side="right", padx=5, pady=10)
+        if not is_completed:
+            next_trial = self._next_trial_for(subject) if trials_planned else None
+            Button(
+                row,
+                text=(
+                    _("▶️ Start")
+                    if next_trial is None
+                    else _("▶️ Start Trial {trial}").format(trial=next_trial)
+                ),
+                command=lambda: self.start_session(subject, trial=next_trial),
             ).pack(side="right", padx=5, pady=10)
             Button(
                 row,
@@ -1291,11 +1304,41 @@ class BlockDetailDialog(Toplevel):
         """Subject IDs of this block, as strings ("1", "2", ...)."""
         return [str(i + 1) for i in range(self.subjects_per_group)]
 
-    def start_session(self, subject: str):
+    def _redo_trial(self, subject: str) -> None:
+        """Ask which trial of ``subject`` to record again, then start it."""
+        planned = self._trials_per_day()
+        if not planned:
+            return
+        done = sorted(self._subject_trials_done(subject))
+        trial = simpledialog.askinteger(
+            _("Redo trial"),
+            _(
+                "Which trial of Animal {subject} do you want to record again (1-{last})?\n"
+                "Recorded: {done}.\n\n"
+                "The new recording replaces that trial's earlier one in the reports; "
+                "the earlier one stays on disk."
+            ).format(
+                subject=subject,
+                last=planned,
+                done=", ".join(str(t) for t in done) or "—",
+            ),
+            parent=self,
+            minvalue=1,
+            maxvalue=planned,
+            initialvalue=done[-1] if done else 1,
+        )
+        if trial is None:
+            return
+        self.start_session(subject, trial=trial)
+
+    def start_session(self, subject: str, trial: int | None = None):
         """Start live session for subject.
 
         Args:
             subject: Subject ID to start session for
+            trial: The trial to record (TASK-089). ``None`` records the next trial
+                the subject lacks (the coordinator's suggestion); a project without
+                trials never passes one.
         """
         # Resolver ANTES do destroy: depois de fechar o diálogo ainda dá para ler
         # project_manager, mas manter a leitura aqui deixa o valor no log junto
@@ -1303,8 +1346,9 @@ class BlockDetailDialog(Toplevel):
         duration_s = resolve_session_duration(
             self._project_data(), self.day_num, self.group_name, subject
         )
-        # The trial this start would record, for the log only (see the call below).
-        next_trial = self._next_trial_for(subject)
+        # The trial this start records: the chosen one, else the next one missing.
+        # ``None`` = a project without trials, which never sends ``trial=``.
+        next_trial = trial if trial is not None else self._next_trial_for(subject)
 
         log.info(
             "block_detail.start_session",
@@ -1325,8 +1369,9 @@ class BlockDetailDialog(Toplevel):
             # Close dialog first so it doesn't block
             self.destroy()
 
-            # Start the live project session. The trial is NOT passed yet: the live start
-            # path takes no ``trial`` argument until S5 adds it together with this call.
+            # Start the live project session; ``trial=`` only when there is one, so a
+            # project without trials makes exactly the call it always made.
+            trial_kwargs: dict[str, Any] = {} if next_trial is None else {"trial": next_trial}
             success = self.session_coordinator.start_live_project_session(
                 day=self.day_num,
                 group=str(self.group_name),
@@ -1334,6 +1379,7 @@ class BlockDetailDialog(Toplevel):
                 duration_s=duration_s,
                 camera_index_override=override_index,
                 camera_friendly_name_override=override_name,
+                **trial_kwargs,
             )
 
             if not success:

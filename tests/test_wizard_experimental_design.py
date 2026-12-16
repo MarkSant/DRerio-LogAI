@@ -6,6 +6,7 @@ experimental design configuration in live projects.
 """
 
 from tkinter import IntVar
+from typing import Any
 
 import pytest
 
@@ -349,3 +350,80 @@ class TestNumericFieldEditing:
         step.groups_input._decrease()
 
         assert step.num_groups_var.get() == 1
+
+
+class TestTrialsPerDay:
+    """TASK-089 S5: "Trials per day" (1 = no trials, the default)."""
+
+    def test_the_default_is_one_trial(self, step):
+        assert step.get_data()["trials_per_day"] == 1
+
+    def test_the_count_is_offered_and_read(self, step):
+        step.trials_per_day_var.set(3)
+
+        data = step.get_data()
+
+        assert data["trials_per_day"] == 3
+        assert step.validate() == (True, "")
+
+    def test_the_count_is_clamped_to_the_maximum(self, step):
+        from zebtrack.ui.wizard.models import MAX_TRIALS_PER_DAY
+
+        assert step.trials_input is not None
+        step.trials_input._text.set("99")
+        assert step.get_data()["trials_per_day"] == MAX_TRIALS_PER_DAY
+
+    def test_the_summary_counts_every_trial(self, step):
+        step.num_groups_var.set(1)
+        step.num_days_var.set(1)
+        step.subjects_per_group_var.set(15)
+        step.trials_per_day_var.set(3)
+
+        summary = step.summary_var.get()
+        assert "45" in summary and "3" in summary
+
+    def test_one_trial_keeps_the_summary_of_before(self, step):
+        step.num_groups_var.set(2)
+        step.num_days_var.set(2)
+        step.subjects_per_group_var.set(3)
+        step.trials_per_day_var.set(1)
+
+        assert step.summary_var.get() == "📊 Total: 12 recordings (6 animals x 2 days)"
+
+    def test_set_data_restores_the_count_and_its_absence(self, step):
+        step.set_data({"trials_per_day": 4})
+        assert step.trials_per_day_var.get() == 4
+
+        step.set_data({"experiment_days": 2})
+        assert step.trials_per_day_var.get() == 1
+
+    def test_a_corrupt_count_reads_as_no_trials(self, step):
+        step.set_data({"trials_per_day": "lots"})
+        assert step.trials_per_day_var.get() == 1
+
+    def test_on_show_replays_a_template_count(self, tkinter_root):
+        wizard_data = {"project_type": "live", "trials_per_day": 3}
+        shown = ExperimentalDesignStep(tkinter_root, wizard_data)
+        shown.build_ui()
+
+        shown.on_show()
+
+        assert shown.trials_per_day_var.get() == 3
+
+
+def test_the_design_model_accepts_trials_per_day_within_its_bounds():
+    from pydantic import ValidationError
+
+    from zebtrack.ui.wizard.models import MAX_TRIALS_PER_DAY, ExperimentalDesignData
+
+    base: dict[str, Any] = {
+        "experiment_days": 1,
+        "num_groups": 1,
+        "subjects_per_group": 15,
+        "group_names": ["GC"],
+    }
+    assert ExperimentalDesignData(**base).trials_per_day == 1
+    assert ExperimentalDesignData(**base, trials_per_day=3).trials_per_day == 3
+    for invalid in (0, MAX_TRIALS_PER_DAY + 1):
+        with pytest.raises(ValidationError):
+            ExperimentalDesignData(**base, trials_per_day=invalid)

@@ -29,6 +29,7 @@ from typing import Any
 import structlog
 
 from zebtrack.analysis.aggregation_policy import AGGREGATION_KEY
+from zebtrack.core.services import trial_policy
 from zebtrack.i18n import _
 from zebtrack.ui.components.analysis_window_panel import describe_window_spec, load_window_spec
 from zebtrack.ui.terminology import term
@@ -456,11 +457,15 @@ class ConfirmationStep(WizardStep):
         subjects_per_group = self.wizard_data.get("subjects_per_group")
         group_names = self.wizard_data.get("group_names", [])
 
+        # Trials per day (TASK-089): ``None`` = no trials, and then nothing below
+        # changes.
+        trials = trial_policy.trials_per_day(self.wizard_data)
+
         if experiment_days or num_groups or subjects_per_group:
             lines.append("")
             lines.append(_("🔬 Experimental Design:"))
             if num_groups and subjects_per_group and experiment_days:
-                total_sessions = num_groups * subjects_per_group * experiment_days
+                total_sessions = num_groups * subjects_per_group * experiment_days * (trials or 1)
                 total_animals = num_groups * subjects_per_group
                 lines.append(
                     _("  • {groups} groups x {days} days x {subjects} animals/group").format(
@@ -472,6 +477,12 @@ class ConfirmationStep(WizardStep):
                 lines.append(
                     _("  • Total: {sessions} recordings ({animals} animals)").format(
                         sessions=total_sessions, animals=total_animals
+                    )
+                )
+            if trials is not None:
+                lines.append(
+                    _("  • Trials per day: {trials} (one Tentativa_N folder each)").format(
+                        trials=trials
                     )
                 )
             if group_names:

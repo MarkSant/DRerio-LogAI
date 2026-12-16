@@ -26,6 +26,7 @@ from tkinter import (
 from typing import Any
 
 from zebtrack.analysis.aggregation_policy import AGGREGATION_KEY
+from zebtrack.core.services import trial_policy
 from zebtrack.core.services.experiment_profile import (
     ANIMAL_MODEL_KEY,
     PROTOCOL_KEY,
@@ -836,6 +837,9 @@ class DiscoveryStep(WizardStep):
         # Same for the class roles (v5): the model step re-validates them by name
         # against the weight chosen there (#646).
         self.wizard_data[WIZARD_TEMPLATE_ROLES_KEY] = deepcopy(template.get(TEMPLATE_OVERRIDES_KEY))
+        # Trials per day (v6, live): a template without them clears what an earlier
+        # template left, through the one writer (TASK-089).
+        trial_policy.set_trials_per_day(self.wizard_data, trial_policy.trials_per_day(template))
         # Report aggregation (v6): a template without one clears what an earlier template
         # left, so a project without trials never inherits another project's choices.
         stored_aggregation = template.get(AGGREGATION_KEY)

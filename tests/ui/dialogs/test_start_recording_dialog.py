@@ -103,3 +103,87 @@ def test_no_provider_means_no_detection():
     assert tk_loop.pending == []
     assert opened == []
     dialog._camera_label.config.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# TASK-089 (S5): the trial of a session started from this dialog
+# ---------------------------------------------------------------------------
+
+_MODULE = "zebtrack.ui.dialogs.start_recording_dialog"
+
+
+def _trial_dialog(project_data: dict) -> Any:
+    dialog = cast(Any, StartRecordingDialog.__new__(StartRecordingDialog))
+    dialog.pm = SimpleNamespace(project_data=project_data)
+    dialog.trial_var = None
+    return dialog
+
+
+def _built_options(dialog) -> list[str]:
+    """Run the real dropdown builder with fake widgets; return the options offered."""
+    menu = MagicMock()
+    with (
+        patch(f"{_MODULE}.Label", MagicMock()),
+        patch(f"{_MODULE}.StringVar", side_effect=lambda value: SimpleNamespace(v=value)),
+        patch(f"{_MODULE}.OptionMenu", menu),
+    ):
+        dialog._build_trial_choice(MagicMock(), row=4)
+    if not menu.called:
+        return []
+    return list(menu.call_args.args[2:])
+
+
+def test_a_project_without_trials_gets_no_trial_dropdown():
+    dialog = _trial_dialog({"recording_duration_s": 300})
+
+    assert _built_options(dialog) == []
+    assert dialog.trial_var is None
+    assert dialog.chosen_trial() is None
+
+
+def test_the_trial_dropdown_offers_automatic_then_every_trial():
+    dialog = _trial_dialog({"trials_per_day": 3})
+
+    assert _built_options(dialog) == ["Next missing trial", "1", "2", "3"]
+    assert dialog.trial_var.v == "Next missing trial"
+
+
+def _applied(dialog, picked: str | None) -> dict:
+    dialog.day_var = SimpleNamespace(get=lambda: "1")
+    dialog.group_var = SimpleNamespace(get=lambda: "Controle")
+    dialog.subject_var = SimpleNamespace(get=lambda: "2")
+    dialog._persist_camera_var = None
+    dialog._camera_index_override = None
+    dialog._camera_friendly_name_override = None
+    if picked is not None:
+        dialog.trial_var = SimpleNamespace(get=lambda: picked)
+    dialog.apply()
+    return dialog.result
+
+
+def test_a_picked_trial_reaches_the_session_details():
+    dialog = _trial_dialog({"trials_per_day": 3})
+
+    result = _applied(dialog, "2")
+
+    assert result["trial"] == 2
+    assert result["cobaia"] == "2"
+
+
+def test_the_automatic_choice_leaves_the_trial_to_the_coordinator():
+    dialog = _trial_dialog({"trials_per_day": 3})
+
+    assert "trial" not in _applied(dialog, "Next missing trial")
+
+
+def test_without_trials_the_details_are_what_they_always_were():
+    dialog = _trial_dialog({})
+
+    assert _applied(dialog, None) == {
+        "day": 1,
+        "group": "Controle",
+        "cobaia": "2",
+        "camera_index_override": None,
+        "camera_friendly_name_override": None,
+        "persist_camera": False,
+    }

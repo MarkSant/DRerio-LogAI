@@ -518,3 +518,45 @@ class TestConfirmationTrials:
 
         assert template_data[AGGREGATION_KEY]["delta_last_first"] is False
         assert AGGREGATION_KEY not in step.wizard_data
+
+
+def _live_wizard_data(**extra) -> dict:
+    return {
+        "project_type": "live",
+        "experiment_days": 1,
+        "num_groups": 1,
+        "subjects_per_group": 15,
+        "group_names": ["GC"],
+        **extra,
+    }
+
+
+@pytest.mark.gui
+class TestConfirmationLiveTrials:
+    """TASK-089 S5: a live project's trials per day in the summary and the choices."""
+
+    def test_a_live_project_with_trials_shows_them_and_the_aggregation(
+        self, tkinter_root, tmp_path
+    ):
+        step = _confirmation(tkinter_root, _live_wizard_data(trials_per_day=3), tmp_path)
+
+        assert "Trials per day: 3" in step.summary_text
+        assert "Total: 45 recordings (15 animals)" in step.summary_text
+        assert "Report aggregation" in step.summary_text
+        assert step.aggregation_frame is not None
+        assert step.aggregation_frame.winfo_manager() == "pack"
+        stored = step.get_data()[AGGREGATION_KEY]
+        assert resolve_report_aggregation({AGGREGATION_KEY: stored}) == default_report_aggregation()
+
+    @pytest.mark.parametrize("extra", [{}, {"trials_per_day": 1}])
+    def test_a_live_project_without_trials_summarises_as_before(
+        self, tkinter_root, tmp_path, extra
+    ):
+        step = _confirmation(tkinter_root, _live_wizard_data(**extra), tmp_path)
+
+        assert "Trials per day" not in step.summary_text
+        assert "Total: 15 recordings (15 animals)" in step.summary_text
+        assert "Report aggregation" not in step.summary_text
+        assert step.aggregation_frame is not None
+        assert step.aggregation_frame.winfo_manager() == ""
+        assert AGGREGATION_KEY not in step.get_data()

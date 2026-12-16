@@ -2831,3 +2831,73 @@ class TestPersistReportAggregation(unittest.TestCase):
         cast(Mock, service.project_manager).project_data = None
 
         assert service._persist_report_aggregation({AGGREGATION_KEY: {}}) is False
+
+
+class TestPersistTrialsPerDay:
+    """TASK-089 S5: the live wizard's trials per day reach the project (only above one)."""
+
+    @staticmethod
+    def _live_pm(tmp_path):
+        from zebtrack.core.project.project_manager import ProjectManager
+
+        pm = ProjectManager(settings_obj=None)
+        pm.create_new_project(
+            tmp_path / "live", "live", group_names=["GC"], experiment_days=1, subjects_per_group=2
+        )
+        return pm
+
+    @staticmethod
+    def _reload(pm):
+        from zebtrack.core.project.project_manager import ProjectManager
+
+        reloaded = ProjectManager(settings_obj=None)
+        reloaded.load_project(pm.project_path)
+        return reloaded.project_data
+
+    def test_a_live_project_with_trials_stores_the_count_before_the_choices(self, tmp_path):
+        pm = self._live_pm(tmp_path)
+
+        _service(pm)._persist_project_data(
+            {
+                "project_type": "live",
+                "trials_per_day": 3,
+                AGGREGATION_KEY: {"per_animal_statistic": "best"},
+            }
+        )
+
+        stored = self._reload(pm)
+        assert stored["trials_per_day"] == 3
+        # Kept only because the count was stored first: the choices need trials.
+        assert stored[AGGREGATION_KEY]["per_animal_statistic"] == "best"
+
+    @pytest.mark.parametrize("count", [1, None])
+    def test_a_live_project_without_trials_gets_no_key(self, tmp_path, count):
+        pm = self._live_pm(tmp_path)
+        before = (Path(pm.project_path) / "project_config.json").read_bytes()
+        kwargs: dict = {"project_type": "live", AGGREGATION_KEY: {"ci_level": 0.9}}
+        if count is not None:
+            kwargs["trials_per_day"] = count
+
+        _service(pm)._persist_project_data(kwargs)
+
+        # Nothing was saved (compared before reloading: opening a project rewrites it).
+        assert (Path(pm.project_path) / "project_config.json").read_bytes() == before
+        stored = self._reload(pm)
+        assert "trials_per_day" not in stored and AGGREGATION_KEY not in stored
+
+    def test_a_pre_recorded_project_never_takes_a_live_count(self, tmp_path):
+        pm = _real_pm(tmp_path)
+
+        wrote = _service(pm)._persist_trials_per_day(
+            {"project_type": "pre-recorded", "trials_per_day": 3}
+        )
+
+        assert wrote is False and "trials_per_day" not in pm.project_data
+
+    def test_the_same_count_again_is_not_a_change(self, tmp_path):
+        pm = self._live_pm(tmp_path)
+        service = _service(pm)
+        kwargs = {"project_type": "live", "trials_per_day": 2}
+
+        assert service._persist_trials_per_day(kwargs) is True
+        assert service._persist_trials_per_day(kwargs) is False

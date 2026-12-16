@@ -1111,8 +1111,29 @@ class ProjectWorkflowService:
         set_report_aggregation(project_data, resolve_report_aggregation({AGGREGATION_KEY: raw}))
         return project_data.get(AGGREGATION_KEY) != before
 
+    def _persist_trials_per_day(self, kwargs: dict[str, Any]) -> bool:
+        """Store the live wizard's trials per day; True when it wrote (TASK-089, S5).
+
+        Only a LIVE project with more than one trial gets the key, through
+        ``trial_policy.set_trials_per_day``: a project without trials stays
+        byte-identical. It runs BEFORE the report aggregation, which is kept only
+        for a project that declares trials.
+        """
+        project_data = self.project_manager.project_data
+        # ``project_type`` was normalised to "live" / "pre-recorded" by the wizard-data
+        # preparation before this runs.
+        if not isinstance(project_data, dict) or kwargs.get("project_type") != "live":
+            return False
+        count = trial_policy.trials_per_day(kwargs)
+        if count is None or trial_policy.trials_per_day(project_data) == count:
+            return False
+        trial_policy.set_trials_per_day(project_data, count)
+        return True
+
     def _persist_project_data(self, kwargs: dict[str, Any]) -> None:
         project_updated = False
+        if self._persist_trials_per_day(kwargs):
+            project_updated = True
         # Until 8.0 the det/seg choice went only to _wizard_metadata and a
         # reopened project silently used the GLOBAL method (AUDIT §1).
         model_selection = self._wizard_model_selection(kwargs)
