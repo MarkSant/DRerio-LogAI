@@ -26,6 +26,7 @@ from zebtrack.core.services.experiment_profile import (
     ProtocolId,
     resolve_experiment_profile,
 )
+from zebtrack.core.services.trial_policy import SUPERSEDED_COLUMN, TRIAL_COLUMN
 
 if TYPE_CHECKING:
     from zebtrack.analysis.protocols.base import ProtocolSpec
@@ -171,6 +172,9 @@ DISPLAY_COLUMN_MAPPING = {
     "aquarium_id": "Aquarium",
     "subject": "Subject",
     "day": "Day",
+    # Trials projects only (TASK-089, CONTRACTS §5.1). Exported headers stay English.
+    TRIAL_COLUMN: "Trial",
+    SUPERSEDED_COLUMN: "Superseded by",
 }
 
 #: Word-report display names an animal model words differently from

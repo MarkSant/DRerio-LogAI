@@ -66,6 +66,23 @@ zebrafish-em-aquário. Plano e contratos em `docs/tasks/v8.1/barnes/`; decisão 
   `Grupo_X/Dia_YY/Sujeito_ZZ/Tentativa_N/` (pré-gravado e multi-aquário, paralelo, sequencial e
   lote) e uma célula só conta como concluída com todas as tentativas. Projeto sem tentativas:
   nada muda.
+- **Tentativa no assistente** (TASK-089, S2): padrão "Tentativa" ao lado de grupo/dia/sujeito
+  (ex.: `-(\d+)\.\w+$` para `GC1-2.mp4`, procurado no caminho completo), com prévia por arquivo
+  calculada pelo mesmo enriquecimento que o projeto grava, aviso dos vídeos que o padrão não
+  reconheceu (caem na tentativa 1), das células com mais de um vídeo e de um padrão sem âncora
+  que parece ler os dígitos do dia/sujeito. Na confirmação, com tentativas, a escolha dos níveis
+  estatísticos do relatório (tudo ligado por padrão). Templates schema 6 guardam o padrão e a
+  escolha; um template sem tentativas continua salvo como hoje (schema 5).
+- **Relatórios por tentativa** (TASK-089, S3): com tentativas, o relatório unificado ganha a
+  coluna `trial` e as abas (e seções no Word) `animal_day` (resumo das tentativas por animal e
+  dia: média/mediana/melhor/1ª/última, Δ última−1ª, latências no teto), `group_day_trial` (média,
+  DP, EPM, mediana, IQR, mín, máx, IC, n), `group_day` (a partir das médias por animal),
+  `learning_curve` (D1-T1, D1-T2…, com figura) e `wide_by_animal` (o layout da planilha do lab).
+  n é sempre o número de animais distintos (`01`, `1` e `1.0` são um animal); `Descriptive
+  Stats` e as tabelas por grupo do Word também contam animais. Dois vídeos na mesma tentativa:
+  vale o mais recente (horário da sessão ao vivo, senão data do arquivo), por aquário e só entre
+  vídeos com dados; o anterior fica na aba `Data` marcado em `superseded_by`, citado nas notas e
+  num aviso.
 - `scripts/barnes_validation.py` (TASK-089, S7): `import-wide` lê a planilha larga do
   laboratório (um animal por linha, blocos Dia × Treino) para o formato longo; `--censor-at`
   aplica o mesmo teto às latências e à janela da análise; `calibrate --split-by subject
@@ -84,7 +101,15 @@ zebrafish-em-aquário. Plano e contratos em `docs/tasks/v8.1/barnes/`; decisão 
   o número do dia; um rótulo que não é número fica como foi escrito. Um dia ausente sai como
   célula vazia no `.xlsx`/`.csv` (antes, "N/A").
 - pt_BR: a métrica Barnes "Attempts to target" passa a se chamar "Buracos até o alvo" (era
-  "Tentativas até o alvo", que colidiria com a dimensão Tentativa).
+  "Tentativas até o alvo", que colidiria com a dimensão Tentativa), e o app diz "tentativa" (não
+  mais "ensaio") em toda a interface e nos relatórios Barnes.
+- **O relatório de cada aquário leva o vídeo e o aquário no nome**:
+  `4_Relatorio_<vídeo>_aq<N>_<grupo>_<sujeito>_Dia<d>[_Tentativa<t>]` (antes
+  `4_Relatorio_<grupo>_<sujeito>_Dia<N>`, que dois vídeos — ou dois aquários do mesmo vídeo com o
+  mesmo desenho — sobrescreviam). Projetos já processados mantêm os arquivos antigos; a árvore
+  de relatórios e as ações reconhecem os dois nomes.
+- Um vídeo registrado sem sumário nem trajetória agora é nomeado num aviso ao gerar o relatório
+  unificado (antes, só no log).
 
 ### Fixed
 
@@ -116,6 +141,14 @@ zebrafish-em-aquário. Plano e contratos em `docs/tasks/v8.1/barnes/`; decisão 
   casada pelo nome exato, e um aquário cuja pasta guarda resultados de outro vídeo é recusado
   antes de gravar, com a explicação no resumo do processamento. Reprocessar o próprio vídeo (mesmo
   trocando os sujeitos entre aquários) continua permitido.
+- **Excluir um vídeo ou reatribuir sujeitos não apaga nem move arquivos de outro vídeo**
+  (TASK-089, S1b). Numa pasta de aquário compartilhada, a exclusão apaga só os arquivos do vídeo
+  (regra única em `core/services/aquarium_folder_ownership.py`), e a pasta só some se ficar
+  vazia; a reatribuição recusa mover para uma pasta com resultados de outro vídeo ou por cima de
+  um arquivo de mesmo nome, e desfaz uma cópia que falhou no meio (arquivo aberto no Word ou no
+  OneDrive) em vez de deixar os arquivos divididos. Um arquivo que não dá para atribuir com
+  certeza (vídeos de mesmo nome, relatórios antigos sem o nome do vídeo) nunca é apagado: fica e
+  é listado num aviso. Pastas de um vídeo só continuam sendo apagadas inteiras.
 - **Iniciar com o Python errado diz qual é o problema, em vez de "A fatal error occurred".**
   A configuração "ZebTrack: Run App" do VS Code usava o interpretador selecionado — o Python
   3.14 do sistema, fora do `>=3.12,<3.14` do `pyproject.toml` e sem `shapely`/`punq` — e a

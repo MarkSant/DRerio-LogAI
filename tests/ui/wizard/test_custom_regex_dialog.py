@@ -20,15 +20,21 @@ import pytest
 
 from zebtrack.ui.wizard import custom_regex_dialog as regex_module
 from zebtrack.ui.wizard.custom_regex_dialog import (
+    TRIAL_PATTERN_EXAMPLE,
     CustomRegexDialog,
     compile_patterns,
     evaluate_path,
     match_path_rows,
+    trial_pattern_hint,
 )
 
 GROUP = r"(Controle|Tratamento)"
 DAY = r"Dia[_ ](\d+)"
 SUBJECT = r"CECT_(\d+)"
+TRIAL = TRIAL_PATTERN_EXAMPLE  # -(\d+)\.\w+$ : the lab's GC1-2.mp4
+LAB_VIDEOS = [
+    f"C:/lab/VideosGC-Dia1/GC{animal}-{trial}.mp4" for animal in (1, 2) for trial in (1, 2, 3)
+]
 
 
 def _compile(**patterns: str) -> tuple[dict[str, re.Pattern[str]], dict[str, str]]:
@@ -63,7 +69,13 @@ class TestMatchPathRows:
         rows = match_path_rows("controle_cect_4_d3.mp4", compiled, errors)
 
         assert rows == [
-            {"path": "controle_cect_4_d3.mp4", "group": "controle", "day": "3", "subject": "4"}
+            {
+                "path": "controle_cect_4_d3.mp4",
+                "group": "controle",
+                "day": "3",
+                "subject": "4",
+                "trial": "-",
+            }
         ]
 
     def test_every_match_of_a_multi_subject_name_is_a_row_whatever_its_case(self):
@@ -84,6 +96,7 @@ class TestMatchPathRows:
                 "group": "Controle",
                 "day": "2",
                 "subject": "4",
+                "trial": "-",
             }
         ]
 
@@ -100,7 +113,9 @@ class TestMatchPathRows:
 
         rows = match_path_rows("video.mp4", compiled, errors)
 
-        assert rows == [{"path": "video.mp4", "group": "-", "day": "-", "subject": "-"}]
+        assert rows == [
+            {"path": "video.mp4", "group": "-", "day": "-", "subject": "-", "trial": "-"}
+        ]
 
     def test_a_pattern_that_is_not_defined_shows_a_dash(self):
         compiled, errors = _compile(subject=SUBJECT)
@@ -127,8 +142,15 @@ class TestMatchPathRows:
                 "group": "1",
                 "day": "1",
                 "subject": "1",
+                "trial": "-",
             },
-            {"path": "  └─ (match 2)", "group": "2", "day": "1", "subject": "2"},
+            {
+                "path": "  └─ (match 2)",
+                "group": "2",
+                "day": "1",
+                "subject": "2",
+                "trial": "-",
+            },
         ]
 
     def test_a_field_with_fewer_matches_is_padded_with_dashes(self):
@@ -169,7 +191,7 @@ class TestEvaluatePath:
         compiled, errors = compile_patterns(patterns)
         return evaluate_path(
             path,
-            {"group": "", "day": "", "subject": "", **patterns},
+            {"group": "", "day": "", "subject": "", "trial": "", **patterns},
             compiled,
             errors,
         )
@@ -181,6 +203,7 @@ class TestEvaluatePath:
             "group": "✓ Group: 'Controle'",
             "day": "✓ Day: '2'",
             "subject": "✓ Subject: '4'",
+            "trial": "○ Trial: pattern not defined",
             "summary": "",
         }
 
@@ -647,3 +670,205 @@ class TestGeometry:
         assert dialog.group_pattern_entry.get() == GROUP
         assert dialog.test_path_entry.get() == "a/Controle_CECT_4_Dia_2.mp4"
         assert _buttons(dialog, "Test")
+
+
+# --------------------------------------------------------------------------
+# The trial pattern (TASK-089, S2)
+# --------------------------------------------------------------------------
+
+
+class TestTrialPatternFunctions:
+    def test_the_example_is_anchored_on_the_extension(self):
+        # The pattern is searched on the whole path: `-(\d+)$` never matches a `.mp4` path.
+        assert TRIAL_PATTERN_EXAMPLE == r"-(\d+)\.\w+$"
+
+    def test_a_trial_pattern_is_compiled_and_an_invalid_one_is_reported_under_trial(self):
+        compiled, errors = compile_patterns({"trial": TRIAL, "group": "("})
+
+        assert list(compiled) == ["trial"]
+        assert list(errors) == ["group"]
+
+    def test_the_trial_is_extracted_from_the_lab_name_and_shown_in_its_own_column(self):
+        compiled, errors = _compile(group=r"(GC)", subject=r"GC(\d+)-", trial=TRIAL)
+
+        rows = match_path_rows("C:/lab/VideosGC-Dia1/GC2-3.mp4", compiled, errors)
+
+        assert (rows[0]["group"], rows[0]["subject"], rows[0]["trial"]) == ("GC", "2", "3")
+
+    def test_an_undefined_trial_pattern_shows_a_dash(self):
+        compiled, errors = _compile(group=r"(GC)")
+
+        rows = match_path_rows("C:/lab/VideosGC-Dia1/GC2-3.mp4", compiled, errors)
+
+        assert rows[0]["trial"] == "-"
+
+    def test_an_invalid_trial_pattern_shows_error_in_the_trial_column_only(self):
+        compiled, errors = _compile(group=r"(GC)", trial="-(")
+
+        rows = match_path_rows("GC2-3.mp4", compiled, errors)
+
+        assert (rows[0]["group"], rows[0]["trial"]) == ("GC", "Error")
+
+    def test_the_test_panel_reports_the_trial_found(self):
+        compiled, errors = compile_patterns({"trial": TRIAL})
+
+        result = evaluate_path("GC2-3.mp4", {"trial": TRIAL}, compiled, errors)
+
+        assert result["trial"] == "✓ Trial: '3'"
+
+    def test_the_test_panel_says_when_the_trial_pattern_finds_nothing(self):
+        compiled, errors = compile_patterns({"trial": r"-(\d+)$"})
+
+        result = evaluate_path("GC2-3.mp4", {"trial": r"-(\d+)$"}, compiled, errors)
+
+        assert result["trial"] == "✗ Trial: no match"
+
+
+class TestTrialPatternHint:
+    def test_a_blank_pattern_says_nothing(self):
+        assert trial_pattern_hint("   ", None, LAB_VIDEOS) == ""
+
+    def test_an_invalid_pattern_shows_its_error(self):
+        assert trial_pattern_hint("-(", "missing ), unterminated subpattern", LAB_VIDEOS) == (
+            "✗ Invalid regex - missing ), unterminated subpattern"
+        )
+
+    def test_a_valid_pattern_with_no_videos_to_check_says_nothing(self):
+        assert trial_pattern_hint(TRIAL, None, []) == ""
+
+    def test_a_pattern_that_finds_a_trial_in_every_video_says_so(self):
+        assert trial_pattern_hint(TRIAL, None, LAB_VIDEOS) == "✓ Found a trial in all 6 video(s)."
+
+    def test_the_end_anchored_pattern_matches_nothing_and_the_hint_explains_why(self):
+        hint = trial_pattern_hint(r"-(\d+)$", None, LAB_VIDEOS)
+
+        assert hint.startswith("✗ No video matches. The pattern is searched on the whole path")
+        assert hint.endswith(TRIAL_PATTERN_EXAMPLE)
+
+    def test_a_partial_match_counts_the_videos_and_warns_about_the_rest(self):
+        samples = [*LAB_VIDEOS, "C:/lab/VideosGC-Dia1/GC3.mp4"]
+
+        assert trial_pattern_hint(TRIAL, None, samples) == (
+            "⚠ Found a trial in 6 of 7 video(s); the others count as trial 1."
+        )
+
+
+def _trial_rows(dialog: CustomRegexDialog) -> list[tuple[str, str]]:
+    tree = dialog.preview_tree
+    return [(str(tree.set(i, "path")), str(tree.set(i, "trial"))) for i in tree.get_children()]
+
+
+@pytest.mark.gui
+class TestTrialPatternField:
+    def test_a_stored_trial_pattern_fills_the_entry(self, tkinter_root):
+        dialog = _build(tkinter_root, {"group_pattern": GROUP, "trial_pattern": TRIAL})
+
+        assert dialog.trial_pattern_entry.get() == TRIAL
+
+    def test_a_stored_trial_pattern_that_is_not_a_regex_reads_as_blank(self, tkinter_root):
+        dialog = _build(tkinter_root, {"trial_pattern": "-("})
+
+        assert dialog.trial_pattern_entry.get() == ""
+
+    def test_without_a_trial_pattern_the_entry_is_empty_and_the_hint_is_silent(self, tkinter_root):
+        dialog = _build(tkinter_root, {"group_pattern": GROUP}, LAB_VIDEOS)
+        dialog._refresh_live_previews()
+
+        assert dialog.trial_pattern_entry.get() == ""
+        assert dialog._trial_hint_var.get() == ""
+
+    def test_the_preview_tree_gets_a_trial_column_filled_per_file(self, tkinter_root):
+        dialog = _build(tkinter_root, {"trial_pattern": TRIAL}, LAB_VIDEOS[:3])
+
+        dialog._refresh_live_previews()
+
+        assert [trial for _path, trial in _trial_rows(dialog)] == ["1", "2", "3"]
+
+    def test_typing_a_trial_pattern_updates_preview_and_hint(self, tkinter_root):
+        dialog = _build(tkinter_root, None, LAB_VIDEOS)
+        dialog._refresh_live_previews()
+        assert {trial for _p, trial in _trial_rows(dialog)} == {"-"}
+
+        _type(dialog.trial_pattern_entry, TRIAL)
+        dialog._refresh_live_previews()
+
+        assert {trial for _p, trial in _trial_rows(dialog)} == {"1", "2", "3"}
+        assert dialog._trial_hint_var.get() == "✓ Found a trial in all 6 video(s)."
+
+    def test_the_end_anchored_pattern_shows_the_hint_instead_of_silently_matching_nothing(
+        self, tkinter_root
+    ):
+        dialog = _build(tkinter_root, {"trial_pattern": r"-(\d+)$"}, LAB_VIDEOS)
+
+        dialog._refresh_live_previews()
+
+        assert dialog._trial_hint_var.get().startswith("✗ No video matches.")
+
+    def test_an_invalid_trial_pattern_shows_error_in_the_hint_as_it_is_typed(self, tkinter_root):
+        dialog = _build(tkinter_root, None, LAB_VIDEOS)
+
+        _type(dialog.trial_pattern_entry, "-(")
+        dialog._refresh_live_previews()
+
+        assert dialog._trial_hint_var.get().startswith("✗ Invalid regex - ")
+        assert {trial for _p, trial in _trial_rows(dialog)} == {"Error"}
+
+    def test_the_fifth_example_fills_the_trial_entry_only(self, tkinter_root):
+        dialog = _build(tkinter_root)
+
+        _buttons(dialog, "Use")[4].invoke()
+
+        assert dialog.trial_pattern_entry.get() == TRIAL
+        assert dialog.group_pattern_entry.get() == ""
+        assert dialog.day_pattern_entry.get() == ""
+        assert dialog.subject_pattern_entry.get() == ""
+
+    def test_clear_all_empties_the_trial_pattern(self, tkinter_root):
+        dialog = _build(tkinter_root, {"trial_pattern": TRIAL})
+
+        _buttons(dialog, "Clear All")[0].invoke()
+
+        assert dialog.trial_pattern_entry.get() == ""
+
+    def test_the_test_panel_has_a_trial_slot(self, tkinter_root):
+        dialog = _build(tkinter_root, {"trial_pattern": TRIAL})
+        _type(dialog.test_path_entry, "GC1-2.mp4")
+
+        dialog._refresh_live_previews()
+
+        assert dialog._test_result_vars["trial"].get() == "✓ Trial: '2'"
+
+    def test_ok_returns_the_trial_pattern_trimmed_next_to_the_other_three(self, tkinter_root):
+        dialog = _build(tkinter_root)
+        _type(dialog.group_pattern_entry, GROUP)
+        _type(dialog.trial_pattern_entry, f"  {TRIAL}  ")
+
+        _buttons(dialog, "Save")[0].invoke()
+
+        assert dialog.get_result() == {
+            "group_pattern": GROUP,
+            "day_pattern": None,
+            "subject_pattern": None,
+            "trial_pattern": TRIAL,
+        }
+
+    def test_ok_without_a_trial_pattern_returns_no_trial_key_at_all(self, tkinter_root):
+        dialog = _build(tkinter_root, {"trial_pattern": TRIAL})
+        _type(dialog.group_pattern_entry, GROUP)
+        _type(dialog.trial_pattern_entry, "   ")
+
+        _buttons(dialog, "Save")[0].invoke()
+
+        result = dialog.get_result()
+        assert result == {"group_pattern": GROUP, "day_pattern": None, "subject_pattern": None}
+        assert "trial_pattern" not in result
+
+    def test_an_invalid_trial_pattern_blocks_saving_and_names_the_field(self, tkinter_root, boxes):
+        dialog = _build(tkinter_root)
+        _type(dialog.trial_pattern_entry, "-(")
+
+        _buttons(dialog, "Save")[0].invoke()
+
+        assert dialog.winfo_exists()
+        assert dialog.get_result() is None
+        assert boxes.errors[0][1].startswith("Invalid Trial pattern:\n-(\n\nError: ")

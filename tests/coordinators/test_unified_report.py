@@ -1747,3 +1747,503 @@ class TestBarnesUnifiedReportWithAnUndatedVideo:
             if c.args[0] == UIEvents.UI_SHOW_ERROR
         ]
         assert errors == []
+
+
+# =============================================================================
+# TESTS: trials (TASK-089 S3, CONTRACTS §5.1 / §5.4)
+# =============================================================================
+
+TRIAL_PROJECT = {
+    "_wizard_metadata": {"custom_regex_patterns": {"trial_pattern": r"-(\d+)\.\w+$"}},
+}
+ALL_LEVELS = ("raw", "per_animal_day", "group_day_trial", "group_day", "learning_curve", "wide")
+LEVEL_SHEETS = ["animal_day", "group_day_trial", "group_day", "learning_curve", "wide_by_animal"]
+
+
+def _trial_project(coordinator, tmp_path: Path, *, trials: bool, aggregation=None) -> list[str]:
+    """Two groups x three animals x three trials of day 1, summaries on disk.
+
+    ``total_distance_cm`` = 10 * animal + trial, so each CTRL animal averages
+    10 * animal + 2 over its trials (12, 22, 32): mean 22, n = 3 animals.
+    """
+    entries: dict[str, dict[str, Any]] = {}
+    for group in ("CTRL", "CBD"):
+        for animal in (1, 2, 3):
+            for trial in (1, 2, 3):
+                stem = f"{group}{animal}-{trial}"
+                folder = tmp_path / stem
+                folder.mkdir()
+                summary = folder / f"{stem}_summary.parquet"
+                latency = 60.0 if trial == 1 else 30.0
+                pd.DataFrame(
+                    {
+                        "day": [1],
+                        "group": [group],
+                        "subject": [animal],
+                        "experiment_id": [stem],
+                        "total_distance_cm": [10.0 * animal + trial],
+                        "latency_to_Meio_s": [latency],
+                        "latency_censored_Meio": [latency == 60.0],
+                        "group_id": [group],
+                    }
+                ).to_parquet(summary, index=False)
+                metadata: dict[str, Any] = {"group": group, "day": 1, "subject": animal}
+                if trials:
+                    metadata["trial"] = trial
+                path = str(tmp_path / f"{stem}.mp4")
+                entries[path] = {
+                    "path": path,
+                    "experiment_id": stem,
+                    "metadata": metadata,
+                    "parquet_files": {"summary": str(summary)},
+                }
+    project: dict[str, Any] = dict(TRIAL_PROJECT) if trials else {}
+    if aggregation is not None:
+        project["report_aggregation"] = aggregation
+    pm = coordinator.project_manager
+    pm.project_data = project
+    pm.find_video_entry = Mock(side_effect=lambda path=None, **_kw: entries.get(path))
+    pm.get_metadata_for_experiment = Mock(
+        side_effect=lambda exp_id, video_path=None: {
+            k: v for k, v in entries[video_path]["metadata"].items() if k != "trial"
+        }
+    )
+    pm.get_multi_aquarium_zone_data = Mock(return_value=None)
+    pm.get_zone_data = Mock(return_value=None)
+    return list(entries)
+
+
+def _report_files(coordinator, scope: str = "total") -> dict[str, Path]:
+    folder = coordinator.project_manager.project_path / "unified_reports" / scope
+    return {
+        p.suffix: p for p in folder.iterdir() if p.suffix in {".xlsx", ".csv", ".parquet", ".docx"}
+    }
+
+
+def test_trials_unified_report_end_to_end(coordinator, tmp_path) -> None:
+    """2 groups x 3 animals x 3 trials: the trial column, every level, n = animals."""
+    from docx import Document
+
+    paths = _trial_project(coordinator, tmp_path, trials=True)
+    coordinator.generate_unified_report(paths)
+    files = _report_files(coordinator)
+
+    workbook = pd.read_excel(files[".xlsx"], sheet_name=None)
+    assert list(workbook) == ["Data", "Descriptive Stats", "Notes", *LEVEL_SHEETS]
+
+    data = workbook["Data"]
+    assert list(data.columns[:5]) == ["Group", "Subject", "Day", "Trial", "Experiment ID"]
+    assert sorted(data["Trial"]) == [1] * 6 + [2] * 6 + [3] * 6
+    assert list(pd.read_csv(files[".csv"]).columns[:5]) == list(data.columns[:5])
+    parquet = pd.read_parquet(files[".parquet"])
+    assert list(parquet.columns[:4]) == ["group_id", "subject", "day", "trial"]
+
+    # The pre-existing sheet now counts animals: 3 per group, never 9 trials.
+    stats = workbook["Descriptive Stats"]
+    assert "trial_mean" not in stats.columns
+    assert list(stats["total_distance_cm_count"]) == [3, 3]
+    assert list(stats["total_distance_cm_mean"]) == pytest.approx([22.0, 22.0])
+
+    group_day = workbook["group_day"]
+    assert list(group_day["n_animals"]) == [3, 3]
+    assert list(group_day["total_distance_cm_mean"]) == pytest.approx([22.0, 22.0])
+    assert list(group_day["total_distance_cm_sd"]) == pytest.approx([10.0, 10.0])
+    assert list(group_day["latency_to_Meio_s_n_censored"]) == [3, 3]
+
+    by_trial = workbook["group_day_trial"]
+    assert len(by_trial) == 6 and set(by_trial["n_animals"]) == {3}
+    wide = workbook["wide_by_animal"]
+    assert len(wide) == 6
+    assert "total_distance_cm_D1_T3" in wide.columns
+
+    notes = workbook["Notes"]
+    assert set(notes["scope"]) == {"aggregation"}
+    assert "group_day" in set(notes["subject"])
+
+    headings = [p.text for p in Document(str(files[".docx"])).paragraphs]
+    assert "Trials: aggregation levels" in headings
+
+
+def test_trials_partial_report_honours_the_chosen_levels(coordinator, tmp_path) -> None:
+    only_group_day = {level: level == "group_day" for level in ALL_LEVELS}
+    paths = _trial_project(
+        coordinator, tmp_path, trials=True, aggregation={"levels": only_group_day}
+    )
+    coordinator.generate_unified_report(paths[:9], report_scope="selected")
+    workbook = pd.read_excel(_report_files(coordinator, "selecionados")[".xlsx"], sheet_name=None)
+    assert list(workbook) == ["Data", "Descriptive Stats", "Notes", "group_day"]
+    group_day = workbook["group_day"]
+    assert list(group_day["group_id"]) == ["CTRL"]
+    assert list(group_day["n_animals"]) == [3]
+
+
+def test_without_trials_nothing_of_the_trials_appears(coordinator, tmp_path) -> None:
+    """The same videos in a project without trials: today's report, untouched."""
+    paths = _trial_project(coordinator, tmp_path, trials=False)
+    coordinator.generate_unified_report(paths)
+    files = _report_files(coordinator)
+    workbook = pd.read_excel(files[".xlsx"], sheet_name=None)
+    assert list(workbook) == ["Data", "Descriptive Stats"]
+    assert "Trial" not in workbook["Data"].columns
+    assert "Superseded by" not in workbook["Data"].columns
+    assert "trial" not in pd.read_parquet(files[".parquet"]).columns
+    # Every video is a row of the statistics, as before (the user never declared trials).
+    assert list(workbook["Descriptive Stats"]["total_distance_cm_count"]) == [9, 9]
+
+
+def test_a_failing_aggregation_loses_the_levels_never_the_report(
+    coordinator, tmp_path, monkeypatch
+) -> None:
+    from zebtrack.analysis.reporters import trial_aggregates
+
+    def _boom(*_args, **_kwargs):
+        raise ValueError("synthetic")
+
+    monkeypatch.setattr(trial_aggregates, "compute_trial_aggregates", _boom)
+    paths = _trial_project(coordinator, tmp_path, trials=True)
+    coordinator.generate_unified_report(paths)
+    workbook = pd.read_excel(_report_files(coordinator)[".xlsx"], sheet_name=None)
+    assert list(workbook) == ["Data", "Descriptive Stats"]
+    warnings = [
+        call[0][1].message
+        for call in coordinator._publish_event.call_args_list
+        if call[0][0] == UIEvents.UI_SHOW_WARNING
+    ]
+    assert any("synthetic" in message for message in warnings)
+
+
+def _by_group_counts(docx_path: Path) -> set[str]:
+    """Every "Count" cell of the Word "Descriptive Statistics by Group" tables."""
+    from docx import Document
+
+    counts: set[str] = set()
+    for table in Document(str(docx_path)).tables:
+        header = [cell.text for cell in table.rows[0].cells]
+        if header == ["Group", "Mean", "Std", "Count"]:
+            counts |= {row.cells[3].text for row in table.rows[1:]}
+    return counts
+
+
+def _fail_the_levels(monkeypatch) -> None:
+    from zebtrack.analysis.reporters import trial_aggregates
+
+    def _boom(*_args, **_kwargs):
+        raise ValueError("synthetic")
+
+    monkeypatch.setattr(trial_aggregates, "compute_trial_aggregates", _boom)
+
+
+def test_failing_levels_still_count_animals_in_the_old_tables(
+    coordinator, tmp_path, monkeypatch
+) -> None:
+    """The levels are lost, the per-animal collapse is not: n = 3 animals, never 9."""
+    _fail_the_levels(monkeypatch)
+    paths = _trial_project(coordinator, tmp_path, trials=True)
+    coordinator.generate_unified_report(paths)
+    files = _report_files(coordinator)
+    stats = pd.read_excel(files[".xlsx"], sheet_name="Descriptive Stats")
+    assert list(stats["total_distance_cm_count"]) == [3, 3]
+    assert list(stats["total_distance_cm_mean"]) == pytest.approx([22.0, 22.0])
+    assert _by_group_counts(files[".docx"]) == {"3.00"}
+
+
+def test_when_the_collapse_fails_too_both_files_say_n_counts_recordings(
+    coordinator, tmp_path, monkeypatch
+) -> None:
+    from zebtrack.analysis.reporters import trial_aggregates
+
+    _fail_the_levels(monkeypatch)
+
+    def _boom(*_args, **_kwargs):
+        raise ValueError("synthetic collapse")
+
+    monkeypatch.setattr(trial_aggregates, "collapse_trials", _boom)
+    paths = _trial_project(coordinator, tmp_path, trials=True)
+    coordinator.generate_unified_report(paths)
+    files = _report_files(coordinator)
+
+    top = pd.read_excel(files[".xlsx"], sheet_name="Descriptive Stats", header=None, nrows=1)
+    caveat = top.iloc[0, 0]
+    assert "counts recordings (videos), not animals" in str(caveat)
+    stats = pd.read_excel(files[".xlsx"], sheet_name="Descriptive Stats", header=2)
+    assert list(stats["total_distance_cm_count"]) == [9, 9]
+
+    assert _by_group_counts(files[".docx"]) == {"9.00"}
+    from docx import Document
+
+    text = "\n".join(p.text for p in Document(str(files[".docx"])).paragraphs)
+    assert "counts recordings (videos), not animals" in text
+
+
+def _add_retake(coordinator, tmp_path: Path, *, retake_newer: bool) -> Path:
+    """A second video of CTRL 1, day 1, trial 1 (``total_distance_cm`` 99).
+
+    The original ``CTRL1-1.mp4`` and the retake get real files whose modification
+    times decide which one is the most recent.
+    """
+    import os
+
+    stem = "CTRL1-1-retake"
+    folder = tmp_path / stem
+    folder.mkdir()
+    summary = folder / f"{stem}_summary.parquet"
+    pd.DataFrame(
+        {
+            "day": [1],
+            "group": ["CTRL"],
+            "subject": [1],
+            "experiment_id": [stem],
+            "total_distance_cm": [99.0],
+            "latency_to_Meio_s": [5.0],
+            "latency_censored_Meio": [False],
+            "group_id": ["CTRL"],
+        }
+    ).to_parquet(summary, index=False)
+    original, retake = tmp_path / "CTRL1-1.mp4", tmp_path / f"{stem}.mp4"
+    older, newer = (original, retake) if retake_newer else (retake, original)
+    for path, when in ((older, 1_700_000_000), (newer, 1_800_000_000)):
+        path.write_bytes(b"")
+        os.utime(path, (when, when))
+    entry = {
+        "path": str(retake),
+        "experiment_id": stem,
+        "metadata": {"group": "CTRL", "day": 1, "subject": 1, "trial": 1},
+        "parquet_files": {"summary": str(summary)},
+    }
+    pm = coordinator.project_manager
+    find, meta = pm.find_video_entry.side_effect, pm.get_metadata_for_experiment.side_effect
+    pm.find_video_entry = Mock(
+        side_effect=lambda path=None, **kw: entry if path == str(retake) else find(path, **kw)
+    )
+    pm.get_metadata_for_experiment = Mock(
+        side_effect=lambda exp_id, video_path=None: (
+            {"group": "CTRL", "day": 1, "subject": 1}
+            if video_path == str(retake)
+            else meta(exp_id, video_path=video_path)
+        )
+    )
+    return retake
+
+
+def test_a_retaken_trial_counts_only_its_most_recent_video(coordinator, tmp_path) -> None:
+    """The retake (99) is OLDER than CTRL1-1: it stays in Data, marked, and counts nowhere."""
+    from docx import Document
+
+    paths = _trial_project(coordinator, tmp_path, trials=True)
+    retake = _add_retake(coordinator, tmp_path, retake_newer=False)
+    coordinator.generate_unified_report([*paths, str(retake)])
+    files = _report_files(coordinator)
+    workbook = pd.read_excel(files[".xlsx"], sheet_name=None)
+
+    data = workbook["Data"]
+    assert len(data) == 19  # every video, the replaced one too
+    assert list(data.columns[:6]) == [
+        "Group",
+        "Subject",
+        "Day",
+        "Trial",
+        "Experiment ID",
+        "Superseded by",
+    ]
+    marked = data[data["Superseded by"].fillna("") != ""]
+    assert list(marked["Experiment ID"]) == ["CTRL1-1-retake"]
+    assert list(marked["Superseded by"]) == ["CTRL1-1.mp4"]
+
+    # Exactly the numbers of the project without the retake: 99 entered nothing.
+    stats = workbook["Descriptive Stats"]
+    assert list(stats["total_distance_cm_count"]) == [3, 3]
+    assert list(stats["total_distance_cm_mean"]) == pytest.approx([22.0, 22.0])
+    trial_one = workbook["group_day_trial"]
+    ctrl_t1 = trial_one[(trial_one["group_id"] == "CTRL") & (trial_one["trial"] == 1)]
+    assert list(ctrl_t1["total_distance_cm_mean"]) == pytest.approx([21.0])
+    assert workbook["wide_by_animal"]["total_distance_cm_D1_T1"].max() == pytest.approx(31.0)
+
+    notes = " ".join(workbook["Notes"]["note"].astype(str))
+    assert "MOST RECENT video" in notes
+    assert "CTRL1-1-retake.mp4 was replaced by the more recent CTRL1-1.mp4" in notes
+    text = "\n".join(p.text for p in Document(str(files[".docx"])).paragraphs)
+    assert "CTRL1-1-retake.mp4 was replaced by the more recent CTRL1-1.mp4" in text
+    assert _by_group_counts(files[".docx"]) == {"3.00"}
+
+    warnings = [
+        call[0][1].message
+        for call in coordinator._publish_event.call_args_list
+        if call[0][0] == UIEvents.UI_SHOW_WARNING
+    ]
+    assert any("CTRL1-1-retake.mp4" in message for message in warnings)
+
+
+def test_a_newer_retake_replaces_the_original(coordinator, tmp_path) -> None:
+    """The same files, the retake now the most recent: CTRL 1 trial 1 is 99."""
+    paths = _trial_project(coordinator, tmp_path, trials=True)
+    retake = _add_retake(coordinator, tmp_path, retake_newer=True)
+    coordinator.generate_unified_report([*paths, str(retake)])
+    workbook = pd.read_excel(_report_files(coordinator)[".xlsx"], sheet_name=None)
+    data = workbook["Data"]
+    marked = data[data["Superseded by"].fillna("") != ""]
+    assert list(marked["Experiment ID"]) == ["CTRL1-1"]
+    assert list(marked["Superseded by"]) == ["CTRL1-1-retake.mp4"]
+    trial_one = workbook["group_day_trial"]
+    ctrl_t1 = trial_one[(trial_one["group_id"] == "CTRL") & (trial_one["trial"] == 1)]
+    assert list(ctrl_t1["total_distance_cm_mean"]) == pytest.approx([(99 + 21 + 31) / 3])
+
+
+def test_a_trials_project_without_retakes_has_an_empty_superseded_column(
+    coordinator, tmp_path
+) -> None:
+    paths = _trial_project(coordinator, tmp_path, trials=True)
+    coordinator.generate_unified_report(paths)
+    workbook = pd.read_excel(_report_files(coordinator)[".xlsx"], sheet_name=None)
+    assert workbook["Data"]["Superseded by"].isna().all()
+    assert "MOST RECENT video" not in " ".join(workbook["Notes"]["note"].astype(str))
+    warnings = [
+        call[0][0]
+        for call in coordinator._publish_event.call_args_list
+        if call[0][0] == UIEvents.UI_SHOW_WARNING
+    ]
+    assert warnings == []
+
+
+def test_a_row_without_a_trial_is_left_out_with_a_warning_naming_it(coordinator, tmp_path) -> None:
+    coordinator.project_manager.project_data = dict(TRIAL_PROJECT)
+    final_df = pd.DataFrame(
+        {
+            "group_id": ["CTRL", "CTRL", "CTRL"],
+            "subject": [1, 1, 2],
+            "day": [1, 1, 1],
+            "trial": [1, None, 1],
+            "experiment_id": ["CTRL1-1", "CTRL1-odd", "CTRL2-1"],
+            "total_distance_cm": [10.0, 500.0, 20.0],
+        }
+    )
+    unified_dir = tmp_path / "unified"
+    unified_dir.mkdir()
+    coordinator._export_unified_reports(final_df, unified_dir, {}, False, list(final_df.columns))
+    warnings = [
+        call[0][1].message
+        for call in coordinator._publish_event.call_args_list
+        if call[0][0] == UIEvents.UI_SHOW_WARNING
+    ]
+    assert any("CTRL1-odd" in message for message in warnings)
+    xlsx = next(unified_dir.glob("*.xlsx"))
+    stats = pd.read_excel(xlsx, sheet_name="Descriptive Stats")
+    assert list(stats["total_distance_cm_mean"]) == pytest.approx([15.0])
+
+
+# --- the replacement chooses only among videos that produced rows (re-review 2)
+
+
+@pytest.mark.parametrize("retake_has", ["no summary", "a collided summary"])
+def test_a_newer_video_without_rows_never_replaces_an_analysed_one(
+    coordinator, tmp_path, retake_has
+) -> None:
+    """A newer ``CTRL1-1-retake.mp4`` that produced no row of its own (never
+    analysed, or its summary is CTRL1-1's) cannot remove trial 1 of CTRL 1."""
+    paths = _trial_project(coordinator, tmp_path, trials=True)
+    retake = _add_retake(coordinator, tmp_path, retake_newer=True)
+    entry = coordinator.project_manager.find_video_entry(path=str(retake))
+    summary = Path(entry["parquet_files"]["summary"])
+    if retake_has == "no summary":
+        summary.unlink()
+        entry["parquet_files"] = {}
+    else:
+        entry["parquet_files"] = {"summary": str(tmp_path / "CTRL1-1" / "CTRL1-1_summary.parquet")}
+    with patch.object(coordinator, "generate_parquet_summaries", Mock()):
+        coordinator.generate_unified_report([*paths, str(retake)])
+    workbook = pd.read_excel(_report_files(coordinator)[".xlsx"], sheet_name=None)
+    assert workbook["Data"]["Superseded by"].isna().all()
+    trial_one = workbook["group_day_trial"]
+    ctrl_t1 = trial_one[(trial_one["group_id"] == "CTRL") & (trial_one["trial"] == 1)]
+    assert list(ctrl_t1["total_distance_cm_mean"]) == pytest.approx([21.0])
+    assert list(ctrl_t1["n_animals"]) == [3]
+    warnings = [
+        call[0][1].message
+        for call in coordinator._publish_event.call_args_list
+        if call[0][0] == UIEvents.UI_SHOW_WARNING
+    ]
+    assert any("CTRL1-1-retake" in message for message in warnings)
+
+
+def test_a_registered_video_without_a_summary_is_named_to_the_user(coordinator, tmp_path) -> None:
+    """Not only the log: the report is partial, and the user is told which videos."""
+    paths = _trial_project(coordinator, tmp_path, trials=False)
+    (tmp_path / "CBD3-3" / "CBD3-3_summary.parquet").unlink()
+    entry = coordinator.project_manager.find_video_entry(path=str(tmp_path / "CBD3-3.mp4"))
+    entry["parquet_files"] = {}
+    with patch.object(coordinator, "generate_parquet_summaries", Mock()):
+        coordinator.generate_unified_report(paths)
+    warnings = [
+        call[0][1]
+        for call in coordinator._publish_event.call_args_list
+        if call[0][0] == UIEvents.UI_SHOW_WARNING
+    ]
+    assert [w for w in warnings if "CBD3-3" in w.message and "17" in w.message]
+
+
+# --- multi-aquarium: a cell is per AQUARIUM (re-review 1)
+
+
+def _two_aquarium_session(
+    tmp_path: Path, stem: str, designs: tuple[tuple[str, int], tuple[str, int]], when: int
+) -> tuple[str, dict[str, Any]]:
+    """``<stem>.mp4`` with two aquariums whose summaries hold distinct distances."""
+    import os
+
+    outputs: dict[str, Any] = {}
+    for aq, (group, subject) in enumerate(designs):
+        folder = tmp_path / stem / f"aquarium_{aq + 1}"
+        folder.mkdir(parents=True)
+        summary = folder / f"{stem}_aq{aq + 1}_summary.parquet"
+        distance = float(f"{stem[1:]}{aq + 1}".replace("-", ""))
+        pd.DataFrame({"experiment_id": ["x"], "total_distance_cm": [distance]}).to_parquet(
+            summary, index=False
+        )
+        outputs[str(aq)] = {
+            "parquet_files": {"summary": str(summary)},
+            "group": group,
+            "subject_id": str(subject),
+            "day": 1,
+        }
+    video = tmp_path / f"{stem}.mp4"
+    video.write_bytes(b"")
+    os.utime(video, (when, when))
+    first_group, first_subject = designs[0]
+    entry = {
+        "path": str(video),
+        "experiment_id": stem,
+        "metadata": {"group": first_group, "subject": first_subject, "day": 1},
+        "multi_aquarium_outputs": outputs,
+    }
+    return str(video), entry
+
+
+def _run_sessions(coordinator, tmp_path, sessions) -> dict[float, str]:
+    entries = dict(sessions)
+    pm = coordinator.project_manager
+    pm.project_data = dict(TRIAL_PROJECT)
+    pm.find_video_entry = Mock(side_effect=lambda path=None, **_kw: entries.get(path))
+    pm.get_metadata_for_experiment = Mock(
+        side_effect=lambda exp_id, video_path=None: dict(entries[video_path]["metadata"])
+    )
+    pm.get_multi_aquarium_zone_data = Mock(return_value=None)
+    pm.get_zone_data = Mock(return_value=None)
+    with patch.object(pm, "project_path", tmp_path):
+        coordinator.generate_unified_report(list(entries))
+    final = pd.read_parquet(next((tmp_path / "unified_reports").rglob("*_summary_*.parquet")))
+    return dict(zip(final["total_distance_cm"], final["superseded_by"].fillna(""), strict=True))
+
+
+def test_each_aquarium_is_its_own_cell(coordinator, tmp_path) -> None:
+    """S1 (older) aq1 = A/1, aq2 = A/2; S2 (newer) aq1 = A/1, aq2 = A/3. Only
+    S1's aquarium 1 is replaced: A/2 was recorded once and stays."""
+    s1 = _two_aquarium_session(tmp_path, "S1-1", (("A", 1), ("A", 2)), 1_700_000_000)
+    s2 = _two_aquarium_session(tmp_path, "S2-1", (("A", 1), ("A", 3)), 1_800_000_000)
+    marks = _run_sessions(coordinator, tmp_path, [s1, s2])
+    assert marks == {111.0: "S2-1.mp4", 112.0: "", 211.0: "", 212.0: ""}
+
+
+def test_a_retake_of_aquarium_two_alone_replaces_only_aquarium_two(coordinator, tmp_path) -> None:
+    s1 = _two_aquarium_session(tmp_path, "S1-1", (("A", 1), ("A", 2)), 1_700_000_000)
+    s2 = _two_aquarium_session(tmp_path, "S2-1", (("A", 4), ("A", 2)), 1_800_000_000)
+    marks = _run_sessions(coordinator, tmp_path, [s1, s2])
+    assert marks == {111.0: "", 112.0: "S2-1.mp4", 211.0: "", 212.0: ""}

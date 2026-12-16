@@ -17,11 +17,13 @@ from unittest.mock import MagicMock, Mock, patch
 import pytest
 import structlog.testing
 
+from zebtrack.analysis.aggregation_policy import AGGREGATION_KEY, resolve_report_aggregation
 from zebtrack.core.exceptions import ProjectInvalidError
 from zebtrack.core.project.project_workflow_service import (
     _VALID_OPENVINO_DEVICES,
     ProjectWorkflowService,
 )
+from zebtrack.core.services import trial_policy
 
 
 class TestProjectWorkflowServiceInitialization(unittest.TestCase):
@@ -2158,6 +2160,60 @@ class TestNormalisers:
         assert subjects == {"Ctrl": {"s1": "S1"}}
 
 
+class TestPublicEnrichment:
+    """The wizard's preview calls the project's own enrichment through public helpers."""
+
+    DESIGN: ClassVar[dict[str, Any]] = {
+        "groups": ["Controle"],
+        "days": ["Day01"],
+        "subjects_per_group": {"Controle": ["S01", "S02"]},
+    }
+
+    def test_the_design_helper_needs_no_service_instance(self):
+        videos = [{"path": "C:/data/controle/D1/S02_video-3.mp4"}]
+        patterns = {"day_pattern": r"D(\d+)", "trial_pattern": r"-(\d+)\.\w+$"}
+
+        (public,) = ProjectWorkflowService.enrich_videos_with_design_metadata(
+            videos, self.DESIGN, patterns, {"controle": "Grupo Controle"}
+        )
+        (private,) = _service()._enrich_videos_with_design_metadata(
+            videos, self.DESIGN, patterns, {"controle": "Grupo Controle"}
+        )
+
+        assert public == private
+        assert public["metadata"]["group_display_name"] == "Grupo Controle"
+        assert (public["group"], public["day"], public["subject"]) == (
+            "Controle",
+            "Day01",
+            "S02",
+        )
+        assert "metadata" not in videos[0]
+
+    def test_the_design_helper_defaults_its_optional_arguments(self):
+        (video,) = ProjectWorkflowService.enrich_videos_with_design_metadata(
+            [{"path": "C:/data/controle/day01/S01_video.mp4"}], self.DESIGN
+        )
+
+        assert video["subject"] == "S01"
+
+    def test_the_trial_helper_is_the_one_the_private_name_points_to(self):
+        assert (
+            ProjectWorkflowService._enrich_videos_with_trials
+            is ProjectWorkflowService.enrich_videos_with_trials
+        )
+
+    def test_the_trial_helper_stores_trials_and_returns_the_missed_paths(self):
+        videos = [{"path": "C:/v/GC1-2.mp4"}, {"path": "C:/v/GC1.mp4"}]
+
+        missed = ProjectWorkflowService.enrich_videos_with_trials(
+            videos, {"trial_pattern": r"-(\d+)\.\w+$"}
+        )
+
+        assert missed == ["C:/v/GC1.mp4"]
+        assert trial_policy.trial_of_entry(videos[0]) == 2
+        assert trial_policy.trial_of_entry(videos[1]) is None
+
+
 class TestEnrichVideos:
     DESIGN: ClassVar[dict[str, Any]] = {
         "groups": ["Controle", "Tratamento"],
@@ -2708,3 +2764,70 @@ class TestImportPatternRule(unittest.TestCase):
         assert day == "Day03"
         assert subject == self.service._normalise_subject_id("4")
         assert (metadata["group"], metadata["day"]) == ("7", "Day03")
+
+
+class TestPersistReportAggregation(unittest.TestCase):
+    """The wizard's aggregation choices are stored only for a project with trials."""
+
+    TRIAL_PROJECT: ClassVar[dict] = {
+        "_wizard_metadata": {"custom_regex_patterns": {"trial_pattern": r"-(\d+)\.\w+$"}}
+    }
+
+    def _service(self, project_data: dict) -> ProjectWorkflowService:
+        pm = Mock()
+        pm.project_data = project_data
+        return ProjectWorkflowService(
+            project_manager=pm, model_service=Mock(), state_manager=Mock()
+        )
+
+    def test_a_project_with_trials_stores_the_choices_in_the_policys_json(self):
+        project_data = {**self.TRIAL_PROJECT}
+        service = self._service(project_data)
+
+        wrote = service._persist_report_aggregation(
+            {AGGREGATION_KEY: {"per_animal_statistic": "best", "delta_last_first": False}}
+        )
+
+        assert wrote is True
+        assert project_data[AGGREGATION_KEY]["per_animal_statistic"] == "best"
+        assert project_data[AGGREGATION_KEY]["delta_last_first"] is False
+        assert "enabled" not in project_data[AGGREGATION_KEY]
+        assert resolve_report_aggregation(project_data).per_animal_statistic == "best"
+
+    def test_a_project_without_trials_gets_no_key(self):
+        project_data: dict = {"_wizard_metadata": {"custom_regex_patterns": {"group_pattern": "G"}}}
+        service = self._service(project_data)
+
+        wrote = service._persist_report_aggregation(
+            {AGGREGATION_KEY: {"per_animal_statistic": "last"}}
+        )
+
+        assert wrote is False
+        assert AGGREGATION_KEY not in project_data
+
+    def test_nothing_collected_writes_nothing(self):
+        project_data = {**self.TRIAL_PROJECT}
+
+        assert self._service(project_data)._persist_report_aggregation({}) is False
+        assert AGGREGATION_KEY not in project_data
+
+    def test_storing_the_same_choices_again_is_not_a_change(self):
+        project_data = {**self.TRIAL_PROJECT}
+        service = self._service(project_data)
+        service._persist_report_aggregation({AGGREGATION_KEY: {"ci_level": 0.99}})
+
+        assert service._persist_report_aggregation({AGGREGATION_KEY: {"ci_level": 0.99}}) is False
+
+    def test_a_corrupt_value_is_stored_as_the_defaults_not_as_found(self):
+        project_data = {**self.TRIAL_PROJECT}
+        service = self._service(project_data)
+
+        service._persist_report_aggregation({AGGREGATION_KEY: {"per_animal_statistic": "bogus"}})
+
+        assert project_data[AGGREGATION_KEY]["per_animal_statistic"] == "mean"
+
+    def test_a_project_manager_without_a_data_dict_is_left_alone(self):
+        service = self._service({})
+        cast(Mock, service.project_manager).project_data = None
+
+        assert service._persist_report_aggregation({AGGREGATION_KEY: {}}) is False

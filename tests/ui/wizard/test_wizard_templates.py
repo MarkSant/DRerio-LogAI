@@ -6,6 +6,12 @@ from typing import Any
 
 import pytest
 
+from zebtrack.analysis.aggregation_policy import (
+    AGGREGATION_KEY,
+    default_report_aggregation,
+    resolve_report_aggregation,
+    set_report_aggregation,
+)
 from zebtrack.core.conditions.presets import barnes_maze_preset, external_trigger_preset
 from zebtrack.core.services.experiment_profile import (
     AnimalModel,
@@ -14,10 +20,14 @@ from zebtrack.core.services.experiment_profile import (
 )
 from zebtrack.ui.wizard import templates
 from zebtrack.ui.wizard.templates import (
+    NO_TRIALS_TEMPLATE_SCHEMA_VERSION,
     NOTE_ANALYSIS_WINDOW_DROPPED,
     NOTE_CLASS_ROLES_DROPPED,
     NOTE_EXPERIMENT_PROFILE_NORMALISED,
     NOTE_EXTERNAL_TRIGGER_CONVERTED,
+    NOTE_REPORT_AGGREGATION_DROPPED,
+    NOTE_REPORT_AGGREGATION_REPAIRED,
+    NOTE_TRIAL_PATTERN_DROPPED,
     TEMPLATE_SCHEMA_VERSION,
     TemplateManager,
     builtin_templates_dir,
@@ -309,7 +319,7 @@ class TestSaveTemplateAnalysisWindow:
         assert manager.save_template("Barnes", {"analysis_window": window})
 
         data = json.loads((tmp_path / "barnes.json").read_text(encoding="utf-8"))
-        assert data["schema_version"] == TEMPLATE_SCHEMA_VERSION == 5
+        assert data["schema_version"] == NO_TRIALS_TEMPLATE_SCHEMA_VERSION == 5
         assert data["analysis_window"] == window
 
     def test_saved_template_loads_back_unchanged(self, tmp_path: Path):
@@ -678,7 +688,8 @@ class TestBuiltinRodentTemplate:
     def test_no_class_roles_are_invented_without_a_shipped_rodent_weight(self):
         migrated, _notes = migrate_template(self._rodent())
 
-        assert migrated["schema_version"] == TEMPLATE_SCHEMA_VERSION
+        # A shipped v5 file: the migration leaves the version as found.
+        assert migrated["schema_version"] == 5
         assert migrated["model_overrides"] is None
 
 
@@ -953,7 +964,8 @@ class TestBuiltinBarnesTemplate:
         assert migrated["behavioral_analysis"]["geotaxis_enabled"] is False
 
     def test_it_is_a_valid_current_schema_template(self):
-        assert self._template()["schema_version"] == TEMPLATE_SCHEMA_VERSION
+        # The shipped file stays v5 (no trial keys): a v5 template must keep loading.
+        assert self._template()["schema_version"] == 5 <= TEMPLATE_SCHEMA_VERSION
 
     def test_it_is_installed_for_a_new_user(self, tmp_path: Path):
         manager = TemplateManager(
@@ -987,3 +999,352 @@ class TestDiscoveryAppliesAProfileTemplate:
         assert str(_need(step.animal_model_combo).cget("state")) == "disabled"
         assert wizard_data["behavioral_analysis"]["protocol"] == "barnes"
         assert wizard_data["analysis_interval_frames"] == 1
+
+
+_LAB_PATTERNS = {
+    "group_pattern": "GC",
+    "day_pattern": r"Dia(\d+)",
+    "subject_pattern": r"GC(\d+)-",
+    "trial_pattern": r"-(\d+)\.\w+$",
+}
+
+
+def _stored_aggregation(**changes: Any) -> dict[str, Any]:
+    """An aggregation block as the wizard stores it (the policy's contract JSON)."""
+    value = default_report_aggregation().model_copy(update=changes)
+    holder: dict[str, Any] = {}
+    set_report_aggregation(holder, value)
+    return holder[AGGREGATION_KEY]
+
+
+class TestTrialsInTemplates:
+    """Schema v6 (TASK-089): the trial pattern and the aggregation choices."""
+
+    @pytest.fixture(autouse=True)
+    def setup(self, tmp_path: Path):
+        self.manager = TemplateManager(templates_dir=tmp_path)
+        self.tmp_path = tmp_path
+
+    def _save(self, wizard_data: dict) -> dict:
+        destination = self.tmp_path / "t.json"
+        assert self.manager.save_template("T", wizard_data, destination_path=destination)
+        return json.loads(destination.read_text(encoding="utf-8"))
+
+    def test_the_schema_is_v6(self):
+        assert TEMPLATE_SCHEMA_VERSION == 6
+
+    def test_a_template_without_trials_is_saved_as_schema_5(self):
+        saved = self._save({"project_type": "experimental"})
+
+        assert saved["schema_version"] == NO_TRIALS_TEMPLATE_SCHEMA_VERSION == 5
+        assert AGGREGATION_KEY not in saved
+        assert "trial_pattern" not in (saved["custom_regex_patterns"] or {})
+
+    def test_an_unusable_trial_pattern_still_makes_a_v6_file_without_choices(self):
+        saved = self._save(
+            {
+                "project_type": "experimental",
+                "custom_regex_patterns": {"group_pattern": "G", "trial_pattern": "(unclosed"},
+            }
+        )
+
+        assert saved["schema_version"] == TEMPLATE_SCHEMA_VERSION
+        assert AGGREGATION_KEY not in saved
+
+    def test_a_stale_aggregation_without_trials_still_saves_schema_5(self):
+        patterns = {k: v for k, v in _LAB_PATTERNS.items() if k != "trial_pattern"}
+        saved = self._save(
+            {
+                "project_type": "experimental",
+                "custom_regex_patterns": patterns,
+                AGGREGATION_KEY: _stored_aggregation(),
+            }
+        )
+
+        assert saved["schema_version"] == 5
+
+    def test_a_template_without_trials_is_byte_identical_to_the_schema_5_one(self):
+        wizard_data = {
+            "project_type": "experimental",
+            "custom_regex_patterns": {"group_pattern": "G"},
+        }
+        saved = self._save(wizard_data)
+
+        assert set(saved) == {
+            "schema_version", "wizard_schema_version", "name", "created_at", "project_type",
+            "num_aquariums", "animals_per_aquarium", "aquarium_width_cm", "aquarium_height_cm",
+            "analysis_interval_frames", "display_interval_frames", "parquet_import_scope",
+            "detected_design", "custom_regex_patterns", "model_selection", "weight_assignments",
+            "detector_parameters", "use_openvino", "experiment_days", "num_groups",
+            "subjects_per_group", "group_names", "camera_index", "camera_friendly_name",
+            "use_arduino", "arduino_port", "external_trigger_mode", "use_timed_recording",
+            "recording_duration_s", "use_countdown", "countdown_duration_s",
+            "preserve_real_aquarium_shape", "selected_live_mode", "behavioral_analysis",
+            "analysis_window", "model_overrides", "has_folder_structure", "folder_meaning",
+        }  # fmt: skip
+
+    def test_a_project_with_trials_saves_its_pattern_and_its_aggregation(self):
+        saved = self._save(
+            {
+                "project_type": "experimental",
+                "custom_regex_patterns": dict(_LAB_PATTERNS),
+                AGGREGATION_KEY: _stored_aggregation(per_animal_statistic="best"),
+            }
+        )
+
+        assert saved["schema_version"] == 6
+        assert saved["custom_regex_patterns"]["trial_pattern"] == r"-(\d+)\.\w+$"
+        assert saved[AGGREGATION_KEY]["per_animal_statistic"] == "best"
+        assert saved[AGGREGATION_KEY]["levels"]["raw"] is True
+
+    def test_trials_without_choices_save_the_defaults(self):
+        saved = self._save(
+            {"project_type": "experimental", "custom_regex_patterns": dict(_LAB_PATTERNS)}
+        )
+
+        assert saved[AGGREGATION_KEY] == _stored_aggregation()
+
+    def test_a_project_without_trials_saves_no_aggregation_even_with_a_stale_value(self):
+        patterns = {k: v for k, v in _LAB_PATTERNS.items() if k != "trial_pattern"}
+        saved = self._save(
+            {
+                "project_type": "experimental",
+                "custom_regex_patterns": patterns,
+                AGGREGATION_KEY: _stored_aggregation(),
+            }
+        )
+
+        assert AGGREGATION_KEY not in saved
+        assert "trial_pattern" not in saved["custom_regex_patterns"]
+
+    def test_a_project_without_any_pattern_saves_no_aggregation(self):
+        assert AGGREGATION_KEY not in self._save({"project_type": "experimental"})
+
+    def test_a_saved_template_round_trips_through_load_and_migration(self):
+        wizard_data = {
+            "project_type": "experimental",
+            "custom_regex_patterns": dict(_LAB_PATTERNS),
+            AGGREGATION_KEY: _stored_aggregation(delta_last_first=False, ci_level=0.99),
+        }
+        self._save(wizard_data)
+
+        migrated, notes = migrate_template(self.manager.load_template("t") or {})
+
+        assert notes == ()
+        assert migrated["custom_regex_patterns"] == _LAB_PATTERNS
+        resolved = resolve_report_aggregation({AGGREGATION_KEY: migrated[AGGREGATION_KEY]})
+        assert resolved.delta_last_first is False
+        assert resolved.ci_level == 0.99
+
+    def test_a_v5_template_has_neither_key_and_none_is_added(self):
+        v5 = {
+            "schema_version": 5,
+            "project_type": "experimental",
+            "custom_regex_patterns": {"group_pattern": "G", "day_pattern": "D"},
+            "analysis_window": None,
+            "model_overrides": None,
+        }
+
+        migrated, notes = migrate_template(v5)
+
+        assert notes == ()
+        assert AGGREGATION_KEY not in migrated
+        assert migrated["custom_regex_patterns"] == v5["custom_regex_patterns"]
+        assert migrated["schema_version"] == 5
+
+    @pytest.mark.parametrize("name", ["barnes_maze.json", "rodent_top_down.json"])
+    def test_the_shipped_v5_templates_load_unchanged(self, name: str):
+        template = json.loads((builtin_templates_dir() / name).read_text(encoding="utf-8"))
+        assert template["schema_version"] == 5
+
+        migrated, notes = migrate_template(template)
+
+        assert notes == ()
+        assert AGGREGATION_KEY not in migrated
+        assert "trial_pattern" not in (migrated.get("custom_regex_patterns") or {})
+        assert migrated.get("custom_regex_patterns") == template.get("custom_regex_patterns")
+
+    def test_an_invalid_trial_pattern_is_dropped_with_a_note(self):
+        patterns = {"group_pattern": "G", "trial_pattern": "(unclosed"}
+        template: dict[str, Any] = {"schema_version": 6, "custom_regex_patterns": patterns}
+
+        migrated, notes = migrate_template(template)
+
+        assert notes == (NOTE_TRIAL_PATTERN_DROPPED,)
+        assert migrated["custom_regex_patterns"] == {"group_pattern": "G"}
+        assert patterns["trial_pattern"] == "(unclosed"
+
+    def test_a_blank_trial_pattern_is_removed_without_a_note(self):
+        template = {
+            "schema_version": 6,
+            "custom_regex_patterns": {"group_pattern": "G", "trial_pattern": "  "},
+        }
+
+        migrated, notes = migrate_template(template)
+
+        assert notes == ()
+        assert migrated["custom_regex_patterns"] == {"group_pattern": "G"}
+
+    def test_a_valid_trial_pattern_is_kept_as_written(self):
+        template = {"schema_version": 6, "custom_regex_patterns": dict(_LAB_PATTERNS)}
+
+        migrated, notes = migrate_template(template)
+
+        assert notes == ()
+        assert migrated["custom_regex_patterns"] == _LAB_PATTERNS
+
+    def test_a_non_mapping_aggregation_is_dropped_with_a_note(self):
+        migrated, notes = migrate_template({"schema_version": 6, AGGREGATION_KEY: "mean"})
+
+        assert notes == (NOTE_REPORT_AGGREGATION_DROPPED,)
+        assert AGGREGATION_KEY not in migrated
+
+    @pytest.mark.parametrize(
+        "corrupt",
+        [
+            {"levels": {"mystery": True}},
+            {"levels": {"raw": "yes"}},
+            {"levels": ["raw"]},
+            {"per_animal_statistic": "mode"},
+            {"delta_last_first": "yes"},
+            {"group_statistics": ["mean", "kurtosis"]},
+            {"group_statistics": "mean"},
+            {"ci_level": 5},
+            {"ci_level": True},
+            {"version": 99},
+        ],
+        ids=lambda corrupt: next(iter(corrupt)) + "=" + repr(next(iter(corrupt.values()))),
+    )
+    def test_a_corrupt_field_is_reset_with_a_visible_note(self, corrupt):
+        migrated, notes = migrate_template(
+            {"schema_version": 6, AGGREGATION_KEY: {"version": 1, **corrupt}}
+        )
+
+        assert notes == (NOTE_REPORT_AGGREGATION_REPAIRED,)
+        stored = migrated[AGGREGATION_KEY]
+        assert stored["ci_level"] == pytest.approx(0.95)
+        assert stored["per_animal_statistic"] == "mean"
+
+    @pytest.mark.parametrize(
+        "valid",
+        [
+            {},
+            {"levels": {"raw": False}},
+            {"per_animal_statistic": "best", "delta_last_first": False, "ci_level": 0.9},
+            {"group_statistics": ["mean", "sem", "mean"]},
+            {"group_statistics": []},
+        ],
+    )
+    def test_valid_choices_are_kept_without_a_note(self, valid):
+        migrated, notes = migrate_template(
+            {"schema_version": 6, AGGREGATION_KEY: {"version": 1, **valid}}
+        )
+
+        assert notes == ()
+        assert migrated[AGGREGATION_KEY]["version"] == 1
+
+    def test_only_the_corrupt_field_is_reset(self):
+        migrated, notes = migrate_template(
+            {
+                "schema_version": 6,
+                AGGREGATION_KEY: {"per_animal_statistic": "best", "ci_level": 5},
+            }
+        )
+
+        assert notes == (NOTE_REPORT_AGGREGATION_REPAIRED,)
+        assert migrated[AGGREGATION_KEY]["per_animal_statistic"] == "best"
+        assert migrated[AGGREGATION_KEY]["ci_level"] == pytest.approx(0.95)
+
+    def test_a_null_aggregation_is_dropped_quietly(self):
+        migrated, notes = migrate_template({"schema_version": 6, AGGREGATION_KEY: None})
+
+        assert notes == ()
+        assert AGGREGATION_KEY not in migrated
+
+    def test_a_partial_aggregation_is_completed_by_the_policy(self):
+        migrated, notes = migrate_template(
+            {"schema_version": 6, AGGREGATION_KEY: {"per_animal_statistic": "median"}}
+        )
+
+        assert notes == ()
+        assert migrated[AGGREGATION_KEY] == _stored_aggregation(per_animal_statistic="median")
+
+    def test_a_value_the_policy_does_not_know_falls_back_to_the_defaults(self):
+        migrated, _notes = migrate_template(
+            {"schema_version": 6, AGGREGATION_KEY: {"per_animal_statistic": "geometric_mean"}}
+        )
+
+        assert migrated[AGGREGATION_KEY] == _stored_aggregation()
+
+    def test_the_input_template_is_never_modified(self):
+        template = {
+            "schema_version": 6,
+            AGGREGATION_KEY: {"per_animal_statistic": "last"},
+            "custom_regex_patterns": {"trial_pattern": "(unclosed"},
+        }
+        snapshot = json.loads(json.dumps(template))
+
+        migrate_template(template)
+
+        assert template == snapshot
+
+    def test_the_notes_have_texts(self):
+        assert "trial pattern" in template_migration_note_text(NOTE_TRIAL_PATTERN_DROPPED)
+        assert "aggregation" in template_migration_note_text(NOTE_REPORT_AGGREGATION_DROPPED)
+        assert "replaced" in template_migration_note_text(NOTE_REPORT_AGGREGATION_REPAIRED)
+
+
+@pytest.mark.gui
+class TestDiscoveryAppliesTrialTemplates:
+    @pytest.fixture(autouse=True)
+    def setup(self, wizard_dependencies):
+        self.root = wizard_dependencies["root"]
+
+    def _step(self, wizard_data: dict):
+        from zebtrack.ui.wizard.discovery_step import DiscoveryStep
+
+        step = DiscoveryStep(self.root, wizard_data)
+        step.build_ui()
+        return step
+
+    def test_a_trial_template_puts_its_pattern_and_choices_in_the_wizard_data(self):
+        wizard_data: dict = {}
+        stored = _stored_aggregation(per_animal_statistic="first")
+
+        self._step(wizard_data)._apply_template_data(
+            {
+                "schema_version": 6,
+                "project_type": "experimental",
+                "custom_regex_patterns": dict(_LAB_PATTERNS),
+                AGGREGATION_KEY: stored,
+            },
+            "t.json",
+        )
+
+        assert wizard_data["custom_regex_patterns"] == _LAB_PATTERNS
+        assert wizard_data[AGGREGATION_KEY] == stored
+        assert wizard_data[AGGREGATION_KEY] is not stored
+
+    def test_a_template_without_trials_clears_what_an_earlier_one_left(self):
+        wizard_data: dict = {AGGREGATION_KEY: _stored_aggregation()}
+
+        self._step(wizard_data)._apply_template_data(
+            {"schema_version": 5, "project_type": "experimental"}, "old.json"
+        )
+
+        assert AGGREGATION_KEY not in wizard_data
+
+    def test_a_template_with_a_broken_trial_pattern_loads_with_a_note_and_no_trials(self):
+        wizard_data: dict = {}
+
+        self._step(wizard_data)._apply_template_data(
+            {
+                "schema_version": 6,
+                "project_type": "experimental",
+                "custom_regex_patterns": {"group_pattern": "G", "trial_pattern": "(unclosed"},
+            },
+            "bad.json",
+        )
+
+        assert wizard_data["template_metadata"]["migration_notes"] == [NOTE_TRIAL_PATTERN_DROPPED]
+        assert wizard_data["custom_regex_patterns"] == {"group_pattern": "G"}

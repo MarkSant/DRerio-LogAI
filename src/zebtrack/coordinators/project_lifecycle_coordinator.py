@@ -723,6 +723,25 @@ class ProjectLifecycleCoordinator(BaseCoordinator):
                 exc_info=True,
             )
             return False
+        finally:
+            self._announce_removal_notices()
+
+    def _announce_removal_notices(self) -> None:
+        """Tell the user what a removal did not delete, through the warning event.
+
+        A shared aquarium folder can hold another video's files, which a removal
+        keeps; the project manager gathers a sentence per folder and this shows them.
+        """
+        if not self.project_manager:
+            return
+        notices = list(self.project_manager.take_removal_notices())
+        if notices:
+            self._publish_event(
+                UIEvents.UI_SHOW_WARNING,
+                payloads.MessagePayload(
+                    title=_("Some files were not deleted"), message="\n\n".join(notices)
+                ),
+            )
 
     # ====================================================================
     # Hierarchy cascade deletion  (Phase 3C.2)
@@ -746,17 +765,20 @@ class ProjectLifecycleCoordinator(BaseCoordinator):
         if not pm:
             return 0, 0
 
-        if node_type == "subject" and day_id and subject_id:
-            removed, failed = pm.remove_subject(
-                group_id, day_id, subject_id, delete_files=delete_files
-            )
-        elif node_type == "day" and day_id:
-            removed, failed = pm.remove_day(group_id, day_id, delete_files=delete_files)
-        elif node_type == "group":
-            removed, failed = pm.remove_group(group_id, delete_files=delete_files)
-        else:
-            self.logger.warning("project.hierarchy_delete.bad_type", node_type=node_type)
-            return 0, 0
+        try:
+            if node_type == "subject" and day_id and subject_id:
+                removed, failed = pm.remove_subject(
+                    group_id, day_id, subject_id, delete_files=delete_files
+                )
+            elif node_type == "day" and day_id:
+                removed, failed = pm.remove_day(group_id, day_id, delete_files=delete_files)
+            elif node_type == "group":
+                removed, failed = pm.remove_group(group_id, delete_files=delete_files)
+            else:
+                self.logger.warning("project.hierarchy_delete.bad_type", node_type=node_type)
+                return 0, 0
+        finally:
+            self._announce_removal_notices()
 
         self.logger.info(
             "project.hierarchy_delete.result",
@@ -816,6 +838,8 @@ class ProjectLifecycleCoordinator(BaseCoordinator):
                 exc_info=True,
             )
             return False
+        finally:
+            self._announce_removal_notices()
 
     def clear_aquarium_subject(
         self,

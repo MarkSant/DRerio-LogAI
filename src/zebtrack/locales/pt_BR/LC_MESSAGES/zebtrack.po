@@ -16601,7 +16601,8 @@ msgid ""
 "The analysis window of this Barnes trial cannot detect the burrow entry (it "
 "has no burrow_entry stop); the entry latency was not measured."
 msgstr ""
-"A janela de análise deste ensaio de Barnes não consegue detectar a entrada "
+"A janela de análise desta tentativa de Barnes não consegue detectar a "
+"entrada "
 "na toca (ela não tem parada burrow_entry); a latência de entrada não foi "
 "medida."
 
@@ -16616,7 +16617,8 @@ msgid ""
 "The Barnes trial has no detection to measure; the Barnes metrics were not "
 "computed."
 msgstr ""
-"O ensaio de Barnes não tem detecção para medir; as métricas de Barnes não "
+"A tentativa de Barnes não tem detecção para medir; as métricas de Barnes "
+"não "
 "foram calculadas."
 
 #: src/zebtrack/analysis/protocols/barnes/metrics.py:259
@@ -16624,7 +16626,7 @@ msgid ""
 "The analysis window has no START; the Barnes trial is timed from the first "
 "detection."
 msgstr ""
-"A janela de análise não tem INÍCIO; o ensaio de Barnes é cronometrado a "
+"A janela de análise não tem INÍCIO; a tentativa de Barnes é cronometrada a "
 "partir da primeira detecção."
 
 #: src/zebtrack/analysis/protocols/barnes/metrics.py:230
@@ -17042,6 +17044,11 @@ msgstr ""
 "{folder}\n"
 "Dois vídeos com o mesmo grupo, dia e sujeito sobrescreveriam ali o relatório um do outro. Dê a este aquário um grupo, dia ou sujeito próprio nas zonas, ou processe o vídeo no modo paralelo."
 
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+msgid "Trial aggregation: {error}"
+msgstr "Agregação das tentativas: {error}"
+
+
 #: src/zebtrack/coordinators/sequential_processing_coordinator.py
 #, python-brace-format
 msgid ""
@@ -17097,10 +17104,6 @@ msgid "Partially recorded"
 msgstr "Parcialmente gravado"
 
 #: src/zebtrack/ui/dialogs/block_detail_dialog.py
-msgid "Trial"
-msgstr "Tentativa"
-
-#: src/zebtrack/ui/dialogs/block_detail_dialog.py
 #, python-brace-format
 msgid "NOTE — these animals have more than one session in the same trial (or with no trial declared): {animals}. Every session is included; the summary table averages them per animal. Check the 'Sessions included' table."
 msgstr "NOTA — estes animais têm mais de uma sessão na mesma tentativa (ou sem tentativa declarada): {animals}. Todas as sessões estão incluídas; a tabela-resumo calcula a média delas por animal. Confira a tabela 'Sessões incluídas'."
@@ -17118,6 +17121,355 @@ msgstr "NOTA — estes animais não gravaram todas as tentativas; por isso as m�
 #, python-brace-format
 msgid "{animal} ({done} of {total})"
 msgstr "{animal} ({done} de {total})"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Raw (one row per video)"
+msgstr "Bruto (uma linha por vídeo)"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Per animal × day"
+msgstr "Por animal × dia"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Group × day × trial"
+msgstr "Grupo × dia × tentativa"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Group × day"
+msgstr "Grupo × dia"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Learning curve (by session)"
+msgstr "Curva de aprendizado (por sessão)"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Wide table (one row per animal)"
+msgstr "Tabela larga (uma linha por animal)"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Mean of the trials"
+msgstr "Média das tentativas"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Median of the trials"
+msgstr "Mediana das tentativas"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Best trial"
+msgstr "Melhor tentativa"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "First trial"
+msgstr "Primeira tentativa"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Last trial"
+msgstr "Última tentativa"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Mean"
+msgstr "Média"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "SD"
+msgstr "DP"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "SEM"
+msgstr "EPM"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Median"
+msgstr "Mediana"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "IQR"
+msgstr "IIQ"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Min"
+msgstr "Mín."
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Max"
+msgstr "Máx."
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Confidence interval"
+msgstr "Intervalo de confiança"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "n (animals)"
+msgstr "n (animais)"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+#, python-brace-format
+msgid "  • Levels: {levels}"
+msgstr "  • Níveis: {levels}"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "none"
+msgstr "nenhum"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+#, python-brace-format
+msgid "  • Per-animal statistic: {statistic}"
+msgstr "  • Estatística por animal: {statistic}"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+#, python-brace-format
+msgid "  • Difference last − first trial: {state}"
+msgstr "  • Diferença última − primeira tentativa: {state}"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "yes"
+msgstr "sim"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "no"
+msgstr "não"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+#, python-brace-format
+msgid "  • Group statistics: {statistics}"
+msgstr "  • Estatísticas do grupo: {statistics}"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+#, python-brace-format
+msgid "  • Confidence level: {level}"
+msgstr "  • Nível de confiança: {level}"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Report aggregation"
+msgstr "Agregação dos relatórios"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "This project has trials. Choose which tables the reports include; the statistics count animals, never trials."
+msgstr "Este projeto tem tentativas. Escolha quais tabelas os relatórios incluem; as estatísticas contam animais, nunca tentativas."
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Levels:"
+msgstr "Níveis:"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Per-animal statistic:"
+msgstr "Estatística por animal:"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Difference last − first trial"
+msgstr "Diferença última − primeira tentativa"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Group statistics:"
+msgstr "Estatísticas do grupo:"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Confidence level:"
+msgstr "Nível de confiança:"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Restore defaults"
+msgstr "Restaurar padrões"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Choose at least one aggregation level for the reports."
+msgstr "Escolha pelo menos um nível de agregação para os relatórios."
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "⚠ No level chosen: the reports would have no table."
+msgstr "⚠ Nenhum nível escolhido: os relatórios não teriam nenhuma tabela."
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "⚠ No group statistic chosen: the group tables would be empty."
+msgstr "⚠ Nenhuma estatística de grupo escolhida: as tabelas de grupo ficariam vazias."
+
+#: src/zebtrack/ui/wizard/confirmation_step.py
+#: src/zebtrack/ui/wizard/detection_step.py
+msgid "Trials"
+msgstr "Tentativas"
+
+#: src/zebtrack/ui/wizard/confirmation_step.py
+#: src/zebtrack/ui/wizard/detection_step.py
+msgid "🔁 Trials:"
+msgstr "🔁 Tentativas:"
+
+#: src/zebtrack/ui/wizard/confirmation_step.py
+msgid "📊 Report aggregation:"
+msgstr "📊 Agregação dos relatórios:"
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+#: src/zebtrack/ui/wizard/custom_regex_dialog.py
+#: src/zebtrack/ui/wizard/detection_step.py
+msgid "Trial"
+msgstr "Tentativa"
+
+#: src/zebtrack/ui/wizard/custom_regex_dialog.py
+#, python-brace-format
+msgid "✗ Invalid regex - {error}"
+msgstr "✗ Regex inválida - {error}"
+
+#: src/zebtrack/ui/wizard/custom_regex_dialog.py
+#, python-brace-format
+msgid "✓ Found a trial in all {total} video(s)."
+msgstr "✓ Tentativa encontrada em todos os {total} vídeo(s)."
+
+#: src/zebtrack/ui/wizard/custom_regex_dialog.py
+#, python-brace-format
+msgid "✗ No video matches. The pattern is searched on the whole path: anchor it on the extension, e.g. {example}"
+msgstr "✗ Nenhum vídeo corresponde. O padrão é buscado no caminho inteiro: ancore-o na extensão, por ex. {example}"
+
+#: src/zebtrack/ui/wizard/custom_regex_dialog.py
+#, python-brace-format
+msgid "⚠ Found a trial in {matched} of {total} video(s); the others count as trial 1."
+msgstr "⚠ Tentativa encontrada em {matched} de {total} vídeo(s); os demais contam como tentativa 1."
+
+#: src/zebtrack/ui/wizard/custom_regex_dialog.py
+msgid "Trial after a dash"
+msgstr "Tentativa depois de um hífen"
+
+#: src/zebtrack/ui/wizard/custom_regex_dialog.py
+msgid "Trial pattern (optional):"
+msgstr "Padrão da tentativa (opcional):"
+
+#: src/zebtrack/ui/wizard/custom_regex_dialog.py
+#, python-brace-format
+msgid "E.g. {example} - searched on the whole path, so anchor it on the extension. Leave empty if the animals are recorded once a day."
+msgstr "Ex.: {example} - buscado no caminho inteiro, então ancore-o na extensão. Deixe vazio se os animais são gravados uma vez por dia."
+
+#: src/zebtrack/ui/wizard/detection_step.py
+msgid "Trial per file"
+msgstr "Tentativa por arquivo"
+
+#: src/zebtrack/ui/wizard/detection_step.py
+#, python-brace-format
+msgid "{trial} (default)"
+msgstr "{trial} (padrão)"
+
+#: src/zebtrack/ui/wizard/templates.py
+msgid "The template's trial pattern is not a valid regular expression and was dropped: the project will have no trials until you set one in the detection step."
+msgstr "O padrão de tentativa do template não é uma expressão regular válida e foi descartado: o projeto não terá tentativas até você definir um na etapa de detecção."
+
+#: src/zebtrack/ui/wizard/templates.py
+msgid "The template's report aggregation choices could not be read and were dropped: every aggregation level will be on."
+msgstr "As escolhas de agregação dos relatórios do template não puderam ser lidas e foram descartadas: todos os níveis de agregação ficarão ligados."
+
+#: src/zebtrack/ui/wizard/trial_overview.py
+#, python-brace-format
+msgid ", and {count} more"
+msgstr ", e mais {count}"
+
+#: src/zebtrack/ui/wizard/trial_overview.py
+#, python-brace-format
+msgid "⚠ The trial pattern matched no trial in {count} video(s); they count as trial 1:"
+msgstr "⚠ O padrão de tentativa não encontrou tentativa em {count} vídeo(s); eles contam como tentativa 1:"
+
+#: src/zebtrack/ui/wizard/trial_overview.py
+#, python-brace-format
+msgid "⚠ {count} cell(s) hold more than one video. Nothing is renumbered: fix the file names or the trial pattern."
+msgstr "⚠ {count} célula(s) com mais de um vídeo. Nada é renumerado: corrija os nomes dos arquivos ou o padrão de tentativa."
+
+#: src/zebtrack/ui/wizard/trial_overview.py
+#, python-brace-format
+msgid "    • {group} · {day} · {subject} · trial {trial}: {paths}"
+msgstr "    • {group} · {day} · {subject} · tentativa {trial}: {paths}"
+
+#: src/zebtrack/ui/wizard/trial_overview.py
+#, python-brace-format
+msgid "trial {trial}: {count}"
+msgstr "tentativa {trial}: {count}"
+
+#: src/zebtrack/ui/wizard/trial_overview.py
+#, python-brace-format
+msgid "  • Trial pattern: {pattern}"
+msgstr "  • Padrão de tentativa: {pattern}"
+
+#: src/zebtrack/ui/wizard/trial_overview.py
+#, python-brace-format
+msgid "  • Videos by trial — {counts}"
+msgstr "  • Vídeos por tentativa — {counts}"
+
+#: src/zebtrack/ui/wizard/trial_overview.py
+#, python-brace-format
+msgid "  • {group} · {day}: {subjects} subject(s), trials {trials}"
+msgstr "  • {group} · {day}: {subjects} sujeito(s), tentativas {trials}"
+
+#: src/zebtrack/ui/wizard/trial_overview.py
+#, python-brace-format
+msgid "      ⚠ {subject} has only trial(s) {trials}"
+msgstr "      ⚠ {subject} tem apenas a(s) tentativa(s) {trials}"
+
+#: src/zebtrack/ui/wizard/templates.py
+msgid "Some of the template's report aggregation choices were not valid and were replaced by the defaults. Check them in the confirmation step."
+msgstr "Algumas das escolhas de agregação dos relatórios do template não eram válidas e foram substituídas pelos padrões. Confira-as na etapa de confirmação."
+
+#: src/zebtrack/ui/wizard/trial_overview.py
+#, python-brace-format
+msgid "⚠ The trial pattern is not anchored and equals the day or subject number in {count} of {total} video(s): it may be reading those digits. Anchor it on the extension, e.g. {example}"
+msgstr "⚠ O padrão de tentativa não está ancorado e coincide com o número do dia ou do sujeito em {count} de {total} vídeo(s): ele pode estar lendo esses dígitos. Ancore-o na extensão, por ex. {example}"
+
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+msgid "Trials recorded more than once"
+msgstr "Tentativas gravadas mais de uma vez"
+
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+msgid "Each of these trials has more than one video. The report uses only the most recent one; the others stay in the Data sheet, marked in 'superseded_by', and enter no statistic:\n\n{detail}{extra}"
+msgstr "Cada uma destas tentativas tem mais de um vídeo. O relatório usa só o mais recente; os outros continuam na aba Data, marcados em 'superseded_by', e não entram em nenhuma estatística:\n\n{detail}{extra}"
+
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+msgid "Videos left out of the report"
+msgstr "Vídeos deixados de fora do relatório"
+
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+msgid "The report has {included} summaries. These videos have no summary or trajectory, so they are not in it:\n\n{detail}{extra}\n\nGenerate their trajectories and create the report again to include them."
+msgstr "O relatório tem {included} sumários. Estes vídeos não têm sumário nem trajetória, então não estão nele:\n\n{detail}{extra}\n\nGere as trajetórias deles e crie o relatório de novo para incluí-los."
+
+#: src/zebtrack/core/project/asset_manager.py
+#, python-brace-format
+msgid "Nothing was deleted from '{folder}': it could not be read ({error})."
+msgstr "Nada foi apagado de '{folder}': a pasta não pôde ser lida ({error})."
+
+#: src/zebtrack/core/project/asset_manager.py
+#, python-brace-format
+msgid "Not deleted from '{folder}': {files}. The folder is shared with another video's results, and these files cannot be attributed to the video that was removed."
+msgstr "Arquivos não apagados em '{folder}': {files}. A pasta é compartilhada com os resultados de outro vídeo, e não é possível atribuir estes arquivos ao vídeo que foi removido."
+
+#: src/zebtrack/coordinators/multi_aquarium_coordinator.py
+msgid "Results folder not changed"
+msgstr "Pasta de resultados não alterada"
+
+#: src/zebtrack/coordinators/multi_aquarium_coordinator.py
+#, python-brace-format
+msgid "Aquarium {number} of {video} stays in '{old}': the folder '{new}' already holds another video's results ({files}). Nothing was moved or overwritten. The group, subject and day you chose for it were not applied."
+msgstr "O aquário {number} de {video} permanece em '{old}': a pasta '{new}' já guarda os resultados de outro vídeo ({files}). Nada foi movido nem sobrescrito. O grupo, o sujeito e o dia escolhidos para ele não foram aplicados."
+
+#: src/zebtrack/coordinators/multi_aquarium_coordinator.py
+#, python-brace-format
+msgid "Aquarium {number} of {video} stays in '{old}': the folder '{new}' already holds files with the same names ({files}). Nothing was moved or overwritten. The group, subject and day you chose for it were not applied."
+msgstr "O aquário {number} de {video} permanece em '{old}': a pasta '{new}' já guarda arquivos com os mesmos nomes ({files}). Nada foi movido nem sobrescrito. O grupo, o sujeito e o dia escolhidos para ele não foram aplicados."
+
+#: src/zebtrack/coordinators/multi_aquarium_coordinator.py
+#, python-brace-format
+msgid "Aquarium {number} of {video} stays in '{old}': its files could not be moved to '{new}' ({error}). The group, subject and day you chose for it were not applied."
+msgstr "O aquário {number} de {video} permanece em '{old}': não foi possível mover seus arquivos para '{new}' ({error}). O grupo, o sujeito e o dia escolhidos para ele não foram aplicados."
+
+#: src/zebtrack/coordinators/project_lifecycle_coordinator.py
+msgid "Some files were not deleted"
+msgstr "Alguns arquivos não foram apagados"
+
+#: src/zebtrack/coordinators/multi_aquarium_coordinator.py
+#, python-brace-format
+msgid "Aquarium {number} of {video} stays in '{old}': {files} could belong to another video that shares the folder, so nothing was moved. The group, subject and day you chose for it were not applied."
+msgstr "O aquário {number} de {video} permanece em '{old}': {files} pode(m) pertencer a outro vídeo que compartilha a pasta, por isso nada foi movido. O grupo, o sujeito e o dia escolhidos para ele não foram aplicados."
+
+#: src/zebtrack/coordinators/multi_aquarium_coordinator.py
+#, python-brace-format
+msgid "Aquarium {number} of {video}: moving its files to '{new}' failed ({error}) and these could not be put back in '{old}': {files}. They are now in '{new}'; the rest of its files are in '{old}'. Move them back by hand. The group, subject and day you chose for it were not applied."
+msgstr "O aquário {number} de {video}: mover seus arquivos para '{new}' falhou ({error}) e estes não puderam ser devolvidos a '{old}': {files}. Eles estão agora em '{new}'; o restante dos arquivos está em '{old}'. Devolva-os à mão. O grupo, o sujeito e o dia escolhidos para ele não foram aplicados."
+
+#: src/zebtrack/coordinators/multi_aquarium_coordinator.py
+#, python-brace-format
+msgid "A partial copy of {file} was left in '{new}' and can be deleted: the original is intact in '{old}'."
+msgstr "Uma cópia parcial de {file} ficou em '{new}' e pode ser apagada: o original está intacto em '{old}'."
 
 #~ msgid "Detector parameters updated."
 #~ msgstr "Parâmetros do detector atualizados."

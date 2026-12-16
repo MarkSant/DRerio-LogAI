@@ -1,3 +1,7 @@
+from typing import ClassVar
+
+import pytest
+
 from zebtrack.ui.wizard.models import AquariumConfig, MultiAquariumData
 
 
@@ -204,3 +208,79 @@ class TestBuildCombinedRegexPattern:
         assert results[0]["subject"] == "01"
         assert results[1]["group"] == "Tratamento"
         assert results[1]["subject"] == "02"
+
+
+class TestTrialPatternInCombinedRegex:
+    """The fourth field (TASK-089): a named group ``trial``, absent unless asked for."""
+
+    ATOMIC: ClassVar[dict[str, str]] = {
+        "group_pattern": r"G(\d+)",
+        "day_pattern": r"D(\d+)",
+        "subject_pattern": r"S(\d+)",
+    }
+
+    @pytest.mark.parametrize(
+        "patterns",
+        [
+            {},
+            {"group_pattern": r"G(\d+)"},
+            {"subject_pattern": r"S(\d+)"},
+            {"group_pattern": r"G(\d+)", "day_pattern": r"D(\d+)", "subject_pattern": r"S(\d+)"},
+            {"group_pattern": r"(G\d+)_D\d+_C\d+"},
+            {"group_pattern": "GC", "subject_pattern": r"GC(\d+)-"},
+        ],
+    )
+    def test_without_a_trial_pattern_the_output_is_exactly_the_old_one(self, patterns):
+        old = MultiAquariumData.build_combined_regex_pattern(**patterns)
+
+        assert MultiAquariumData.build_combined_regex_pattern(**patterns, trial_pattern=None) == old
+        assert MultiAquariumData.build_combined_regex_pattern(**patterns, trial_pattern="") == old
+
+    def test_the_trial_group_is_joined_last_like_the_other_fields(self):
+        combined = MultiAquariumData.build_combined_regex_pattern(
+            **self.ATOMIC, trial_pattern=r"T(\d+)"
+        )
+
+        assert combined == r"G(?P<group>\d+)_D(?P<day>\d+)_S(?P<subject>\d+)_T(?P<trial>\d+)"
+
+    def test_a_trial_pattern_without_a_capture_group_is_wrapped_whole(self):
+        combined = MultiAquariumData.build_combined_regex_pattern(
+            group_pattern=r"G(\d+)", trial_pattern=r"T\d+"
+        )
+
+        assert combined == r"G(?P<group>\d+)_(?P<trial>T\d+)"
+
+    def test_a_trial_pattern_alone_is_a_pattern(self):
+        assert (
+            MultiAquariumData.build_combined_regex_pattern(trial_pattern=r"T(\d+)")
+            == r"T(?P<trial>\d+)"
+        )
+
+    def test_a_full_context_trial_pattern_disables_the_combined_pattern(self):
+        assert (
+            MultiAquariumData.build_combined_regex_pattern(
+                group_pattern=r"G(\d+)", trial_pattern=r"S\d+_T(\d+)"
+            )
+            == ""
+        )
+
+    def test_the_trial_is_returned_only_when_its_named_group_took_part(self):
+        combined = MultiAquariumData.build_combined_regex_pattern(
+            **self.ATOMIC, trial_pattern=r"T(\d+)"
+        )
+        data = MultiAquariumData(regex_pattern=combined)
+
+        with_trial = data.extract_metadata("G1_D2_S3_T4.mp4")
+        without = MultiAquariumData(
+            regex_pattern=MultiAquariumData.build_combined_regex_pattern(**self.ATOMIC)
+        ).extract_metadata("G1_D2_S3.mp4")
+
+        assert with_trial == [{"group": "1", "subject": "3", "day": "2", "trial": "4"}]
+        assert without == [{"group": "1", "subject": "3", "day": "2"}]
+        assert "trial" not in without[0]
+
+    def test_a_pattern_whose_trial_group_is_optional_leaves_the_key_out(self):
+        data = MultiAquariumData(regex_pattern=r"(?P<group>G\d+)(?:_T(?P<trial>\d+))?")
+
+        assert data.extract_metadata("G1.mp4") == [{"group": "G1", "subject": "", "day": ""}]
+        assert data.extract_metadata("G1_T2.mp4")[0]["trial"] == "2"

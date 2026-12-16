@@ -4,8 +4,9 @@ Cobre:
 - ``VideoCompletionMixin._scan_multi_aquarium_outputs`` agora é RECURSIVO: acha as
   trajetórias de cada aquário tanto no layout antigo ``aquarium_N/`` quanto no novo
   por metadados ``Grupo_X/Dia_YY/Sujeito_Z/`` (sob a pasta-raiz ``<video>_results``).
-- ``ReportGenerationCoordinator._build_aquarium_report_base`` nomeia o relatório por
-  metadados: ``Grupo_Sujeito_DiaN`` (ex.: ``Controle_S01_Dia1``).
+- ``ReportGenerationCoordinator._build_aquarium_report_base`` nomeia o relatório pelo
+  vídeo, pelo aquário e pelos metadados: ``<stem>_aq<N>_Grupo_Sujeito_DiaN`` (ex.:
+  ``video_aq1_Controle_S01_Dia1``), mais ``_Tentativa<t>`` num projeto com tentativas.
 """
 
 from pathlib import Path
@@ -70,11 +71,11 @@ def test_scan_ignores_single_trajectory(tmp_path):
 
 
 def test_report_base_uses_metadata():
-    """Nome do relatório vem dos metadados: ``Grupo_Sujeito_DiaN``."""
+    """Without a stem the name starts at the aquarium: ``aq<N>_Grupo_Sujeito_DiaN``."""
     base = ReportGenerationCoordinator._build_aquarium_report_base(
         {"group": "Controle", "subject": "S01", "day": 1}, 0
     )
-    assert base == "Controle_S01_Dia1"
+    assert base == "aq1_Controle_S01_Dia1"
 
 
 def test_report_base_sanitizes_and_extracts_day():
@@ -82,13 +83,50 @@ def test_report_base_sanitizes_and_extracts_day():
     base = ReportGenerationCoordinator._build_aquarium_report_base(
         {"group": "Grupo Teste", "subject": "S 02", "day": "Dia 3"}, 1
     )
-    assert base == "Grupo_Teste_S_02_Dia3"
+    assert base == "aq2_Grupo_Teste_S_02_Dia3"
 
 
 def test_report_base_falls_back_when_missing():
-    """Sem metadados, cai em ``aquario_{N+1}_S{NN}_Dia1``."""
+    """Sem metadados, cai em ``aq{N+1}_aquario_{N+1}_S{NN}_Dia1``."""
     base = ReportGenerationCoordinator._build_aquarium_report_base({}, 1)
-    assert base == "aquario_2_S02_Dia1"
+    assert base == "aq2_aquario_2_S02_Dia1"
+
+
+def test_report_base_keeps_two_videos_two_aquariums_and_two_trials_apart():
+    """CONTRACTS §7.1: one design shared by two videos, by the two aquariums of one
+    video, or by two trials used to write ONE ``4_Relatorio_CTRL_1_Dia1``: the
+    second report silently replaced the first in a shared sequential folder."""
+    design = {"group": "CTRL", "subject": "1", "day": 1}
+    build = ReportGenerationCoordinator._build_aquarium_report_base
+    names = {
+        build({**design, "experiment_id": "video_A"}, 0),
+        build({**design, "experiment_id": "video_B"}, 0),
+        build({**design, "experiment_id": "video_A"}, 1),
+        build({**design, "experiment_id": "GC1-1"}, 0, trial=1),
+        build({**design, "experiment_id": "GC1-1"}, 0, trial=2),
+    }
+    assert len(names) == 5
+    assert build({**design, "experiment_id": "video_A"}, 0) == "video_A_aq1_CTRL_1_Dia1"
+    assert build({**design, "experiment_id": "GC1-1"}, 0, trial=2) == (
+        "GC1-1_aq1_CTRL_1_Dia1_Tentativa2"
+    )
+
+
+def test_report_base_keeps_the_stem_as_written():
+    """S1b attributes a report to its video by ``4_Relatorio_<stem>_aq<N>``: a stem
+    with spaces or dots must not be re-spelled, or the report is never claimed."""
+    build = ReportGenerationCoordinator._build_aquarium_report_base
+    design = {"group": "CTRL", "subject": "1", "day": 1, "experiment_id": "tank video.v2"}
+    assert build(design, 1) == "tank video.v2_aq2_CTRL_1_Dia1"
+
+
+def test_report_base_ignores_a_trial_that_is_not_one():
+    """An undeclared or unparseable trial adds nothing (no ``_TentativaNone``)."""
+    build = ReportGenerationCoordinator._build_aquarium_report_base
+    design = {"group": "CTRL", "subject": "1", "day": 1, "experiment_id": "v"}
+    assert build(design, 0, trial=None) == "v_aq1_CTRL_1_Dia1"
+    assert build(design, 0, trial="garbage") == "v_aq1_CTRL_1_Dia1"
+    assert build(design, 0, trial="Tentativa_3") == "v_aq1_CTRL_1_Dia1_Tentativa3"
 
 
 # --- per-video aquarium folders (B7) and the aquarium design (B1) --------------

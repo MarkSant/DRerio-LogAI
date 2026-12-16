@@ -10,7 +10,7 @@ This document tracks all major agent interventions, technical debt resolutions, 
 
 __ID:__ TASK-089
 __Agent:__ Claude Code (Opus 5.5) — hub + sub-sessões em worktrees
-__Status:__ In Progress 🔄 (S0, S1, S7 mesclados em 2026-12-15; S2, S3, S4, S1b a lançar)
+__Status:__ In Progress 🔄 (S0, S1, S7, S2, S3, S1b mesclados em 2026-12-15; S4 ligando o relatório parcial; S5, S6, S8 a lançar)
 __Branch:__ hub `claude/barnes-maze-protocol-audit-b66457` (a partir de `main`, 64f44211); cada
 sessão trabalha na sua própria branch, mesclada pelo hub com aprovação do usuário.
 __Description:__
@@ -40,6 +40,15 @@ __Progresso:__
   `Tentativa_N`, tentativas concluídas; B7 não unificado (paralelo mantém `<stem>/`), mas o
   sequencial recusa pasta de outro vídeo (decisão do usuário). Riscos restantes de pasta
   compartilhada → nova etapa S1b; nome do relatório por aquário → S3 (CONTRACTS §7.1).
+- S2 ✅ (2026-12-15, merge `1c0cef27`): padrão de tentativa no assistente, prévia pelo
+  enriquecimento real, avisos (vídeos sem tentativa, células duplicadas, padrão sem âncora),
+  escolha dos níveis estatísticos, templates v6 (v5 sem tentativas inalterado).
+- S3 ✅ (2026-12-15, merge `3c906892`): coluna `trial`, cinco níveis de agregação, n = animais,
+  "o mais recente substitui" (`latest_per_cell`, por aquário, só entre vídeos com dados),
+  relatório por aquário com vídeo + aquário no nome (única mudança sem tentativas), pt_BR
+  "Tentativa". Três rodadas de revisão.
+- S1b ✅ (2026-12-15, merge `32c81f5c`): exclusão/reatribuição nunca tocam arquivos de outro
+  vídeo; nomes ambíguos ficam e são avisados; cópia que falha no meio é desfeita. Três rodadas.
 
 ### [2026-12-02] Nightly "Flaky Tests Detected" with no test run (#749)
 
