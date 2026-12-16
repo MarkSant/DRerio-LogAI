@@ -84,6 +84,15 @@ zebrafish-em-aquário. Plano e contratos em `docs/tasks/v8.1/barnes/`; decisão 
   vale o mais recente (horário da sessão ao vivo, senão data do arquivo), por aquário e só entre
   vídeos com dados; o anterior fica na aba `Data` marcado em `superseded_by`, citado nas notas e
   num aviso.
+- **Tentativa nas telas do projeto** (TASK-089, S4): com tentativas, a árvore de relatórios, o
+  seletor de vídeos da aba Zonas e a visão geral ganham o nível Grupo › Dia › Sujeito ›
+  Tentativa, em ordem numérica; uma tentativa só aparece concluída quando todos os seus vídeos
+  têm resultado, e vídeos que caíram na tentativa 1 por padrão ou células com mais de um vídeo
+  aparecem como aviso. Clicar com o botão direito numa linha de tentativa oferece "Refazer
+  análises" (num vídeo multi-aquário, só do aquário daquela tentativa). O relatório parcial
+  (bloco) traz os níveis do S3, aplica a regra do vídeo mais recente com aviso — também ao
+  marcar o lote como concluído — e lista os animais que ainda não têm todas as tentativas.
+  Projeto sem tentativas: telas iguais às de hoje.
 - `scripts/barnes_validation.py` (TASK-089, S7): `import-wide` lê a planilha larga do
   laboratório (um animal por linha, blocos Dia × Treino) para o formato longo; `--censor-at`
   aplica o mesmo teto às latências e à janela da análise; `calibrate --split-by subject
@@ -150,6 +159,12 @@ zebrafish-em-aquário. Plano e contratos em `docs/tasks/v8.1/barnes/`; decisão 
   OneDrive) em vez de deixar os arquivos divididos. Um arquivo que não dá para atribuir com
   certeza (vídeos de mesmo nome, relatórios antigos sem o nome do vídeo) nunca é apagado: fica e
   é listado num aviso. Pastas de um vídeo só continuam sendo apagadas inteiras.
+- **O relatório parcial (bloco) lê todas as sessões de cada sujeito** (TASK-089, S4). Pegava só o
+  primeiro vídeo do sujeito no bloco; dois vídeos com os mesmos metadados perdiam o segundo em
+  silêncio. A contagem de sessões no relatório conta só as que entraram nele.
+- **Cada aquário da árvore de relatórios lista só os próprios documentos** (TASK-089, S4), em vez
+  dos de todos os vídeos que dividem a pasta; relatórios antigos, sem o nome do vídeo, continuam
+  visíveis. Dois cliques numa linha de tentativa do seletor não apagam mais o vídeo ativo.
 - **Iniciar com o Python errado diz qual é o problema, em vez de "A fatal error occurred".**
   A configuração "ZebTrack: Run App" do VS Code usava o interpretador selecionado — o Python
   3.14 do sistema, fora do `>=3.12,<3.14` do `pyproject.toml` e sem `shapely`/`punq` — e a
