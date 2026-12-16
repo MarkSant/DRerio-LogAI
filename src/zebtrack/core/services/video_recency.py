@@ -21,6 +21,7 @@ Reads the disk; everything degrades to the next source, never raises.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 from dataclasses import dataclass
@@ -62,7 +63,9 @@ def _anchor_time(anchor: Path) -> float | None:
     value = loaded.get("t0_wall") if isinstance(loaded, dict) else None
     if isinstance(value, bool) or not isinstance(value, int | float):
         return None
-    return float(value)
+    # json reads NaN and Infinity; a NaN compares false both ways, so it would let
+    # the order of the videos pick the most recent one. Not a time: next source.
+    return float(value) if math.isfinite(value) else None
 
 
 def _ledger_time(video: Path) -> float | None:

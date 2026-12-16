@@ -127,3 +127,33 @@ def test_a_year_1900_session_folder_never_raises(tmp_path: Path) -> None:
     # platforms return a negative stamp. Either way the caller gets an answer.
     path = _video(tmp_path / "live_19000101_000000")
     assert video_recorded_at(path) is not None
+
+
+# --- a non-finite clock is no clock (hub, last guard)
+
+
+@pytest.mark.parametrize("raw", ["NaN", "Infinity", "-Infinity"])
+def test_a_non_finite_anchor_time_falls_through(tmp_path: Path, raw: str) -> None:
+    folder = tmp_path / "session"
+    path = _video(folder, "clip.mp4")
+    (folder / "6_FrameLedger_clip_anchor.json").write_text(f'{{"t0_wall": {raw}}}', "utf-8")
+    assert video_recorded_at(path) == Recency(at=MTIME, source="file_time")
+
+
+@pytest.mark.parametrize("order", ["nan first", "nan last"])
+def test_a_nan_anchor_never_lets_the_order_pick_the_winner(tmp_path: Path, order: str) -> None:
+    from zebtrack.core.services.trial_policy import latest_per_cell
+
+    nan_video = _video(tmp_path / "a", "GC1-1.mp4", mtime=1_700_000_000)
+    (tmp_path / "a" / "6_FrameLedger_GC1-1_anchor.json").write_text('{"t0_wall": NaN}', "utf-8")
+    real_video = _video(tmp_path / "b", "GC1-1.mp4", mtime=1_800_000_000)
+    design = {"group": "GC", "day": 1, "subject": 1, "trial": 1}
+    entries = [
+        {"path": str(nan_video), "metadata": dict(design)},
+        {"path": str(real_video), "metadata": dict(design)},
+    ]
+    if order == "nan last":
+        entries.reverse()
+    kept, superseded = latest_per_cell(entries, {"trials_per_day": 2})
+    assert [entry["path"] for entry in kept] == [str(real_video)]
+    assert [video.path for video in superseded] == [str(nan_video)]
