@@ -1268,7 +1268,7 @@ modules:
         replace: 'return []'
       - id: schema-not-bumped
         description: "templates continuam sendo gravados como v4 e reabrem sem os papeis de classe"
-        find: 'TEMPLATE_SCHEMA_VERSION = 5'
+        find: 'TEMPLATE_SCHEMA_VERSION = 6'
         replace: 'TEMPLATE_SCHEMA_VERSION = 4'
       - id: garbled-version-read-as-current
         description: "schema_version ilegivel passa por v4 e o gatilho legado deixa de ser convertido"
@@ -9406,3 +9406,253 @@ _load_registry()"
         description: "um video multi-aquario selecionado sozinho perde a pasta Tentativa_N que o lote da"
         find: "            self._stamp_resolved_trial(task)\n"
         replace: "            pass\n"
+  # --- TASK-089 S2 ---
+  wizard_trial_pattern_combination:
+    source: src/zebtrack/ui/wizard/models.py
+    tests:
+      - tests/test_multi_aquarium_regex.py
+    mutations:
+      - id: lone-trial-pattern-ignored
+        description: "um padrao de tentativa sozinho deixa de gerar regex"
+        find: "if not any([group_pattern, day_pattern, subject_pattern, trial_pattern]):"
+        replace: "if not any([group_pattern, day_pattern, subject_pattern]):"
+      - id: trial-pattern-not-joined
+        description: "o grupo nomeado trial deixa de entrar na regex combinada"
+        find: "        if trial_named:\n"
+        replace: "        if False:\n"
+      - id: trial-group-misnamed
+        description: "o grupo nomeado da tentativa passa a se chamar outra coisa"
+        find: 'convert_to_named_group(trial_pattern, "trial")'
+        replace: 'convert_to_named_group(trial_pattern, "attempt")'
+      - id: trial-not-full-context
+        description: "um padrao de tentativa com contexto completo deixa de acionar o modo contexto"
+        find: "for p in [group_pattern, day_pattern, subject_pattern, trial_pattern]"
+        replace: "for p in [group_pattern, day_pattern, subject_pattern]"
+      - id: trial-always-extracted
+        description: "extract_metadata passa a devolver trial mesmo quando o grupo nao participou"
+        find: "                if trial is not None:\n"
+        replace: "                if True:\n"
+  wizard_trial_overview:
+    source: src/zebtrack/ui/wizard/trial_overview.py
+    tests:
+      - tests/ui/wizard/test_trial_overview.py
+    mutations:
+      - id: blank-pattern-stored
+        description: "um padrao em branco passa a ser gravado em vez de remover a chave"
+        find: "    if cleaned:\n"
+        replace: "    if True:\n"
+      - id: no-pattern-still-builds-an-overview
+        description: "sem padrao de tentativa o resumo passa a existir"
+        find: "    if pattern is None:\n        return None\n"
+        replace: "    if False:\n        return None\n"
+      - id: missed-warning-hidden
+        description: "os videos que o padrao perdeu deixam de ser avisados"
+        find: "    if not overview.missed:\n        return []\n"
+        replace: "    if True:\n        return []\n"
+      - id: duplicate-warning-hidden
+        description: "as celulas com mais de um video deixam de ser avisadas"
+        find: "    if not overview.duplicates:\n        return []\n"
+        replace: "    if True:\n        return []\n"
+      - id: irregular-subject-not-named
+        description: "o sujeito que tem menos tentativas que os outros deixa de ser nomeado"
+        find: "            if list(trials) != every_trial:\n"
+        replace: "            if False:\n"
+      - id: gap-shown-as-range
+        description: "tentativas 1, 3 passam a aparecer como a faixa 1-3"
+        find: "    if ordered == list(range(ordered[0], ordered[-1] + 1)):\n"
+        replace: "    if True:\n"
+      - id: single-trial-shown-as-range
+        description: "uma unica tentativa passa a aparecer como faixa"
+        find: "    if len(ordered) == 1:\n"
+        replace: "    if len(ordered) == 0:\n"
+      - id: file-list-never-truncated
+        description: "a lista de arquivos deixa de ser cortada em cinco"
+        find: "    if extra > 0:\n"
+        replace: "    if extra > 1000:\n"
+      - id: file-list-too-long
+        description: "a lista de arquivos mostra seis nomes em vez de cinco"
+        find: "_LISTED_PATHS = 5"
+        replace: "_LISTED_PATHS = 6"
+      - id: undetected-design-counted
+        description: "videos sem grupo/dia/sujeito detectado passam a entrar no resumo por celula"
+        find: "            if _NOT_DETECTED in (row.group, row.day, row.subject):\n"
+        replace: "            if False:\n"
+      - id: unanchored-always-flagged
+        description: "um padrao ancorado no fim passa a ser sinalizado como sem ancora"
+        find: "    if \"$\" in overview.pattern:\n        return []\n"
+        replace: "    if False:\n        return []\n"
+      - id: unanchored-single-coincidence
+        description: "uma unica coincidencia ja basta para o aviso"
+        find: "    if coincide < 2 or coincide * 2 < len(matched):\n"
+        replace: "    if coincide < 1 or coincide * 2 < len(matched):\n"
+      - id: unanchored-minority-flagged
+        description: "uma minoria de coincidencias tambem dispara o aviso"
+        find: "    if coincide < 2 or coincide * 2 < len(matched):\n"
+        replace: "    if coincide < 2:\n"
+      - id: unanchored-day-ignored
+        description: "os digitos do dia deixam de contar no aviso"
+        find: "        owned = {_number_in(row.subject), _number_in(row.day)} - {None}\n"
+        replace: "        owned = {_number_in(row.subject)} - {None}\n"
+      - id: preview-skips-design-enrichment
+        description: "a previa deixa de rodar o enriquecimento de desenho do projeto"
+        find: "    if entries and design:\n"
+        replace: "    if False:\n"
+
+  wizard_aggregation_choices:
+    source: src/zebtrack/ui/wizard/aggregation_choices.py
+    tests:
+      - tests/ui/wizard/test_aggregation_choices.py
+    mutations:
+      - id: percent-out-of-range-accepted
+        description: "100 % ou 0 % passam a ser niveis de confianca validos"
+        find: "return percent / 100 if 0 < percent < 100 else None"
+        replace: "return percent / 100 if 0 <= percent <= 100 else None"
+      - id: percent-decimal-lost
+        description: "97,5 % passa a ser mostrado como 98 %"
+        find: "    percent = round(level * 100, 1)\n"
+        replace: "    percent = round(level * 100, 0)\n"
+      - id: delta-always-yes
+        description: "o resumo diz que a diferenca ultima-primeira esta ligada mesmo desligada"
+        find: 'state=_("yes") if value.delta_last_first else _("no")'
+        replace: 'state=_("yes")'
+      - id: empty-levels-not-none
+        description: "nenhum nivel escolhido deixa de ser dito"
+        find: '", ".join(chosen_levels) or _("none")'
+        replace: '", ".join(chosen_levels)'
+      - id: no-level-is-valid
+        description: "um relatorio sem nenhum nivel passa a ser aceito"
+        find: "        if not any(var.get() for var in self.level_vars.values()):\n            return (False,"
+        replace: "        if False:\n            return (False,"
+      - id: statistic-default-lost
+        description: "uma estatistica ilegivel deixa de cair no padrao"
+        find: "            default_report_aggregation().per_animal_statistic,\n        )"
+        replace: '            "median",\n        )'
+      - id: group-statistics-in-ticked-order
+        description: "as estatisticas de grupo saem fora da ordem da politica"
+        find: "for statistic, var in self.group_statistic_vars.items() if var.get()"
+        replace: "for statistic, var in reversed(self.group_statistic_vars.items()) if var.get()"
+  wizard_templates_trials:
+    source: src/zebtrack/ui/wizard/templates.py
+    tests:
+      - tests/ui/wizard/test_wizard_templates.py
+    mutations:
+      - id: trial-aggregation-saved-without-trials
+        description: "um projeto sem tentativas passa a gravar report_aggregation no modelo"
+        find: "            if trials_declared(wizard_data):\n"
+        replace: "            if True:\n"
+      - id: invalid-trial-pattern-kept
+        description: "um padrao de tentativa invalido passa a chegar ao wizard"
+        find: "    if trial_pattern_of(patterns) is not None:\n        return []\n"
+        replace: "    if True:\n        return []\n"
+      - id: blank-trial-pattern-noted
+        description: "um padrao em branco passa a gerar nota de descarte"
+        find: "    if isinstance(stored, str) and not stored.strip():\n        return []\n"
+        replace: "    if False:\n        return []\n"
+      - id: non-mapping-aggregation-kept
+        description: "uma agregacao ilegivel passa a ser carregada como esta"
+        find: "    if not isinstance(raw, Mapping):\n        log.warning(\"template_manager.report_aggregation.invalid\""
+        replace: "    if False:\n        log.warning(\"template_manager.report_aggregation.invalid\""
+      - id: aggregation-not-normalised
+        description: "a agregacao do modelo deixa de passar pela politica"
+        find: "    migrated[AGGREGATION_KEY] = scratch[AGGREGATION_KEY]\n"
+        replace: "    migrated[AGGREGATION_KEY] = raw\n"
+      - id: aggregation-repair-silent
+        description: "um campo corrompido volta a ser trocado sem aviso visivel"
+        find: "    if _aggregation_fields_replaced(raw, scratch[AGGREGATION_KEY]):\n"
+        replace: "    if False:\n"
+      - id: unknown-version-silent
+        description: "uma versao desconhecida deixa de gerar nota"
+        find: "    if raw.get(\"version\", AGGREGATION_VERSION) != AGGREGATION_VERSION or isinstance(\n"
+        replace: "    if False or isinstance(\n"
+      - id: unknown-level-silent
+        description: "um nivel desconhecido deixa de gerar nota"
+        find: "            name not in AGGREGATION_LEVELS or not isinstance(v, bool) for name, v in levels.items()\n"
+        replace: "            not isinstance(v, bool) for name, v in levels.items()\n"
+      - id: bad-statistic-silent
+        description: "uma estatistica por animal invalida deixa de gerar nota"
+        find: "    if statistic is not None and statistic != normalised[\"per_animal_statistic\"]:\n"
+        replace: "    if False:\n"
+      - id: bad-ci-level-silent
+        description: "um nivel de confianca invalido deixa de gerar nota"
+        find: "        isinstance(ci_level, bool) or ci_level != normalised[\"ci_level\"]\n"
+        replace: "        isinstance(ci_level, bool)\n"
+      - id: bad-group-statistic-silent
+        description: "uma estatistica de grupo desconhecida deixa de gerar nota"
+        find: "        or any(item not in normalised[\"group_statistics\"] for item in group_statistics)\n"
+        replace: "        or False\n"
+      - id: no-trials-saved-as-v6
+        description: "um modelo sem tentativas deixa de ser gravado como esquema 5"
+        find: "                \"schema_version\": NO_TRIALS_TEMPLATE_SCHEMA_VERSION,\n"
+        replace: "                \"schema_version\": TEMPLATE_SCHEMA_VERSION,\n"
+      - id: trials-saved-as-v5
+        description: "um modelo com tentativas continua gravado como esquema 5"
+        find: "                template[AGGREGATION_KEY] = aggregation[AGGREGATION_KEY]\n                template[\"schema_version\"] = TEMPLATE_SCHEMA_VERSION\n"
+        replace: "                template[AGGREGATION_KEY] = aggregation[AGGREGATION_KEY]\n"
+      - id: unusable-trial-key-saved-as-v5
+        description: "um padrao de tentativa inutilizavel deixa o arquivo como esquema 5"
+        find: "            elif trial_policy.TRIAL_PATTERN_KEY in (template[\"custom_regex_patterns\"] or {}):\n"
+        replace: "            elif False:\n"
+
+  project_workflow_report_aggregation:
+    source: src/zebtrack/core/project/project_workflow_service.py
+    tests:
+      - tests/core/test_project_workflow_service.py
+    mutations:
+      - id: aggregation-stored-without-trials
+        description: "um projeto sem tentativas passa a receber report_aggregation"
+        find: "        if not trial_policy.trials_enabled(project_data):\n            return False\n"
+        replace: "        if False:\n            return False\n"
+      - id: aggregation-stored-raw
+        description: "o valor do wizard e gravado como veio, sem passar pela politica"
+        find: "set_report_aggregation(project_data, resolve_report_aggregation({AGGREGATION_KEY: raw}))"
+        replace: "set_report_aggregation(project_data, resolve_report_aggregation({AGGREGATION_KEY: {}}))"
+      - id: aggregation-always-reported-changed
+        description: "regravar as mesmas escolhas passa a contar como mudanca"
+        find: "        return project_data.get(AGGREGATION_KEY) != before\n"
+        replace: "        return True\n"
+  wizard_confirmation_trials:
+    source: src/zebtrack/ui/wizard/confirmation_step.py
+    tests:
+      - tests/ui/wizard/test_confirmation_step_extended.py
+    mutations:
+      - id: stale-aggregation-travels
+        description: "sem tentativas, o valor antigo de report_aggregation continua no retorno"
+        find: "            base_data.pop(AGGREGATION_KEY, None)\n"
+        replace: "            pass\n"
+      - id: aggregation-validation-skipped
+        description: "o botao de criar deixa de recusar um relatorio sem nenhum nivel"
+        find: "            valid, message = self.aggregation_frame.validate()\n            if not valid:\n                return (False, message)\n"
+        replace: "            valid = True\n"
+      - id: aggregation-always-shown
+        description: "as escolhas de agregacao aparecem mesmo sem tentativas"
+        find: "        declared = trials_declared(self.wizard_data)\n"
+        replace: "        declared = True\n"
+      - id: choices-reset-on-every-visit
+        description: "as escolhas do usuario voltam ao padrao toda vez que o passo reaparece"
+        find: "        if declared and (not self._aggregation_visible() or held != self._loaded_aggregation):\n"
+        replace: "        if declared:\n"
+      - id: template-saved-without-choices
+        description: "o modelo salvo perde as escolhas feitas no passo de confirmacao"
+        find: "            data[AGGREGATION_KEY] = self.aggregation_frame.to_wizard_value()\n        return data"
+        replace: "            pass\n        return data"
+      - id: choices-not-reloaded-after-template
+        description: "as escolhas nao seguem um modelo carregado depois do passo ja exibido"
+        find: "        if declared and (not self._aggregation_visible() or held != self._loaded_aggregation):\n"
+        replace: "        if declared and not self._aggregation_visible():\n"
+  project_workflow_public_enrichment:
+    source: src/zebtrack/core/project/project_workflow_service.py
+    tests:
+      - tests/core/test_project_workflow_service.py
+    mutations:
+      - id: public-design-drops-patterns
+        description: "o ajudante publico de desenho ignora os padroes do usuario"
+        find: "            scanned_videos, detected_design, custom_patterns, group_display_names\n        )\n\n    def _enrich_videos_with_design_metadata("
+        replace: "            scanned_videos, detected_design, None, group_display_names\n        )\n\n    def _enrich_videos_with_design_metadata("
+      - id: public-design-drops-display-names
+        description: "o ajudante publico de desenho ignora os nomes de exibicao dos grupos"
+        find: "        return object.__new__(cls)._enrich_videos_with_design_metadata(\n            scanned_videos, detected_design, custom_patterns, group_display_names\n"
+        replace: "        return object.__new__(cls)._enrich_videos_with_design_metadata(\n            scanned_videos, detected_design, custom_patterns, None\n"
+      - id: private-trial-name-diverges
+        description: "o nome privado do ajudante de tentativas deixa de ser a mesma funcao"
+        find: "    _enrich_videos_with_trials = enrich_videos_with_trials\n"
+        replace: "    _enrich_videos_with_trials = staticmethod(lambda videos, custom_patterns: [])\n"

@@ -11,6 +11,7 @@ from tkinter import (
     StringVar,
     Text,
     messagebox,
+    ttk,
 )
 from tkinter import (
     font as tkfont,
@@ -29,6 +30,15 @@ from zebtrack.ui.wizard.custom_regex_dialog import CustomRegexDialog
 from zebtrack.ui.wizard.design_editor_dialog import DesignEditorDialog
 from zebtrack.ui.wizard.enums import ProjectType, WizardStepID
 from zebtrack.ui.wizard.templates import format_template_banner
+from zebtrack.ui.wizard.trial_overview import (
+    TrialOverview,
+    build_trial_overview,
+    format_duplicate_lines,
+    format_missed_lines,
+    format_trials_summary,
+    format_unanchored_lines,
+    trial_pattern_of,
+)
 
 log = structlog.get_logger()
 
@@ -90,6 +100,8 @@ class DetectionStep(WizardStep):
         self.design_editor_confirmed = False
         self.template_info_var = StringVar(value="")
         self.template_info_label: Label | None = None
+        # Trials (TASK-089): None unless the project declares a trial pattern.
+        self.trial_overview: TrialOverview | None = None
 
     def build_ui(self):
         """Build detection step UI - horizontal 2-column layout for better space usage."""
@@ -140,6 +152,8 @@ class DetectionStep(WizardStep):
         )
         self.results_text.pack(side="left", fill="both", expand=True)
         scrollbar.config(command=self.results_text.yview)
+        self._results_scrollbar = scrollbar
+        self._build_trial_table(results_frame)
 
         # RIGHT COLUMN: Controls and status
         right_panel = Frame(content_frame)
@@ -201,6 +215,75 @@ class DetectionStep(WizardStep):
         help_text.pack()
 
         self._update_template_banner()
+
+    def _build_trial_table(self, parent: LabelFrame) -> None:
+        """The per-file trial table. Built hidden; shown only when a trial pattern is set.
+
+        Without a trial pattern the step looks exactly as it always did.
+        """
+        self.trial_frame = LabelFrame(parent, text=_("Trial per file"), padx=6, pady=4)
+        tree_outer = Frame(self.trial_frame)
+        tree_outer.pack(fill="both", expand=True)
+
+        self.trial_tree = ttk.Treeview(
+            tree_outer,
+            columns=("file", "group", "day", "subject", "trial"),
+            show="headings",
+            height=6,
+        )
+        headings = {
+            "file": _("File"),
+            "group": _("Group"),
+            "day": _("Day"),
+            "subject": _("Subject"),
+            "trial": _("Trial"),
+        }
+        widths = {"file": 220, "group": 70, "day": 60, "subject": 70, "trial": 90}
+        for column, heading in headings.items():
+            self.trial_tree.heading(column, text=heading)
+            self.trial_tree.column(
+                column,
+                width=widths[column],
+                anchor="w" if column == "file" else "center",
+            )
+        self.trial_tree.tag_configure("defaulted", background="#fff3cd")
+        self.trial_tree.tag_configure("duplicate", background="#f8d7da")
+        self.trial_tree.pack(side="left", fill="both", expand=True)
+
+        tree_scroll = ttk.Scrollbar(tree_outer, orient="vertical", command=self.trial_tree.yview)
+        tree_scroll.pack(side="right", fill="y")
+        self.trial_tree.configure(yscrollcommand=tree_scroll.set)
+
+    def _refresh_trial_table(self) -> None:
+        """Fill the per-file table from ``self.trial_overview``; hide it when there is none."""
+        overview = self.trial_overview
+        for item in self.trial_tree.get_children():
+            self.trial_tree.delete(item)
+
+        if overview is None:
+            self.trial_frame.pack_forget()
+            return
+
+        for row in overview.rows:
+            tags: tuple[str, ...] = ()
+            trial_text = str(row.effective_trial)
+            if row.defaulted:
+                trial_text = _("{trial} (default)").format(trial=row.effective_trial)
+                tags = ("defaulted",)
+            if row.duplicate:
+                tags = (*tags, "duplicate")
+            self.trial_tree.insert(
+                "",
+                "end",
+                values=(row.display_path, row.group, row.day, row.subject, trial_text),
+                tags=tags,
+            )
+        if not self.trial_frame.winfo_ismapped():
+            # Packed before the scrollbar, so it takes the bottom of the results frame
+            # and the text keeps the rest.
+            self.trial_frame.pack(
+                side="bottom", fill="x", pady=(6, 0), before=self._results_scrollbar
+            )
 
     def on_show(self):
         """Execute actions when step becomes visible - run detection automatically."""
@@ -848,6 +931,23 @@ class DetectionStep(WizardStep):
             else:
                 text += _("ℹ️ Automatic design detection was not run.") + "\n"
 
+        # Trials: only when the project declares a trial pattern. A project without one
+        # gets no section and no table.
+        self.trial_overview = build_trial_overview(
+            self.scanned_videos, self.detected_design, self.custom_regex_patterns
+        )
+        if self.trial_overview is not None:
+            text += "\n" + _("🔁 Trials:") + "\n"
+            text += "\n".join(format_trials_summary(self.trial_overview)) + "\n"
+            warnings = (
+                format_unanchored_lines(self.trial_overview)
+                + format_missed_lines(self.trial_overview)
+                + format_duplicate_lines(self.trial_overview)
+            )
+            if warnings:
+                text += "\n" + "\n".join(warnings) + "\n"
+        self._refresh_trial_table()
+
         # Detector configuration snapshot (helps confirm template application)
         detection_section = self._format_detector_configuration()
         if detection_section:
@@ -865,6 +965,9 @@ class DetectionStep(WizardStep):
                     text += f"  • {label}: {pattern_value}\n"
                 else:
                     text += f"  • {label}: —\n"
+            trial_pattern = trial_pattern_of(self.custom_regex_patterns)
+            if trial_pattern:
+                text += f"  • {_('Trials')}: {trial_pattern}\n"
 
         self.results_text.insert("1.0", text)
         self.results_text.config(state="disabled")
