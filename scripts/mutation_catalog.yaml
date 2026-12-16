@@ -9666,6 +9666,23 @@ _load_registry()"
         description: "Ver resultados abre a pasta de uma tentativa em vez da do sujeito"
         find: "parent.parent\n"
         replace: "parent\n"
+  reports_tree_trial_menu:
+    source: src/zebtrack/ui/components/project_views/reports_tree_manager.py
+    tests:
+      - tests/ui/components/test_reports_tree_manager_extended.py
+    mutations:
+      - id: trial-row-gets-no-menu
+        description: "o clique direito numa tentativa deixa de abrir menu"
+        find: "        if node_type == self._TRIAL_NODE_TYPE:\n"
+        replace: "        if False:\n"
+      - id: trial-reset-ignores-its-videos
+        description: "reiniciar uma tentativa nao reinicia os videos dela"
+        find: "        self._assets.reset_analysis_data_for_videos(\n            video_paths,\n            target_label=self._get_item_display_label(item_id),"
+        replace: "        self._assets.reset_analysis_data_for_videos(\n            [],\n            target_label=self._get_item_display_label(item_id),"
+      - id: empty-trial-still-resets
+        description: "uma tentativa sem videos ainda dispara o reinicio"
+        find: "        video_paths = self._collect_descendant_video_paths(item_id)\n        if not video_paths:\n            return\n        self._assets.reset_analysis_data_for_videos("
+        replace: "        video_paths = self._collect_descendant_video_paths(item_id)\n        self._assets.reset_analysis_data_for_videos("
 
   # --- TASK-089 S2 ---
   wizard_trial_pattern_combination:

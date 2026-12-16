@@ -62,6 +62,10 @@ class ReportsTreeManager:
 
     _HIERARCHY_NODE_TYPES: ClassVar[frozenset[str]] = frozenset({"group", "day", "subject"})
     _AQUARIUM_NODE_TYPE: ClassVar[str] = "aquarium"
+    # The Tentativa row is deliberately NOT a hierarchy node: that set drives the
+    # edit-metadata and delete handlers, and neither is safe for one trial (see
+    # ``_show_trial_context_menu``).
+    _TRIAL_NODE_TYPE: ClassVar[str] = "trial"
 
     def __init__(
         self,
@@ -201,6 +205,10 @@ class ReportsTreeManager:
             self._show_aquarium_context_menu(metadata, x, y)
             return
 
+        if node_type == self._TRIAL_NODE_TYPE:
+            self._show_trial_context_menu(item_id, x, y)
+            return
+
         if node_type == "file":
             self._show_report_file_context_menu(metadata, x, y)
             return
@@ -304,6 +312,31 @@ class ReportsTreeManager:
             "trajectory": aq_has_trajectory,
             "summary": aq_has_summary,
         }
+
+    def _show_trial_context_menu(self, item_id: str, x: int, y: int) -> None:
+        """Offer the one action that is safe on a single trial: reset its analyses.
+
+        Editing the group/day of one trial would move it out of its own animal, and
+        removing a trial from the project has no handler (the subject/day/group
+        events delete a whole level), so neither is offered rather than a silent
+        no-op after two confirmations.
+        """
+        menu = Menu(self.gui.root, tearoff=0)
+        menu.add_command(
+            label=_("🔄 Reset Analyses (keep drawings)..."),
+            command=lambda: self._handle_reset_trial_analysis(item_id),
+        )
+        menu.post(x, y)
+
+    def _handle_reset_trial_analysis(self, item_id: str) -> None:
+        """Reset the analysis outputs of every video of one trial, keeping the drawings."""
+        video_paths = self._collect_descendant_video_paths(item_id)
+        if not video_paths:
+            return
+        self._assets.reset_analysis_data_for_videos(
+            video_paths,
+            target_label=self._get_item_display_label(item_id),
+        )
 
     def _show_aquarium_context_menu(self, metadata: dict[str, Any], x: int, y: int) -> None:
         """Show explicit intent actions for aquarium nodes."""
