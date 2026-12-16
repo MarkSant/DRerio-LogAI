@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import structlog
 
-from zebtrack.core.services import trial_policy
+from zebtrack.core.services import live_trial
 from zebtrack.i18n import _
 from zebtrack.ui.components.roi_name_validation import RoiNameError, validate_roi_name
 from zebtrack.ui.terminology import animal_model_of_gui
@@ -724,7 +724,7 @@ class DialogManager:
         hardware_vm = self.gui.controller.hardware_vm
         # A trial row of the overview (TASK-089) records THAT trial; any other row
         # lets the coordinator suggest the next one, and sends no ``trial=`` at all.
-        trial = trial_policy.parse_trial(scope.get("trial"))
+        trial = live_trial.session_trial(scope)
         trial_kwargs: dict[str, Any] = {} if trial is None else {"trial": trial}
         success = hardware_vm.start_live_project_session(
             day=day_number, group=str(group), subject=str(subject), **trial_kwargs
