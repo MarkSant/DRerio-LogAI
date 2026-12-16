@@ -70,7 +70,8 @@ zebrafish-em-aquário. Plano e contratos em `docs/tasks/v8.1/barnes/`; decisão 
   (ex.: `-(\d+)\.\w+$` para `GC1-2.mp4`, procurado no caminho completo), com prévia por arquivo
   calculada pelo mesmo enriquecimento que o projeto grava, aviso dos vídeos que o padrão não
   reconheceu (caem na tentativa 1), das células com mais de um vídeo e de um padrão sem âncora
-  que parece ler os dígitos do dia/sujeito. Na confirmação, com tentativas, a escolha dos níveis
+  que parece ler os dígitos do dia/sujeito, e dos vídeos sem grupo, dia ou sujeito detectado (suas
+  tentativas não se ligam a um animal). Na confirmação, com tentativas, a escolha dos níveis
   estatísticos do relatório (tudo ligado por padrão). Templates schema 6 guardam o padrão e a
   escolha; um template sem tentativas continua salvo como hoje (schema 5).
 - **Relatórios por tentativa** (TASK-089, S3): com tentativas, o relatório unificado ganha a
