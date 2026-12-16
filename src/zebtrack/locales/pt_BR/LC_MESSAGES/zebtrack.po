@@ -17345,6 +17345,7 @@ msgstr "Algumas das escolhas de agregação dos relatórios do template não era
 #, python-brace-format
 msgid "⚠ The trial pattern is not anchored and equals the day or subject number in {count} of {total} video(s): it may be reading those digits. Anchor it on the extension, e.g. {example}"
 msgstr "⚠ O padrão de tentativa não está ancorado e coincide com o número do dia ou do sujeito em {count} de {total} vídeo(s): ele pode estar lendo esses dígitos. Ancore-o na extensão, por ex. {example}"
+
 #: src/zebtrack/coordinators/_unified_report_mixin.py
 msgid "Trials recorded more than once"
 msgstr "Tentativas gravadas mais de uma vez"
@@ -17360,6 +17361,7 @@ msgstr "Vídeos deixados de fora do relatório"
 #: src/zebtrack/coordinators/_unified_report_mixin.py
 msgid "The report has {included} summaries. These videos have no summary or trajectory, so they are not in it:\n\n{detail}{extra}\n\nGenerate their trajectories and create the report again to include them."
 msgstr "O relatório tem {included} sumários. Estes vídeos não têm sumário nem trajetória, então não estão nele:\n\n{detail}{extra}\n\nGere as trajetórias deles e crie o relatório de novo para incluí-los."
+
 #: src/zebtrack/core/project/asset_manager.py
 #, python-brace-format
 msgid "Nothing was deleted from '{folder}': it could not be read ({error})."
