@@ -9810,6 +9810,37 @@ _load_registry()"
         find: "        if video_path in NON_VIDEO_TAGS:"
         replace: '        if video_path in ("group", "day", "subject"):'
 
+  trial_reset_aquarium_scope:
+    source: src/zebtrack/ui/components/project_views/reports_tree_manager.py
+    tests:
+      - tests/ui/components/test_reports_tree_manager_extended.py
+    mutations:
+      - id: trial-reset-ignores-the-aquarium
+        description: "reiniciar uma tentativa apaga tambem o outro aquario do mesmo video"
+        find: "            aquarium_ids=self._collect_descendant_aquarium_ids(item_id),"
+        replace: "            aquarium_ids=None,"
+      - id: aquarium-id-read-from-any-node
+        description: "o aquario so e lido de linhas que NAO sao video"
+        find: "                if child.get(\"type\") == \"video\" and child.get(\"video_path\"):"
+        replace: "                if child.get(\"type\") != \"video\" and child.get(\"video_path\"):"
+      - id: aquarium-zero-dropped
+        description: "o aquario 0 deixa de contar como escopo (so os maiores que zero)"
+        find: '                    if child.get("aquarium_id") is not None:'
+        replace: '                    if child.get("aquarium_id"):'
+  asset_reset_aquarium_scope:
+    source: src/zebtrack/ui/components/project_views/report_asset_actions.py
+    tests:
+      - tests/ui/components/test_report_asset_actions.py
+    mutations:
+      - id: reset-always-whole-video
+        description: "o escopo de aquario nunca chega ao projeto"
+        find: "            scope = {} if aquarium_id is None else {\"aquarium_id\": aquarium_id}"
+        replace: "            scope = {}"
+      - id: scope-looked-up-for-the-wrong-path
+        description: "o escopo vem do caminho vizinho"
+        find: "            aquarium_id = (aquarium_ids or {}).get(video_path)"
+        replace: "            aquarium_id = next(iter((aquarium_ids or {}).values()), None)"
+
   # --- TASK-089 S2 ---
   wizard_trial_pattern_combination:
     source: src/zebtrack/ui/wizard/models.py

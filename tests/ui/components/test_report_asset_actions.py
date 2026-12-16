@@ -73,11 +73,15 @@ class _Project:
         self.entry = entry
         self.resets = resets or {}
         self.reset_calls: list[tuple[str, bool]] = []
+        self.reset_aquariums: dict[str, int | None] = {}
         self.results_dir = results_dir
         self.resolve_calls: list[tuple[str, Any, Any]] = []
 
-    def reset_analysis_data(self, path: str, *, delete_files: bool) -> bool:
+    def reset_analysis_data(
+        self, path: str, *, delete_files: bool, aquarium_id: int | None = None
+    ) -> bool:
         self.reset_calls.append((path, delete_files))
+        self.reset_aquariums[path] = aquarium_id
         return self.resets.get(path, True)
 
     def find_video_entry(self, *, path: str) -> dict | None:
@@ -246,6 +250,24 @@ class TestResetAnalysisData:
         actions.reset_analysis_data_for_videos(["D:/a.mp4", "D:/b.mp4"], target_label="x")
 
         assert project.reset_calls == [("D:/a.mp4", delete_files), ("D:/b.mp4", delete_files)]
+
+    def test_an_aquarium_scoped_reset_reaches_only_that_aquarium(self):
+        project = _Project()
+        actions, _dialogs, _menu = _actions(project)
+
+        actions.reset_analysis_data_for_videos(
+            ["D:/a.mp4", "D:/b.mp4"], target_label="x", aquarium_ids={"D:/a.mp4": 1}
+        )
+
+        assert project.reset_aquariums == {"D:/a.mp4": 1, "D:/b.mp4": None}
+
+    def test_a_reset_with_no_scope_leaves_the_whole_video(self):
+        project = _Project()
+        actions, _dialogs, _menu = _actions(project)
+
+        actions.reset_analysis_data_for_videos(["D:/a.mp4"], target_label="x")
+
+        assert project.reset_aquariums == {"D:/a.mp4": None}
 
     def test_a_reset_refreshes_the_views_once_through_the_selector_manager(self):
         selector = _Selector()

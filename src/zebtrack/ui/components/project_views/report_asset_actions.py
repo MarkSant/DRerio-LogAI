@@ -8,6 +8,7 @@ file opening in explorer, and artifact manipulation from entries.
 from __future__ import annotations
 
 import os
+from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -173,8 +174,14 @@ class ReportAssetActions:
         video_paths: list[str],
         *,
         target_label: str,
+        aquarium_ids: Mapping[str, int] | None = None,
     ) -> bool:
-        """Reset analysis artifacts while preserving arena/ROIs and aquarium drawings."""
+        """Reset analysis artifacts while preserving arena/ROIs and aquarium drawings.
+
+        ``aquarium_ids`` maps a video path to the one aquarium to reset in it (a row of a
+        multi-subject video is one animal); a path without an entry resets the whole video,
+        as always.
+        """
         unique_paths = list(dict.fromkeys(str(path) for path in video_paths if path))
         if not unique_paths:
             return False
@@ -192,7 +199,9 @@ class ReportAssetActions:
         changed = False
 
         for video_path in unique_paths:
-            if pm.reset_analysis_data(video_path, delete_files=delete_files):
+            aquarium_id = (aquarium_ids or {}).get(video_path)
+            scope = {} if aquarium_id is None else {"aquarium_id": aquarium_id}
+            if pm.reset_analysis_data(video_path, delete_files=delete_files, **scope):
                 changed = True
 
         if changed:

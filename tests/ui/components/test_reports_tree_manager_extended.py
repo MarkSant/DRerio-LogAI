@@ -147,6 +147,9 @@ class TestTrialNodeContextMenu:
         manager._collect_descendant_video_paths = MagicMock(  # type: ignore[method-assign]
             return_value=["/v/GC1-2.mp4", "/v/GC1-2b.mp4"]
         )
+        manager._collect_descendant_aquarium_ids = MagicMock(  # type: ignore[method-assign]
+            return_value={}
+        )
         manager._get_item_display_label = MagicMock(  # type: ignore[method-assign]
             return_value="Trial 2"
         )
@@ -182,8 +185,42 @@ class TestTrialNodeContextMenu:
 
         manager._collect_descendant_video_paths.assert_called_once_with(self.TRIAL_ID)
         manager._assets.reset_analysis_data_for_videos.assert_called_once_with(
-            ["/v/GC1-2.mp4", "/v/GC1-2b.mp4"], target_label="Trial 2"
+            ["/v/GC1-2.mp4", "/v/GC1-2b.mp4"], target_label="Trial 2", aquarium_ids={}
         )
+
+    def test_the_reset_of_a_multi_subject_row_stays_in_its_aquarium(self):
+        """A video of two animals sits under each animal's trial: resetting one trial must
+        not wipe the other aquarium, which is another animal."""
+        manager = self._manager()
+        manager._collect_descendant_aquarium_ids.return_value = {"/v/GC1-2.mp4": 1}
+        menu_cls = self._right_click(manager, self.TRIAL_ID)
+
+        menu_cls.return_value.add_command.call_args.kwargs["command"]()
+
+        manager._assets.reset_analysis_data_for_videos.assert_called_once_with(
+            ["/v/GC1-2.mp4", "/v/GC1-2b.mp4"],
+            target_label="Trial 2",
+            aquarium_ids={"/v/GC1-2.mp4": 1},
+        )
+
+    def test_the_aquarium_ids_are_read_from_the_video_rows_of_the_trial(self):
+        manager = ReportsTreeManager(MagicMock(), dialog_manager=MagicMock())
+        tree = MagicMock()
+        tree.get_children.side_effect = lambda node: {
+            "trial": ["v_aq1", "v_plain"],
+            "v_aq1": [],
+            "v_plain": [],
+        }[node]
+        manager.gui.processing_reports_widget.tree = tree
+        manager._tree_metadata.clear()
+        manager._tree_metadata.update(
+            {
+                "v_aq1": {"type": "video", "video_path": "/v/a.mp4", "aquarium_id": 0},
+                "v_plain": {"type": "video", "video_path": "/v/b.mp4"},
+            }
+        )
+
+        assert manager._collect_descendant_aquarium_ids("trial") == {"/v/a.mp4": 0}
 
     def test_a_trial_without_videos_resets_nothing(self):
         manager = self._manager()

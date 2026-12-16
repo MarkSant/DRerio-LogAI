@@ -336,6 +336,7 @@ class ReportsTreeManager:
         self._assets.reset_analysis_data_for_videos(
             video_paths,
             target_label=self._get_item_display_label(item_id),
+            aquarium_ids=self._collect_descendant_aquarium_ids(item_id),
         )
 
     def _show_aquarium_context_menu(self, metadata: dict[str, Any], x: int, y: int) -> None:
@@ -669,6 +670,30 @@ class ReportsTreeManager:
 
         walk(item_id)
         return list(dict.fromkeys(collected))
+
+    def _collect_descendant_aquarium_ids(self, item_id: str) -> dict[str, int]:
+        """Video path -> aquarium, for the video rows under ``item_id`` that are ONE aquarium.
+
+        A row of a multi-subject video stands for a single animal; the other aquarium of
+        the same file is another animal and must survive an action on this one.
+        """
+        tree = getattr(getattr(self.gui, "processing_reports_widget", None), "tree", None)
+        if not tree:
+            return {}
+
+        found: dict[str, int] = {}
+
+        def walk(node_id: str) -> None:
+            for child_id in tree.get_children(node_id):
+                child = self._tree_metadata.get(child_id, {})
+                if child.get("type") == "video" and child.get("video_path"):
+                    if child.get("aquarium_id") is not None:
+                        found[str(child["video_path"])] = int(child["aquarium_id"])
+                else:
+                    walk(child_id)
+
+        walk(item_id)
+        return found
 
     # ------------------------------------------------------------------
     # Public API — Tree building (delegate to ReportTreeBuilder)
