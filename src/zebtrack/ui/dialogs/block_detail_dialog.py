@@ -28,6 +28,7 @@ from zebtrack.core.services.experiment_notes import (
     note_rows,
     set_note,
 )
+from zebtrack.core.services.live_start_outcome import live_start_was_explained
 from zebtrack.core.services.session_duration_resolver import (
     SUBJECT_WILDCARD,
     collect_block_durations,
@@ -1383,23 +1384,13 @@ class BlockDetailDialog(Toplevel):
             )
 
             if not success:
-                # ``start_live_project_session`` returns False in three distinct
-                # situations: a genuine failure (camera missing, bad project
-                # type) AND two legitimate deferrals — "awaiting zone
-                # confirmation" after the auto-detect flow approves a polygon,
-                # and "armed, awaiting the external Arduino trigger". In both
-                # deferred cases the user already has the right affordance on
-                # screen (the LIVE_RECORDING_PENDING banner, or the "Aguardando
-                # sinal externo" notice) — an error popup here would be a lie.
-                cal_coord = getattr(self.session_coordinator, "live_calibration_coordinator", None)
-                deferred = bool(
-                    cal_coord is not None and getattr(cal_coord, "pending_zone_confirmation", False)
-                )
-                if not deferred and hasattr(
-                    self.session_coordinator, "has_pending_external_trigger"
-                ):
-                    deferred = bool(self.session_coordinator.has_pending_external_trigger())
-                if deferred:
+                # ``start_live_project_session`` returns False for a genuine failure
+                # AND for three outcomes the user already sees explained: waiting for
+                # zone confirmation (the LIVE_RECORDING_PENDING banner), armed for the
+                # external trigger (the "waiting for external signal" notice), and a
+                # complete trial cell refused (its own error). A popup on top of any
+                # of those would be a lie; the one rule is ``live_start_outcome``.
+                if live_start_was_explained(self.session_coordinator):
                     log.info(
                         "block_detail.start_session.deferred_for_zones",
                         subject=subject,

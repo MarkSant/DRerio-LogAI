@@ -866,6 +866,20 @@ def test_live_project_session_forwards_a_chosen_trial(view_model):
     assert coordinator.start_live_project_session.call_args.kwargs["trial"] == 3
 
 
+def test_live_start_was_explained_asks_the_one_rule(view_model):
+    coordinator = view_model.live_camera_session_coordinator
+    coordinator.live_calibration_coordinator.pending_zone_confirmation = False
+    coordinator.has_pending_external_trigger.return_value = False
+    coordinator.last_start_refused = False
+    assert view_model.live_start_was_explained() is False
+
+    coordinator.last_start_refused = True
+    assert view_model.live_start_was_explained() is True
+
+    view_model.live_camera_session_coordinator = None
+    assert view_model.live_start_was_explained() is False
+
+
 def test_session_calls_degrade_without_coordinators(view_model):
     view_model.live_camera_session_coordinator = None
     view_model.recording_session_coordinator = None

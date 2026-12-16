@@ -1806,3 +1806,16 @@ def test_redo_trial_without_trials_asks_nothing(tmp_path):
 
     ask.assert_not_called()
     coordinator.start_live_project_session.assert_not_called()
+
+
+def test_start_session_shows_no_error_when_a_complete_trial_cell_was_refused():
+    """The coordinator already showed "Every trial is recorded"; no second popup."""
+    dialog, session_coordinator = _build_dialog(
+        start_session_return=False, pending_zone_confirmation=False
+    )
+    session_coordinator.last_start_refused = True
+
+    with patch("zebtrack.ui.dialogs.block_detail_dialog.messagebox.showerror") as mock_error:
+        dialog.start_session("1")
+
+    mock_error.assert_not_called()

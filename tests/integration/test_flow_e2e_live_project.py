@@ -58,6 +58,7 @@ from zebtrack.coordinators.recording_session_coordinator import RecordingSession
 from zebtrack.core.project.project_manager import ProjectManager
 from zebtrack.core.project.project_workflow_service import ProjectWorkflowService
 from zebtrack.core.services import trial_policy
+from zebtrack.core.services.live_start_outcome import live_start_was_explained
 from zebtrack.ui.dialogs.block_detail_dialog import BlockDetailDialog
 from zebtrack.ui.event_bus_v2 import Event, UIEvents
 
@@ -351,6 +352,7 @@ def trial_sessions(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
         coordinator.event_bus.subscribe(UIEvents.UI_SHOW_ERROR, errors.append)
         observed["fourth_start"] = _grid_start()
         observed["fourth_errors"] = errors
+        observed["fourth_explained"] = live_start_was_explained(coordinator)
 
         # The reports the user generates next: the unified report of the three trials.
         reloaded = ProjectManager(settings_obj=settings)
@@ -468,6 +470,8 @@ def test_trials_a_start_without_a_trial_on_a_complete_cell_is_refused(
     observed = trial_sessions["observed"]
     assert observed["fourth_start"] is False
     assert len(observed["fourth_errors"]) == 1
+    # Its error is the coordinator's own: callers must not add "Failed to start".
+    assert observed["fourth_explained"] is True
     sessions = list(trial_sessions["subject_dir"].rglob("live_*"))
     assert len([p for p in sessions if p.is_dir()]) == TRIALS_PER_DAY
 

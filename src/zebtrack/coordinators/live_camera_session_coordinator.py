@@ -176,6 +176,10 @@ class LiveCameraSessionCoordinator(BaseCoordinator):
         # esperar o sinal), e compartilhar o slot faria o segundo apagar o
         # primeiro. Ver ``_external_trigger_allows_start``.
         self._pending_trigger_context: dict[str, Any] | None = None
+        # True when the LAST ``start_live_project_session`` returned False because
+        # every trial of the cell is recorded: the refusal already published its own
+        # error, so callers must not add "Failed to start" (``live_start_outcome``).
+        self.last_start_refused = False
         # Id of the live session the Arduino's code 1 started. While that
         # session runs, its code 0 belongs HERE (end of protocol) — see
         # ``owns_arduino_events``. Reset by every other start; a stopped session
@@ -2365,7 +2369,7 @@ class LiveCameraSessionCoordinator(BaseCoordinator):
         )
 
     @staticmethod
-    def _replay_trial_kwargs(context: dict[str, Any]) -> dict[str, int]:
+    def _replay_trial_kwargs(context: dict[str, Any]) -> dict[str, Any]:
         """``{"trial": n}`` for a deferred session that had one, else ``{}``.
 
         A deferral (zones, external trigger) replays the start with the trial it
@@ -2431,9 +2435,11 @@ class LiveCameraSessionCoordinator(BaseCoordinator):
             True if session started successfully, False otherwise.
             **False does NOT always mean failure**: it also covers the two
             legitimate deferrals (waiting for zone confirmation, waiting for the
-            external trigger). Callers that show an error on False must probe the
-            pending flags first — see ``BlockDetailDialog.start_session``.
+            external trigger) and the refusal of a complete trial cell, whose error
+            is already shown (``last_start_refused``). Callers that show an error on
+            False must ask ``live_start_outcome.live_start_was_explained`` first.
         """
+        self.last_start_refused = False
         # Validate project type
         if self.project_manager.get_project_type() != "live":
             log.error(
@@ -2449,6 +2455,7 @@ class LiveCameraSessionCoordinator(BaseCoordinator):
         choice = self._resolve_live_trial(project_data, day, group, subject, trial)
         if choice.cell_complete:
             self._publish_trial_cell_complete(day, group, subject)
+            self.last_start_refused = True
             return False
         trial = choice.trial
 

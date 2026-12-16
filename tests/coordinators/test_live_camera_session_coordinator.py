@@ -1267,6 +1267,26 @@ class TestLiveProjectSessionTrials:
         assert trials_coordinator._active_live_session_id is None
         event = mock_event_bus.publish.call_args[0][0]
         assert event.type == UIEvents.UI_SHOW_ERROR
+        assert trials_coordinator.last_start_refused is True
+
+    def test_the_refusal_flag_is_reset_by_the_next_start(self, trials_coordinator):
+        """Only the LAST start counts: a later genuine failure must still be reported."""
+        from zebtrack.core.services.live_start_outcome import live_start_was_explained
+
+        pm = trials_coordinator.project_manager
+        pm.get_completed_trials.return_value = {(1, "G1", "1", t) for t in (1, 2, 3)}
+        trials_coordinator.live_calibration_coordinator.pending_zone_confirmation = False
+        assert self._start(trials_coordinator, zones_validated=True) is False
+        assert live_start_was_explained(trials_coordinator) is True
+
+        pm.get_project_type.return_value = "pre-recorded"  # a genuine failure
+        assert self._start(trials_coordinator, zones_validated=True) is False
+        assert trials_coordinator.last_start_refused is False
+        assert live_start_was_explained(trials_coordinator) is False
+
+    def test_a_started_trial_leaves_the_refusal_flag_down(self, trials_coordinator):
+        assert self._start(trials_coordinator, zones_validated=True) is True
+        assert trials_coordinator.last_start_refused is False
 
     def test_a_project_without_trials_starts_exactly_as_before(self, coordinator):
         pm = coordinator.project_manager

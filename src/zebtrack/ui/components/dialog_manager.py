@@ -720,10 +720,12 @@ class DialogManager:
             self._open_recording_details_picker()
             return
 
-        success = self.gui.controller.hardware_vm.start_live_project_session(
+        hardware_vm = self.gui.controller.hardware_vm
+        success = hardware_vm.start_live_project_session(
             day=day_number, group=str(group), subject=str(subject)
         )
-        if not success:
+        # ``is not True``: only a real "already explained" answer silences the error.
+        if not success and hardware_vm.live_start_was_explained() is not True:
             self.show_error(
                 _("Recording Error"),
                 _("Failed to start the recording session for {group}/{subject}.").format(
@@ -960,7 +962,8 @@ class DialogManager:
                         subject=str(subject_id),
                     )
 
-                    if not success:
+                    explained = self.gui.controller.hardware_vm.live_start_was_explained()
+                    if not success and explained is not True:
                         self.show_error(
                             _("Recording Error"),
                             _(

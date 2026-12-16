@@ -360,7 +360,7 @@ class LiveAnalysisPostProcessorMixin:
 
         return outputs
 
-    def _session_trial_kwargs(self) -> dict[str, int]:
+    def _session_trial_kwargs(self) -> dict[str, Any]:
         """``{"trial": n}`` for a session of a trials project, else ``{}`` (TASK-089).
 
         The start path stamped the trial on the session metadata

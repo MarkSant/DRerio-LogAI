@@ -498,7 +498,7 @@ class HardwareStatusViewModel:
         if self.live_camera_session_coordinator:
             # ``trial`` (TASK-089) travels only when chosen: without it the
             # coordinator suggests the next trial, or ignores it without trials.
-            trial_kwargs = {} if trial is None else {"trial": trial}
+            trial_kwargs: dict[str, Any] = {} if trial is None else {"trial": trial}
             return self.live_camera_session_coordinator.start_live_project_session(
                 day=day,
                 group=group,
@@ -509,6 +509,17 @@ class HardwareStatusViewModel:
                 **trial_kwargs,
             )
         return None
+
+    def live_start_was_explained(self) -> bool:
+        """True when the last ``False`` live start already told the user why.
+
+        Waiting for zones, armed for the external trigger, or a complete trial
+        cell refused: callers must not add a generic "Failed to start" on top
+        (``live_start_outcome``).
+        """
+        from zebtrack.core.services.live_start_outcome import live_start_was_explained
+
+        return live_start_was_explained(self.live_camera_session_coordinator)
 
     def start_live_session(self, **kwargs: Any) -> None:
         """Start a live session (delegates to LiveCameraSessionCoordinator)."""
