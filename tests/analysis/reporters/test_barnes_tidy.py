@@ -131,6 +131,20 @@ def test_an_errored_report_that_knows_its_trial_type_keeps_it():
     assert values["barnes_status"] == "error"
     assert values["barnes_trial_type"] == "probe"
     assert values["barnes_total_errors"] is None
+    assert values["barnes_metrics_version"] is None  # the metrics did not say
+
+
+def test_an_unavailable_v2_report_keeps_its_metrics_version():
+    """An unavailable trial still says which version wrote it, so a mixed-version
+    report never counts a v2 failure as an 8.1 one."""
+    values = barnes_columns(
+        {"protocol_metrics": {"status": "unavailable", "version": 2, "reason": "no_rois"}},
+        BARNES_CONFIG,
+    )
+
+    assert values["barnes_status"] == "unavailable"
+    assert values["barnes_metrics_version"] == 2
+    assert values["barnes_trial_type"] is None
 
 
 def test_visits_by_distance_resolves_int_and_str_keys_and_missing_means_zero_when_ok():

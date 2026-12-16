@@ -10949,3 +10949,297 @@ _load_registry()"
         description: "os resultados da deteccao deixam de avisar dos videos sem desenho detectado"
         find: "                + format_undetected_lines(self.trial_overview)\n"
         replace: ""
+
+  # --- TASK-089 S6 ---
+  barnes_metrics_v2:
+    source: src/zebtrack/analysis/protocols/barnes/metrics.py
+    tests:
+      - tests/analysis/protocols/barnes/test_barnes_metrics.py
+    mutations:
+      - id: encounter-from-entry-dropped
+        description: "sem cutucada detectada, o encontro volta a ser censurado mesmo com a entrada medida"
+        find: "    return entry_t, EncounterSource.ENTRY"
+        replace: "    return None, EncounterSource.CENSORED"
+      - id: encounter-from-entry-silent
+        description: "o encontro tirado da entrada deixa de ser avisado"
+        find: "    logger.warning(\"barnes.encounter_from_entry\", entry_t=entry_t)\n    context.warnings.append("
+        replace: "    logger.warning(\"barnes.encounter_from_entry\", entry_t=entry_t)\n    list("
+      - id: entry-is-not-a-target-hole
+        description: "o encontro tirado da entrada nao entra como visita ao alvo no primeiro buraco"
+        find: "holes = [hole for hole in holes if hole[1] < encounter_t] + [(0, encounter_t)]"
+        replace: "holes = [hole for hole in holes if hole[1] < encounter_t]"
+      - id: search-without-the-entry
+        description: "a busca da estrategia ignora o alvo achado na entrada"
+        find: "holes = _search_holes(visits, encounter_t, encounter_source)"
+        replace: "holes = [(v.offset, v.t_enter_s) for v in visits]"
+      - id: span-ignores-entry
+        description: "o intervalo da tentativa deixa de terminar na entrada"
+        find: "    if entry_t is not None:\n        return entry_t\n    return max(min("
+        replace: "    return max(min("
+      - id: span-past-recording
+        description: "sem entrada, o intervalo vai ao teto mesmo depois do fim da gravacao"
+        find: "return max(min(t0 + params.max_trial_s, float(samples.t_s[-1])), trial_end)"
+        replace: "return max(t0 + params.max_trial_s, trial_end)"
+      - id: span-shorter-than-trial
+        description: "o intervalo pode ficar menor que a tentativa (ou vazio)"
+        find: "return max(min(t0 + params.max_trial_s, float(samples.t_s[-1])), trial_end)"
+        replace: "return min(t0 + params.max_trial_s, float(samples.t_s[-1]))"
+      - id: quadrant-not-clamped
+        description: "tempo no quadrante pode passar do intervalo da tentativa"
+        find: "seconds = min(float(entry[\"seconds\"]), span)"
+        replace: "seconds = float(entry[\"seconds\"])"
+      - id: outside-is-the-span
+        description: "tempo fora do quadrante vira o intervalo inteiro"
+        find: "return seconds, seconds / span * 100.0, span - seconds"
+        replace: "return seconds, seconds / span * 100.0, span"
+      - id: trial-path-to-the-entry
+        description: "a distancia da tentativa para na entrada mesmo sem entrada (vira None)"
+        find: "\"trial_path_length_cm\": path_to(span_end),"
+        replace: "\"trial_path_length_cm\": path_to(entry_t),"
+      - id: span-reported-as-the-window
+        description: "o intervalo relatado e o da janela, nao o da tentativa"
+        find: "\"trial_span_s\": span_end - t0,"
+        replace: "\"trial_span_s\": trial_end - t0,"
+      - id: first-hole-only-in-probes
+        description: "o primeiro buraco volta a ser pontuado so na sonda"
+        find: "    first_hole = _first_hole(holes, t0, params)"
+        replace: "    first_hole = _first_hole(holes if trial_type is TrialType.PROBE else [], t0, params)"
+      - id: found-only-by-a-poke
+        description: "encontro tirado da entrada conta como alvo nao achado na estrategia"
+        find: "features, found_target=encounter_t is not None, n_visits=len(holes), params=params"
+        replace: "features, found_target=encounter_source is EncounterSource.VISIT, n_visits=len(holes), params=params"
+      - id: visits-ignore-the-entry
+        description: "a estrategia conta so as visitas detectadas, sem o alvo da entrada"
+        find: "features, found_target=encounter_t is not None, n_visits=len(holes), params=params"
+        replace: "features, found_target=encounter_t is not None, n_visits=len(visits), params=params"
+      - id: encounter-source-always-visit
+        description: "a origem do encontro sai sempre visit"
+        find: "\"encounter_source\": encounter_source.value,"
+        replace: "\"encounter_source\": EncounterSource.VISIT.value,"
+      - id: ceiling-check-skipped
+        description: "janela com teto diferente de max_trial_s deixa de ser avisada"
+        find: "    _warn_ceiling_mismatch(context, params)\n"
+        replace: ""
+      - id: ceiling-equal-warned
+        description: "teto igual ao da janela tambem e avisado"
+        find: "if ceiling is None or math.isclose(ceiling, params.max_trial_s, abs_tol=1e-6):"
+        replace: "if ceiling is None:"
+      - id: ceiling-direction-swapped
+        description: "aviso de teto mais curto e mais longo trocados"
+        find: "    if ceiling < params.max_trial_s:"
+        replace: "    if ceiling > params.max_trial_s:"
+      - id: ceiling-is-the-latest-delay
+        description: "o teto da janela vira o maior atraso, nao o primeiro a disparar"
+        find: "return min(ceilings) if ceilings else None"
+        replace: "return max(ceilings) if ceilings else None"
+      - id: ceiling-any-delay
+        description: "atraso depois de outro gatilho conta como teto"
+        find: "        and node.get(\"after\") == \"start\"\n"
+        replace: ""
+      - id: ceiling-accepts-bool
+        description: "um booleano conta como segundos do teto"
+        find: "        and not isinstance(node.get(\"seconds\"), bool)\n"
+        replace: ""
+      - id: ceiling-nested-anywhere
+        description: "linhas dentro de outro combinador contam como teto"
+        find: "if isinstance(stop, Mapping) and stop.get(\"kind\") == \"first_of\":"
+        replace: "if isinstance(stop, Mapping) and stop.get(\"kind\") in (\"first_of\", \"all_of\"):"
+  barnes_contract_v2:
+    source: src/zebtrack/analysis/protocols/barnes/contract.py
+    tests:
+      - tests/analysis/protocols/barnes/test_barnes_contract.py
+      - tests/analysis/protocols/barnes/test_barnes_strategy.py
+    mutations:
+      - id: direct-allows-three-errors
+        description: "busca direta volta a aceitar 3 erros"
+        find: "strategy_direct_max_errors: int = Field(default=2, ge=0)"
+        replace: "strategy_direct_max_errors: int = Field(default=3, ge=0)"
+      - id: metrics-version-not-bumped
+        description: "versao das metricas volta a 1"
+        find: "METRICS_VERSION: Final = 2"
+        replace: "METRICS_VERSION: Final = 1"
+  barnes_aggregates_v2:
+    source: src/zebtrack/analysis/reporters/barnes_aggregates.py
+    tests:
+      - tests/analysis/reporters/test_barnes_aggregates.py
+    mutations:
+      - id: n-counts-trials
+        description: "n das curvas conta tentativas, nao animais"
+        find: "\"n\": len(per_animal),\n        \"n_trials\": int(present.sum()),"
+        replace: "\"n\": int(present.sum()),\n        \"n_trials\": int(present.sum()),"
+      - id: mean-over-trials
+        description: "media das curvas sobre tentativas, nao sobre animais"
+        find: "\"mean\": _mean(per_animal),\n        \"sem\": _sem(per_animal),"
+        replace: "\"mean\": _mean(values),\n        \"sem\": _sem(per_animal),"
+      - id: sem-over-trials
+        description: "EPM das curvas sobre tentativas, nao sobre animais"
+        find: "\"mean\": _mean(per_animal),\n        \"sem\": _sem(per_animal),"
+        replace: "\"mean\": _mean(per_animal),\n        \"sem\": _sem(values),"
+      - id: n-censored-counts-missing
+        description: "censuradas contam tentativas sem valor"
+        find: "\"n_censored\": int((censored & present).sum()),"
+        replace: "\"n_censored\": int(censored.sum()),"
+      - id: replaced-videos-kept
+        description: "videos substituidos entram nas curvas"
+        find: "frame = _with_v2_names(_without_superseded(to_internal_columns(df)))\n    count = len(frame)"
+        replace: "frame = _with_v2_names(to_internal_columns(df))\n    count = len(frame)"
+      - id: replaced-display-name-ignored
+        description: "a coluna 'Superseded by' exibida deixa de ser lida"
+        find: "    if _SUPERSEDED_DISPLAY in df.columns and SUPERSEDED_COLUMN not in df.columns:"
+        replace: "    if False:"
+      - id: v1-overwrites-v2
+        description: "valor da versao 1 sobrescreve o da versao 2"
+        find: "else merged[new].where(merged[new].notna(), merged[old])"
+        replace: "else merged[old].where(merged[old].notna(), merged[new])"
+      - id: v1-names-not-read
+        description: "nomes da 8.1 deixam de ser lidos"
+        find: "    legacy = [old for old in LEGACY_TIDY_COLUMNS if old in df.columns]\n    if not legacy:"
+        replace: "    legacy = [old for old in LEGACY_TIDY_COLUMNS if old in df.columns]\n    if True:"
+      - id: rows-without-subject-merged
+        description: "linhas sem grupo ou sujeito viram um so animal"
+        find: "animal_key(group, value) or repr((\"#row\", position))"
+        replace: "animal_key(group, value) or \"#row\""
+      - id: probe-n-counts-trials
+        description: "n da sonda conta tentativas, nao animais"
+        find: "\"metric\": key,\n                        \"n\": len(per_animal),"
+        replace: "\"metric\": key,\n                        \"n\": int(values.notna().sum()),"
+      - id: strategy-animals-are-trials
+        description: "n_animals da estrategia conta tentativas"
+        find: "animals = int(block.loc[strategies.index, _ANIMAL].nunique())"
+        replace: "animals = len(strategies)"
+      - id: trial-curves-first-seen-order
+        description: "curvas por tentativa na ordem dos dados, nao na de gravacao"
+        find: "sessions = sorted({(day, trial) for _g, day, trial in cells}, key=lambda s: _session_key(*s))"
+        replace: "sessions = list(dict.fromkeys((day, trial) for _g, day, trial in cells))"
+      - id: version-note-counts-failed
+        description: "tentativas sem metricas entram no aviso de versao"
+        find: "old = ok & ~(version >= METRICS_VERSION).fillna(False).astype(bool)"
+        replace: "old = ~(version >= METRICS_VERSION).fillna(False).astype(bool)"
+      - id: version-note-counts-replaced
+        description: "videos substituidos entram no aviso de versao"
+        find: "    frame = _without_superseded(to_internal_columns(df))\n    if \"barnes_status\" not in frame.columns:\n        return None\n    ok ="
+        replace: "    frame = to_internal_columns(df)\n    if \"barnes_status\" not in frame.columns:\n        return None\n    ok ="
+      - id: version-note-never-mixed
+        description: "um relatorio misto diz que todas as tentativas sao da versao 1"
+        find: "    if n_old < n_ok:"
+        replace: "    if n_old <= 0:"
+      - id: version-note-not-in-workbook
+        description: "a planilha barnes_notes deixa de ser escrita"
+        find: "    if note is not None:\n        tables[VERSION_NOTES_SHEET]"
+        replace: "    if False:\n        tables[VERSION_NOTES_SHEET]"
+  barnes_section_v2:
+    source: src/zebtrack/analysis/reporters/barnes_section.py
+    tests:
+      - tests/analysis/reporters/test_barnes_individual_report.py
+    mutations:
+      - id: entry-encounter-not-said
+        description: "o Word deixa de dizer que o encontro veio da entrada"
+        find: "    if metrics.get(\"encounter_source\") == \"entry\":"
+        replace: "    if False:"
+  barnes_tidy_version:
+    source: src/zebtrack/analysis/data_transformer.py
+    tests:
+      - tests/analysis/reporters/test_barnes_tidy.py
+    mutations:
+      - id: failed-trial-loses-version
+        description: "tentativa sem metricas perde a versao que a escreveu"
+        find: "            (\"barnes_trial_type\", \"trial_type\"),\n            (\"barnes_metrics_version\", \"version\"),\n        ):"
+        replace: "            (\"barnes_trial_type\", \"trial_type\"),\n        ):"
+  unified_report_barnes_version:
+    source: src/zebtrack/coordinators/_unified_report_mixin.py
+    tests:
+      - tests/coordinators/test_unified_report.py
+    mutations:
+      - id: version-check-not-called
+        description: "o relatorio unificado deixa de checar a versao das metricas de Barnes"
+        find: "            self._warn_barnes_metrics_versions(final_df)\n"
+        replace: ""
+      - id: version-popup-always
+        description: "o aviso de versao sai mesmo sem tentativa antiga"
+        find: "        note = metrics_version_note(final_df)\n        if note is None:\n            return"
+        replace: "        note = metrics_version_note(final_df)\n        if False:\n            return"
+  aggregation_policy_outside_quadrant:
+    source: src/zebtrack/analysis/aggregation_policy.py
+    tests:
+      - tests/analysis/test_aggregation_policy.py
+    mutations:
+      - id: outside-quadrant-higher
+        description: "mais tempo fora do quadrante-alvo vira melhor"
+        find: "\"barnes_outside_quadrant_time_s\": \"lower\","
+        replace: "\"barnes_outside_quadrant_time_s\": \"higher\","
+  barnes_preset_v2_reader:
+    source: src/zebtrack/core/conditions/presets.py
+    tests:
+      - tests/core/conditions/test_presets.py
+    mutations:
+      - id: v2-match-ignores-edits
+        description: "uma janela v2 editada e reconhecida como preset e reaplicada"
+        find: "    return arguments if rebuilt == spec else None\n\n\ndef external_trigger_preset("
+        replace: "    return arguments\n\n\ndef external_trigger_preset("
+      - id: v2-frame-held-entry-accepted
+        description: "entrada com hold em quadros passa por preset v2"
+        find: "if arguments[\"k_frames\"] is None or arguments[\"entry_hold_s\"] is None:"
+        replace: "if arguments[\"k_frames\"] is None:"
+  barnes_window_with_ceiling:
+    source: src/zebtrack/analysis/protocols/barnes/spec.py
+    tests:
+      - tests/analysis/protocols/barnes/test_barnes_spec.py
+    mutations:
+      - id: non-positive-ceiling-raises
+        description: "teto nao positivo derruba em vez de deixar a janela"
+        find: "    if not window or not max_s > 0:"
+        replace: "    if not window:"
+      - id: v1-becomes-v2
+        description: "uma janela v1 vira v2 ao mudar o teto"
+        find: "        rebuilt = barnes_maze_preset(**{**v1, \"max_s\": max_s})"
+        replace: "        rebuilt = barnes_maze_preset_v2(max_s=max_s)"
+      - id: v2-loses-its-settings
+        description: "a janela v2 perde hold, toca e limiares ao mudar o teto"
+        find: "        rebuilt = barnes_maze_preset_v2(**{**v2, \"max_s\": max_s})"
+        replace: "        rebuilt = barnes_maze_preset_v2(max_s=max_s)"
+  barnes_trial_ceiling_widget:
+    source: src/zebtrack/ui/components/behavioral_config_widget.py
+    tests:
+      - tests/ui/components/test_behavioral_config_widget.py
+    mutations:
+      - id: untouched-ceiling-written
+        description: "o teto intocado vira chave no projeto"
+        find: "if ceiling is not None and ceiling != parse_barnes_params(params)[0].max_trial_s:"
+        replace: "if ceiling is not None:"
+      - id: ceiling-never-shown
+        description: "o campo de teto nunca aparece"
+        find: "        self._on_perspective_changed()\n        self._sync_trial_ceiling_section()\n"
+        replace: "        self._on_perspective_changed()\n"
+      - id: ceiling-survives-protocol-change
+        description: "trocar de protocolo mantem o teto antigo"
+        find: "            self.trial_ceiling_var.set(BarnesParams().max_trial_s)\n"
+        replace: ""
+      - id: saved-ceiling-not-restored
+        description: "o teto salvo nao volta ao campo"
+        find: "            self.trial_ceiling_var.set(parse_barnes_params(self._protocol_params)[0].max_trial_s)\n"
+        replace: "            pass\n"
+      - id: zero-ceiling-accepted
+        description: "teto zero ou negativo e aceito"
+        find: "return value if value > 0 else None"
+        replace: "return value"
+      - id: ceiling-limit-refused
+        description: "o proprio limite de 3600 s e recusado"
+        find: "            if ceiling is None or ceiling > MAX_TRIAL_CEILING_LIMIT_S:\n                errors.append("
+        replace: "            if ceiling is None or ceiling >= MAX_TRIAL_CEILING_LIMIT_S:\n                errors.append("
+  barnes_trial_ceiling_wizard:
+    source: src/zebtrack/ui/wizard/calibration_step.py
+    tests:
+      - tests/ui/wizard/test_calibration_step.py
+    mutations:
+      - id: same-window-rewritten
+        description: "o mesmo teto reescreve a janela"
+        find: "        return None if window is None or window == current else window"
+        replace: "        return window"
+      - id: window-never-reapplied
+        description: "o novo teto nao reaplica a janela de Barnes"
+        find: "                if window is not None:\n                    data[\"analysis_window\"] = window"
+        replace: "                if False:\n                    data[\"analysis_window\"] = window"
+      - id: wizard-ceiling-limit-refused
+        description: "o assistente recusa o proprio limite de 3600 s"
+        find: "                if ceiling is None or ceiling > MAX_TRIAL_CEILING_LIMIT_S:"
+        replace: "                if ceiling is None or ceiling >= MAX_TRIAL_CEILING_LIMIT_S:"
