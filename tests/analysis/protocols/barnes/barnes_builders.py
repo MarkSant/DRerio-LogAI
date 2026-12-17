@@ -286,8 +286,10 @@ def make_context(
         behavioral_config=MappingProxyType(behavioral_config),
         inputs=MappingProxyType(dict(inputs or {})),
         behavioral_analyzer=SimpleNamespace(gap_threshold_s=gap_threshold_s),  # type: ignore[arg-type]
-        roi_analyzer=(  # type: ignore[arg-type]
-            FakeRoiAnalyzer(seconds, cap_to_span=cap_quadrant_to_span) if rois else None
+        roi_analyzer=(
+            FakeRoiAnalyzer(seconds, cap_to_span=cap_quadrant_to_span)  # type: ignore[arg-type]
+            if rois
+            else None
         ),
         warnings=[] if warnings is None else warnings,
     )
