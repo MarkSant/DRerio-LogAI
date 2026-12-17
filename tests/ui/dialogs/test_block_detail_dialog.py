@@ -15,6 +15,7 @@ from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
 import pandas as pd
+import pytest
 from docx import Document
 
 from zebtrack.core.services import live_trial
@@ -1173,7 +1174,11 @@ def test_a_barnes_block_counts_a_repeated_animal_once_per_session_and_says_so(tm
 
     text = _word_text(out)
     assert "R1" in text and "more than one session and no trial to tell them apart" in text
-    assert "count every session as a separate observation" in text
+    # Metrics v2 (TASK-089 S6, Part C): the Barnes aggregates average each animal's
+    # sessions first, so the note says n counts animals, never that sessions weigh more.
+    assert "so n counts animals" in text
+    assert "average each animal's sessions first" in text
+    assert "separate observation" not in text
     assert "summary table averages them per animal" in text
 
 
@@ -1925,3 +1930,196 @@ def test_a_trial_being_recorded_counts_for_the_next_suggestion():
 
     assert dialog._subject_trials_done("1") == {1, 2}
     assert dialog._next_trial_for("1") == 3
+
+
+# --- TASK-089 S6, Part C: Barnes in the block report -------------------------------------
+
+_VERSION_NOTE = "zebtrack.analysis.reporters.barnes_aggregates.metrics_version_note"
+
+
+def _ready_for_partial_report(dialog) -> None:
+    dialog.winfo_exists = MagicMock(return_value=True)
+    dialog._publish_project_views_refresh = MagicMock()
+    dialog._notify_partial_report_success = MagicMock()
+    dialog._prompt_open_partial_report_files = MagicMock()
+
+
+def _v1_barnes_summary(tmp_path, name: str) -> Any:
+    """An 8.1 individual ``.xlsx``: Barnes metrics of version 1."""
+    from tests.analysis.reporters.barnes_report_builders import legacy_v1_row, tidy_row
+
+    from zebtrack.analysis.data_transformer import DataTransformer
+
+    summary = tmp_path / name
+    summary.parent.mkdir(exist_ok=True)
+    row = legacy_v1_row(tidy_row("Controle", "Dia_1", "1"))
+    DataTransformer().prepare_for_display(pd.DataFrame([row])).to_excel(summary, index=False)
+    return summary
+
+
+def test_a_block_with_version_1_barnes_trials_has_a_version_warning(tmp_path):
+    dialog = _build_partial_report_dialog(tmp_path)
+    files = [
+        ("R1", _barnes_summary(tmp_path, "s1/4_Relatorio_a.xlsx")),
+        ("R2", _v1_barnes_summary(tmp_path, "s2/4_Relatorio_b.xlsx")),
+    ]
+    _all, unified_df, _parsed = dialog._build_partial_report_dataset(files)
+
+    warning = dialog._barnes_version_warning(unified_df)
+
+    assert warning is not None
+    title, message = warning
+    assert title == "Barnes metrics of an older version"
+    assert message.startswith("1 of 2 Barnes trials in this report were measured with version 1")
+
+
+def test_a_generic_block_has_no_version_warning(tmp_path):
+    dialog = _lab_block(tmp_path, trials=True)
+
+    _all, unified_df, _parsed = _built(dialog)
+
+    assert dialog._barnes_version_warning(unified_df) is None
+
+
+def test_the_partial_report_button_shows_the_version_warning(tmp_path):
+    dialog = _lab_block(tmp_path, trials=True)
+    _ready_for_partial_report(dialog)
+
+    with (
+        patch(_VERSION_NOTE, return_value="Version 1 here."),
+        patch("zebtrack.ui.dialogs.block_detail_dialog.messagebox.showwarning") as warn,
+    ):
+        dialog.generate_partial_report()
+
+    assert [c.args for c in warn.call_args_list] == [
+        ("Barnes metrics of an older version", "Version 1 here.")
+    ]
+
+
+def test_marking_the_batch_complete_shows_the_version_warning_on_the_tk_thread(tmp_path):
+    dialog = _lab_block(tmp_path, trials=True)
+
+    with patch(_VERSION_NOTE, return_value="Version 1 here."):
+        box, warned_on_worker = _run_mark_batch_complete(dialog)
+
+    assert warned_on_worker == 0
+    assert [c.args for c in box.showwarning.call_args_list] == [
+        ("Barnes metrics of an older version", "Version 1 here.")
+    ]
+    assert box.showwarning.call_args.kwargs["parent"] is dialog.master
+
+
+@pytest.mark.parametrize("path", ["button", "mark_batch_complete"])
+def test_a_failing_version_check_is_said_and_never_stops_the_report(tmp_path, path):
+    dialog = _lab_block(tmp_path, trials=True)
+
+    with patch(_VERSION_NOTE, side_effect=KeyError("barnes_status")):
+        if path == "button":
+            _ready_for_partial_report(dialog)
+            with patch("zebtrack.ui.dialogs.block_detail_dialog.messagebox.showwarning") as warn:
+                dialog.generate_partial_report()
+            dialog._notify_partial_report_success.assert_called_once()
+        else:
+            box, _warned = _run_mark_batch_complete(dialog)
+            warn = box.showwarning
+            dialog.live_batch_coordinator.mark_block_complete.assert_called_once()
+
+    ((title, message),) = [c.args for c in warn.call_args_list]
+    assert title == "Barnes Section Unavailable"
+    assert message.startswith("Barnes section unavailable")
+
+
+def _corrupt_one_summary(dialog) -> str:
+    files = dialog._collect_partial_report_summary_files(
+        dialog._get_completed_subjects_for_partial_report()
+    )
+    broken = files[0][1]
+    broken.write_bytes(b"not a workbook")
+    return broken.name
+
+
+def test_an_unreadable_summary_is_named_in_the_word_report(tmp_path):
+    dialog = _lab_block(tmp_path, trials=True)
+    name = _corrupt_one_summary(dialog)
+
+    all_data, unified, parsed = _built(dialog)
+    out = tmp_path / "partial.docx"
+    dialog._write_partial_report_word(out, "partial.xlsx", parsed, all_data, unified)
+
+    (entry,) = unified.attrs["unreadable_summaries"]
+    assert entry == f"1, trial 1 ({name})"
+    assert (
+        "NOTE — these sessions are missing from this report: their summary exists but "
+        f"could not be read (the log has the details): {entry}."
+    ) in _word_text(out)
+
+
+def test_the_partial_report_button_names_an_unreadable_summary(tmp_path):
+    dialog = _lab_block(tmp_path, trials=True)
+    name = _corrupt_one_summary(dialog)
+    _ready_for_partial_report(dialog)
+
+    with patch("zebtrack.ui.dialogs.block_detail_dialog.messagebox.showwarning") as warn:
+        dialog.generate_partial_report()
+
+    ((title, message),) = [c.args for c in warn.call_args_list]
+    assert title == "Sessions left out of the report"
+    assert name in message
+
+
+def test_marking_the_batch_complete_names_an_unreadable_summary_on_the_tk_thread(tmp_path):
+    dialog = _lab_block(tmp_path, trials=True)
+    name = _corrupt_one_summary(dialog)
+
+    box, warned_on_worker = _run_mark_batch_complete(dialog)
+
+    assert warned_on_worker == 0
+    ((title, message),) = [c.args for c in box.showwarning.call_args_list]
+    assert title == "Sessions left out of the report"
+    assert name in message
+    assert box.showwarning.call_args.kwargs["parent"] is dialog.master
+
+
+def test_a_block_where_every_summary_was_read_names_none(tmp_path):
+    dialog = _lab_block(tmp_path, trials=True)
+
+    all_data, unified, parsed = _built(dialog)
+    out = tmp_path / "partial.docx"
+    dialog._write_partial_report_word(out, "partial.xlsx", parsed, all_data, unified)
+
+    assert unified.attrs["unreadable_summaries"] == []
+    assert "missing from this report" not in _word_text(out)
+
+
+def test_a_failing_barnes_per_animal_table_costs_only_that_table(tmp_path):
+    dialog = _build_partial_report_dialog(tmp_path)
+    files = [
+        ("R1", _barnes_summary(tmp_path, "s1/4_Relatorio_a.xlsx")),
+        ("R2", _barnes_summary(tmp_path, "s2/4_Relatorio_b.xlsx")),
+    ]
+    all_data, unified_df, parsed = dialog._build_partial_report_dataset(files)
+    out = tmp_path / "partial.docx"
+
+    with patch(
+        "zebtrack.analysis.reporters.barnes_aggregates.render_barnes_per_animal",
+        side_effect=RuntimeError("boom"),
+    ):
+        dialog._write_partial_report_word(out, "partial.xlsx", parsed, all_data, unified_df)
+
+    text = _word_text(out)
+    assert "Barnes section unavailable" in text
+    assert "Barnes Maze Results" in text  # the aggregates still follow
+    assert "Sessions included" in text  # and the generic report around them
+
+
+def test_a_failing_barnes_per_animal_table_never_stops_marking_the_batch(tmp_path):
+    dialog = _lab_block(tmp_path, trials=True)
+
+    with patch(
+        "zebtrack.analysis.reporters.barnes_aggregates.render_barnes_per_animal",
+        side_effect=RuntimeError("boom"),
+    ):
+        box, _warned = _run_mark_batch_complete(dialog)
+
+    dialog.live_batch_coordinator.mark_block_complete.assert_called_once()
+    box.showerror.assert_not_called()

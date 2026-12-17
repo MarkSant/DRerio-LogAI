@@ -50,6 +50,9 @@ log = structlog.get_logger(__name__)
 #: replaced, and (per replaced summary file) the video kept in their place.
 SUPERSEDED_VIDEOS_ATTR = "superseded_videos"
 REPLACED_SUMMARIES_ATTR = "replaced_summaries"
+#: The sessions whose summary exists but could not be read: left out of the report,
+#: so the report and a popup must say so (TASK-089 S6, Part C).
+UNREADABLE_SUMMARIES_ATTR = "unreadable_summaries"
 
 
 def _block_label(day_num, group_name) -> str:
@@ -1555,6 +1558,7 @@ class BlockDetailDialog(Toplevel):
         parsed_summary_files = []
         # (video, index in all_data, summary file) of the sessions that produced rows.
         produced: list[tuple[dict[str, Any], int, Path]] = []
+        unreadable: list[str] = []
         for item in summary_files:
             subject, summary_path = item[0], item[1]
             trial = item[2] if len(item) > 2 else None
@@ -1578,6 +1582,15 @@ class BlockDetailDialog(Toplevel):
                     summary_path=str(summary_path),
                     error=str(e),
                 )
+                # Left out of the report: said in the document and in a popup, never
+                # only in the log.
+                unreadable.append(
+                    _("{animal} ({file})").format(animal=subject, file=summary_path.name)
+                    if trial is None
+                    else _("{animal}, trial {trial} ({file})").format(
+                        animal=subject, trial=trial, file=summary_path.name
+                    )
+                )
 
         if not all_data:
             raise ValueError(_("No valid data found in the summary files"))
@@ -1600,6 +1613,7 @@ class BlockDetailDialog(Toplevel):
         # the replaced videos travels with the frame, so the 3-tuple of this method stays.
         unified_df.attrs[SUPERSEDED_VIDEOS_ATTR] = superseded
         unified_df.attrs[REPLACED_SUMMARIES_ATTR] = replaced_summaries
+        unified_df.attrs[UNREADABLE_SUMMARIES_ATTR] = unreadable
         return all_data, unified_df, parsed_summary_files
 
     def _mark_replaced_sessions(
@@ -1967,14 +1981,16 @@ class BlockDetailDialog(Toplevel):
                 ).format(animals=", ".join(repeated))
             )
             if is_barnes_frame(unified_df):
-                # Said as it is: the Barnes sections do not collapse repeats (averaging
-                # a censored latency or a strategy is not defined), they count sessions.
+                # Metrics v2 (TASK-089 S6): the Barnes aggregates average each animal's
+                # sessions first, so n counts animals; only the strategy table counts
+                # trials (a strategy belongs to a trial) and says from how many animals.
                 document.add_paragraph(
                     _(
-                        "In the Barnes Maze tables each of these sessions is listed on "
-                        "its own line, and the block means, standard errors and sheets "
-                        "count every session as a separate observation, so these "
-                        "animals weigh more than the others."
+                        "In the Barnes Maze results per animal each of these sessions is "
+                        "listed on its own line. The Barnes block means and standard errors "
+                        "average each animal's sessions first, so n counts animals and these "
+                        "animals weigh the same as the others; only the strategy table "
+                        "counts trials, and it says how many animals they come from."
                     )
                 )
 
@@ -1982,6 +1998,15 @@ class BlockDetailDialog(Toplevel):
             document.add_paragraph(self._replaced_rule())
             for line in superseded_lines(superseded):
                 document.add_paragraph(line, style="List Bullet")
+
+        unreadable = unified_df.attrs.get(UNREADABLE_SUMMARIES_ATTR) or []
+        if unreadable:
+            document.add_paragraph(
+                _(
+                    "NOTE — these sessions are missing from this report: their summary "
+                    "exists but could not be read (the log has the details): {sessions}."
+                ).format(sessions=", ".join(unreadable))
+            )
 
         planned_trials = self._trials_per_day()
         missing = self._subjects_missing_trials(parsed_summary_files, planned_trials)
@@ -2025,11 +2050,18 @@ class BlockDetailDialog(Toplevel):
         # Barnes projects only (nothing is written for any other): the per-animal
         # headline metrics, then the block aggregates, before the wide landscape table.
         from zebtrack.analysis.reporters.barnes_aggregates import (
+            barnes_unavailable_text,
             render_barnes_aggregates,
             render_barnes_per_animal,
         )
 
-        render_barnes_per_animal(document, analysis_df)
+        try:
+            render_barnes_per_animal(document, analysis_df)
+        # except Exception justified: a Barnes-only failure must cost the Barnes table,
+        # never the generic partial report or "Mark batch complete" (logged, said in place).
+        except Exception as error:
+            log.error("block_detail.partial_report.barnes_failed", error=str(error), exc_info=True)
+            document.add_paragraph(barnes_unavailable_text(error))
         render_barnes_aggregates(document, analysis_df, group_col="grupo", day_col="dia")
 
         stats_cols = self._get_partial_report_stats_columns(analysis_df)
@@ -2284,6 +2316,61 @@ class BlockDetailDialog(Toplevel):
             **options,
         )
 
+    @staticmethod
+    def _warn_unreadable_summaries(unified_df, parent: Any = None) -> None:
+        """Say which sessions were left out because their summary could not be read.
+
+        Silent when every summary was read. Called by both ways of making the block
+        report, on the Tk thread, like :meth:`_warn_replaced_videos`.
+        """
+        unreadable = unified_df.attrs.get(UNREADABLE_SUMMARIES_ATTR) or []
+        if not unreadable:
+            return
+        detail = "\n".join(f"- {line}" for line in unreadable[:10])
+        extra = "" if len(unreadable) <= 10 else f"\n(+{len(unreadable) - 10})"
+        options = {} if parent is None else {"parent": parent}
+        messagebox.showwarning(
+            _("Sessions left out of the report"),
+            _(
+                "The summary of these sessions exists but could not be read, so they "
+                "are missing from the report (the log has the details):\n\n{detail}{extra}"
+            ).format(detail=detail, extra=extra),
+            **options,
+        )
+
+    @staticmethod
+    def _barnes_version_warning(unified_df) -> tuple[str, str] | None:
+        """``(title, message)`` of the Barnes metrics-version popup; ``None`` when silent.
+
+        Off the Tk thread is fine (no widget is touched): "Mark batch complete" computes
+        it in its worker and shows it in ``_on_done``. A failure degrades to the
+        "Barnes section unavailable" line, never an exception.
+        """
+        from zebtrack.analysis.reporters.barnes_aggregates import (
+            barnes_unavailable_text,
+            metrics_version_note,
+        )
+
+        try:
+            note = metrics_version_note(unified_df, group_col="grupo", day_col="dia")
+        # except Exception justified: a Barnes-only reading must never cost the block
+        # report; logged with its traceback and said in place of the note.
+        except Exception as error:
+            log.error(
+                "block_detail.partial_report.barnes_note_failed", error=str(error), exc_info=True
+            )
+            return _("Barnes Section Unavailable"), barnes_unavailable_text(error)
+        if note is None:
+            return None
+        return _("Barnes metrics of an older version"), note
+
+    @staticmethod
+    def _show_barnes_version_warning(warning: tuple[str, str] | None, parent: Any = None) -> None:
+        if warning is None:
+            return
+        options = {} if parent is None else {"parent": parent}
+        messagebox.showwarning(warning[0], warning[1], **options)
+
     def _notify_partial_report_success(
         self,
         excel_output_name: str,
@@ -2401,6 +2488,8 @@ class BlockDetailDialog(Toplevel):
                 summary_files
             )
             self._warn_replaced_videos(unified_df)
+            self._warn_unreadable_summaries(unified_df)
+            self._show_barnes_version_warning(self._barnes_version_warning(unified_df))
             kept_sessions, _replaced = self._session_counts(all_data, unified_df)
             (
                 excel_output_name,
@@ -2573,6 +2662,7 @@ class BlockDetailDialog(Toplevel):
                 )
 
                 kept_sessions, _replaced = self._session_counts(all_data, unified_df)
+                barnes_warning = self._barnes_version_warning(unified_df)
                 persisted = self.live_batch_coordinator.mark_block_complete(
                     group_name,
                     day_num,
@@ -2597,6 +2687,8 @@ class BlockDetailDialog(Toplevel):
                     )
                     # Same notice as "Generate partial report", on the Tk thread.
                     self._warn_replaced_videos(unified_df, parent=master)
+                    self._warn_unreadable_summaries(unified_df, parent=master)
+                    self._show_barnes_version_warning(barnes_warning, parent=master)
                     message = _(
                         "Batch '{block}' marked as complete.\n\n"
                         "📊 Excel: {excel}\n"
