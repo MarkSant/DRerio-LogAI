@@ -12186,12 +12186,12 @@ _load_registry()"
         replace: "        elif False:"
       - id: set-values-not-suggested
         description: "o bloco sugerido esquece os valores do --set, que o projeto nao tem"
-        find: "        **{k: current.get(k, v) for k, v in dict(starting_overrides or {}).items()},"
-        replace: "        **{},"
-      - id: set-values-suggested-stale
-        description: "o bloco sugerido lista o --set e nao o valor que a busca escolheu"
-        find: "        **{k: current.get(k, v) for k, v in dict(starting_overrides or {}).items()},"
-        replace: "        **dict(starting_overrides or {}),"
+        find: "    suggested = {**dict(starting_overrides or {}), **changed}"
+        replace: "    suggested = dict(changed)"
+      - id: set-values-override-the-search
+        description: "o --set vence o valor que a busca escolheu no bloco sugerido"
+        find: "    suggested = {**dict(starting_overrides or {}), **changed}"
+        replace: "    suggested = {**changed, **dict(starting_overrides or {})}"
       - id: loso-on-a-single-animal
         description: "o loso aceita um unico animal de calibracao (nada para treinar)"
         find: "    if len(animals) < 2:"

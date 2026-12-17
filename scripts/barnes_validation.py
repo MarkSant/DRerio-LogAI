@@ -3695,11 +3695,10 @@ def calibrate(
     current, outcome_groups = search(calibration_cases)
 
     changed = {k: v for k, v in current.items() if _differs(defaults.get(k), v)}
-    # --set values are not the project's: the block must carry them, at their final value.
-    suggested = {
-        **{k: current.get(k, v) for k, v in dict(starting_overrides or {}).items()},
-        **changed,
-    }
+    # --set values are not the project's: the block must carry them. They are part of the
+    # runner's starting values, so a search that moves one away lists it in ``changed``, which
+    # wins here: the block always holds the final value.
+    suggested = {**dict(starting_overrides or {}), **changed}
     held_default = summarise(defaults, held_out_cases) if held_out_cases else {}
     held_chosen = summarise({**defaults, **current}, held_out_cases) if held_out_cases else {}
     cal_default = summarise(defaults, calibration_cases)
