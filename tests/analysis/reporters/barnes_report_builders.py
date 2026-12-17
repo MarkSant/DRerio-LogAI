@@ -99,6 +99,8 @@ def tidy_row(
     quadrant_pct: float | None = 25.0,
     path: float | None = 300.0,
     trial: int | None = None,
+    visit_rule: str | None = None,
+    fallback: float | None = None,
 ) -> dict[str, Any]:
     """One unified-report row: metadata plus the ``barnes_*`` columns the product writes.
 
@@ -106,6 +108,8 @@ def tidy_row(
     CONTRACTS section 7), so a test row can never drift from the real schema. The
     ``probe_*`` arguments fill the first-hole metrics (every trial since metrics v2);
     ``trial`` adds the unified report's ``trial`` column (a trials project).
+    ``visit_rule`` / ``fallback`` fill the TASK-089 S8 columns (blank by default, as a
+    summary written before the rule existed).
     """
     from zebtrack.analysis.data_transformer import barnes_columns
 
@@ -135,6 +139,8 @@ def tidy_row(
             first_hole_score=probe_score,
             first_error_latency_s=probe_error_latency,
             attempts_to_target=probe_attempts,
+            visit_rule=visit_rule,
+            head_point_fallback_fraction=fallback,
         )
     row: dict[str, Any] = {
         "group_id": group,

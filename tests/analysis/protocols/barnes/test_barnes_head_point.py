@@ -25,7 +25,7 @@ from tests.analysis.protocols.barnes.barnes_builders import (
 
 from zebtrack.analysis.protocols.barnes.contract import BarnesParams
 from zebtrack.analysis.protocols.barnes.head_point import (
-    HEADING_MIN_DISPLACEMENT_FRACTION,
+    FALLBACK_WARN_FRACTION,
     head_point_frames,
     headings,
 )
@@ -254,7 +254,7 @@ def test_a_paused_rat_keeps_its_heading():
     jitter = [(440.0 + dx, 214.0 + dy, *RIGHT_EXTENTS) for dx, dy in [(1, -1), (-1, 1)] * 10]
     samples = samples_of(frames + jitter)
 
-    ux, uy = headings(samples, 0.5)
+    ux, uy = headings(samples, 0.5, 0.25)
 
     # The window still reaches back into the approach for half a second, so the
     # heading stays +x (give or take the jitter); after that the jitter (1-2 px, below
@@ -264,13 +264,13 @@ def test_a_paused_rat_keeps_its_heading():
     held = len(frames) + 5
     assert ux[held:].tolist() == [ux[held]] * (len(samples) - held)
     assert uy[held:].tolist() == [uy[held]] * (len(samples) - held)
-    assert 2 * math.sqrt(2) < HEADING_MIN_DISPLACEMENT_FRACTION * 20
+    assert 2 * math.sqrt(2) < BarnesParams().heading_min_displacement_fraction * 20
 
 
 def test_a_turn_while_moving_updates_the_heading():
     frames = walk(TABLE.center, (400.0, 214.0), 1.0, RIGHT_EXTENTS)
     frames += walk((400.0, 214.0), (400.0, 300.0), 1.0, RIGHT_EXTENTS)[1:]
-    ux, uy = headings(samples_of(frames), 0.3)
+    ux, uy = headings(samples_of(frames), 0.3, 0.25)
 
     assert (ux[5], uy[5]) == pytest.approx((1.0, 0.0))
     assert (ux[-1], uy[-1]) == pytest.approx((0.0, 1.0))
@@ -299,7 +299,7 @@ def test_a_tracking_gap_longer_than_the_window_drops_the_held_heading():
         gap_threshold_s=math.inf,
     )
 
-    ux, _uy = headings(samples, 0.5)
+    ux, _uy = headings(samples, 0.5, 0.25)
 
     assert samples.missing_before.tolist()[11] > 0
     assert ux[10] == pytest.approx(1.0)
@@ -313,7 +313,7 @@ def test_sparse_samples_take_the_previous_consecutive_frame():
     sparse = frames.iloc[::5].assign(frame=lambda df: df["frame"] // 5)
     samples = subject_samples(sparse, pixelcm_x=1.0, pixelcm_y=1.0, gap_threshold_s=math.inf)
 
-    ux, _uy = headings(samples, 0.2)
+    ux, _uy = headings(samples, 0.2, 0.25)
 
     assert samples.missing_before.tolist() == [0, 0, 0]
     assert ux.tolist()[1:] == pytest.approx([1.0, 1.0])
@@ -326,7 +326,179 @@ def test_no_sample_means_no_geometry():
     points = head_point_frames(empty, BarnesParams(n_holes=20))
 
     assert (len(points.hx), len(points.area_ok)) == (0, 0)
-    assert headings(empty, 0.5)[0].size == 0
+    assert headings(empty, 0.5, 0.25)[0].size == 0
+
+
+# --- review round 1: a slow creep, oblique headings, a box changing shape ------
+
+#: A 100x30 box (long axis along x): its short side is 30 px, so the heading changes
+#: once the centre is 7.5 px from the anchor.
+LONG_EXTENTS = (50.0, 50.0, 15.0, 15.0)
+
+
+def run_then_creep() -> list[Frame]:
+    """2 s running +x at 10 px per frame, then 6 s creeping back -x at 1.2 px per frame."""
+    frames = walk((100.0, 214.0), (300.0, 214.0), 2.0, LONG_EXTENTS)
+    return frames + walk((300.0, 214.0), (228.0, 214.0), 6.0, LONG_EXTENTS)[1:]
+
+
+def test_a_slow_creep_turns_the_heading_once_it_has_covered_the_distance():
+    samples = samples_of(run_then_creep())
+
+    ux, uy = headings(samples, 0.5, 0.25)
+    points = head_point_frames(samples, BarnesParams(n_holes=20))
+
+    # The creep's 7th frame is 8.4 px from where the run left the anchor (x = 300):
+    # past the 7.5 px threshold, so the heading flips to -x there and stays -x. A 0.5 s
+    # window would only ever see 6 px of creep and keep the run's +x heading for good.
+    creep = 21
+    assert ux[1:creep] == pytest.approx([1.0] * (creep - 1))
+    assert ux[creep : creep + 6] == pytest.approx([1.0] * 6)
+    assert ux[creep + 6 :] == pytest.approx([-1.0] * (len(samples) - creep - 6))
+    assert uy[1:] == pytest.approx([0.0] * (len(samples) - 1))
+    # The head is the box's LEFT edge while it creeps left, not the tail end.
+    assert points.hx[creep + 6 :] == pytest.approx(samples.cx[creep + 6 :] - 50.0)
+
+
+def test_the_displacement_fraction_is_a_parameter():
+    samples = samples_of(run_then_creep())
+
+    ux, _uy = headings(samples, 0.5, 0.5)
+    tuned = head_point_frames(
+        samples, BarnesParams(n_holes=20, heading_min_displacement_fraction=0.5)
+    )
+
+    # Half the 30 px short side: 15 px, the creep's 13th frame (15.6 px).
+    assert ux[21 + 11] == pytest.approx(1.0)
+    assert ux[21 + 12 :] == pytest.approx([-1.0] * (len(samples) - 33))
+    assert tuned.hx[33:] == pytest.approx(samples.cx[33:] - 50.0)
+    assert tuned.hx[32] == pytest.approx(samples.cx[32] + 50.0)
+
+
+#: A 100x20 box, the long axis along x.
+SLIM_EXTENTS = (50.0, 50.0, 10.0, 10.0)
+
+
+@pytest.mark.parametrize(
+    ("degrees", "head_dy"), [(20.0, 10.0 * math.tan(math.radians(20))), (45.0, 10.0)]
+)
+def test_an_oblique_heading_puts_the_head_on_the_front_of_an_elongated_box(degrees, head_dy):
+    angle = math.radians(degrees)
+    end = (100.0 + 200.0 * math.cos(angle), 100.0 + 200.0 * math.sin(angle))
+    samples = samples_of(walk((100.0, 100.0), end, 2.0, SLIM_EXTENTS))
+
+    points = head_point_frames(samples, BarnesParams(n_holes=20))
+
+    # The box normalised to a square: the heading's dominant axis (x) reaches the far
+    # short side, x = centre + 50; y follows the heading's slope. A ray exit would
+    # leave through the long side at 20 deg (x = centre + 27.5) and slide the head
+    # back along the flank.
+    assert points.has_heading[1:].all()
+    assert points.hx[1:] == pytest.approx(samples.cx[1:] + 50.0)
+    assert points.hy[1:] == pytest.approx(samples.cy[1:] + head_dy)
+
+
+def pause_with_box(extents: tuple[float, float, float, float]) -> list[Frame]:
+    """Walk +x to (440, 214), then 2 s still while the box takes ``extents``."""
+    frames = walk(TABLE.center, (440.0, 214.0), 1.5, RIGHT_EXTENTS)
+    return frames + stay((440.0, 214.0), 2.0, extents)
+
+
+def test_a_box_that_changes_less_than_the_threshold_keeps_the_heading():
+    # Paused: the tail swings 6 px further back and 8 px up. The bbox centre moves
+    # (-3, -4) px, 5 px from the anchor, below a quarter of the new 28 px short side.
+    samples = samples_of(pause_with_box((46.0, 10.0, 18.0, 10.0)))
+
+    points = head_point_frames(samples, BarnesParams(n_holes=20))
+    ux, uy = headings(samples, 0.5, 0.25)
+
+    paused = 16
+    assert ux[paused:] == pytest.approx([1.0] * (len(samples) - paused))
+    assert uy[paused:] == pytest.approx([0.0] * (len(samples) - paused))
+    # The head stays the front edge, 10 px ahead of where the rat stands.
+    assert points.hx[paused:] == pytest.approx([450.0] * (len(samples) - paused))
+
+
+def test_a_box_that_changes_more_than_the_threshold_turns_the_heading_to_that_side():
+    # Paused: the tail swings 30 px up. The bbox centre moves 15 px up, past a quarter
+    # of the new 50 px short side (12.5 px): the rule reads it as motion and the head
+    # goes to the TOP edge, where the tail is. The documented blind spot of the rule.
+    samples = samples_of(pause_with_box((40.0, 10.0, 40.0, 10.0)))
+
+    points = head_point_frames(samples, BarnesParams(n_holes=20))
+
+    paused = 16
+    assert (points.hx[paused], points.hy[paused]) == pytest.approx((425.0, 174.0))
+    # A stretch FORWARD past the threshold keeps +x: the head follows the snout.
+    stretch = samples_of(pause_with_box((40.0, 30.0, 10.0, 10.0)))
+    forward = head_point_frames(stretch, BarnesParams(n_holes=20))
+    assert forward.hx[paused:] == pytest.approx([470.0] * (len(stretch) - paused))
+    assert forward.hy[paused:] == pytest.approx([214.0] * (len(stretch) - paused))
+
+
+# --- review round 1: the centre fallback is reported --------------------------
+
+
+def test_the_fallback_fraction_is_the_spans_share_without_a_heading():
+    samples = samples_of(tail_walk())
+    params = BarnesParams(n_holes=20)
+
+    # 4 of the 31 samples before the first heading (see the test above).
+    assert head_point_frames(samples, params).fallback_fraction == pytest.approx(4 / 31)
+    assert head_point_frames(samples, params, area_span=(0.0, 0.3)).fallback_fraction == 1.0
+    assert head_point_frames(samples, params, area_span=(0.4, 9.0)).fallback_fraction == 0.0
+    assert head_point_frames(samples, params, area_span=(50.0, 60.0)).fallback_fraction is None
+
+
+def test_only_head_point_reports_a_fallback_fraction():
+    assert LAYOUT is not None
+    samples = samples_of(tail_walk())
+
+    cover = detect_hole_visits(samples, LAYOUT.holes, BarnesParams(n_holes=20))
+    head = detect_hole_visits(
+        samples, LAYOUT.holes, BarnesParams(n_holes=20, visit_rule="head_point")
+    )
+
+    assert cover.head_point_fallback_fraction is None
+    assert head.head_point_fallback_fraction == pytest.approx(4 / 31)
+
+
+def still_then_poke(still_s: float) -> pd.DataFrame:
+    """``still_s`` without moving, then 2 s to hole +5 and 2 s poking it."""
+    frames = stay(TABLE.center, still_s, (10.0, 10.0, 10.0, 10.0))
+    frames += walk(TABLE.center, (455.0, 214.0), 2.0, (10.0, 10.0, 10.0, 10.0))[1:]
+    return trajectory(frames + stay((455.0, 214.0), 2.0, (10.0, 10.0, 10.0, 10.0)))
+
+
+@pytest.mark.parametrize(
+    ("rule", "still_s", "fraction", "warned"),
+    [
+        ("head_point", 1.0, 10 / 50, False),  # exactly the threshold: not above it
+        ("head_point", 1.1, 11 / 51, True),
+        ("bbox_cover", 1.1, None, False),
+    ],
+)
+def test_the_metrics_report_and_warn_the_centre_fallback(rule, still_s, fraction, warned):
+    df = still_then_poke(still_s)
+    context = make_context(
+        df,
+        TABLE.rois(),
+        table=TABLE,
+        window=window(0.0, float(df["timestamp"].iloc[-1]), reason="end_of_stream"),
+        params={"visit_rule": rule, "max_trial_s": 60.0},
+    )
+
+    result = compute_barnes_metrics(context)
+
+    assert FALLBACK_WARN_FRACTION == 0.2
+    if fraction is None:
+        assert result["head_point_fallback_fraction"] is None
+    else:
+        assert result["head_point_fallback_fraction"] == pytest.approx(fraction)
+    noted = [w for w in context.warnings if "judged them by the body centre" in w]
+    assert len(noted) == int(warned)
+    if warned:
+        assert f"{100 * fraction:.0f} %" in noted[0]
 
 
 # --- the metrics never know which rule ran ------------------------------------

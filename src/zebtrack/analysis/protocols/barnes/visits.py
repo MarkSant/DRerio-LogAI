@@ -304,10 +304,14 @@ class VisitDetection:
             ``NaN``: tracking gaps around the hole). They are NOT visits; the caller
             warns about them instead of losing them silently. Always empty with the
             filter off.
+        head_point_fallback_fraction: ``head_point`` only: the share of the
+            ``area_span`` samples judged by the bbox centre (no heading). ``None``
+            under ``bbox_cover``, or with no sample in the span.
     """
 
     visits: list[HoleVisit]
     unmeasured: list[HoleVisit]
+    head_point_fallback_fraction: float | None = None
 
 
 def _sort_visits(visits: list[HoleVisit]) -> list[HoleVisit]:
@@ -355,10 +359,13 @@ def detect_hole_visits(
     """Every visit to every hole over the whole recording (see :class:`VisitDetection`).
 
     Dispatches on ``params.visit_rule``. ``area_span`` (``(t0, trial_end)``) is where
-    ``head_point`` takes the subject's median size; ``bbox_cover`` ignores it.
+    ``head_point`` takes the subject's median size and its centre-fallback share;
+    ``bbox_cover`` ignores it.
     """
+    fallback: float | None = None
     if params.visit_rule == "head_point":
         frames = head_point_frames(samples, params, area_span=area_span)
+        fallback = frames.fallback_fraction
         per_hole = [_visits_of_hole(samples, hole, params, frames.covers(hole)) for hole in holes]
     else:
         per_hole = [
@@ -370,6 +377,7 @@ def detect_hole_visits(
     return VisitDetection(
         visits=_sort_visits([visit for found in per_hole for visit in found.visits]),
         unmeasured=_sort_visits([visit for found in per_hole for visit in found.unmeasured]),
+        head_point_fallback_fraction=fallback,
     )
 
 

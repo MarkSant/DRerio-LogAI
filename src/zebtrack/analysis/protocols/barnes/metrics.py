@@ -61,6 +61,7 @@ from zebtrack.analysis.protocols.barnes.contract import (
     parse_barnes_video_inputs,
     window_ceiling_s,
 )
+from zebtrack.analysis.protocols.barnes.head_point import FALLBACK_WARN_FRACTION
 from zebtrack.analysis.protocols.barnes.layout import ResolvedLayout, resolve_layout
 from zebtrack.analysis.protocols.barnes.strategy import (
     classify_strategy,
@@ -507,6 +508,15 @@ def compute_barnes_metrics(context: ProtocolContext) -> dict[str, Any]:
                 "them (tracking gaps)."
             ).format(count=len(unmeasured))
         )
+    fallback = detection.head_point_fallback_fraction
+    if fallback is not None and fallback > FALLBACK_WARN_FRACTION:
+        context.warnings.append(
+            _(
+                "The head_point visit rule had no heading on {pct:.0f} % of this Barnes "
+                "trial's frames (the rat had not moved yet, or reappeared after a tracking "
+                "gap) and judged them by the body centre, which can only miss nose pokes."
+            ).format(pct=100.0 * fallback)
+        )
 
     entry_latency, entry_censored, entry_source = _entry(context, trial_type, t0, params)
     entry_t: float | None = None
@@ -656,4 +666,5 @@ def compute_barnes_metrics(context: ProtocolContext) -> dict[str, Any]:
         "first_error_latency_s": first_hole[2],
         "attempts_to_target": first_hole[3],
         "visit_rule": params.visit_rule,
+        "head_point_fallback_fraction": fallback,
     }

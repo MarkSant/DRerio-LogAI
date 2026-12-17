@@ -4,21 +4,41 @@
 flank sweeping past a hole count as nose pokes (#651: the tail inflates the bbox).
 ``head_point`` asks where the HEAD is instead:
 
-* **Heading** — the displacement of the subject centre over ``heading_window_s``
-  (the bbox centre unless the trajectory recorded a centre). It is updated only when
-  the subject moved at least :data:`HEADING_MIN_DISPLACEMENT_FRACTION` of its bbox's
-  shorter side over the window; otherwise the last heading is HELD, so a rat that
-  stops at a hole keeps pointing at it. A tracking gap longer than the window drops
-  the held heading (the rat may have turned while unseen).
-* **Head point** — where the ray from the bbox centre along the heading leaves the
-  bbox: the bbox's front edge. The tail trails behind the motion, so it lies on the
-  BACK edge and never becomes the head.
+* **Heading** — the direction the subject centre travelled from an ANCHOR: the centre
+  where the heading was last set (the bbox centre unless the trajectory recorded a
+  centre). Once the centre is ``heading_min_displacement_fraction`` × the bbox's
+  shorter side away from the anchor, the heading becomes ``centre - anchor`` and the
+  anchor moves there. Below that distance the heading is HELD: a rat that stops at a
+  hole keeps pointing at it, and detector jitter (a few px around a still centre)
+  never spins the head. Measuring from the anchor rather than over a sliding window
+  means a slow creep still turns the heading once it has covered the distance, however
+  long it takes. A tracking gap longer than ``heading_window_s`` drops both the heading
+  and the anchor (the rat may have turned while unseen); the reappearance point is the
+  new anchor.
+* **Head point** — the point of the bbox's border in the heading's direction, with the
+  bbox normalised to a square: ``bx + half_w·ux/m, by + half_h·uy/m`` with
+  ``m = max(|ux|, |uy|)``. A heading near the long axis of an elongated box lands on
+  its far short side (the front), never slides back along a long side as a ray exit
+  would. The tail trails behind the motion, so it lies on the BACK edge and never
+  becomes the head.
 * **Poke frame** — the head point is inside the hole disk (border included) and the
   bbox area is at least ``poke_min_area_fraction`` × the trial's median area. A
   smaller subject is going down a hole (an entry), not poking it.
 
-Without a heading yet (the first frames, or a rat that has not moved) the head point
-falls back to the bbox centre, logged at debug level; nothing raises.
+A bbox that changes shape while the rat is still moves its centre: a tail swing or a
+head stretch shifts the bbox centre by half the change. Below the displacement
+threshold the heading holds. Above it the rule reads the shift as motion and the
+heading turns towards the side that grew, so a stretch towards a hole points the head
+at it and a large sideways tail swing points it at the tail. That is the rule's known
+blind spot; ``heading_min_displacement_fraction`` is what the calibration tunes
+against it.
+
+Without a heading (the first frames, a rat that has not moved yet, or the frames after
+a long tracking gap) the head point falls back to the bbox CENTRE. The centre sits
+behind the head, so the fallback can only MISS pokes, never invent one; the share of
+the trial's samples judged that way is reported (:attr:`HeadPointFrames.fallback_fraction`
+→ ``protocol_metrics["head_point_fallback_fraction"]``) and warned above
+:data:`FALLBACK_WARN_FRACTION`.
 
 The enter/exit debounce, the slowdown filter (``visit_max_speed_cm_s``) and the
 ``HoleVisit`` output are ``visits.py``'s, shared with ``bbox_cover``: the metrics,
@@ -47,7 +67,7 @@ if TYPE_CHECKING:
     from zebtrack.analysis.protocols.barnes.visits import SubjectSamples
 
 __all__ = [
-    "HEADING_MIN_DISPLACEMENT_FRACTION",
+    "FALLBACK_WARN_FRACTION",
     "HeadPointFrames",
     "head_point_frames",
     "headings",
@@ -55,18 +75,22 @@ __all__ = [
 
 logger = structlog.get_logger()
 
-#: The centre must move at least this fraction of the bbox's SHORTER side over
-#: ``heading_window_s`` for the heading to change; below it the rat is "still" and
-#: the last heading is held. Keeps detector jitter (a few px) from spinning the head.
-HEADING_MIN_DISPLACEMENT_FRACTION: Final = 0.25
+#: Above this share of the trial's samples judged by the bbox centre (no heading), the
+#: Barnes metrics warn: those frames can only miss pokes.
+FALLBACK_WARN_FRACTION: Final = 0.2
 
 
-def headings(samples: SubjectSamples, heading_window_s: float) -> tuple[np.ndarray, np.ndarray]:
+def headings(
+    samples: SubjectSamples, heading_window_s: float, min_displacement_fraction: float
+) -> tuple[np.ndarray, np.ndarray]:
     """Unit heading ``(ux, uy)`` per sample; ``NaN`` where there is none yet.
 
-    The reference of sample ``i`` is the earliest sample within ``heading_window_s``
-    before it; when there is none (sparse sampling) it is the previous sample, but only
-    across consecutive processed frames (no detection missing in between).
+    Args:
+        samples: The subject's samples, in time order.
+        heading_window_s: A tracking gap (missed processed frames) longer than this
+            drops the heading and the anchor.
+        min_displacement_fraction: Distance from the anchor, as a fraction of the
+            bbox's shorter side, that sets a new heading.
     """
     n = len(samples)
     ux = np.full(n, np.nan)
@@ -76,20 +100,20 @@ def headings(samples: SubjectSamples, heading_window_s: float) -> tuple[np.ndarr
     t = samples.t_s
     cx, cy = samples.cx, samples.cy
     short_side = np.minimum(np.abs(samples.x2 - samples.x1), np.abs(samples.y2 - samples.y1))
-    first_in_window = np.searchsorted(t, t - heading_window_s, side="left")
     held_x = held_y = np.nan
-    for i in range(n):
-        if i > 0 and samples.missing_before[i] > 0 and t[i] - t[i - 1] > heading_window_s:
-            held_x = held_y = np.nan  # unseen longer than the window: it may have turned
-        j = int(first_in_window[i])
-        if j >= i and i > 0 and samples.missing_before[i] == 0:
-            j = i - 1
-        if j < i:
-            dx = float(cx[i] - cx[j])
-            dy = float(cy[i] - cy[j])
-            length = float(np.hypot(dx, dy))
-            if length > 0.0 and length >= HEADING_MIN_DISPLACEMENT_FRACTION * short_side[i]:
-                held_x, held_y = dx / length, dy / length
+    anchor_x, anchor_y = float(cx[0]), float(cy[0])
+    for i in range(1, n):
+        if samples.missing_before[i] > 0 and t[i] - t[i - 1] > heading_window_s:
+            # Unseen longer than the window: it may have turned. Start over from here.
+            held_x = held_y = np.nan
+            anchor_x, anchor_y = float(cx[i]), float(cy[i])
+            continue
+        dx = float(cx[i]) - anchor_x
+        dy = float(cy[i]) - anchor_y
+        length = float(np.hypot(dx, dy))
+        if length > 0.0 and length >= min_displacement_fraction * short_side[i]:
+            held_x, held_y = dx / length, dy / length
+            anchor_x, anchor_y = float(cx[i]), float(cy[i])
         ux[i], uy[i] = held_x, held_y
     return ux, uy
 
@@ -97,18 +121,19 @@ def headings(samples: SubjectSamples, heading_window_s: float) -> tuple[np.ndarr
 def _front_edge(
     samples: SubjectSamples, ux: np.ndarray, uy: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Where the ray from the bbox centre along ``(ux, uy)`` leaves the bbox."""
+    """The bbox border point along ``(ux, uy)``, the bbox normalised to a square.
+
+    The bbox centre where the heading is unknown.
+    """
     bx = (samples.x1 + samples.x2) / 2.0
     by = (samples.y1 + samples.y2) / 2.0
     half_w = np.abs(samples.x2 - samples.x1) / 2.0
     half_h = np.abs(samples.y2 - samples.y1) / 2.0
-    with np.errstate(divide="ignore", invalid="ignore"):
-        reach_x = np.where(ux != 0.0, half_w / np.abs(ux), np.inf)
-        reach_y = np.where(uy != 0.0, half_h / np.abs(uy), np.inf)
-    reach = np.minimum(reach_x, reach_y)
-    known = np.isfinite(ux) & np.isfinite(uy) & np.isfinite(reach)
-    hx = np.where(known, bx + np.where(known, reach * ux, 0.0), bx)
-    hy = np.where(known, by + np.where(known, reach * uy, 0.0), by)
+    m = np.maximum(np.abs(ux), np.abs(uy))
+    known = np.isfinite(ux) & np.isfinite(uy) & (m > 0.0)
+    scale = np.where(known, m, 1.0)
+    hx = np.where(known, bx + half_w * np.where(known, ux, 0.0) / scale, bx)
+    hy = np.where(known, by + half_h * np.where(known, uy, 0.0) / scale, by)
     return hx, hy
 
 
@@ -120,12 +145,15 @@ class HeadPointFrames:
         hx, hy: The head point (the bbox centre where there is no heading).
         has_heading: Whether the sample had a heading (``False`` = centre fallback).
         area_ok: Whether the bbox is large enough to poke (not an entry).
+        fallback_fraction: Share of the span's samples without a heading (judged by
+            the bbox centre); ``None`` when the span has no sample.
     """
 
     hx: np.ndarray
     hy: np.ndarray
     has_heading: np.ndarray
     area_ok: np.ndarray
+    fallback_fraction: float | None
 
     def covers(self, hole: LayoutHole) -> np.ndarray:
         """Poke frames of ``hole``: the head inside the hole disk, the subject not shrunk."""
@@ -133,17 +161,18 @@ class HeadPointFrames:
         return np.asarray(inside, dtype=bool) & self.area_ok
 
 
-def _area_ok(
-    samples: SubjectSamples, fraction: float, area_span: tuple[float, float] | None
-) -> np.ndarray:
+def _in_span(samples: SubjectSamples, span: tuple[float, float] | None) -> np.ndarray:
+    """Samples inside ``span`` (inclusive); every sample when ``span`` is ``None``."""
+    if span is None:
+        return np.ones(len(samples), dtype=bool)
+    return np.asarray((samples.t_s >= span[0]) & (samples.t_s <= span[1]), dtype=bool)
+
+
+def _area_ok(samples: SubjectSamples, fraction: float, in_span: np.ndarray) -> np.ndarray:
     area = np.abs(samples.x2 - samples.x1) * np.abs(samples.y2 - samples.y1)
     if len(area) == 0:
         return np.zeros(0, dtype=bool)
-    reference = area
-    if area_span is not None:
-        in_span = (samples.t_s >= area_span[0]) & (samples.t_s <= area_span[1])
-        if in_span.any():
-            reference = area[in_span]
+    reference = area[in_span] if in_span.any() else area
     median = float(np.median(reference))
     return np.asarray(area >= fraction * median, dtype=bool)
 
@@ -158,19 +187,26 @@ def head_point_frames(
 
     Args:
         samples: The subject's samples over the whole recording.
-        params: ``heading_window_s`` and ``poke_min_area_fraction`` are read.
-        area_span: ``(t0, trial_end)``: the median area is the trial's. ``None`` (or a
-            span without samples) takes the median over every sample.
+        params: ``heading_window_s``, ``heading_min_displacement_fraction`` and
+            ``poke_min_area_fraction`` are read.
+        area_span: ``(t0, trial_end)``: the median area and the fallback fraction are
+            the trial's. ``None`` takes every sample; a span without samples takes the
+            median over every sample and has no fallback fraction.
     """
-    ux, uy = headings(samples, params.heading_window_s)
+    ux, uy = headings(samples, params.heading_window_s, params.heading_min_displacement_fraction)
     hx, hy = _front_edge(samples, ux, uy)
     has_heading = np.isfinite(ux) & np.isfinite(uy)
-    without = int(len(samples) - int(has_heading.sum()))
-    if without:
-        logger.debug("barnes.head_point.centre_fallback", samples=without, of=len(samples))
+    in_span = _in_span(samples, area_span)
+    counted = int(in_span.sum())
+    fallback = None if counted == 0 else int((in_span & ~has_heading).sum()) / counted
+    if fallback:
+        logger.debug(
+            "barnes.head_point.centre_fallback", fraction=round(fallback, 4), samples=counted
+        )
     return HeadPointFrames(
         hx=hx,
         hy=hy,
         has_heading=has_heading,
-        area_ok=_area_ok(samples, params.poke_min_area_fraction, area_span),
+        area_ok=_area_ok(samples, params.poke_min_area_fraction, in_span),
+        fallback_fraction=fallback,
     )

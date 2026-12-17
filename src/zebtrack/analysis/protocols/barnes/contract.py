@@ -385,9 +385,15 @@ class BarnesParams(BaseModel):
     #: window never evaluates visits. The default stays ``bbox_cover`` until the
     #: calibration against the lab's sheet says otherwise.
     visit_rule: VisitRule = "bbox_cover"
-    #: ``head_point``: the heading is the centre's displacement over this window (s),
-    #: held through pauses.
+    #: ``head_point``: a tracking gap (missed processed frames) longer than this (s)
+    #: drops the held heading and its anchor; the rat may have turned while unseen.
     heading_window_s: float = Field(default=0.5, gt=0.0, allow_inf_nan=False)
+    #: ``head_point``: the centre must travel this fraction of the bbox's shorter side
+    #: from where the heading was last set (the anchor) for the heading to change;
+    #: closer than that the rat is still and the heading is held.
+    heading_min_displacement_fraction: float = Field(
+        default=0.25, gt=0.0, le=1.0, allow_inf_nan=False
+    )
     #: ``head_point``: a frame whose bbox area is below this fraction of the trial's
     #: median area is an entry (the rat going down a hole), not a poke.
     poke_min_area_fraction: float = Field(default=0.6, gt=0.0, le=1.0, allow_inf_nan=False)
@@ -766,6 +772,10 @@ METRICS_KEYS: Final[tuple[str, ...]] = (
     # validation run can tell the rules apart. Metrics, strategy and reports never
     # depend on it.
     "visit_rule",  # VisitRule token
+    # TASK-089 S8 review: share of the trial span's samples the head_point rule judged
+    # by the bbox centre (no heading yet, or after a long tracking gap). Those frames
+    # can only miss pokes. None under bbox_cover or with no sample in the span.
+    "head_point_fallback_fraction",  # float | None, 0-1
 )
 
 #: Fields of each ``visit_sequence`` entry (also the ``barnes_visits`` sheet).
@@ -817,6 +827,7 @@ _SCALAR_TIDY_COLUMNS: tuple[tuple[str, str], ...] = (
     ("barnes_first_error_latency_s", "first_error_latency_s"),
     ("barnes_attempts_to_target", "attempts_to_target"),
     ("barnes_visit_rule", "visit_rule"),
+    ("barnes_head_point_fallback_fraction", "head_point_fallback_fraction"),
 )
 
 #: Tidy columns of metrics v1 (DRerio 8.1) and their v2 name. An 8.1 summary next
