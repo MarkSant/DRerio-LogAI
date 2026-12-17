@@ -595,6 +595,57 @@ domains:
       - "tests/integration/test_barnes_window_e2e.py"
       - "tests/integration/test_prerecorded_golden.py"
 
+  trials:
+    description: "Trial: the optional 4th project dimension (Group/Day/Subject/Trial), TASK-089, ADR-015"
+
+    contract:
+      rule: "core/services/trial_policy.py is the only reader/writer of metadata['trial'], trials_per_day (limit 10) and trial_pattern; test_single_source_rules rejects direct reads"
+      off_by_default: "no trials_per_day > 1 and no trial_pattern => output byte-identical to 8.1 (characterization net)"
+      folders: "Grupo_X/Dia_YY/Sujeito_ZZ/Tentativa_N/ (live: .../Tentativa_N/live_<ts>/, experiment_id with _t<N>); Tentativa_ never translated"
+      aggregation: "analysis/aggregation_policy.resolve_report_aggregation() is the only reader of project_data['report_aggregation']; levels in analysis/reporters/trial_aggregates.py; n = distinct animals"
+      retakes: "trial_policy.latest_per_cell: the most recent video of a cell replaces the others, with a warning; recency only in core/services/video_recency.py"
+      live_start: "core/services/live_trial.resolve_live_trial() on both start paths; refusals are REFUSED_SHOWN (core/services/live_start_outcome.py); caller_must_report() decides the generic error popup"
+
+    gotchas:
+      characterization_net: "tests/integration/test_characterization_outputs.py goldens regenerate only with ZEBTRACK_UPDATE_CHARACTERIZATION=1; a diff for a project without trials is a regression"
+      unreadable_cells: "an unreadable folder hides only its own cell (TrialScan.unknown_cells / knows_cell), never the whole project"
+      no_untrialed_fallback: "a trial session never falls back to an untrialed folder"
+      duration_notes: "a trial inherits its subject's duration and notes; duration_override_key and experiment_notes keys gain no trial"
+      pseudo_replication: "aggregate per animal first; never compute group statistics over trial rows"
+
+    key_files:
+      - "src/zebtrack/core/services/trial_policy.py"
+      - "src/zebtrack/core/services/trial_view.py"
+      - "src/zebtrack/core/services/video_recency.py"
+      - "src/zebtrack/core/services/live_trial.py"
+      - "src/zebtrack/core/services/live_start_outcome.py"
+      - "src/zebtrack/analysis/aggregation_policy.py"
+      - "src/zebtrack/analysis/reporters/trial_aggregates.py"
+      - "src/zebtrack/core/project/output_registration_manager.py"
+      - "src/zebtrack/core/project/metadata_manager.py"
+      - "src/zebtrack/core/project/project_workflow_service.py"
+      - "src/zebtrack/coordinators/_unified_report_mixin.py"
+      - "src/zebtrack/coordinators/live_camera_session_coordinator.py"
+      - "src/zebtrack/coordinators/recording_session_coordinator.py"
+      - "src/zebtrack/ui/dialogs/block_detail_dialog.py"
+      - "src/zebtrack/ui/video_tree_tags.py"
+      - "src/zebtrack/ui/wizard/aggregation_choices.py"
+      - "src/zebtrack/ui/wizard/custom_regex_dialog.py"
+      - "src/zebtrack/ui/wizard/detection_step.py"
+      - "src/zebtrack/ui/wizard/experimental_design_step.py"
+
+    related_tests:
+      - "tests/integration/test_characterization_outputs.py"
+      - "tests/integration/test_wizard_trials_e2e.py"
+      - "tests/integration/test_flow_e2e_prerecorded_project.py"
+      - "tests/integration/test_flow_e2e_live_project.py"
+      - "tests/core/services/test_trial_policy.py"
+      - "tests/core/services/test_live_trial.py"
+      - "tests/core/services/test_live_start_outcome.py"
+      - "tests/analysis/test_aggregation_policy.py"
+      - "tests/analysis/reporters/test_trial_aggregates.py"
+      - "tests/ui/dialogs/test_block_detail_dialog.py"
+
 # =============================================================================
 # COORDINATOR HIERARCHY
 # =============================================================================

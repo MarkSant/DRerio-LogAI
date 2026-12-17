@@ -422,7 +422,8 @@ class SequentialProcessingCoordinator(BaseCoordinator):
         """What another video already keeps in this aquarium's folder; empty = free.
 
         The sequential path writes to the project's ``Grupo/Dia/Sujeito`` folder of
-        the aquarium's design, and that design comes from the zones, not from the
+        the aquarium's design (plus ``Tentativa_N`` when the project declares trials,
+        TASK-089), and that design comes from the zones, not from the
         video: reused zones (or ``apply_to_all``) send two videos to one folder
         (INVENTORY B7). There, the aquarium report is named by the design
         (``4_Relatorio_<group>_<subject>_Dia<N>``), so the second video silently
@@ -496,7 +497,8 @@ class SequentialProcessingCoordinator(BaseCoordinator):
         """This aquarium's trajectory in ``results_dir``, matched by its EXACT name.
 
         The sequential path writes to the project's ``Grupo/Dia/Sujeito`` folder
-        of the aquarium's design, and that design comes from the zones, not from
+        of the aquarium's design (plus ``Tentativa_N`` when the project declares
+        trials, TASK-089), and that design comes from the zones, not from
         the video: reused zones send two videos to one folder (INVENTORY B7).
         Taking the first ``3_CoordMovimento*`` listed there registered another
         video's trajectory. The worker names this one

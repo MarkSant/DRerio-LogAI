@@ -21,6 +21,7 @@ parênteses quando isso ajuda a achar o botão).
 - [Definir início e fim da análise](#definir-início-e-fim-da-análise)
 - [Processando os vídeos](#processando-os-vídeos)
 - [Relatórios e resultados](#relatórios-e-resultados)
+- [Tentativas: várias sessões do mesmo animal no mesmo dia](#tentativas-várias-sessões-do-mesmo-animal-no-mesmo-dia)
 - [Projetos ao vivo](#projetos-ao-vivo)
 - [Analisando um vídeo único, sem projeto](#analisando-um-vídeo-único-sem-projeto)
 - [Teclado e mouse](#teclado-e-mouse)
@@ -189,6 +190,10 @@ valor de confiança e um resumo do que foi encontrado.
 Confirme os nomes dos grupos antes de seguir: tudo daí para frente — pastas, relatórios,
 comparações — é construído a partir deles.
 
+Se cada animal foi gravado mais de uma vez no mesmo dia (por exemplo, `GC1-1.mp4`, `GC1-2.mp4`,
+`GC1-3.mp4`), declare a **tentativa**: veja
+[Tentativas](#tentativas-várias-sessões-do-mesmo-animal-no-mesmo-dia).
+
 ### Passo 5 — Modelos e Pesos
 
 ![Assistente — modelos, pesos e parâmetros do detector](../screenshots/wizard_step4_detection.png)
@@ -220,6 +225,10 @@ duas)** ou **Manual (perguntar)**.
 
 Nome e local do projeto, o resumo de todas as respostas, e **💾 Salvar como modelo** para reaproveitar
 a configuração no próximo estudo. **Finalizar** cria o projeto.
+
+Num projeto com tentativas, aparece também o quadro **Agregação dos relatórios**. Ele escolhe as
+tabelas e as estatísticas dos relatórios parcial e unificado, e o padrão liga tudo. Os detalhes
+estão em [Tentativas](#tentativas-várias-sessões-do-mesmo-animal-no-mesmo-dia).
 
 ## Desenhando a arena e as ROIs
 
@@ -443,6 +452,60 @@ Cada nome de coluna e fórmula: [`docs/reference/metrics.md`](../../reference/me
 > total, número de entradas, tempo em ROI). O programa avisa antes de gerar o relatório e carimba a
 > ressalva no `.docx`; normalize usando a coluna `video_duration_s` do `.xlsx`.
 
+## Tentativas: várias sessões do mesmo animal no mesmo dia
+
+Um projeto organiza as gravações em **Grupo / Dia / Sujeito**. Quando um protocolo grava o mesmo
+animal várias vezes no mesmo dia (o labirinto de Barnes faz três tentativas seguidas, por
+exemplo), declare a **Tentativa**, a quarta dimensão do projeto. Sem ela, cada tentativa seria
+contada como um animal diferente, e o *n* do grupo sairia multiplicado.
+
+Projeto sem tentativas declaradas funciona como sempre: mesmas pastas, mesmas colunas e mesmas
+tabelas.
+
+**Pré-gravado.**
+
+- No passo 4, **🔧 Regex personalizada** tem o campo **Padrão da tentativa (opcional)**. O modelo
+  **Tentativa depois de um hífen** atende nomes como `GC1-2.mp4`.
+- O passo mostra o quadro **Tentativa por arquivo** com o que foi encontrado:
+  - um vídeo sem tentativa no nome conta como tentativa 1, com aviso;
+  - duas gravações na mesma célula (mesmo animal, dia e tentativa) também geram aviso, e nada é
+    renumerado.
+
+**Ao vivo.**
+
+- No passo **Desenho experimental**, preencha **Tentativas por Dia**. O valor 1 deixa as
+  tentativas desligadas, e o máximo é 10.
+- No bloco do dia, **▶️ Iniciar Tentativa N** grava a próxima tentativa que falta, e
+  **🔁 Refazer tentativa…** regrava uma já gravada, depois de pedir confirmação.
+- No diálogo de gravação, o campo **Tentativa** vem em **Próxima tentativa pendente** ou aceita
+  um número.
+- O app recusa, com uma mensagem, gravar um animal que já tem todas as tentativas do dia.
+
+**Pastas.** Cada tentativa tem a sua: `Grupo_X/Dia_Y/Sujeito_Z/Tentativa_N/` no pré-gravado e
+`…/Sujeito_Z/Tentativa_N/live_<data-hora>/` ao vivo. Essas pastas não são traduzidas.
+
+**Telas.** A árvore do projeto, a árvore de relatórios e o seletor de vídeos ganham o nível
+Tentativa. O status mostra quantas tentativas de cada animal já foram feitas.
+
+**Relatórios.** O *n* é sempre o de **animais distintos**, nunca o de tentativas. No quadro
+**Agregação dos relatórios**, que só aparece na confirmação do assistente quando o projeto tem
+tentativas, você escolhe:
+
+- **Níveis:**
+  - **Bruto** (uma linha por vídeo);
+  - **Por animal × dia**;
+  - **Grupo × dia × tentativa**;
+  - **Grupo × dia** (a partir das médias por animal);
+  - **Curva de aprendizado** (D1-T1, D1-T2, …);
+  - **Tabela larga** (uma linha por animal, uma coluna por dia × tentativa).
+- **Estatística por animal:** média, mediana, melhor, primeira ou última tentativa, e se inclui
+  a diferença entre a última e a primeira tentativa.
+- **Estatísticas do grupo:** média, DP, EPM, mediana, IIQ, mínimo, máximo e intervalo de
+  confiança, com o nível de confiança.
+
+Se uma tentativa foi refeita, o vídeo mais recente substitui o anterior, com aviso. O relatório
+parcial (bloco) também lista os animais que ainda não têm todas as tentativas.
+
 ## Projetos ao vivo
 
 Um projeto ao vivo grava e analisa ao mesmo tempo, seguindo um desenho experimental.
@@ -450,8 +513,8 @@ Um projeto ao vivo grava e analisa ao mesmo tempo, seguindo um desenho experimen
 ### Criando (6 passos)
 
 1. **Descoberta** — tipo de projeto: ao vivo.
-2. **Desenho experimental** — duração em dias, número de grupos e seus nomes, animais por grupo. O
-   assistente mostra quantas gravações isso dá.
+2. **Desenho experimental** — duração em dias, número de grupos e seus nomes, animais por grupo e
+   **Tentativas por Dia** (1 = sem tentativas). O assistente mostra quantas gravações isso dá.
 
    ![Assistente ao vivo — desenho experimental](../screenshots/live_wizard_experimental_design.png)
 

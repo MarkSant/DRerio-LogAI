@@ -431,6 +431,35 @@ timestamp, frame, track_id, x1, y1, x2, y2, confidence,
   nunca substantivo traduzido interpolado (gênero em português). Chaves `aquarium_*`, pastas,
   colunas e cabeçalhos exportados do `.xlsx` nunca mudam (ADR-012).
 
+### 🔁 Tentativa: a 4ª dimensão do projeto (v8.2, TASK-089, ADR-015)
+
+- **`core/services/trial_policy.py` é a regra única** de `metadata["trial"]`,
+  `trials_per_day` (limite 10) e `trial_pattern`: `trials_enabled`, `resolve_entry_trial`,
+  `set_trial`, `next_trial`, `trial_dirname`, `latest_per_cell`, `set_trials_per_day`.
+  `tests/quality/test_single_source_rules.py` reprova leitura direta.
+- **Desligada por padrão, byte a byte.** Projeto sem `trials_per_day > 1` e sem `trial_pattern`
+  sai igual à 8.1. Quem garante é a rede de caracterização
+  (`tests/integration/test_characterization_outputs.py`, com os goldens em
+  `tests/fixtures/characterization/`). Um golden só se regenera com
+  `ZEBTRACK_UPDATE_CHARACTERIZATION=1`, e diferença num projeto sem tentativas é regressão.
+- **Pastas:** `Grupo_X/Dia_YY/Sujeito_ZZ/Tentativa_N/` e, ao vivo, `…/Tentativa_N/live_<ts>/`
+  (`experiment_id` com `_t<N>`). `Tentativa_` é contrato de persistência, nunca traduzido.
+- **n = animais distintos, nunca tentativas.** `analysis/aggregation_policy.resolve_report_aggregation()`
+  é a leitura única de `project_data["report_aggregation"]`. Os níveis (bruto, animal × dia,
+  grupo × dia × tentativa, grupo × dia, curva, tabela larga) ficam em
+  `analysis/reporters/trial_aggregates.py`. Agregue por animal primeiro, nunca linha a linha.
+- **Tentativa refeita: o vídeo mais recente substitui, com aviso**, nunca uma média das duas
+  (`latest_per_cell`). "Recente" é definido só em `core/services/video_recency.py`, nesta
+  ordem: âncora do ledger, pasta `live_<ts>`, mtime do arquivo.
+- **Ao vivo:** `core/services/live_trial.resolve_live_trial()` serve os dois caminhos de início.
+  A tentativa explícita vence. Sem ela, vale a próxima que falta no disco mais as começadas
+  nesta execução. O app recusa com mensagem (`REFUSED_SHOWN`) uma célula completa, uma célula
+  que uma pasta ilegível esconde e uma tentativa inválida. Uma sessão de tentativa nunca cai
+  numa pasta sem tentativa.
+- **Duração e notas:** a tentativa herda as do sujeito. As chaves de
+  `session_duration_overrides` e `experiment_notes` não ganham tentativa.
+- Contratos: `docs/tasks/v8.2/trials/CONTRACTS.md`.
+
 ### 🧵 Threading & UI
 
 - **All UI updates from worker threads MUST use `root.after(0, ...)`** (Tkinter main thread only).
