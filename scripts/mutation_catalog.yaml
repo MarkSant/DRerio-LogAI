@@ -12107,3 +12107,152 @@ _load_registry()"
         description: "gatilho armado sem barramento se diz explicado"
         find: "                LiveStartOutcome.ARMED_TRIGGER, self.event_bus"
         replace: "                LiveStartOutcome.ARMED_TRIGGER, object()"
+  # --- TASK-089 S8a ---
+  barnes_head_point_rule:
+    source: src/zebtrack/analysis/protocols/barnes/head_point.py
+    tests:
+      - tests/analysis/protocols/barnes/test_barnes_head_point.py
+    mutations:
+      - id: jitter-spins-the-heading
+        description: "sem limiar de deslocamento, o tremor de 1-2 px gira a direcao do rato parado"
+        find: "HEADING_MIN_DISPLACEMENT_FRACTION: Final = 0.25"
+        replace: "HEADING_MIN_DISPLACEMENT_FRACTION: Final = 0.0"
+      - id: gap-keeps-stale-heading
+        description: "uma falha de rastreio maior que a janela deixa de apagar a direcao antiga"
+        find: "            held_x = held_y = np.nan  # unseen longer than the window: it may have turned"
+        replace: "            pass"
+      - id: sparse-samples-get-no-heading
+        description: "amostragem esparsa (intervalo de 10 quadros) nunca ganha direcao"
+        find: "        if j >= i and i > 0 and samples.missing_before[i] == 0:"
+        replace: "        if False:"
+      - id: head-beyond-the-bbox
+        description: "a cabeca sai da borda da bbox (o raio vai ao lado mais distante)"
+        find: "    reach = np.minimum(reach_x, reach_y)"
+        replace: "    reach = np.maximum(reach_x, reach_y)"
+      - id: size-gate-gone-in-covers
+        description: "o rato encolhido num buraco (entrada) volta a contar como cutucada"
+        find: "        return np.asarray(inside, dtype=bool) & self.area_ok"
+        replace: "        return np.asarray(inside, dtype=bool)"
+      - id: size-gate-always-passes
+        description: "a area minima deixa de ser comparada com a mediana"
+        find: "    return np.asarray(area >= fraction * median, dtype=bool)"
+        replace: "    return np.ones(len(area), dtype=bool)"
+      - id: median-ignores-the-trial-span
+        description: "a mediana da area sai da gravacao inteira mesmo com o intervalo da tentativa"
+        find: "            reference = area[in_span]"
+        replace: "            pass"
+  barnes_head_point_dispatch:
+    source: src/zebtrack/analysis/protocols/barnes/visits.py
+    tests:
+      - tests/analysis/protocols/barnes/test_barnes_head_point.py
+    mutations:
+      - id: head-point-never-dispatched
+        description: "visit_rule=head_point roda o bbox_cover em silencio"
+        find: '    if params.visit_rule == "head_point":'
+        replace: "    if False:"
+  barnes_head_point_metrics:
+    source: src/zebtrack/analysis/protocols/barnes/metrics.py
+    tests:
+      - tests/analysis/protocols/barnes/test_barnes_head_point.py
+    mutations:
+      - id: rule-not-recorded
+        description: "protocol_metrics grava bbox_cover mesmo quando o head_point rodou"
+        find: '        "visit_rule": params.visit_rule,'
+        replace: '        "visit_rule": "bbox_cover",'
+      - id: size-median-from-the-whole-recording
+        description: "as metricas deixam de passar o intervalo da tentativa para a mediana da area"
+        find: "    detection = detect_hole_visits(samples, layout.holes, params, area_span=(t0, trial_end))"
+        replace: "    detection = detect_hole_visits(samples, layout.holes, params)"
+  barnes_validation_head_point:
+    source: scripts/barnes_validation.py
+    tests:
+      - tests/scripts/test_barnes_validation.py
+    mutations:
+      - id: rule-candidates-not-pruned
+        description: "o bbox_cover vira um candidato por combinacao de parametros que ele ignora"
+        find: "        if rule is not None and rule != _HEAD_POINT_RULE:"
+        replace: "        if False:"
+      - id: rule-candidates-duplicated
+        description: "candidatos repetidos deixam de ser removidos"
+        find: "        if candidate not in pruned:"
+        replace: "        if True:"
+      - id: head-point-group-judged-on-nothing
+        description: "o grupo head_point deixa de ser julgado pelas metricas de visita"
+        find: '    if group in ("visits", HEAD_POINT_GROUP):'
+        replace: '    if group == "visits":'
+      - id: rule-change-free-in-tie-break
+        description: "trocar a regra ou ligar um filtro nao custa nada no desempate"
+        find: "        elif value != base:"
+        replace: "        elif False:"
+      - id: set-values-not-suggested
+        description: "o bloco sugerido esquece os valores do --set, que o projeto nao tem"
+        find: "        **{k: current.get(k, v) for k, v in dict(starting_overrides or {}).items()},"
+        replace: "        **{},"
+      - id: set-values-suggested-stale
+        description: "o bloco sugerido lista o --set e nao o valor que a busca escolheu"
+        find: "        **{k: current.get(k, v) for k, v in dict(starting_overrides or {}).items()},"
+        replace: "        **dict(starting_overrides or {}),"
+      - id: loso-on-a-single-animal
+        description: "o loso aceita um unico animal de calibracao (nada para treinar)"
+        find: "    if len(animals) < 2:"
+        replace: "    if len(animals) < 1:"
+      - id: loso-trains-on-the-held-out-animal
+        description: "a dobra treina tambem no animal que ela deixa de fora"
+        find: "        train = sorted(i for i in calibration_cases if i not in set(held))"
+        replace: "        train = sorted(calibration_cases)"
+      - id: loso-searches-everything
+        description: "a busca da dobra ve todos os animais de calibracao"
+        find: "        fold_current, fold_groups = search(train, log=False)"
+        replace: "        fold_current, fold_groups = search(calibration_cases, log=False)"
+      - id: loso-scores-the-defaults
+        description: "o animal deixado de fora e pontuado com os padroes, nao com a escolha da dobra"
+        find: "            params_of[i] = {**defaults, **fold_current}"
+        replace: "            params_of[i] = dict(defaults)"
+      - id: cv-never-runs
+        description: "--cv loso nao faz nada"
+        find: '        if cv == "loso"'
+        replace: '        if cv == "none"'
+      - id: unknown-cv-accepted
+        description: "um modo --cv desconhecido passa em silencio"
+        find: "    if cv not in CV_MODES:"
+        replace: "    if False:"
+      - id: metrics-without-rule-blank
+        description: "metricas antigas sem visit_rule viram regra em branco, nao bbox_cover"
+        find: '        visit_rule=metrics.get("visit_rule", LEGACY_VISIT_RULE),'
+        replace: '        visit_rule=metrics.get("visit_rule"),'
+      - id: unified-without-rule-blank
+        description: "um relatorio unificado anterior a regra fica com a regra em branco"
+        find: '        if not present and canonical == "visit_rule":'
+        replace: "        if False:"
+      - id: mixed-rules-not-warned
+        description: "linhas com regras misturadas deixam de ser avisadas"
+        find: "    if len(counts) == 1:"
+        replace: "    if True:"
+      - id: recompute-notes-without-rule
+        description: "o recompute deixa de dizer qual regra mediu as linhas"
+        find: "                notes = [*recomputer.notes, *hold_notes, *visit_rule_notes(app)]"
+        replace: "                notes = [*recomputer.notes, *hold_notes]"
+      - id: starting-values-unchecked
+        description: "um --set invalido no calibrate entra na base sem ser validado"
+        find: "        if not overrides:\n            return\n        self._check_overrides(overrides)\n        self._base_params.update(overrides)"
+        replace: "        if not overrides:\n            return\n        self._base_params.update(overrides)"
+      - id: calibrate-set-ignored
+        description: "o --set do calibrate nao chega ao recomputer"
+        find: "                recomputer.add_starting_values(starting)"
+        replace: "                pass"
+      - id: cli-cv-dropped
+        description: "o --cv da linha de comando nao chega ao calibrate"
+        find: "                    cv=args.cv,"
+        replace: '                    cv="none",'
+      - id: cv-section-not-rendered
+        description: "o relatorio nao mostra a validacao cruzada"
+        find: '    lines += _render_cv(cal.get("cv") or {})'
+        replace: "    lines += []"
+      - id: no-test-message-ignores-cv
+        description: "sem animal de teste, o relatorio diz que nada foi avaliado mesmo com o loso"
+        find: '    if not cal["held_out_cases"] and cal.get("cv"):'
+        replace: "    if False:"
+      - id: stderr-warns-despite-cv
+        description: "o aviso de nenhum video separado aparece mesmo com o loso"
+        find: "            if not outcome.held_out_cases and not outcome.cv:"
+        replace: "            if not outcome.held_out_cases:"

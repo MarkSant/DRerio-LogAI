@@ -206,6 +206,46 @@ def test_the_median_area_is_the_trials_when_a_span_is_given():
     assert empty_span.tolist() == whole.tolist()
 
 
+def big_before_start() -> list[Frame]:
+    """10 s of a big box before START (rat and start box as one), then a 20x20 rat pokes +5."""
+    frames = stay(TABLE.center, 10.0, (20.0, 20.0, 20.0, 20.0))
+    frames += walk(TABLE.center, (455.0, 214.0), 2.0, (10.0, 10.0, 10.0, 10.0))
+    return frames + stay((455.0, 214.0), 1.0, (10.0, 10.0, 10.0, 10.0))
+
+
+def test_the_size_gate_uses_the_trials_median_not_the_recordings():
+    assert LAYOUT is not None
+    frames = big_before_start()
+    samples = samples_of(frames)
+    params = BarnesParams(n_holes=20, visit_rule="head_point")
+    end = float(samples.t_s[-1])
+
+    in_trial = detect_hole_visits(samples, LAYOUT.holes, params, area_span=(10.0, end)).visits
+    whole = detect_hole_visits(samples, LAYOUT.holes, params).visits
+
+    # 100 big frames dominate the whole recording's median (1600 px²): the 400 px² rat
+    # never passes 0.6 of it. Over the trial the rat IS the median: the poke counts.
+    assert [v.roi for v in in_trial] == ["buraco_+05"]
+    assert whole == []
+
+
+def test_the_metrics_take_the_size_from_the_trial_span():
+    df = trajectory(big_before_start())
+    end = float(df["timestamp"].iloc[-1])
+    context = make_context(
+        df,
+        TABLE.rois(),
+        table=TABLE,
+        window=window(10.0, end, reason="end_of_stream"),
+        params={"visit_rule": "head_point", "max_trial_s": 60.0},
+    )
+
+    result = compute_barnes_metrics(context)
+
+    assert [visit["roi"] for visit in result["visit_sequence"]] == ["buraco_+05"]
+    assert result["total_errors"] == 1
+
+
 # --- heading held through a pause; fallbacks ----------------------------------
 
 
