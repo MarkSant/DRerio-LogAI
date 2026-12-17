@@ -166,14 +166,23 @@ def test_the_strategy_distribution_is_a_fraction_of_trials_with_a_strategy():
 
     by = dict(zip(dist["strategy"], dist["fraction"], strict=True))
     assert by == {"direct": pytest.approx(1 / 3), "serial": pytest.approx(2 / 3), "random": 0.0}
-    # Counts of TRIALS, named so: per strategy, and the block's total.
-    assert dict(zip(dist["strategy"], dist["n_trials"], strict=True)) == {
+    # Counts of TRIALS: per strategy, and the block's total under its 8.1 name and
+    # meaning (n_trials), which 8.1 scripts divide by.
+    assert dict(zip(dist["strategy"], dist["n_strategy_trials"], strict=True)) == {
         "direct": 1,
         "serial": 2,
         "random": 0,
     }
-    assert set(dist["n_trials_total"]) == {3}
-    assert "n" not in dist.columns
+    assert set(dist["n_trials"]) == {3}
+    assert list(dist.columns) == [
+        "group",
+        "day",
+        "strategy",
+        "n_strategy_trials",
+        "n_trials",
+        "n_animals",
+        "fraction",
+    ]
 
 
 def test_a_manually_corrected_strategy_counts_as_its_corrected_value():
@@ -181,7 +190,7 @@ def test_a_manually_corrected_strategy_counts_as_its_corrected_value():
 
     dist = strategy_distribution(df)
 
-    assert dist.set_index("strategy").loc["random", "n_trials"] == 1
+    assert dist.set_index("strategy").loc["random", "n_strategy_trials"] == 1
 
 
 # --- probe ------------------------------------------------------------------------
@@ -654,7 +663,7 @@ def test_the_strategy_distribution_says_how_many_animals_it_covers():
 
     dist = strategy_distribution(df)
 
-    assert set(dist["n_trials_total"]) == {3}
+    assert set(dist["n_trials"]) == {3}
     assert set(dist["n_animals"]) == {2}
 
 
@@ -716,6 +725,7 @@ def test_a_report_mixing_metric_versions_says_so_everywhere():
     assert "update them: CTL / Dia_6 / 2, CTL / Dia_1 / 3." in note
     for metric in (
         "encounter latency",
+        "distance to the encounter",
         "primary errors",
         "search strategy",
         "time in the target quadrant",

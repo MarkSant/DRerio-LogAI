@@ -500,21 +500,22 @@ def strategy_distribution(
 ) -> pd.DataFrame:
     """Search strategy per (group, day) over training trials that have one.
 
-    Columns ``group, day, strategy, n_trials, n_trials_total, n_animals, fraction``: a
-    strategy is a property of a TRIAL, so this is a frequency table of TRIALS, the one
-    table of this module whose counts are not animals. ``n_trials`` is the number of
-    trials of that strategy, ``n_trials_total`` the trials with a strategy in the block
-    (a trial with no strategy is not in the denominator), ``fraction`` is
-    ``n_trials / n_trials_total`` and ``n_animals`` says how many animals the block's
-    trials come from.
+    Columns ``group, day, strategy, n_strategy_trials, n_trials, n_animals, fraction``:
+    a strategy is a property of a TRIAL, so this is a frequency table of TRIALS, the one
+    table of this module whose counts are not animals. ``n_strategy_trials`` is the
+    number of trials of that strategy, ``n_trials`` the trials with a strategy in the
+    block (a trial with no strategy is not in the denominator; the 8.1 meaning of the
+    column, which 8.1 scripts divide by), ``fraction`` is
+    ``n_strategy_trials / n_trials`` and ``n_animals`` says how many animals the block's
+    trials come from. (8.1 named the per-strategy count ``n``.)
     """
     training = _training(df, group_col, subject_col, trial_col)
     columns = [
         "group",
         "day",
         "strategy",
+        "n_strategy_trials",
         "n_trials",
-        "n_trials_total",
         "n_animals",
         "fraction",
     ]
@@ -533,8 +534,8 @@ def strategy_distribution(
                         "group": group,
                         "day": day,
                         "strategy": strategy,
-                        "n_trials": n,
-                        "n_trials_total": total,
+                        "n_strategy_trials": n,
+                        "n_trials": total,
                         "n_animals": animals,
                         "fraction": n / total,
                     }
@@ -644,8 +645,10 @@ def metrics_version_note(
         ).format(version=METRICS_VERSION)
     differences = _(
         "These metrics of a version-1 trial differ from version {version} or are "
-        "missing: the encounter latency (version 1 censored it at the ceiling when the "
-        "nose poke was not detected; now the burrow entry stands in for it); the primary "
+        "missing: the encounter latency and the distance to the encounter (when the nose "
+        "poke was not detected, version 1 censored the latency at the ceiling and left the "
+        "distance empty; now the burrow entry stands in for the poke, and both are empty "
+        "only when the rat was already in the escape hole at the start); the primary "
         "errors (counted up to that encounter); the search strategy ('direct' allowed 3 "
         "errors, now 2); the time in the target quadrant (measured over the analysis "
         "window, now over the trial span); the first hole, its score, the first-error "
@@ -910,7 +913,7 @@ def strategy_figure(distribution: pd.DataFrame) -> Figure | None:
     for index, block in enumerate(blocks):
         ax.annotate(
             _("trials: {trials}\nanimals: {animals}").format(
-                trials=int(block["n_trials_total"].iloc[0]),
+                trials=int(block["n_trials"].iloc[0]),
                 animals=int(block["n_animals"].iloc[0]),
             ),
             (index, 1.0),
@@ -1074,10 +1077,11 @@ def _render_strategy_table(document: DocxDocument, distribution: pd.DataFrame) -
         cells[0].text = str(group)
         cells[1].text = _day_text(day)
         cells[3].text = str(int(block["n_animals"].iloc[0]))
-        cells[2].text = str(int(block["n_trials_total"].iloc[0]))
+        cells[2].text = str(int(block["n_trials"].iloc[0]))
         for position, strategy in enumerate(STRATEGIES, start=4):
             row = block[block["strategy"] == strategy].iloc[0]
-            cells[position].text = f"{int(row['n_trials'])} ({100.0 * float(row['fraction']):.0f}%)"
+            share = 100.0 * float(row["fraction"])
+            cells[position].text = f"{int(row['n_strategy_trials'])} ({share:.0f}%)"
 
 
 def _render_probe_table(document: DocxDocument, probe: pd.DataFrame) -> None:
