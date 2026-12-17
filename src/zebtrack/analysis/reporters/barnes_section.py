@@ -117,12 +117,18 @@ def _entry_text(metrics: Mapping[str, Any]) -> str:
 
 
 def _strategy_text(metrics: Mapping[str, Any]) -> str:
+    # Metrics v2 (A4): no hole visit detected, only the entry. The rat did enter the
+    # burrow, so "no hole was visited" would be false: the strategy was not measured.
+    entry_only = metrics.get("strategy_auto") is None and metrics.get("encounter_source") == "entry"
     strategy = metrics.get("strategy")
     if strategy is None:
+        if entry_only:
+            return _("Not measured (no hole visit was detected, only the burrow entry)")
         return _("N/A (no hole was visited)")
     if metrics.get("strategy_source") == "manual":
+        auto = _("not measured") if entry_only else strategy_label(metrics.get("strategy_auto"))
         return _("{strategy} (manually corrected; automatic result: {auto})").format(
-            strategy=strategy_label(strategy), auto=strategy_label(metrics.get("strategy_auto"))
+            strategy=strategy_label(strategy), auto=auto
         )
     return _("{strategy} (automatic)").format(strategy=strategy_label(strategy))
 

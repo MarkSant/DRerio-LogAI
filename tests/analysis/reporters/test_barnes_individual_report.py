@@ -107,6 +107,48 @@ def test_an_encounter_taken_from_the_entry_says_so(tmp_path):
     )
 
 
+def test_an_entry_only_trial_says_the_strategy_was_not_measured(tmp_path):
+    """Metrics v2 (A4): no hole visit, only the entry. The rat entered the burrow, so
+    "no hole was visited" would be false."""
+    context = barnes_context(scripted_rat(3, 2, 0))
+    metrics = context.report["protocol_metrics"]
+    metrics.update(
+        encounter_source="entry", strategy=None, strategy_auto=None, strategy_source=None
+    )
+
+    barnes_rows = _barnes_rows(_word(context, tmp_path))
+
+    assert barnes_rows["Search strategy"] == (
+        "Not measured (no hole visit was detected, only the burrow entry)"
+    )
+
+
+def test_a_manual_correction_of_an_entry_only_trial_says_the_auto_was_not_measured(tmp_path):
+    context = barnes_context(scripted_rat(3, 2, 0))
+    metrics = context.report["protocol_metrics"]
+    metrics.update(
+        encounter_source="entry", strategy="serial", strategy_auto=None, strategy_source="manual"
+    )
+
+    barnes_rows = _barnes_rows(_word(context, tmp_path))
+
+    assert barnes_rows["Search strategy"] == (
+        "Serial (manually corrected; automatic result: not measured)"
+    )
+
+
+def test_a_trial_with_no_hole_and_no_entry_keeps_its_text(tmp_path):
+    context = barnes_context(scripted_rat(3, 2, 0))
+    metrics = context.report["protocol_metrics"]
+    metrics.update(
+        encounter_source="censored", strategy=None, strategy_auto=None, strategy_source=None
+    )
+
+    barnes_rows = _barnes_rows(_word(context, tmp_path))
+
+    assert barnes_rows["Search strategy"] == "N/A (no hole was visited)"
+
+
 def test_a_manual_correction_is_marked_with_the_automatic_result(tmp_path):
     context = barnes_context(
         scripted_rat(3, 2, 0), protocol_inputs={"barnes": {"strategy_override": "random"}}
