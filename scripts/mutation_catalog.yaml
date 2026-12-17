@@ -7073,8 +7073,8 @@ _load_registry()"
         replace: "encounter_t is None or visit.t_enter_s <= encounter_t,"
       - id: probe-target-is-an-error
         description: "tentativa que vai direto ao alvo ganha latencia de primeiro erro (v2: toda tentativa)"
-        find: "first_error = None if offset == 0 else t_enter - t0"
-        replace: "first_error = t_enter - t0"
+        find: "first_error = None if offset == 0 or open_at_start else t_enter - t0"
+        replace: "first_error = None if open_at_start else t_enter - t0"
       - id: probe-attempts-zero-based
         description: "tentativas ate o alvo contadas a partir de zero"
         find: "attempts = next((order for order, hole in enumerate(holes, start=1) if hole[0] == 0), None)"
@@ -7121,8 +7121,8 @@ _load_registry()"
         replace: "visits_by_distance[abs(visit.offset)] = 1"
       - id: encounter-not-censored
         description: "sem encontro a latencia deixa de ser max_trial_s"
-        find: "(params.max_trial_s if encounter_t is None else encounter_t - t0)"
-        replace: "(None if encounter_t is None else encounter_t - t0)"
+        find: "            params.max_trial_s\n            if encounter_t is None\n            else None"
+        replace: "            None\n            if encounter_t is None\n            else None"
       - id: late-entry-not-censored
         description: "entrada depois de max_trial_s sai como latencia medida"
         find: "if latency > params.max_trial_s:"
@@ -8088,12 +8088,8 @@ _load_registry()"
         replace: 'return label'
       - id: generic-frame-gets-aggregates
         description: "um quadro generico recebe a secao de agregados"
-        find: |-
-          if not is_barnes_frame(df):
-                  return False
-              columns: dict[str, Any] = {
-        replace: |-
-          columns: dict[str, Any] = {
+        find: "    if not is_barnes_frame(df):\n        return False\n    document.add_heading(_(\"Barnes Maze Results\"), level=2)"
+        replace: "    document.add_heading(_(\"Barnes Maze Results\"), level=2)"
       - id: generic-frame-gets-per-animal
         description: "um quadro generico recebe a tabela por animal"
         find: |-
@@ -10974,20 +10970,20 @@ _load_registry()"
         replace: "holes = [(v.offset, v.t_enter_s) for v in visits]"
       - id: span-ignores-entry
         description: "o intervalo da tentativa deixa de terminar na entrada"
-        find: "    if entry_t is not None:\n        return entry_t\n    return max(min("
-        replace: "    return max(min("
+        find: "        entry_t\n        if entry_t is not None\n        else max(min("
+        replace: "        max(min("
       - id: span-past-recording
         description: "sem entrada, o intervalo vai ao teto mesmo depois do fim da gravacao"
-        find: "return max(min(t0 + params.max_trial_s, float(samples.t_s[-1])), trial_end)"
-        replace: "return max(t0 + params.max_trial_s, trial_end)"
+        find: "else max(min(t0 + params.max_trial_s, float(samples.t_s[-1])), trial_end)"
+        replace: "else max(t0 + params.max_trial_s, trial_end)"
       - id: span-shorter-than-trial
         description: "o intervalo pode ficar menor que a tentativa (ou vazio)"
-        find: "return max(min(t0 + params.max_trial_s, float(samples.t_s[-1])), trial_end)"
-        replace: "return min(t0 + params.max_trial_s, float(samples.t_s[-1]))"
+        find: "else max(min(t0 + params.max_trial_s, float(samples.t_s[-1])), trial_end)"
+        replace: "else min(t0 + params.max_trial_s, float(samples.t_s[-1]))"
       - id: quadrant-not-clamped
-        description: "tempo no quadrante pode passar do intervalo da tentativa"
-        find: "seconds = min(float(entry[\"seconds\"]), span)"
-        replace: "seconds = float(entry[\"seconds\"])"
+        description: "tempo no quadrante acima do intervalo deixa de ser cortado"
+        find: "        seconds = span\n    return seconds, seconds / span"
+        replace: "        pass\n    return seconds, seconds / span"
       - id: outside-is-the-span
         description: "tempo fora do quadrante vira o intervalo inteiro"
         find: "return seconds, seconds / span * 100.0, span - seconds"
@@ -11002,8 +10998,8 @@ _load_registry()"
         replace: "\"trial_span_s\": trial_end - t0,"
       - id: first-hole-only-in-probes
         description: "o primeiro buraco volta a ser pontuado so na sonda"
-        find: "    first_hole = _first_hole(holes, t0, params)"
-        replace: "    first_hole = _first_hole(holes if trial_type is TrialType.PROBE else [], t0, params)"
+        find: "    first_hole = _first_hole(holes, t0, params, open_at_start=open_at_start)"
+        replace: "    first_hole = _first_hole(holes if trial_type is TrialType.PROBE else [], t0, params, open_at_start=open_at_start)"
       - id: found-only-by-a-poke
         description: "encontro tirado da entrada conta como alvo nao achado na estrategia"
         find: "features, found_target=encounter_t is not None, n_visits=len(holes), params=params"
@@ -11017,17 +11013,101 @@ _load_registry()"
         find: "\"encounter_source\": encounter_source.value,"
         replace: "\"encounter_source\": EncounterSource.VISIT.value,"
       - id: ceiling-check-skipped
-        description: "janela com teto diferente de max_trial_s deixa de ser avisada"
-        find: "    _warn_ceiling_mismatch(context, params)\n"
+        description: "o teto efetivo (o menor entre janela e max_trial_s) deixa de ser aplicado"
+        find: "    params = _effective_ceiling(context, params)\n"
         replace: ""
       - id: ceiling-equal-warned
         description: "teto igual ao da janela tambem e avisado"
-        find: "if ceiling is None or math.isclose(ceiling, params.max_trial_s, abs_tol=1e-6):"
+        find: "if ceiling is None or math.isclose(ceiling, params.max_trial_s, abs_tol=_TIME_TOL_S):"
         replace: "if ceiling is None:"
       - id: ceiling-direction-swapped
-        description: "aviso de teto mais curto e mais longo trocados"
-        find: "    if ceiling < params.max_trial_s:"
-        replace: "    if ceiling > params.max_trial_s:"
+        description: "o teto efetivo vira o MAIOR entre janela e max_trial_s"
+        find: "    used = min(ceiling, params.max_trial_s)"
+        replace: "    used = max(ceiling, params.max_trial_s)"
+      - id: effective-ceiling-not-applied
+        description: "o teto efetivo e avisado mas a censura e o intervalo seguem em max_trial_s"
+        find: "    return params.model_copy(update={\"max_trial_s\": used})"
+        replace: "    return params"
+      - id: span-not-cut-by-window
+        description: "o intervalo da tentativa passa do STOP da janela"
+        find: "        if stop_t < lab_end - _TIME_TOL_S:\n            return stop_t, lab_end"
+        replace: "        if False:\n            return stop_t, lab_end"
+      - id: span-cut-silent
+        description: "o corte do intervalo no STOP da janela deixa de ser avisado"
+        find: "    if lab_end is not None:\n        logger.warning(\"barnes.span_cut_by_window\""
+        replace: "    if False:\n        logger.warning(\"barnes.span_cut_by_window\""
+      - id: quadrant-cap-silent
+        description: "o corte do tempo no quadrante deixa de ser avisado"
+        find: "        context.warnings.append(\n            _(\n                \"The time in the target quadrant ({seconds:.2f} s)"
+        replace: "        list(\n            _(\n                \"The time in the target quadrant ({seconds:.2f} s)"
+      - id: open-visit-latency-zero
+        description: "visita ja em curso no START ganha latencia de primeiro erro 0"
+        find: "first_error = None if offset == 0 or open_at_start else t_enter - t0"
+        replace: "first_error = None if offset == 0 else t_enter - t0"
+      - id: open-visit-never-detected
+        description: "visita ja em curso no START nunca e reconhecida"
+        find: "    if not visits or visits[0].t_enter_s != t0:\n        return False"
+        replace: "    if True:\n        return False"
+      - id: open-visit-silent
+        description: "visita ja em curso no START deixa de ser avisada"
+        find: "    if open_at_start:\n        logger.warning(\"barnes.first_visit_open_at_start\""
+        replace: "    if False:\n        logger.warning(\"barnes.first_visit_open_at_start\""
+      - id: open-target-encounter-measured
+        description: "alvo ja em curso no START ganha latencia de encontro 0"
+        find: "    encounter_unmeasured = open_at_start and visits[0].offset == 0"
+        replace: "    encounter_unmeasured = False"
+      - id: open-target-path-measured
+        description: "alvo ja em curso no START ganha distancia primaria"
+        find: "\"primary_path_length_cm\": None if encounter_unmeasured else path_to(encounter_t),"
+        replace: "\"primary_path_length_cm\": path_to(encounter_t),"
+      - id: synthetic-only-scored
+        description: "so a entrada (nenhuma visita detectada) vira primeiro buraco e estrategia"
+        find: "    synthetic_only = encounter_source is EncounterSource.ENTRY and len(holes) == 1"
+        replace: "    synthetic_only = False"
+      - id: synthetic-only-any-entry
+        description: "encontro pela entrada com visitas antes dela tambem perde as metricas"
+        find: "    synthetic_only = encounter_source is EncounterSource.ENTRY and len(holes) == 1"
+        replace: "    synthetic_only = encounter_source is EncounterSource.ENTRY"
+      - id: synthetic-only-strategy-kept
+        description: "so a entrada ainda classifica a estrategia automatica"
+        find: "        strategy_auto = None\n        first_hole = (None, None, None, None)"
+        replace: "        first_hole = (None, None, None, None)"
+      - id: undetected-counts-every-step
+        description: "tempo sem deteccao soma todos os intervalos, nao so as lacunas"
+        find: "    return float(gaps[gaps > gap_threshold_s].sum())"
+        replace: "    return float(gaps.sum())"
+      - id: undetected-ignores-edges
+        description: "tempo sem deteccao ignora o inicio e o fim do intervalo"
+        find: "    gaps = np.diff(np.concatenate(([t0], inside, [span_end])))"
+        replace: "    gaps = np.diff(inside)"
+      - id: undetected-not-reported
+        description: "a coluna de tempo sem deteccao sai zero"
+        find: "\"trial_span_undetected_s\": _undetected_s(samples, t0, span_end, gap_threshold_s),"
+        replace: "\"trial_span_undetected_s\": 0.0,"
+  barnes_contract_v2:
+    source: src/zebtrack/analysis/protocols/barnes/contract.py
+    tests:
+      - tests/analysis/protocols/barnes/test_barnes_contract.py
+      - tests/analysis/protocols/barnes/test_barnes_strategy.py
+    mutations:
+      - id: direct-allows-three-errors
+        description: "busca direta volta a aceitar 3 erros"
+        find: "strategy_direct_max_errors: int = Field(default=2, ge=0)"
+        replace: "strategy_direct_max_errors: int = Field(default=3, ge=0)"
+      - id: metrics-version-not-bumped
+        description: "versao das metricas volta a 1"
+        find: "METRICS_VERSION: Final = 2"
+        replace: "METRICS_VERSION: Final = 1"
+      - id: undetected-column-dropped
+        description: "a coluna barnes_trial_span_undetected_s some do sumario"
+        find: "    (\"barnes_trial_span_undetected_s\", \"trial_span_undetected_s\"),\n"
+        replace: ""
+  barnes_window_ceiling_reader:
+    source: src/zebtrack/analysis/protocols/barnes/contract.py
+    tests:
+      - tests/analysis/protocols/barnes/test_barnes_metrics.py
+      - tests/analysis/protocols/barnes/test_barnes_contract.py
+    mutations:
       - id: ceiling-is-the-latest-delay
         description: "o teto da janela vira o maior atraso, nao o primeiro a disparar"
         find: "return min(ceilings) if ceilings else None"
@@ -11044,20 +11124,6 @@ _load_registry()"
         description: "linhas dentro de outro combinador contam como teto"
         find: "if isinstance(stop, Mapping) and stop.get(\"kind\") == \"first_of\":"
         replace: "if isinstance(stop, Mapping) and stop.get(\"kind\") in (\"first_of\", \"all_of\"):"
-  barnes_contract_v2:
-    source: src/zebtrack/analysis/protocols/barnes/contract.py
-    tests:
-      - tests/analysis/protocols/barnes/test_barnes_contract.py
-      - tests/analysis/protocols/barnes/test_barnes_strategy.py
-    mutations:
-      - id: direct-allows-three-errors
-        description: "busca direta volta a aceitar 3 erros"
-        find: "strategy_direct_max_errors: int = Field(default=2, ge=0)"
-        replace: "strategy_direct_max_errors: int = Field(default=3, ge=0)"
-      - id: metrics-version-not-bumped
-        description: "versao das metricas volta a 1"
-        find: "METRICS_VERSION: Final = 2"
-        replace: "METRICS_VERSION: Final = 1"
   barnes_aggregates_v2:
     source: src/zebtrack/analysis/reporters/barnes_aggregates.py
     tests:
@@ -11109,8 +11175,8 @@ _load_registry()"
         replace: "animals = len(strategies)"
       - id: trial-curves-first-seen-order
         description: "curvas por tentativa na ordem dos dados, nao na de gravacao"
-        find: "sessions = sorted({(day, trial) for _g, day, trial in cells}, key=lambda s: _session_key(*s))"
-        replace: "sessions = list(dict.fromkeys((day, trial) for _g, day, trial in cells))"
+        find: "    sessions = sorted(\n        {(key_day, trial) for _g, key_day, trial in cells},\n        key=lambda s: _session_key(s[0], s[1]),\n    )"
+        replace: "    sessions = list(dict.fromkeys((key_day, trial) for _g, key_day, trial in cells))"
       - id: version-note-counts-failed
         description: "tentativas sem metricas entram no aviso de versao"
         find: "old = ok & ~(version >= METRICS_VERSION).fillna(False).astype(bool)"
@@ -11125,8 +11191,52 @@ _load_registry()"
         replace: "    if n_old <= 0:"
       - id: version-note-not-in-workbook
         description: "a planilha barnes_notes deixa de ser escrita"
-        find: "    if note is not None:\n        tables[VERSION_NOTES_SHEET]"
+        find: "    if notes:\n        tables[VERSION_NOTES_SHEET]"
         replace: "    if False:\n        tables[VERSION_NOTES_SHEET]"
+      - id: trial-curves-day-not-normalised
+        description: "duas grafias do mesmo dia viram duas sessoes nas curvas por tentativa"
+        find: "            key_day = None if day is None else day_key(day)"
+        replace: "            key_day = day"
+      - id: from-entry-never-counted
+        description: "as curvas deixam de contar encontros tirados da entrada"
+        find: "\"n_from_entry\": int((from_entry & present).sum()),"
+        replace: "\"n_from_entry\": 0,"
+      - id: from-entry-cell-unmarked
+        description: "a celula do Word deixa de dizer quantos encontros vieram da entrada"
+        find: "    if row.get(\"n_from_entry\", 0) > 0:"
+        replace: "    if False:"
+      - id: strategy-n-trials-is-animals
+        description: "n_trials da estrategia conta animais"
+        find: "\"n_trials\": n,\n                        \"n_trials_total\": total,"
+        replace: "\"n_trials\": animals,\n                        \"n_trials_total\": total,"
+      - id: sheets-failure-raises
+        description: "uma falha so de Barnes derruba a planilha inteira"
+        find: "    except Exception as error:\n        log.error(\"barnes_aggregates.sheets_failed\""
+        replace: "    except ZeroDivisionError as error:\n        log.error(\"barnes_aggregates.sheets_failed\""
+      - id: section-failure-raises
+        description: "uma falha so de Barnes derruba o documento inteiro"
+        find: "    except Exception as error:\n        log.error(\"barnes_aggregates.section_failed\""
+        replace: "    except ZeroDivisionError as error:\n        log.error(\"barnes_aggregates.section_failed\""
+      - id: identity-note-dropped
+        description: "linhas sem grupo ou sujeito deixam de ser avisadas"
+        find: "    if anonymous:\n"
+        replace: "    if False:\n"
+      - id: untrialed-note-dropped
+        description: "tentativas sem numero deixam de ser avisadas"
+        find: "        if untrialed:\n            log.warning(\"barnes_aggregates.untrialed_rows\""
+        replace: "        if False:\n            log.warning(\"barnes_aggregates.untrialed_rows\""
+      - id: version-note-names-experiment-id
+        description: "o aviso de versao nomeia o video pelo experiment_id mesmo com identidade"
+        find: "        label = _video_label(row, identity, trial_col)\n        if label is None and experiment"
+        replace: "        label = None\n        if label is None and experiment"
+      - id: version-note-empty-list
+        description: "sem video nomeavel o aviso termina numa lista vazia"
+        find: "    if videos:\n        listed"
+        replace: "    if True:\n        listed"
+      - id: video-label-without-trial
+        description: "o rotulo do video perde o numero da tentativa"
+        find: "    if trial is not None:\n        parts.append(f\"T{trial}\")"
+        replace: "    if False:\n        parts.append(f\"T{trial}\")"
   barnes_section_v2:
     source: src/zebtrack/analysis/reporters/barnes_section.py
     tests:
@@ -11156,8 +11266,16 @@ _load_registry()"
         replace: ""
       - id: version-popup-always
         description: "o aviso de versao sai mesmo sem tentativa antiga"
-        find: "        note = metrics_version_note(final_df)\n        if note is None:\n            return"
-        replace: "        note = metrics_version_note(final_df)\n        if False:\n            return"
+        find: "            note = barnes_unavailable_text(error)\n        if note is None:\n            return"
+        replace: "            note = barnes_unavailable_text(error)\n        if False:\n            return"
+      - id: barnes-note-failure-raises
+        description: "uma falha ao ler a versao de Barnes derruba o relatorio unificado"
+        find: "        except Exception as error:\n            log.error(\"workflow.unified_report.barnes_note_failed\""
+        replace: "        except ZeroDivisionError as error:\n            log.error(\"workflow.unified_report.barnes_note_failed\""
+      - id: unreadable-summary-not-said
+        description: "sumario ilegivel sai so no log, fora do aviso de videos ausentes"
+        find: "        missing_ids = [*missing_ids, *unreadable_summaries]"
+        replace: "        missing_ids = list(missing_ids)"
   aggregation_policy_outside_quadrant:
     source: src/zebtrack/analysis/aggregation_policy.py
     tests:
@@ -11204,8 +11322,8 @@ _load_registry()"
     mutations:
       - id: untouched-ceiling-written
         description: "o teto intocado vira chave no projeto"
-        find: "if ceiling is not None and ceiling != parse_barnes_params(params)[0].max_trial_s:"
-        replace: "if ceiling is not None:"
+        find: "            if ceiling is not None and (ceiling != parsed or stored_is_bad):"
+        replace: "            if ceiling is not None:"
       - id: ceiling-never-shown
         description: "o campo de teto nunca aparece"
         find: "        self._on_perspective_changed()\n        self._sync_trial_ceiling_section()\n"
@@ -11216,16 +11334,32 @@ _load_registry()"
         replace: ""
       - id: saved-ceiling-not-restored
         description: "o teto salvo nao volta ao campo"
-        find: "            self.trial_ceiling_var.set(parse_barnes_params(self._protocol_params)[0].max_trial_s)\n"
-        replace: "            pass\n"
+        find: "            self.trial_ceiling_var.set(params.max_trial_s)\n            # A bad stored value"
+        replace: "            pass\n            # A bad stored value"
       - id: zero-ceiling-accepted
         description: "teto zero ou negativo e aceito"
-        find: "return value if value > 0 else None"
-        replace: "return value"
+        find: "return value if math.isfinite(value) and value > 0 else None"
+        replace: "return value if math.isfinite(value) else None"
       - id: ceiling-limit-refused
         description: "o proprio limite de 3600 s e recusado"
         find: "            if ceiling is None or ceiling > MAX_TRIAL_CEILING_LIMIT_S:\n                errors.append("
         replace: "            if ceiling is None or ceiling >= MAX_TRIAL_CEILING_LIMIT_S:\n                errors.append("
+      - id: infinite-ceiling-accepted
+        description: "teto inf ou nan e aceito"
+        find: "return value if math.isfinite(value) and value > 0 else None"
+        replace: "return value if value > 0 else None"
+      - id: bad-stored-ceiling-kept
+        description: "um teto salvo invalido nunca e sobrescrito"
+        find: "            if ceiling is not None and (ceiling != parsed or stored_is_bad):"
+        replace: "            if ceiling is not None and ceiling != parsed:"
+      - id: bad-stored-ceiling-hidden
+        description: "um teto salvo invalido aparece como padrao sem aviso"
+        find: "            self.set_trial_ceiling_notice(\" \".join(bad))"
+        replace: "            self.set_trial_ceiling_notice(\"\")"
+      - id: notice-never-shown
+        description: "o aviso sob o teto nunca aparece"
+        find: "        if text and not label.winfo_manager():"
+        replace: "        if False:"
   barnes_trial_ceiling_wizard:
     source: src/zebtrack/ui/wizard/calibration_step.py
     tests:
@@ -11243,3 +11377,57 @@ _load_registry()"
         description: "o assistente recusa o proprio limite de 3600 s"
         find: "                if ceiling is None or ceiling > MAX_TRIAL_CEILING_LIMIT_S:"
         replace: "                if ceiling is None or ceiling >= MAX_TRIAL_CEILING_LIMIT_S:"
+      - id: chosen-window-ceiling-replaced
+        description: "o teto escolhido na janela e trocado em silencio pelo do campo"
+        find: "        if not self._window_follows_field(window_ceiling_s(current)):"
+        replace: "        if False:"
+      - id: window-follows-any-ceiling
+        description: "qualquer teto de janela conta como seguindo o campo"
+        find: "            or math.isclose(window_s, followed, abs_tol=_CEILING_TOL_S)\n"
+        replace: "            or True\n"
+      - id: stored-ceiling-overwritten-by-window
+        description: "o teto salvo do projeto e trocado pelo da janela ao abrir o passo"
+        find: "            and not widget.has_stored_trial_ceiling()\n"
+        replace: ""
+      - id: field-never-seeded
+        description: "o campo nunca recebe o teto da janela quando o projeto nao tem um"
+        find: "            widget.trial_ceiling_var.set(window)\n            field = window"
+        replace: "            field = window"
+      - id: conflict-notice-says-reapplied
+        description: "o aviso diz que a janela sera reaplicada quando ela e mantida"
+        find: "        if self._window_follows_field(window):\n            text = _("
+        replace: "        if True:\n            text = _("
+  barnes_ceiling_live_confirm:
+    source: src/zebtrack/ui/dialogs/live_analysis_dialog.py
+    tests:
+      - tests/test_live_analysis_ui.py
+    mutations:
+      - id: ceiling-confirm-skipped
+        description: "o dialogo ao vivo inicia sem perguntar quando os tetos divergem"
+        find: "        if not self._confirm_barnes_ceiling(spec.model_dump(mode=\"json\", by_alias=True)):\n            return False"
+        replace: "        if False:\n            return False"
+      - id: ceiling-equal-asked
+        description: "tetos iguais tambem perguntam"
+        find: "        if field is None or window is None or math.isclose(window, field, abs_tol=1e-6):"
+        replace: "        if field is None or window is None:"
+      - id: ceiling-refusal-ignored
+        description: "recusar a pergunta inicia a sessao mesmo assim"
+        find: "        return bool(\n            messagebox.askyesno(\n                _(\"Barnes Trial Ceiling\"),"
+        replace: "        return True or bool(\n            messagebox.askyesno(\n                _(\"Barnes Trial Ceiling\"),"
+      - id: ceiling-messages-swapped
+        description: "as mensagens de janela mais curta e mais longa trocadas"
+        find: "        if window < field:\n            message = _("
+        replace: "        if window > field:\n            message = _("
+  trial_aggregates_barnes_version:
+    source: src/zebtrack/analysis/reporters/trial_aggregates.py
+    tests:
+      - tests/analysis/reporters/test_trial_aggregates.py
+    mutations:
+      - id: barnes-version-averaged
+        description: "a versao das metricas de Barnes vira nivel de tentativa (media)"
+        find: "    # a measurement to average (TASK-089 S6).\n        \"barnes_metrics_version\",\n"
+        replace: "    # a measurement to average (TASK-089 S6).\n"
+      - id: barnes-version-display-averaged
+        description: "a versao das metricas exibida (Barnes Metrics Version) vira nivel de tentativa"
+        find: "        \"Barnes Metrics Version\",\n"
+        replace: ""
