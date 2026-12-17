@@ -650,6 +650,8 @@ class LiveCameraSessionCoordinator(BaseCoordinator):
         """Finalize analysis-tab UI and coordinator state after live-session stop."""
         experiment_id = self._last_live_experiment_id
         self._active_live_session_id = None
+        # The manual stop suppresses the service callback: forget here as well.
+        live_trial.forget_started_trials(self.project_manager)
         # Zera o card "Processando" no MESMO update da parada (funil único) para
         # não expor snapshot incoerente (sessão inativa mas contador ainda >0).
         self._update_state(
@@ -768,6 +770,9 @@ class LiveCameraSessionCoordinator(BaseCoordinator):
 
     def _on_live_service_session_stopped(self, cancelled: bool) -> None:
         """Handle service-level automatic stop so the analysis tab reaches a final state."""
+        # Any stop of the shared service, the legacy start path's sessions included:
+        # the trial it was recording is in progress no more (S5 review round 2).
+        live_trial.forget_started_trials(self.project_manager)
         if self._suppress_service_stop_callback or not self.is_live_session_active():
             return
 
@@ -2534,7 +2539,10 @@ class LiveCameraSessionCoordinator(BaseCoordinator):
             )
             return False
         trial = choice.trial
-        if trial is None:
+        # Once per start: the zone and Arduino replays (the only callers passing
+        # these flags) neither warn again nor scan the folder on the Tk thread.
+        is_replay = zones_validated or external_trigger_armed
+        if trial is None and not is_replay:
             self._warn_if_trials_declaration_corrupt(project_data)
 
         saved_camera_index = project_data.get("camera_index", 0)

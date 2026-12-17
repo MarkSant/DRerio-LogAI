@@ -651,6 +651,8 @@ class RecordingSessionCoordinator(BaseCoordinator):
 
             # Delegate to RecordingService
             self.recording_service.stop_session()
+            # The trial being recorded is in progress no more (S5 review round 2).
+            live_trial.forget_started_trials(self.project_manager)
 
             # Update state
             self._update_state(
@@ -833,6 +835,9 @@ class RecordingSessionCoordinator(BaseCoordinator):
             self.event_bus.publish(Event(type=UIEvents.UI_CLEAR_EXTERNAL_TRIGGER_NOTICE))
         project_data = self.project_manager.project_data or {}
         self._schedule_recording(context, project_data, trigger_source="external")
+        # The armed start returned before ``_note_trial_session``: the session the
+        # Arduino started is named in the status and counted as in progress here.
+        self._note_trial_session(context)
 
     def on_arduino_event(self, event_code: int):
         """Handle Arduino event signals for external trigger control.

@@ -666,6 +666,43 @@ class TestCompletedTrials:
         assert any(e["event"] == "project.scan.completed_trials_incomplete" for e in logs)
         assert all(e["log_level"] == "warning" for e in logs if "scan" in e["event"])
 
+    @pytest.mark.parametrize(
+        ("blocked_parts", "prefix"),
+        [
+            ((), ()),
+            (("Grupo_B",), ("B",)),
+            (("Grupo_B", "Dia_01"), ("B", 1)),
+            (("Grupo_B", "Dia_01", "Sujeito_01"), ("B", 1, "1")),
+            (("Grupo_B", "Dia_01", "Sujeito_01", "Tentativa_1"), ("B", 1, "1")),
+        ],
+    )
+    def test_the_scan_says_which_cells_are_unknown(
+        self, tmp_path, monkeypatch, blocked_parts, prefix
+    ):
+        """S5 review round 2, item 1: one lock hides only the cells under it."""
+        import os
+
+        for group in ("Grupo_Ctrl", "Grupo_B"):
+            self._session(tmp_path, group, "Dia_01", "Sujeito_01", "Tentativa_1", "live_1")
+        blocked = tmp_path.joinpath(*blocked_parts)
+        real_scandir = os.scandir
+
+        def scandir(path):
+            if Path(path) == blocked:
+                raise PermissionError("denied")
+            return real_scandir(path)
+
+        monkeypatch.setattr(os, "scandir", scandir)
+        scan = MetadataManager.scan_completed_trials(tmp_path)
+
+        assert scan.readable is False
+        assert scan.unknown_cells == frozenset({prefix})
+        assert scan.unreadable_paths == frozenset({str(blocked)})
+        assert scan.knows_cell(day=1, group="Ctrl", subject="1") is (prefix != ())
+        assert scan.knows_cell(day=1, group="B", subject="1") is False
+        if prefix:
+            assert (1, "Ctrl", "1", 1) in scan.done
+
     def test_a_readable_project_scan_is_readable(self, tmp_path):
         self._cell(tmp_path, "Sujeito_01", 1)
         scan = MetadataManager.scan_completed_trials(tmp_path)
@@ -697,6 +734,10 @@ class TestCompletedTrials:
         scan = pm.scan_completed_trials()
         assert scan.readable is False
         assert scan.done == frozenset({(1, "Tratamento 1", "1", 1)})
+        # The unknown cell is named with the project's group, as ``done`` is.
+        assert scan.unknown_cells == frozenset({("Tratamento 1", 1, "2")})
+        assert scan.knows_cell(day=1, group="Tratamento 1", subject="1") is True
+        assert scan.knows_cell(day=1, group="Tratamento 1", subject="2") is False
 
     def test_project_manager_canonicalises_the_group_of_trials_and_sessions(self, tmp_path):
         from zebtrack.core.project.project_manager import ProjectManager

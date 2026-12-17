@@ -159,12 +159,15 @@ class _Manager:
         self._error = error
         self._readable = readable
         self.project_path = project_path
+        self.unknown: frozenset[tuple[Any, ...]] = frozenset()
 
     def scan_completed_trials(self) -> live_trial.TrialScan:
         self.calls += 1
         if self._error is not None:
             raise self._error
-        return live_trial.TrialScan(frozenset(self._result), readable=self._readable)
+        return live_trial.TrialScan(
+            frozenset(self._result), readable=self._readable, unknown_cells=self.unknown
+        )
 
 
 class _LegacyManager:
@@ -254,6 +257,111 @@ class TestTrialsStartedThisRun:
         )
         manager.project_path = str(tmp_path / "b")
         assert live_trial.completed_trials_for(manager, TRIALS).done == frozenset()
+
+
+class TestUnknownCells:
+    """S5 review round 2, item 1: an unreadable folder hides only its own cells."""
+
+    @staticmethod
+    def _scan(*prefixes: tuple[Any, ...]) -> live_trial.TrialScan:
+        return live_trial.TrialScan(
+            frozenset({(1, "GC", "1", 1)}), readable=False, unknown_cells=frozenset(prefixes)
+        )
+
+    @pytest.mark.parametrize(
+        ("prefix", "known"),
+        [
+            ((), False),
+            (("GC",), False),
+            (("B",), True),
+            (("GC", 1), False),
+            (("GC", 2), True),
+            (("GC", "Dia_01"), False),
+            (("GC", 1, "01"), False),
+            (("GC", 1, "2"), True),
+        ],
+    )
+    def test_a_cell_is_unknown_only_under_or_at_an_unreadable_folder(
+        self, prefix: tuple[Any, ...], known: bool
+    ) -> None:
+        assert self._scan(prefix).knows_cell(day=1, group="GC", subject="1") is known
+
+    def test_unreadable_without_a_location_hides_every_cell(self) -> None:
+        scan = live_trial.TrialScan(frozenset(), readable=False)
+        assert scan.knows_cell(day=1, group="GC", subject="1") is False
+
+    def test_a_readable_scan_knows_every_cell(self) -> None:
+        scan = live_trial.TrialScan(frozenset(), unknown_cells=frozenset({()}))
+        assert scan.knows_cell(day=1, group="GC", subject="1") is True
+
+    def test_another_groups_lock_keeps_the_automatic_start(self) -> None:
+        choice = _resolve(TRIALS, self._scan(("B", 1)))
+        assert choice == live_trial.LiveTrialChoice(trial=2, suggested=True)
+
+    def test_the_cells_own_lock_refuses_it(self) -> None:
+        choice = _resolve(TRIALS, self._scan(("GC", 1, "1")))
+        assert choice.refusal is live_trial.TrialRefusal.UNREADABLE
+
+    def test_an_unrecorded_trial_elsewhere_asks_nothing(self) -> None:
+        manager = _Manager({(1, "GC", "7", 2)}, readable=False)
+        manager.unknown = frozenset({("B", 1)})
+        assert (
+            live_trial.replace_confirmation(
+                manager, TRIALS, day=1, group="GC", subject="7", trial=3
+            )
+            is None
+        )
+        assert (
+            live_trial.trial_recorded_state(
+                self._scan(("B",)), day=1, group="GC", subject="1", trial=2
+            )
+            is False
+        )
+
+    def test_the_in_progress_merge_keeps_the_unknown_cells(self, tmp_path) -> None:
+        manager = _Manager(project_path=str(tmp_path), readable=False)
+        manager.unknown = frozenset({("B", 1)})
+        session = tmp_path / "live_1"
+        session.mkdir()
+        live_trial.note_trial_started(
+            manager, day=1, group="GC", subject="1", trial=1, session_folder=session
+        )
+        scan = live_trial.completed_trials_for(manager, TRIALS)
+        assert scan.unknown_cells == frozenset({("B", 1)})
+        assert (1, "GC", "1", 1) in scan.done
+
+
+class TestForgetStartedTrials:
+    """Round 2, item 6: a stopped session's trial counts only through its trajectory."""
+
+    def test_a_stopped_session_no_longer_counts(self, tmp_path) -> None:
+        manager = _Manager(project_path=str(tmp_path))
+        session = tmp_path / "live_1"
+        session.mkdir()
+        live_trial.note_trial_started(
+            manager, day=1, group="GC", subject="1", trial=3, session_folder=session
+        )
+        assert _resolve(TRIALS, live_trial.completed_trials_for(manager, TRIALS)).trial == 1
+
+        live_trial.forget_started_trials(manager)
+
+        scan = live_trial.completed_trials_for(manager, TRIALS)
+        assert scan.done == frozenset()
+
+    def test_forgetting_touches_only_its_project(self, tmp_path) -> None:
+        manager = _Manager(project_path=str(tmp_path / "a"))
+        session = tmp_path / "live_1"
+        session.mkdir()
+        live_trial.note_trial_started(
+            manager, day=1, group="GC", subject="1", trial=1, session_folder=session
+        )
+        manager.project_path = str(tmp_path / "b")
+        live_trial.forget_started_trials(manager)
+        manager.project_path = str(tmp_path / "a")
+        assert (1, "GC", "1", 1) in live_trial.completed_trials_for(manager, TRIALS).done
+
+    def test_forgetting_without_a_registry_is_harmless(self) -> None:
+        live_trial.forget_started_trials(object())
 
 
 class TestReplaceConfirmation:

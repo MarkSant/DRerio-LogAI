@@ -1447,7 +1447,7 @@ class TestLiveProjectSessionTrials:
         pm.scan_completed_trials.return_value = live_trial.TrialScan(frozenset({(1, "G1", "1", 1)}))
         pm.resolve_results_directory.return_value = "/mock/project/Grupo_G1/Dia_01/Sujeito_01"
 
-        assert self._start(trials_coordinator, zones_validated=True) is True
+        assert self._start(trials_coordinator) is True
         warnings = [
             c.args[0]
             for c in mock_event_bus.publish.call_args_list
@@ -1457,6 +1457,70 @@ class TestLiveProjectSessionTrials:
             live_trial.trials_declaration_corrupt_message()
         ]
 
+    @pytest.mark.parametrize(
+        "replay", [{"zones_validated": True}, {"external_trigger_armed": True}]
+    )
+    def test_a_replay_neither_warns_again_nor_scans(
+        self, trials_coordinator, mock_event_bus, replay
+    ):
+        """S5 review round 2, item 4: one warning per start, no scan at the trigger."""
+        pm = trials_coordinator.project_manager
+        pm.project_data["trials_per_day"] = "abc"
+        pm.scan_completed_trials.return_value = live_trial.TrialScan(frozenset({(1, "G1", "1", 1)}))
+        pm.resolve_results_directory.return_value = "/mock/project/Grupo_G1/Dia_01/Sujeito_01"
+
+        assert self._start(trials_coordinator, **replay) is True
+
+        pm.scan_completed_trials.assert_not_called()
+        assert not [
+            c
+            for c in mock_event_bus.publish.call_args_list
+            if c.args[0].type == UIEvents.SHOW_WARNING
+        ]
+
+    def test_another_groups_lock_keeps_the_automatic_start(self, trials_coordinator):
+        """Round 2, item 1: only the cell's own folders can make it unknown."""
+        pm = trials_coordinator.project_manager
+        pm.scan_completed_trials.return_value = live_trial.TrialScan(
+            frozenset({(1, "G1", "1", 1)}),
+            readable=False,
+            unknown_cells=frozenset({("B", 1)}),
+        )
+
+        assert self._start(trials_coordinator, zones_validated=True) is True
+        kwargs = trials_coordinator.live_camera_service.start_session.call_args.kwargs
+        assert kwargs["analysis_config"]["trial"] == 2
+
+    def test_a_stopped_session_frees_its_in_progress_trial(self, trials_coordinator, tmp_path):
+        """Round 2, item 6: a session that wrote nothing no longer holds its trial."""
+        pm = trials_coordinator.project_manager
+        pm.project_path = str(tmp_path)
+        pm.get_completed_trials.return_value = set()
+        pm.resolve_results_directory.return_value = str(tmp_path / "Tentativa")
+
+        assert self._start(trials_coordinator, zones_validated=True) is True
+        first = trials_coordinator.live_camera_service.start_session.call_args.kwargs
+        Path(first["output_base_dir"], first["session_folder_name"]).mkdir(parents=True)
+        trials_coordinator._active_live_session_id = None
+        trials_coordinator._on_live_service_session_stopped(False)
+
+        assert self._start(trials_coordinator, zones_validated=True) is True
+        second = trials_coordinator.live_camera_service.start_session.call_args.kwargs
+        assert second["analysis_config"]["trial"] == 1
+
+    def test_the_manual_stop_funnel_forgets_the_trial(self, trials_coordinator, tmp_path):
+        pm = trials_coordinator.project_manager
+        pm.project_path = str(tmp_path)
+        pm.get_completed_trials.return_value = set()
+        pm.resolve_results_directory.return_value = str(tmp_path / "Tentativa")
+
+        assert self._start(trials_coordinator, zones_validated=True) is True
+        first = trials_coordinator.live_camera_service.start_session.call_args.kwargs
+        Path(first["output_base_dir"], first["session_folder_name"]).mkdir(parents=True)
+        trials_coordinator._finalize_live_session_ui(cancelled=False, publish_refresh=False)
+
+        assert live_trial.completed_trials_for(pm, pm.project_data).done == frozenset()
+
     def test_a_corrupt_trials_per_day_without_trial_folders_is_quiet(
         self, trials_coordinator, mock_event_bus
     ):
@@ -1465,7 +1529,7 @@ class TestLiveProjectSessionTrials:
         pm.scan_completed_trials.return_value = live_trial.TrialScan(frozenset())
         pm.resolve_results_directory.return_value = "/mock/project/Grupo_G1/Dia_01/Sujeito_01"
 
-        assert self._start(trials_coordinator, zones_validated=True) is True
+        assert self._start(trials_coordinator) is True
         assert not [
             c
             for c in mock_event_bus.publish.call_args_list

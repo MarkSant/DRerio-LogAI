@@ -424,22 +424,31 @@ class MetadataManager:
         if not project_path:
             return TrialScan(frozenset())
         problems: list[str] = []
-        done = frozenset(
-            (day, group, subject, trial)
-            for day, group, subject, subject_dir in MetadataManager._iter_subject_dirs(
-                Path(project_path), problems=problems
-            )
+        unknown: list[tuple[Any, ...]] = []
+        done: set[tuple[int, str, str, int]] = set()
+        for day, group, subject, subject_dir in MetadataManager._iter_subject_dirs(
+            Path(project_path), problems=problems, unknown=unknown
+        ):
+            before = len(problems)
             for trial in MetadataManager._completed_trials_of_subject(
                 subject_dir, problems=problems
-            )
-        )
+            ):
+                done.add((day, group, subject, trial))
+            if len(problems) > before:
+                # The cell's own folder, or a trial/session folder inside it.
+                unknown.append((group, day, subject))
         if problems:
             log.warning(
                 "project.scan.completed_trials_incomplete",
                 unreadable=len(problems),
                 first=problems[0],
             )
-        return TrialScan(done, readable=not problems)
+        return TrialScan(
+            frozenset(done),
+            readable=not problems,
+            unknown_cells=frozenset(unknown),
+            unreadable_paths=frozenset(problems),
+        )
 
     @staticmethod
     def _scan_hierarchical_live_sessions(
@@ -464,7 +473,10 @@ class MetadataManager:
 
     @staticmethod
     def _iter_subject_dirs(
-        project_root: Path, *, problems: list[str] | None = None
+        project_root: Path,
+        *,
+        problems: list[str] | None = None,
+        unknown: list[tuple[Any, ...]] | None = None,
     ) -> Iterator[tuple[int, str, str, Path]]:
         """``(day, group, subject, folder)`` of every ``Grupo_X/Dia_Y/Sujeito_Z/`` folder.
 
@@ -477,22 +489,32 @@ class MetadataManager:
         result whose subject is unknown. Before B8's relaxed pattern it never
         matched; counting it let the Progress grid show more recorded animals than
         the block has (TASK-089 S5, the B8 side effect).
+
+        ``unknown`` receives the ``(group, day)`` prefix of every folder that could
+        not be listed (``()`` for the root): the cells under it are unknown.
         """
         group_re = re.compile(r"^Grupo_(.+)$")
         day_re = re.compile(r"^Dia_0*(\d+)$")
         subject_re = re.compile(r"^Sujeito_(.+)$")
-        for group_entry in MetadataManager._child_dirs(project_root, root=True, problems=problems):
+
+        def listed(folder: Path, prefix: tuple[Any, ...], **kwargs: Any) -> list[Any]:
+            before = len(problems) if problems is not None else 0
+            entries = MetadataManager._child_dirs(folder, problems=problems, **kwargs)
+            if problems is not None and unknown is not None and len(problems) > before:
+                unknown.append(prefix)
+            return entries
+
+        for group_entry in listed(project_root, (), root=True):
             group_match = group_re.match(group_entry.name)
             if not group_match:
                 continue
-            for day_entry in MetadataManager._child_dirs(Path(group_entry.path), problems=problems):
+            group_name = group_match.group(1)
+            for day_entry in listed(Path(group_entry.path), (group_name,)):
                 day_match = day_re.match(day_entry.name)
                 if not day_match:
                     continue
                 day_num = int(day_match.group(1))
-                for subject_entry in MetadataManager._child_dirs(
-                    Path(day_entry.path), problems=problems
-                ):
+                for subject_entry in listed(Path(day_entry.path), (group_name, day_num)):
                     if subject_entry.name == LEGACY_NO_SUBJECT_DIRNAME:
                         continue
                     subject_match = subject_re.match(subject_entry.name)
@@ -501,7 +523,7 @@ class MetadataManager:
                     subject = subject_match.group(1)
                     yield (
                         day_num,
-                        group_match.group(1),
+                        group_name,
                         str(int(subject)) if subject.isdigit() else subject,
                         Path(subject_entry.path),
                     )

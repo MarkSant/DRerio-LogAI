@@ -572,6 +572,17 @@ class BlockDetailDialog(Toplevel):
             subject=subject,
         )
 
+    def _subject_cell_known(self, subject: str) -> bool:
+        """Whether the scan could read every folder of ``subject``'s cell (S5 round 2).
+
+        Only the cell's own folder, an ancestor or something inside it makes the
+        cell unknown: an unreadable folder of another group says nothing here.
+        """
+        scan = getattr(self, "trial_scan", None)
+        if not isinstance(scan, live_trial.TrialScan):
+            return True
+        return scan.knows_cell(day=self.day_num, group=self.group_name, subject=subject)
+
     def _next_trial_for(self, subject: str) -> int | None:
         """The trial to record next for ``subject``; ``None`` without trials or all done.
 
@@ -579,8 +590,7 @@ class BlockDetailDialog(Toplevel):
         no trial, and the coordinator refuses with its own message instead of this
         dialog guessing "Trial 1" over a recording it could not see (TASK-089 S5).
         """
-        scan = getattr(self, "trial_scan", None)
-        if isinstance(scan, live_trial.TrialScan) and not scan.readable:
+        if not self._subject_cell_known(subject):
             return None
         return trial_policy.next_trial(self._subject_trials_done(subject), self._trials_per_day())
 
@@ -814,9 +824,11 @@ class BlockDetailDialog(Toplevel):
                 text=_("📊 View Results"),
                 command=lambda: self.view_results(subject),
             ).pack(side="right", padx=5, pady=10)
-        if trials_planned and trials_done:
+        if trials_planned and (trials_done or not self._subject_cell_known(subject)):
             # Recording a trial again is allowed (CONTRACTS §4.2): the new session
-            # replaces that trial's earlier one in the reports.
+            # replaces that trial's earlier one in the reports. A cell whose folder
+            # could not be read gets it too: an automatic start is refused there,
+            # and this is the way to choose the trial (S5 review round 2).
             Button(
                 row,
                 text=_("🔁 Redo trial…"),
@@ -1319,9 +1331,8 @@ class BlockDetailDialog(Toplevel):
         if not planned:
             return
         done = sorted(self._subject_trials_done(subject))
-        trial = simpledialog.askinteger(
-            _("Redo trial"),
-            _(
+        if self._subject_cell_known(subject):
+            prompt = _(
                 "Which trial of Animal {subject} do you want to record again (1-{last})?\n"
                 "Recorded: {done}.\n\n"
                 "The new recording replaces that trial's earlier one in the reports; "
@@ -1330,7 +1341,18 @@ class BlockDetailDialog(Toplevel):
                 subject=subject,
                 last=planned,
                 done=", ".join(str(t) for t in done) or "—",
-            ),
+            )
+        else:
+            prompt = _(
+                "Could not read which trials of Animal {subject} are already recorded: "
+                "part of its folder is unavailable.\n\n"
+                "Which trial do you want to record (1-{last})? If it is already "
+                "recorded, the new recording replaces that trial's earlier one in the "
+                "reports; the earlier one stays on disk."
+            ).format(subject=subject, last=planned)
+        trial = simpledialog.askinteger(
+            _("Redo trial"),
+            prompt,
             parent=self,
             minvalue=1,
             maxvalue=planned,

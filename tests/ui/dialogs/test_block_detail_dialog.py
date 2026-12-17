@@ -1804,6 +1804,55 @@ def test_cancelling_redo_trial_starts_nothing(tmp_path):
     coordinator.start_live_project_session.assert_not_called()
 
 
+def _unreadable(dialog, *prefixes) -> None:
+    """The dialog's scan, with the given ``(group, day, subject)`` prefixes unreadable."""
+    cast(Any, dialog).trial_scan = live_trial.TrialScan(
+        frozenset(dialog.completed_trials), readable=False, unknown_cells=frozenset(prefixes)
+    )
+
+
+def test_an_unreadable_folder_of_another_group_keeps_the_suggestion(tmp_path):
+    """S5 review round 2, item 1: a locked Grupo_B/Dia_01 says nothing about Controle."""
+    dialog = _lab_block(tmp_path, trials=True, subjects=3)
+    _unreadable(dialog, ("B", 1), ("Controle", 2))
+
+    buttons = _row_buttons(dialog, "2")
+
+    assert "▶️ Start Trial 3" in buttons
+    assert "🔁 Redo trial…" in buttons
+
+
+def test_an_unreadable_cell_offers_redo_and_no_guessed_trial(tmp_path):
+    """Round 2, item 2: the refusal points at "Redo trial…", so the row must show it,
+    even for an animal with nothing readable recorded."""
+    dialog = _lab_block(tmp_path, trials=True, subjects=3)
+    _unreadable(dialog, ("Controle", 1, "03"))
+    coordinator = _started(dialog)
+
+    buttons = _row_buttons(dialog, "3")
+
+    assert "🔁 Redo trial…" in buttons
+    assert "▶️ Start" in buttons and "▶️ Start Trial 1" not in buttons
+    with (
+        patch(
+            "zebtrack.ui.dialogs.block_detail_dialog.simpledialog.askinteger", return_value=2
+        ) as ask,
+        patch("zebtrack.ui.dialogs.block_detail_dialog.messagebox.showerror"),
+    ):
+        buttons["🔁 Redo trial…"]()
+
+    assert "Could not read" in ask.call_args.args[1]
+    assert coordinator.start_live_project_session.call_args.kwargs["trial"] == 2
+
+
+def test_an_unreadable_ancestor_makes_the_cell_unknown(tmp_path):
+    dialog = _lab_block(tmp_path, trials=True, subjects=3)
+    _unreadable(dialog, ("Controle",))
+
+    assert dialog._next_trial_for("2") is None
+    assert "🔁 Redo trial…" in _row_buttons(dialog, "3")
+
+
 def test_redo_trial_without_trials_asks_nothing(tmp_path):
     dialog = _lab_block(tmp_path, trials=False, subjects=3)
     coordinator = _started(dialog)

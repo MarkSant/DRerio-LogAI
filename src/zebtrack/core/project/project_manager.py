@@ -6,6 +6,7 @@ creation, loading, configuration management, and asset tracking for zebrafish be
 
 from __future__ import annotations
 
+import dataclasses
 import threading
 from collections.abc import Iterator, Sequence
 from pathlib import Path
@@ -1568,9 +1569,13 @@ class ProjectManager:
         canonical = self._canonical_group_names()
         if not canonical:
             return scan
-        return TrialScan(
-            frozenset((d, canonical.get(g, g), s, t) for (d, g, s, t) in scan.done),
-            readable=scan.readable,
+        return dataclasses.replace(
+            scan,
+            done=frozenset((d, canonical.get(g, g), s, t) for (d, g, s, t) in scan.done),
+            unknown_cells=frozenset(
+                (canonical.get(prefix[0], prefix[0]), *prefix[1:]) if prefix else prefix
+                for prefix in scan.unknown_cells
+            ),
         )
 
     def _canonical_group_names(self) -> dict[str, str]:

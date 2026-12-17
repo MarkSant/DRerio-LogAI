@@ -134,6 +134,7 @@ def test_start_recording_zones_not_validated(coordinator):
 
     assert result is False
     coordinator.recording_service.schedule_recording.assert_not_called()
+    assert coordinator.last_start_outcome is LiveStartOutcome.FAILED_SILENT
 
 
 def test_start_recording_zones_pending_confirmation(coordinator):
@@ -144,6 +145,17 @@ def test_start_recording_zones_pending_confirmation(coordinator):
 
     assert result is False
     assert coordinator._pending_recording_context is not None
+    # S5 review round 2, item 5: the pending-zones banner is this call's own message.
+    assert coordinator.last_start_outcome is LiveStartOutcome.DEFERRED_ZONES
+
+
+def test_start_recording_zones_pending_without_a_bus_is_silent(coordinator):
+    coordinator.event_bus = None
+    coordinator.live_calibration_coordinator.ensure_zones_before_recording.return_value = False
+    coordinator.live_calibration_coordinator.pending_zone_confirmation = True
+
+    assert coordinator.start_recording(output_path="test/out", experiment_id="e") is False
+    assert coordinator.last_start_outcome is LiveStartOutcome.FAILED_SILENT
 
 
 def test_an_asynchronous_gate_that_ends_without_zones_drops_the_saved_context(coordinator):
@@ -197,16 +209,37 @@ def test_is_recording(coordinator):
     assert coordinator.is_recording() is True
 
 
+@pytest.mark.parametrize(
+    "decision", ["REJECT_NO_ARDUINO", "REJECT_ARDUINO_OFFLINE", "REJECT_CONFLICTING_TRIGGERS"]
+)
 @patch("zebtrack.core.services.external_trigger_gate.decide_external_trigger")
-def test_handle_external_trigger_reject(mock_decide, coordinator):
+def test_handle_external_trigger_reject(mock_decide, coordinator, decision):
     from zebtrack.core.services.external_trigger_gate import ExternalTriggerDecision
 
-    mock_decide.return_value = ExternalTriggerDecision.REJECT_NO_ARDUINO
+    mock_decide.return_value = ExternalTriggerDecision[decision]
 
     result = coordinator._handle_external_trigger({}, False)
 
     assert result is True
     assert coordinator._pending_external_trigger is None
+    # Round 2, item 5: the refusal is this call's own error.
+    assert coordinator.last_start_outcome is LiveStartOutcome.FAILED_SHOWN
+    published = coordinator.event_bus.publish.call_args.args[0]
+    assert published.type == UIEvents.UI_SHOW_ERROR
+
+
+@patch("zebtrack.core.services.external_trigger_gate.decide_external_trigger")
+def test_handle_external_trigger_outcomes_without_a_bus_are_silent(mock_decide, coordinator):
+    from zebtrack.core.services.external_trigger_gate import ExternalTriggerDecision
+
+    coordinator.event_bus = None
+    for decision in (
+        ExternalTriggerDecision.REJECT_NO_ARDUINO,
+        ExternalTriggerDecision.ARM_AND_WAIT,
+    ):
+        mock_decide.return_value = decision
+        assert coordinator._handle_external_trigger({"folder_name": "f"}, True) is True
+        assert coordinator.last_start_outcome is LiveStartOutcome.FAILED_SILENT
 
 
 def test_handle_external_trigger_refuses_conflicting_triggers(coordinator):
@@ -243,6 +276,7 @@ def test_handle_external_trigger_arm(mock_decide, coordinator):
 
     assert result is True
     assert coordinator._pending_external_trigger is context
+    assert coordinator.last_start_outcome is LiveStartOutcome.ARMED_TRIGGER
 
 
 def test_trigger_recording(coordinator):
@@ -615,6 +649,28 @@ class TestLegacyStartPathTrials:
 
         trials.trigger_recording(1)
         assert self._context(trials)["trial"] == 3
+        # S5 review round 2, item 3: the Arduino-started session is named in the
+        # status and counted as in progress, like a direct start.
+        statuses = [
+            c.args[0].data.message
+            for c in trials.event_bus.publish.call_args_list
+            if c.args[0].type == UIEvents.UI_SET_STATUS
+        ]
+        assert live_trial.recording_trial_status(3) in statuses
+        scan = live_trial.completed_trials_for(trials.project_manager, {"trials_per_day": 3})
+        assert (1, "G1", "1", 3) in scan.done
+
+    def test_stopping_the_recording_frees_the_in_progress_trial(self, trials):
+        """Round 2, item 6: only the trajectory keeps a stopped session's trial."""
+        self._ask(trials)
+        assert trials.start_recording() is True
+        assert self._context(trials)["trial"] == 2
+        trials.state_manager.get_recording_state.return_value = MagicMock(is_recording=True)
+
+        assert trials.stop_recording() is True
+
+        assert trials.start_recording() is True
+        assert self._context(trials)["trial"] == 2
 
 
 def test_schedule_live_analysis_names_the_trial_session_folder(coordinator, tmp_path):

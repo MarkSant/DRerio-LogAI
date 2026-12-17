@@ -35,6 +35,7 @@ same words.
 
 from __future__ import annotations
 
+import dataclasses
 from collections.abc import Callable, Iterable, Mapping, MutableMapping
 from dataclasses import dataclass
 from enum import StrEnum
@@ -55,6 +56,7 @@ __all__ = [
     "cell_complete_message",
     "completed_trials_for",
     "done_trials_of_cell",
+    "forget_started_trials",
     "live_experiment_id",
     "note_trial_started",
     "recorded_trials_label",
@@ -78,12 +80,48 @@ _STARTED_ATTR = "_live_trials_started"
 
 @dataclass(frozen=True)
 class TrialScan:
-    """The trials recorded on disk, and whether every folder could be read."""
+    """The trials recorded on disk, and which cells a folder failure hides."""
 
     #: ``(day, group, subject, trial)`` of every trial with a session.
     done: frozenset[tuple[Any, Any, Any, Any]]
     #: False when a folder raised ``OSError``: ``done`` may be missing trials.
     readable: bool = True
+    #: Where the unreadable folders are, as ``(group, day, subject)`` PREFIXES: ``()``
+    #: the project root, ``(group,)`` a group folder, ``(group, day)`` a day folder,
+    #: ``(group, day, subject)`` that cell or anything inside it. Empty while
+    #: ``readable`` is False means "somewhere": every cell is unknown.
+    unknown_cells: frozenset[tuple[Any, ...]] = frozenset()
+    #: The unreadable folders themselves, for the log and the message.
+    unreadable_paths: frozenset[str] = frozenset()
+
+    def knows_cell(self, *, day: object, group: object, subject: object) -> bool:
+        """Whether ``done`` is complete for one cell (TASK-089 S5, review round 2).
+
+        A cell is unknown only when an unreadable folder is the cell's own
+        ``Grupo/Dia/Sujeito`` folder, one of its ancestors or something inside it:
+        OneDrive locking ``Grupo_B/Dia_01`` says nothing about ``Grupo_A``.
+        """
+        if self.readable:
+            return True
+        if not self.unknown_cells:
+            return False
+        cell = (
+            trial_policy.group_key(group),
+            trial_policy.day_key(day),
+            trial_policy.subject_key(subject),
+        )
+        for prefix in self.unknown_cells:
+            normalised = tuple(
+                key(value)
+                for key, value in zip(
+                    (trial_policy.group_key, trial_policy.day_key, trial_policy.subject_key),
+                    prefix,
+                    strict=False,
+                )
+            )
+            if cell[: len(normalised)] == normalised:
+                return False
+        return True
 
 
 class TrialRefusal(StrEnum):
@@ -169,7 +207,7 @@ def resolve_live_trial(
         log.warning("live_trial.explicit_trial.invalid", value=repr(explicit), trials_per_day=count)
         return LiveTrialChoice(trial=None, refusal=TrialRefusal.INVALID_TRIAL)
     scan = _as_scan(completed)
-    if not scan.readable:
+    if not scan.knows_cell(day=day, group=group, subject=subject):
         log.warning(
             "live_trial.completed_trials.unreadable_refused",
             day=str(day),
@@ -216,13 +254,28 @@ def note_trial_started(
     Until the session's trajectory reaches the disk (its first flush) the folder scan
     does not see the trial; this keeps a second automatic start of the same cell from
     getting the same trial. The trial counts only while ``session_folder`` exists and
-    is not cancelled, so a discarded session frees its trial again.
+    is not cancelled, so a discarded session frees its trial again, and only until the
+    session stops (:func:`forget_started_trials`).
     """
     if trial is None or not session_folder:
         return
     project_path = str(getattr(project_manager, "project_path", "") or "")
     started = _started_registry(project_manager).setdefault(project_path, {})
     started[(day, group, subject, trial)] = str(session_folder)
+
+
+def forget_started_trials(project_manager: object) -> None:
+    """A live session stopped: its trial no longer counts as in progress.
+
+    From then on the folder scan alone decides: the trial is done only if its
+    trajectory reached the disk. A session that wrote nothing frees its trial at once
+    instead of holding it "done" until the app restarts (S5 review round 2). One
+    camera records one session at a time, so a stop ends every entry of the project.
+    """
+    project_path = str(getattr(project_manager, "project_path", "") or "")
+    registry = getattr(project_manager, _STARTED_ATTR, None)
+    if isinstance(registry, dict) and registry.pop(project_path, None):
+        log.debug("live_trial.started_trials.forgotten", project=project_path)
 
 
 def _trials_in_progress(project_manager: object) -> set[tuple[Any, ...]]:
@@ -261,7 +314,7 @@ def completed_trials_for(
         return TrialScan(frozenset(), readable=False)
     in_progress = _trials_in_progress(project_manager)
     if in_progress:
-        scan = TrialScan(scan.done | frozenset(in_progress), readable=scan.readable)
+        scan = dataclasses.replace(scan, done=scan.done | frozenset(in_progress))
     return scan
 
 
@@ -271,7 +324,7 @@ def trial_recorded_state(
     """Whether ``trial`` of the cell is recorded; ``None`` when the scan could not tell."""
     if trial in done_trials_of_cell(scan.done, day=day, group=group, subject=subject):
         return True
-    return None if not scan.readable else False
+    return None if not scan.knows_cell(day=day, group=group, subject=subject) else False
 
 
 def cell_complete_message(day: object, group: object, subject: object) -> str:
@@ -310,9 +363,10 @@ def refusal_message(
             "Could not read which trials of Animal {subject} ({group}, day {day}) are "
             "already recorded: part of the project folder is unavailable (for example "
             "a OneDrive file that is not on this computer).\n\n"
-            "Nothing was recorded. Choose the trial explicitly ('Redo trial…' in the "
-            "Progress grid, or the trial list of the recording dialog), or make the "
-            "folder available and try again."
+            "Nothing was recorded. Choose the trial yourself: open this block in the "
+            "Progress grid and use 'Redo trial…' on the animal's row, or pick the "
+            "trial in the recording dialog's trial list. Or make the folder available "
+            "and try again."
         ).format(subject=subject, group=group, day=day)
     return _(
         "'{trial}' is not a trial of this project: each animal has trials 1 to {count} "

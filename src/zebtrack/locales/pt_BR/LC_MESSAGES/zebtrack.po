@@ -17601,8 +17601,8 @@ msgstr "Gravando {trial}…"
 
 #: src/zebtrack/core/services/live_trial.py
 #, python-brace-format
-msgid "Could not read which trials of Animal {subject} ({group}, day {day}) are already recorded: part of the project folder is unavailable (for example a OneDrive file that is not on this computer).\n\nNothing was recorded. Choose the trial explicitly ('Redo trial…' in the Progress grid, or the trial list of the recording dialog), or make the folder available and try again."
-msgstr "Não foi possível ler quais tentativas do Animal {subject} ({group}, dia {day}) já foram gravadas: parte da pasta do projeto está indisponível (por exemplo, um arquivo do OneDrive que não está neste computador).\n\nNada foi gravado. Escolha a tentativa explicitamente ('Refazer tentativa…' na grade de Progresso, ou a lista de tentativas do diálogo de gravação), ou deixe a pasta disponível e tente de novo."
+msgid "Could not read which trials of Animal {subject} ({group}, day {day}) are already recorded: part of the project folder is unavailable (for example a OneDrive file that is not on this computer).\n\nNothing was recorded. Choose the trial yourself: open this block in the Progress grid and use 'Redo trial…' on the animal's row, or pick the trial in the recording dialog's trial list. Or make the folder available and try again."
+msgstr "Não foi possível ler quais tentativas do Animal {subject} ({group}, dia {day}) já foram gravadas: parte da pasta do projeto está indisponível (por exemplo, um arquivo do OneDrive que não está neste computador).\n\nNada foi gravado. Escolha você a tentativa: abra este bloco na grade de Progresso e use 'Refazer tentativa…' na linha do animal, ou escolha a tentativa na lista do diálogo de gravação. Ou deixe a pasta disponível e tente de novo."
 
 #: src/zebtrack/core/services/live_trial.py
 #, python-brace-format
@@ -17622,6 +17622,10 @@ msgstr "O 'tentativas por dia' do modelo está ilegível: este projeto começa s
 #, python-brace-format
 msgid "The template asks for {count} trials per day, above the maximum of {max}: set to {max}. Review it in the experimental design step."
 msgstr "O modelo pede {count} tentativas por dia, acima do máximo de {max}: ajustado para {max}. Revise na etapa de delineamento experimental."
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+msgid "Could not read which trials of Animal {subject} are already recorded: part of its folder is unavailable.\n\nWhich trial do you want to record (1-{last})? If it is already recorded, the new recording replaces that trial's earlier one in the reports; the earlier one stays on disk."
+msgstr "Não foi possível ler quais tentativas do Animal {subject} já foram gravadas: parte da pasta dele está indisponível.\n\nQual tentativa você quer gravar (1-{last})? Se ela já estiver gravada, a nova gravação substitui a anterior dessa tentativa nos relatórios; a anterior continua no disco."
 
 #~ msgid "Detector parameters updated."
 #~ msgstr "Parâmetros do detector atualizados."
