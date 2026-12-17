@@ -2335,6 +2335,8 @@ def test_a_failing_barnes_version_check_says_so_and_never_raises(coordinator, mo
     coordinator._warn_barnes_metrics_versions(_barnes_rows(None, 2))
 
     (payload,) = _barnes_warnings(coordinator)
+    # Round 2: the title says what the body says, never "an older version".
+    assert payload.title == "Barnes Section Unavailable"
     assert payload.message.startswith("Barnes section unavailable")
 
 

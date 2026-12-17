@@ -583,18 +583,20 @@ class UnifiedReportMixin:
             metrics_version_note,
         )
 
+        title = _("Barnes metrics of an older version")
         try:
             note = metrics_version_note(final_df)
         # except Exception justified: a Barnes-only reading must never cost the
         # generic report; the failure is logged and said in place of the note.
         except Exception as error:
             log.error("workflow.unified_report.barnes_note_failed", error=str(error), exc_info=True)
+            title = _("Barnes Section Unavailable")
             note = barnes_unavailable_text(error)
         if note is None:
             return
         self._publish_event(
             UIEvents.UI_SHOW_WARNING,
-            payloads.MessagePayload(title=_("Barnes metrics of an older version"), message=note),
+            payloads.MessagePayload(title=title, message=note),
         )
 
     def _pixel_unit_caveats(self, pixel_unit_videos: list[str], total: int) -> list[str]:
