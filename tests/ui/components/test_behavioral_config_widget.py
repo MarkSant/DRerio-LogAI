@@ -495,6 +495,26 @@ class TestTrialCeiling:
         built.set_trial_ceiling_notice("")
         assert label.winfo_manager() == ""
 
+    def test_another_notice_is_added_to_the_invalid_ceiling_warning(self, tkinter_root):
+        """Round 2: a caller's notice (the wizard's window notice) never replaces the
+        parse warning of a bad stored ceiling; the next set_values() resets it."""
+        built = BehavioralConfigWidget(tkinter_root)
+        built.pack()
+        built.set_values({"protocol": "barnes", "protocol_params": {"barnes": {"max_trial_s": -5}}})
+        warning = "Invalid Barnes parameter max_trial_s=-5; its default is used."
+
+        built.set_trial_ceiling_notice("The window stops sooner.")
+        assert built.trial_ceiling_notice_var.get() == warning + " The window stops sooner."
+
+        built.set_trial_ceiling_notice("")
+        assert built.trial_ceiling_notice_var.get() == warning
+
+        built.set_values(
+            {"protocol": "barnes", "protocol_params": {"barnes": {"max_trial_s": 180}}}
+        )
+        built.set_trial_ceiling_notice("The window stops sooner.")
+        assert built.trial_ceiling_notice_var.get() == "The window stops sooner."
+
     def test_a_valid_stored_ceiling_has_no_notice(self, tkinter_root):
         built = BehavioralConfigWidget(tkinter_root)
 
