@@ -13145,8 +13145,8 @@
       "group",
       "day",
       "strategy",
+      "n_strategy_trials",
       "n_trials",
-      "n_trials_total",
       "n_animals",
       "fraction"
      ],
@@ -13156,8 +13156,8 @@
        "group",
        "day",
        "strategy",
+       "n_strategy_trials",
        "n_trials",
-       "n_trials_total",
        "n_animals",
        "fraction"
       ],
