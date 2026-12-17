@@ -11098,6 +11098,10 @@ _load_registry()"
         description: "versao das metricas volta a 1"
         find: "METRICS_VERSION: Final = 2"
         replace: "METRICS_VERSION: Final = 1"
+      - id: infinite-max-trial-accepted
+        description: "um max_trial_s inf ou nan salvo e aceito"
+        find: "max_trial_s: float = Field(default=240.0, gt=0.0, allow_inf_nan=False)"
+        replace: "max_trial_s: float = Field(default=240.0, gt=0.0)"
       - id: undetected-column-dropped
         description: "a coluna barnes_trial_span_undetected_s some do sumario"
         find: "    (\"barnes_trial_span_undetected_s\", \"trial_span_undetected_s\"),\n"
@@ -11206,9 +11210,13 @@ _load_registry()"
         find: "    if row.get(\"n_from_entry\", 0) > 0:"
         replace: "    if False:"
       - id: strategy-n-trials-is-animals
-        description: "n_trials da estrategia conta animais"
-        find: "\"n_trials\": n,\n                        \"n_trials_total\": total,"
-        replace: "\"n_trials\": animals,\n                        \"n_trials_total\": total,"
+        description: "n_strategy_trials da estrategia conta animais"
+        find: "\"n_strategy_trials\": n,"
+        replace: "\"n_strategy_trials\": animals,"
+      - id: strategy-counts-swapped
+        description: "n_trials volta a ser a contagem por estrategia (o significado da 8.1 e o total do bloco)"
+        find: "\"n_strategy_trials\": n,\n                        \"n_trials\": total,"
+        replace: "\"n_strategy_trials\": total,\n                        \"n_trials\": n,"
       - id: sheets-failure-raises
         description: "uma falha so de Barnes derruba a planilha inteira"
         find: "    except Exception as error:\n        log.error(\"barnes_aggregates.sheets_failed\""
@@ -11242,6 +11250,18 @@ _load_registry()"
     tests:
       - tests/analysis/reporters/test_barnes_individual_report.py
     mutations:
+      - id: entry-only-strategy-says-no-hole
+        description: "uma tentativa so com a entrada diz que nenhum buraco foi visitado"
+        find: "        if entry_only:\n            return _(\"Not measured"
+        replace: "        if False:\n            return _(\"Not measured"
+      - id: entry-only-auto-says-na
+        description: "a correcao manual de uma tentativa so com a entrada mostra o automatico como N/A"
+        find: "auto = _(\"not measured\") if entry_only else strategy_label(metrics.get(\"strategy_auto\"))"
+        replace: "auto = strategy_label(metrics.get(\"strategy_auto\"))"
+      - id: entry-only-ignores-the-source
+        description: "qualquer tentativa sem estrategia vira 'nao medida', mesmo sem entrada"
+        find: "entry_only = metrics.get(\"strategy_auto\") is None and metrics.get(\"encounter_source\") == \"entry\""
+        replace: "entry_only = metrics.get(\"strategy_auto\") is None"
       - id: entry-encounter-not-said
         description: "o Word deixa de dizer que o encontro veio da entrada"
         find: "    if metrics.get(\"encounter_source\") == \"entry\":"
@@ -11268,6 +11288,10 @@ _load_registry()"
         description: "o aviso de versao sai mesmo sem tentativa antiga"
         find: "            note = barnes_unavailable_text(error)\n        if note is None:\n            return"
         replace: "            note = barnes_unavailable_text(error)\n        if False:\n            return"
+      - id: failure-popup-old-title
+        description: "o aviso de falha sai com o titulo de versao antiga"
+        find: "            title = _(\"Barnes Section Unavailable\")\n"
+        replace: ""
       - id: barnes-note-failure-raises
         description: "uma falha ao ler a versao de Barnes derruba o relatorio unificado"
         find: "        except Exception as error:\n            log.error(\"workflow.unified_report.barnes_note_failed\""
@@ -11354,8 +11378,12 @@ _load_registry()"
         replace: "            if ceiling is not None and ceiling != parsed:"
       - id: bad-stored-ceiling-hidden
         description: "um teto salvo invalido aparece como padrao sem aviso"
-        find: "            self.set_trial_ceiling_notice(\" \".join(bad))"
-        replace: "            self.set_trial_ceiling_notice(\"\")"
+        find: "            self._trial_ceiling_parse_warning = \" \".join(bad)\n"
+        replace: "            self._trial_ceiling_parse_warning = \"\"\n"
+      - id: parse-warning-replaced-by-notice
+        description: "o aviso de outro chamador (o assistente) apaga o aviso de teto invalido"
+        find: "text = \" \".join(part for part in (self._trial_ceiling_parse_warning, text) if part)"
+        replace: "text = text or self._trial_ceiling_parse_warning"
       - id: notice-never-shown
         description: "o aviso sob o teto nunca aparece"
         find: "        if text and not label.winfo_manager():"
