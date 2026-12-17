@@ -320,7 +320,12 @@ python scripts/barnes_validation.py recompute `
 It re-runs **the analysis, never the detection**, through the real public entry
 (`AnalysisService.run_full_analysis`), with the trajectory, zones and `3c` object sidecar that
 already exist, and with `BarnesParams` overrides (`--set KEY=VALUE`, JSON values; a name that is not a `BarnesParams`
-field, or a value `BarnesParams` rejects, stops the run). Mirroring the
+field, or a value `BarnesParams` rejects, stops the run). The nose-poke rule is one of them
+(TASK-089 S8): `--set visit_rule=head_point --set heading_window_s=0.5 --set
+poke_min_area_fraction=0.6` (CONTRACTS §6 "Visit rule"). The `app_results` sheet has a
+`visit_rule` column and the notes name the rule of the compared rows; `validate` reads
+`barnes_visit_rule` from the unified report (a report without the column predates the rule: its
+visits were `bbox_cover`) and WARNS when the rows mix rules. Mirroring the
 individual report, it works in the arena's local pixel space and uses the report's pixel/cm rule
 (falling back to the table diameter, `--table-diameter-cm`, when the project has no calibration).
 
@@ -377,12 +382,13 @@ python scripts/barnes_validation.py calibrate `
    of an animal goes where the animal goes; a group of two animals keeps one on each side; groups of a
    single animal are pooled. With too few animals the held-out subset can be empty — the report then
    says **nothing was evaluated** (and the command prints a warning) instead of "keep the defaults".
-2. The parameters are optimised in three **groups**, in this order, each over the Cartesian product
+2. The parameters are optimised in four **groups**, in this order, each over the Cartesian product
    of its own grid with the earlier groups fixed at their chosen values:
 
    | Group | Parameters (current default → default grid) | Judged on |
    |---|---|---|
    | `visits` | `visit_min_cover` (0.3 → 0.2, 0.3, 0.4, 0.5); `visit_enter_frames` (2 → 1, 2, 3); `visit_exit_frames` (3 → 2, 3, 5) — 36 candidates | encounter-latency MAD **and the number of pairs the two sides disagree on being censored**, primary/total-error MAD, first-hole score / attempts / first-error MAD |
+   | `head_point` (TASK-089 S8) | `visit_rule` (`bbox_cover` → `bbox_cover`, `head_point`); `heading_window_s` (0.5 → 0.3, 0.5, 1.0); `poke_min_area_fraction` (0.6 → 0.5, 0.6, 0.7); `visit_max_speed_cm_s` (`None` → `None`, 5.0) — 19 candidates: the 18 `head_point` combinations and ONE "keep the current rule" (a candidate with another rule keeps the other three at their current values, so it is not repeated per meaningless combination) | the same as `visits` |
    | `entry` | `entry_min_cover` (0.5 → 0.4, 0.5, 0.65); `entry_max_visible_fraction` (0.35 → 0.25, 0.35, 0.5); `entry_hold_s` (0.5 → 0.3, 0.5, 1.0); `entry_absent_s` (3.0 → 2, 3, 5) — 81 candidates | entry-latency MAD and the number of pairs the two sides disagree on being censored |
    | `strategy` | `center_radius_ratio` (0.5 → 0.4, 0.5, 0.6); `strategy_direct_max_errors` (3 → 2, 3, 4); `strategy_serial_min_adjacent_fraction` (⅔ → 0.5, ⅔, 0.8); `strategy_serial_max_center_crossings` (1 → 0, 1, 2) — 81 candidates | share of strategies that differ from the lab's |
 
@@ -399,7 +405,8 @@ python scripts/barnes_validation.py calibrate `
    is **rejected**, not scored on what remains: a threshold must not win by hiding the hard trials
    (the censoring-mismatch term closes the same loophole from the other side).
 4. The best candidate wins; **ties go to the one closest to the current values** — the tool does not
-   move a threshold without evidence.
+   move a threshold without evidence. A value that is not a number (a different visit rule, a filter
+   switched on from `None`) counts as one unit of distance, so a tie keeps the current rule.
 5. Finally the defaults and the chosen values are both evaluated on the **held-out** videos. The
    report says, per group, whether the calibrated values improved there (`relative loss < 1`),
    "keep the defaults", or "not evaluated" (no held-out video could judge the group).
@@ -440,7 +447,34 @@ Options: `--grid grid.yaml` (a map `parameter: [values…]`, replacing or adding
 parameters above are accepted), `--max-candidates N` (default 500 per group; the run refuses a larger
 grid instead of starting something that takes a day), `--seed`. Every candidate re-runs the analysis
 of every calibration video, so time ≈ candidates × calibration videos × seconds per video: time a
-`recompute` on a handful of videos first and size the grid from that.
+`recompute` on a handful of videos first and size the grid from that (§7.3 has a measurement).
+
+`--set KEY=VALUE` (TASK-089 S8) gives every candidate a **starting value**, validated like a
+`recompute --set`: `--set visit_rule=head_point` tunes the `visits` debounce
+(`visit_enter_frames`/`visit_exit_frames`) for `head_point` instead of `bbox_cover`. A `--set` value is
+not the project's, so the suggested block **always** lists it, at its final value.
+
+#### Leave-one-animal-out cross-validation (`--cv loso`, TASK-089 S8)
+
+With few animals a single test animal says little. `--cv loso` adds a cross-validation **inside the
+calibration set**:
+
+* Each calibration animal is held out once (all its trials together); the whole search of item 2
+  runs on the **other** calibration animals; the values it chooses are applied to the held-out
+  animal only. A fold never analyses its held-out animal while searching.
+* The held-out rows of every fold are **pooled** into one evaluation, judged against the defaults on
+  the same videos: the report's "Leave-one-animal-out cross-validation" table (per group: defaults,
+  cross-validated, relative loss, improves), then the choice of every fold and how often each value
+  was chosen. A choice that changes from fold to fold is not a stable one; the pooled score judges
+  the **search**, not the single choice of the run over all calibration animals.
+* The **test** set is untouched by it (it is still the held-out evaluation of item 5) and the
+  **validation** set stays sealed until `--reveal-validation`, exactly as without `--cv`. With
+  `--test-subjects 0` the cross-validation IS the held-out evaluation, and the report says so instead
+  of "nothing was evaluated".
+* Cost: up to one search per fold on top of the main one, but every analysis is cached per (video,
+  parameters), so folds that walk the same candidates re-use the main search's runs; the extra cost
+  comes from the groups that follow a group whose choice changed in that fold.
+* `comparison.xlsx` gets a `cv_folds` sheet (held-out animal, videos, chosen values).
 
 The end of the report contains the suggested block, e.g.
 
@@ -558,7 +592,9 @@ These are not statistics the tool can settle; the `pairs_*` tabs tell you which 
   up crossings and push a serial search to "random". If strategy disagreements cluster there, that is
   the cause.
 * **Tail inflating the bbox** (#651) and **trials the lab scored by hand** show up as lab-only
-  censored entries.
+  censored entries. For the visits, the `head_point` rule (TASK-089 S8) is the candidate answer:
+  compare the two rules with `recompute --set visit_rule=…` on the same videos (the notes say which
+  rule each table used) and calibrate it with the `head_point` group (§7.4).
 
 ## 5. A suggested order of work
 
@@ -578,6 +614,9 @@ These are not statistics the tool can settle; the `pairs_*` tabs tell you which 
   sheet while searching visits; interactions between groups beyond the fixed order are not explored.
 * Seeded splits are reproducible (same seed, same files); a different seed will pick different
   animals — a result that depends heavily on the seed means the sample is too small.
+* `--cv loso` estimates how the search generalises to an animal it has not seen; it does not replace
+  the validation set: the pooled score is still computed on the animals the run's own choice was
+  fitted on.
 * No real lab data is in the repository: every number in the tests is synthetic.
 
 ## 7. The baseline on the lab's 45 videos (TASK-089 S7)
@@ -603,9 +642,10 @@ quoted anywhere in this repository; the numbers below describe the *corpus*, not
 | Lab ceiling | 180 s on this sheet (`--censor-at 180`); the tool's default stays 240 |
 | Weight | `best_det_topdown_rat_v1` / `_v2`, classes `arena, experimenter, rat, start_box` (roles: `rat` is the subject) |
 
-The split the user chose is 39 / 3 / 3 videos = **13 calibration animals, 1 test animal, 1
+The split recorded by S7 was 39 / 3 / 3 videos = **13 calibration animals, 1 test animal, 1
 validation animal**, seeded: `--split-by subject --test-subjects 1 --validation-subjects 1 --seed 1`.
-It is written to `split.json` so TASK-089 S8 (the nose-poke rule) reuses the same animals.
+It is written to `split.json` so a later run reuses the same animals. For the `head_point`
+calibration S8 recommends a different one (§7.4); the user has **not chosen** yet.
 
 ### 7.2 How to produce the baseline (a recipe to follow on your own)
 
@@ -683,7 +723,7 @@ run it **once** more with `--reveal-validation`.
 MAD, ICC, kappa, agreement rates) into this section — never a per-animal row of `pairs_*`,
 `lab_long.csv` or `comparison.xlsx`.
 
-### 7.3 Estimated time (not measured)
+### 7.3 Time: estimated (steps 2–3) and measured (one recompute)
 
 * **Step 3 (machine time).** 48 877 frames through the rat detector on OpenVINO plus tracking
   and recording. At 50–150 ms per processed frame that is **≈ 40–120 minutes**, so plan for **1–2
@@ -693,6 +733,92 @@ MAD, ICC, kappa, agreement rates) into this section — never a per-animal row o
 * **Step 2 (manual).** Drawing/placing the arena and ROIs for one table, then reusing them: a few
   tens of minutes.
 * **Step 4.** `validate` takes seconds. `calibrate` re-runs the analysis for every candidate of
-  every calibration video: with the default grid (36 + 81 + 81 candidates) and 39 calibration
-  videos that is ~7 700 analyses — hours at a few seconds each. For the baseline use the pinned
-  grid above; for S8, time a `recompute` on a handful of videos first and shrink the grid (§3.3).
+  every calibration video: with the default grid (36 + 19 + 81 + 81 candidates) and 39 calibration
+  videos that is ~8 500 analyses. For the baseline use the pinned grid above.
+
+**Measured (TASK-089 S8, synthetic fixtures, the S8 development machine).** One `recompute` of one
+video (`Recomputer.run_case`: the window rebuilt with preset v2 and the full report analysis, after
+the one-time load) on the synthetic results of `tests/scripts/test_barnes_validation.py`, median of
+7 runs:
+
+| Synthetic video | Detections | First run (with load) | `bbox_cover` | `head_point` |
+|---|---|---|---|---|
+| The test fixture (`_write_case`, ~10 s) | 43 | 0.18 s | 0.051 s | 0.049 s |
+| A 180 s trial at 10 fps (the lab's ceiling; 32 pokes) | 1 781 | 0.28 s | 0.110 s | 0.103 s |
+
+The two rules cost the same: the analysis around the visits dominates, not the rule. The lab's videos
+have 199–1 937 frames (median 913), so ≈ 0.1 s per candidate per video is a fair planning figure on
+that machine; re-time one real video before a long run (§3.2). Sizing for the recipe of §7.4 (30
+calibration videos): the `head_point` group alone is 19 candidates + 1 reference ≈ 600 analyses ≈
+1 minute; with the three other groups pinned to one value each, ≈ 1.5 minutes; `--cv loso` with 10
+folds adds at most 10 such searches (≈ 15 minutes in the worst case, less with the cache). The full
+default grid (217 candidates) on 30 videos is ≈ 11 minutes without `--cv`.
+
+### 7.4 Recommended recipe for the `head_point` calibration (TASK-089 S8 — a recommendation)
+
+**The split below is a recommendation; the user has not chosen it.** It differs from the 13 / 1 / 1
+of §7.1: one test animal (3 videos) cannot tell two visit rules apart, while leave-one-animal-out
+over 10 animals gives 10 held-out animals (30 videos) and still keeps 5 animals (15 videos) sealed
+for the final word.
+
+1. **Baseline on all 45 videos with the current rule.** Once the app has processed the 45 videos
+   with the defaults (`visit_rule: bbox_cover`, §7.2 steps 1–3):
+
+   ```powershell
+   python scripts/barnes_validation.py validate `
+     --mapping C:\lab\import\lab_mapping.yaml `
+     --unified C:\Projetos\Barnes\unified_reports\total `
+     --censor-at 180 --out C:\lab\baseline_all45
+   ```
+
+   Nothing is tuned here: these are the shipped defaults on every animal, the number every later
+   run is compared with. The notes must say `Visit rule of the app rows: bbox_cover (45).` Do not use
+   this run to choose anything.
+
+2. **Calibrate on 10 animals with leave-one-animal-out**, holding 5 animals out (seeded):
+
+   ```powershell
+   python scripts/barnes_validation.py calibrate `
+     --mapping C:\lab\import\lab_mapping.yaml `
+     --results-root C:\Projetos\Barnes --project C:\Projetos\Barnes `
+     --split-by subject --test-subjects 0 --validation-subjects 5 --seed 1 `
+     --cv loso --censor-at 180 --grid C:\lab\head_point_grid.yaml `
+     --out C:\lab\head_point_cv
+   ```
+
+   `head_point_grid.yaml` pins the other groups to their current values and leaves the `head_point`
+   axes at the default grid (or narrows them):
+
+   ```yaml
+   visit_min_cover: [0.3]
+   visit_enter_frames: [2]
+   visit_exit_frames: [3]
+   entry_min_cover: [0.5]
+   entry_max_visible_fraction: [0.35]
+   entry_hold_s: [0.5]
+   entry_absent_s: [3.0]
+   center_radius_ratio: [0.5]
+   strategy_direct_max_errors: [2]
+   strategy_serial_min_adjacent_fraction: [0.6666666666666666]
+   strategy_serial_max_center_crossings: [1]
+   ```
+
+   Read the **cross-validation** section: does the pooled `head_point` row improve on the defaults
+   (`relative loss < 1`), and do most folds choose `head_point`? Optionally, a second run with
+   `--set visit_rule=head_point --split-file C:\lab\head_point_cv\split.json` and the `visits` axes
+   unpinned re-tunes the debounce for the new rule.
+
+3. **Final validation on the 5 held-out animals**, once, when the choice is made:
+
+   ```powershell
+   python scripts/barnes_validation.py calibrate `
+     --mapping C:\lab\import\lab_mapping.yaml `
+     --results-root C:\Projetos\Barnes --project C:\Projetos\Barnes `
+     --split-file C:\lab\head_point_cv\split.json --reveal-validation `
+     --cv loso --censor-at 180 --grid C:\lab\head_point_grid.yaml `
+     --out C:\lab\head_point_final
+   ```
+
+   The default switches to `head_point` (a small PR: `BarnesParams.visit_rule`, CONTRACTS §3.2) only
+   if the cross-validation improves AND the validation animals do not contradict it. Otherwise
+   `bbox_cover` stays, and that is a result too. Only aggregate figures leave the lab (§7.2 step 7).
