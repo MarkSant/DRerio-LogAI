@@ -215,8 +215,10 @@ reverted it, because the aquarium design does not follow the video.
 <project>/Grupo_X/Dia_YY/Sujeito_ZZ/live_<ts>/...               without (unchanged)
 ```
 
-The live summary that today sits one level above the session folder sits in `Tentativa_N/`.
-`experiment_id` becomes `day{d}_{g}_{s}_t{n}` with trials; unchanged without.
+The live summary sits inside the session folder in both cases
+(`…/Sujeito_ZZ[/Tentativa_N]/live_<ts>/live_<ts>_summary.parquet`, from the entry's stored
+`results_dir`; pinned by `live_project.json`). S5 corrected this line, which said "one level
+above". `experiment_id` becomes `day{d}_{g}_{s}_t{n}` with trials; unchanged without.
 
 ### 3.6 Completed sessions
 
@@ -244,6 +246,25 @@ scans `Sujeito_*/Tentativa_*/<session>/` (S1 writes it; S4/S5 consume it).
 The Progress grid (Day × Group × Subject × Trial) suggests `next_trial(done, trials_per_day)`
 for a cell, from `get_completed_trials()`. Recording an explicit trial again is allowed (it
 writes a new `live_<ts>` in the same `Tentativa_N`); the grid shows the cell's sessions.
+
+As built by S5 (2026-12-17), `core/services/live_trial.py` is the one rule both paths apply:
+
+- **Without trials:** `None`, no disk scan.
+- **Explicit trial:** it wins. An invalid trial, or one above `trials_per_day`, is refused
+  (`INVALID_TRIAL`).
+- **No explicit trial:** the next trial missing from `MetadataManager.scan_completed_trials()`
+  plus the trials started in this run. An entry of this run counts until its session stops.
+  The suggestion is refused when:
+  - every trial of the cell is recorded (`CELL_COMPLETE`);
+  - an unreadable folder hides the cell (`UNREADABLE`): the cell's own folder, an ancestor or
+    a descendant. Other cells are unaffected.
+
+Every refusal publishes its own message, and the outcome is `REFUSED_SHOWN`
+(`core/services/live_start_outcome`).
+
+Re-recording a recorded trial from the overview or the legacy dialog asks first, with the
+"Redo trial…" text. A trial session never falls back to an untrialed folder.
+`trial_policy.set_trials_per_day` is the writer, with a limit of 10.
 
 ### 4.3 Duration and notes
 

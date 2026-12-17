@@ -1321,11 +1321,28 @@ registers `ArduinoManager.set_event_sink` for the session, the reader thread sta
 numeric line with `perf_counter` right after `readline()` and offers it to the sink first,
 and a claimed code stops there (§5.17).
 
-**Consequence for callers:** `start_live_project_session` returns `False` for
-three different reasons — genuine failure, awaiting zone confirmation, and armed
-awaiting the trigger. Anything that shows an error on `False` must probe
-`live_calibration_coordinator.pending_zone_confirmation` **and**
-`has_pending_external_trigger()` first, or it will lie to the user.
+**Consequence for callers:** `start_live_project_session` (and the legacy
+`RecordingSessionCoordinator.start_recording`) returns `False` for different reasons:
+a genuine failure, awaiting zone confirmation, armed awaiting the trigger, or a trial
+refused (TASK-089). Every call sets the coordinator's `last_start_outcome`
+(`core/services/live_start_outcome.LiveStartOutcome`: `STARTED`, `DEFERRED_ZONES`,
+`ARMED_TRIGGER`, `REFUSED_SHOWN`, `FAILED_SHOWN`, `FAILED_SILENT`, `CANCELLED`) on
+every return path, after resetting it at the top. Anything that shows a generic error
+on `False` asks `live_start_outcome.caller_must_report(coordinator)`, which is True only
+for `FAILED_SILENT`. Never probe the coordinator's current state
+(`pending_zone_confirmation`, an armed trigger): a deferral left from an earlier start
+hid a later genuine failure, and an error the call had published itself got a second
+popup. `has_pending_external_trigger()` no longer exists.
+
+**Trials on the live start (TASK-089 S5).** Both paths take the trial
+(`start_live_project_session(..., trial=None)`, `details["trial"]`), resolved by
+`core/services/live_trial.resolve_live_trial`: in a project with `trials_per_day`, an
+explicit trial wins (invalid or above `trials_per_day` ⇒ refused); otherwise the next
+missing trial from `MetadataManager.scan_completed_trials` plus the trials started in
+this run; a complete cell, or a cell an unreadable folder hides, is refused
+(`REFUSED_SHOWN`). Re-recording a recorded trial asks first, in the UI. A trial
+session goes to `Grupo_X/Dia_YY/Sujeito_ZZ/Tentativa_N/live_<ts>/` and never falls
+back to an untrialed folder. Without trials nothing changes.
 
 ### 5.12. Per-Subject Recording Duration (August 2026)
 

@@ -298,9 +298,14 @@ timestamp, frame, track_id, x1, y1, x2, y2, confidence,
   ignorava o sinal em silêncio.
 - Gatilho ligado **sem** `use_arduino` ⇒ sessão **recusada**, nunca iniciada às cegas: uma
   gravação começada na hora errada é dado inútil que só se descobre na análise.
-- `start_live_project_session` retorna `False` em três situações — falha real, aguardando zonas,
-  e armado aguardando o gatilho. Quem mostra erro nesse `False` **precisa** sondar
-  `pending_zone_confirmation` e `has_pending_external_trigger()` antes.
+- `start_live_project_session` (e o legado `start_recording`) retorna `False` por motivos
+  diferentes — falha, aguardando zonas, armado para o gatilho, tentativa recusada. Cada chamada
+  grava `last_start_outcome` (`core/services/live_start_outcome.LiveStartOutcome`) em TODO
+  caminho de retorno, zerado no início da chamada. Quem mostra erro nesse `False` pergunta
+  `live_start_outcome.caller_must_report(coordinator)` (True só em `FAILED_SILENT`), **nunca** o
+  estado atual do coordenador (`pending_zone_confirmation`, gatilho armado): um adiamento que
+  sobrou de um início anterior escondia uma falha real, e um erro que a própria chamada publicou
+  ganhava um segundo popup.
 
 ### 🌐 Idioma da interface (i18n)
 
