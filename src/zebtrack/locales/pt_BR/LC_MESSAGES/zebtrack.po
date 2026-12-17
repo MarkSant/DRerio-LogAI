@@ -17552,6 +17552,77 @@ msgstr "tentativas/animal/dia"
 msgid "📊 Total: {sessions} recordings ({animals} animals x {days} days x {trials} trials)"
 msgstr "📊 Total: {sessions} gravações ({animals} animais x {days} dias x {trials} tentativas)"
 
+#: src/zebtrack/coordinators/live_camera_session_coordinator.py
+#: src/zebtrack/coordinators/recording_session_coordinator.py
+msgid "Recording not started"
+msgstr "Gravação não iniciada"
+
+#: src/zebtrack/coordinators/live_camera_session_coordinator.py
+#: src/zebtrack/coordinators/recording_session_coordinator.py
+msgid "Trials are off for this recording"
+msgstr "Tentativas desligadas nesta gravação"
+
+#: src/zebtrack/core/services/live_trial.py
+msgid "Invalid trial"
+msgstr "Tentativa inválida"
+
+#: src/zebtrack/core/services/live_trial.py
+msgid "Recorded trials could not be read"
+msgstr "Não foi possível ler as tentativas gravadas"
+
+#: src/zebtrack/core/services/live_trial.py
+msgid "This project's 'trials per day' setting is unreadable, so trials are OFF for this recording, but the project already has recorded trial folders (Tentativa_N).\n\nThis session is saved WITHOUT a trial, outside the trial folders. Fix the setting in the project file before recording more trials."
+msgstr "A configuração 'tentativas por dia' deste projeto está ilegível, então as tentativas estão DESLIGADAS nesta gravação, mas o projeto já tem pastas de tentativas gravadas (Tentativa_N).\n\nEsta sessão é salva SEM tentativa, fora das pastas de tentativas. Corrija a configuração no arquivo do projeto antes de gravar mais tentativas."
+
+#: src/zebtrack/core/services/live_trial.py
+#, python-brace-format
+msgid "'{trial}' is not a trial of this project: each animal has trials 1 to {count} per day.\n\nNothing was recorded. Choose a trial between 1 and {count}."
+msgstr "'{trial}' não é uma tentativa deste projeto: cada animal tem as tentativas 1 a {count} por dia.\n\nNada foi gravado. Escolha uma tentativa entre 1 e {count}."
+
+#: src/zebtrack/core/services/live_trial.py
+#, python-brace-format
+msgid "{trial} of Animal {subject} is already recorded.\n\nThe new recording replaces that trial's earlier one in the reports; the earlier one stays on disk.\n\nRecord it again?"
+msgstr "A {trial} do Animal {subject} já está gravada.\n\nA nova gravação substitui a anterior dessa tentativa nos relatórios; a anterior continua no disco.\n\nGravar de novo?"
+
+#: src/zebtrack/core/services/live_trial.py
+#, python-brace-format
+msgid "{trial} (recorded — replaces)"
+msgstr "{trial} (gravada — substitui)"
+
+#: src/zebtrack/core/services/live_trial.py
+#, python-brace-format
+msgid "The folder of {trial} of Animal {subject} could not be prepared ({error}).\n\nNothing was recorded: a trial session is never saved outside its trial folder, where nothing would count it."
+msgstr "Não foi possível preparar a pasta da {trial} do Animal {subject} ({error}).\n\nNada foi gravado: uma sessão de tentativa nunca é salva fora da pasta da sua tentativa, onde nada a contaria."
+
+#: src/zebtrack/core/services/live_trial.py
+#, python-brace-format
+msgid "Recording {trial}…"
+msgstr "Gravando {trial}…"
+
+#: src/zebtrack/core/services/live_trial.py
+#, python-brace-format
+msgid "Could not read which trials of Animal {subject} ({group}, day {day}) are already recorded: part of the project folder is unavailable (for example a OneDrive file that is not on this computer).\n\nNothing was recorded. Choose the trial explicitly ('Redo trial…' in the Progress grid, or the trial list of the recording dialog), or make the folder available and try again."
+msgstr "Não foi possível ler quais tentativas do Animal {subject} ({group}, dia {day}) já foram gravadas: parte da pasta do projeto está indisponível (por exemplo, um arquivo do OneDrive que não está neste computador).\n\nNada foi gravado. Escolha a tentativa explicitamente ('Refazer tentativa…' na grade de Progresso, ou a lista de tentativas do diálogo de gravação), ou deixe a pasta disponível e tente de novo."
+
+#: src/zebtrack/core/services/live_trial.py
+#, python-brace-format
+msgid "Could not read whether {trial} of Animal {subject} is already recorded.\n\nIf it is, the new recording replaces that trial's earlier one in the reports; the earlier one stays on disk.\n\nRecord {trial}?"
+msgstr "Não foi possível ler se a {trial} do Animal {subject} já está gravada.\n\nSe estiver, a nova gravação substitui a anterior dessa tentativa nos relatórios; a anterior continua no disco.\n\nGravar a {trial}?"
+
+#: src/zebtrack/core/services/wizard_service.py
+#, python-brace-format
+msgid "The number of trials per day must be a whole number between 1 and {max}"
+msgstr "O número de tentativas por dia deve ser um inteiro entre 1 e {max}"
+
+#: src/zebtrack/ui/wizard/discovery_step.py
+msgid "The template's 'trials per day' is unreadable: this project starts without trials. Set it in the experimental design step if needed."
+msgstr "O 'tentativas por dia' do modelo está ilegível: este projeto começa sem tentativas. Defina-o na etapa de delineamento experimental, se precisar."
+
+#: src/zebtrack/ui/wizard/discovery_step.py
+#, python-brace-format
+msgid "The template asks for {count} trials per day, above the maximum of {max}: set to {max}. Review it in the experimental design step."
+msgstr "O modelo pede {count} tentativas por dia, acima do máximo de {max}: ajustado para {max}. Revise na etapa de delineamento experimental."
+
 #~ msgid "Detector parameters updated."
 #~ msgstr "Parâmetros do detector atualizados."
 

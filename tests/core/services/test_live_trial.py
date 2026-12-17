@@ -13,7 +13,7 @@ TRIALS = {"trials_per_day": 3}
 
 def _resolve(
     project_data: dict[str, Any] | None,
-    completed: set[tuple[Any, Any, Any, Any]],
+    completed: Any,
     *,
     explicit: object = None,
     day: object = 1,
@@ -46,14 +46,50 @@ class TestResolveLiveTrial:
     def test_an_explicit_trial_is_parsed(self) -> None:
         assert _resolve(TRIALS, set(), explicit="Tentativa_3").trial == 3
 
-    def test_an_invalid_explicit_trial_falls_back_to_the_suggestion(self) -> None:
-        choice = _resolve(TRIALS, {(1, "GC", "1", 1)}, explicit=0)
-        assert choice == live_trial.LiveTrialChoice(trial=2, suggested=True)
+    @pytest.mark.parametrize("explicit", [0, -1, "x", 4, "Tentativa_5"])
+    def test_an_invalid_explicit_trial_is_refused_never_replaced(self, explicit: object) -> None:
+        # Round 1, item 5: 4 in a 3-trial project would write Tentativa_4, counted
+        # by nothing; the suggestion (2) would silently record another trial.
+        choice = _resolve(TRIALS, {(1, "GC", "1", 1)}, explicit=explicit)
+        assert choice == live_trial.LiveTrialChoice(
+            trial=None, refusal=live_trial.TrialRefusal.INVALID_TRIAL
+        )
+
+    def test_the_last_trial_is_a_valid_explicit_trial(self) -> None:
+        assert _resolve(TRIALS, set(), explicit=3) == live_trial.LiveTrialChoice(trial=3)
 
     def test_a_complete_cell_without_an_explicit_trial_is_refused(self) -> None:
         done = {(1, "GC", "1", trial) for trial in (1, 2, 3)}
         choice = _resolve(TRIALS, done)
-        assert choice == live_trial.LiveTrialChoice(trial=None, cell_complete=True)
+        assert choice == live_trial.LiveTrialChoice(
+            trial=None, refusal=live_trial.TrialRefusal.CELL_COMPLETE
+        )
+
+    def test_an_unreadable_scan_refuses_an_automatic_start(self) -> None:
+        # Round 1, item 1: "unreadable" must never become "nothing recorded" -> 1.
+        scan = live_trial.TrialScan(frozenset({(1, "GC", "1", 2)}), readable=False)
+        choice = _resolve(TRIALS, scan)
+        assert choice == live_trial.LiveTrialChoice(
+            trial=None, refusal=live_trial.TrialRefusal.UNREADABLE
+        )
+
+    def test_an_unreadable_scan_does_not_stop_an_explicit_trial(self) -> None:
+        scan = live_trial.TrialScan(frozenset(), readable=False)
+        assert _resolve(TRIALS, scan, explicit=2) == live_trial.LiveTrialChoice(trial=2)
+
+    def test_an_explicit_trial_never_runs_the_scan(self) -> None:
+        # Round 1, item 8: the folder walk is skipped when the trial is given.
+        calls: list[int] = []
+
+        def scan() -> live_trial.TrialScan:
+            calls.append(1)
+            return live_trial.TrialScan(frozenset())
+
+        live_trial.resolve_live_trial(TRIALS, scan, day=1, group="GC", subject="1", explicit=2)
+        assert calls == []
+        choice = live_trial.resolve_live_trial(TRIALS, scan, day=1, group="GC", subject="1")
+        assert calls == [1]
+        assert choice.trial == 1
 
     def test_other_cells_never_count(self) -> None:
         done = {
@@ -110,35 +146,203 @@ class TestSessionMetadata:
 
 
 class _Manager:
-    def __init__(self, result: object = None, error: Exception | None = None) -> None:
+    def __init__(
+        self,
+        result: object = None,
+        error: Exception | None = None,
+        *,
+        readable: bool = True,
+        project_path: str = "",
+    ) -> None:
         self.calls = 0
-        self._result = result if result is not None else set()
+        self._result: Any = result if result is not None else set()
         self._error = error
+        self._readable = readable
+        self.project_path = project_path
 
-    def get_completed_trials(self) -> object:
+    def scan_completed_trials(self) -> live_trial.TrialScan:
         self.calls += 1
         if self._error is not None:
             raise self._error
-        return self._result
+        return live_trial.TrialScan(frozenset(self._result), readable=self._readable)
+
+
+class _LegacyManager:
+    """A manager that only has the set-valued ``get_completed_trials``."""
+
+    def get_completed_trials(self) -> set[tuple[Any, ...]]:
+        return {(1, "GC", "1", 1)}
 
 
 class TestCompletedTrialsFor:
     def test_a_project_without_trials_never_scans(self) -> None:
         manager = _Manager({(1, "GC", "1", 1)})
-        assert live_trial.completed_trials_for(manager, {}) == set()
+        assert live_trial.completed_trials_for(manager, {}) == live_trial.TrialScan(frozenset())
         assert manager.calls == 0
 
     def test_a_trials_project_asks_the_manager(self) -> None:
         manager = _Manager([(1, "GC", "1", 1)])
-        assert live_trial.completed_trials_for(manager, TRIALS) == {(1, "GC", "1", 1)}
+        scan = live_trial.completed_trials_for(manager, TRIALS)
+        assert scan == live_trial.TrialScan(frozenset({(1, "GC", "1", 1)}), readable=True)
         assert manager.calls == 1
 
-    def test_an_unreadable_project_degrades_to_nothing_recorded(self) -> None:
+    def test_an_unreadable_folder_is_reported_not_hidden(self) -> None:
+        manager = _Manager({(1, "GC", "1", 1)}, readable=False)
+        scan = live_trial.completed_trials_for(manager, TRIALS)
+        assert scan.readable is False
+        assert scan.done == frozenset({(1, "GC", "1", 1)})
+
+    def test_a_scan_that_raises_is_unreadable(self) -> None:
         manager = _Manager(error=PermissionError("locked"))
-        assert live_trial.completed_trials_for(manager, TRIALS) == set()
+        assert live_trial.completed_trials_for(manager, TRIALS) == live_trial.TrialScan(
+            frozenset(), readable=False
+        )
+
+    def test_a_manager_with_only_the_plain_scan_still_answers(self) -> None:
+        scan = live_trial.completed_trials_for(_LegacyManager(), TRIALS)
+        assert scan == live_trial.TrialScan(frozenset({(1, "GC", "1", 1)}))
 
     def test_a_manager_without_the_scan_answers_nothing(self) -> None:
-        assert live_trial.completed_trials_for(object(), TRIALS) == set()
+        assert live_trial.completed_trials_for(object(), TRIALS) == live_trial.TrialScan(
+            frozenset()
+        )
+
+
+class TestTrialsStartedThisRun:
+    """Round 1, item 10: a trial recording counts before its first flush."""
+
+    def test_a_started_trial_counts_while_its_folder_exists(self, tmp_path) -> None:
+        manager = _Manager(project_path=str(tmp_path))
+        session = tmp_path / "live_1"
+        session.mkdir()
+        live_trial.note_trial_started(
+            manager, day=1, group="GC", subject="1", trial=1, session_folder=session
+        )
+        scan = live_trial.completed_trials_for(manager, TRIALS)
+        assert (1, "GC", "1", 1) in scan.done
+        assert _resolve(TRIALS, scan).trial == 2
+
+    def test_a_missing_or_cancelled_session_frees_its_trial(self, tmp_path) -> None:
+        manager = _Manager(project_path=str(tmp_path))
+        live_trial.note_trial_started(
+            manager, day=1, group="GC", subject="1", trial=1, session_folder=tmp_path / "gone"
+        )
+        cancelled = tmp_path / "live_2"
+        cancelled.mkdir()
+        (cancelled / ".cancelled").touch()
+        live_trial.note_trial_started(
+            manager, day=1, group="GC", subject="1", trial=2, session_folder=cancelled
+        )
+        assert live_trial.completed_trials_for(manager, TRIALS).done == frozenset()
+
+    def test_no_trial_or_no_folder_records_nothing(self, tmp_path) -> None:
+        manager = _Manager(project_path=str(tmp_path))
+        live_trial.note_trial_started(
+            manager, day=1, group="GC", subject="1", trial=None, session_folder=tmp_path
+        )
+        live_trial.note_trial_started(
+            manager, day=1, group="GC", subject="1", trial=1, session_folder=None
+        )
+        assert live_trial.completed_trials_for(manager, TRIALS).done == frozenset()
+
+    def test_another_project_never_sees_the_trial(self, tmp_path) -> None:
+        manager = _Manager(project_path=str(tmp_path / "a"))
+        session = tmp_path / "live_1"
+        session.mkdir()
+        live_trial.note_trial_started(
+            manager, day=1, group="GC", subject="1", trial=1, session_folder=session
+        )
+        manager.project_path = str(tmp_path / "b")
+        assert live_trial.completed_trials_for(manager, TRIALS).done == frozenset()
+
+
+class TestReplaceConfirmation:
+    """Round 1, item 2: an explicit recorded trial is never recorded again silently."""
+
+    def _ask(self, manager: object, trial: int | None, data: dict[str, Any] = TRIALS) -> object:
+        return live_trial.replace_confirmation(
+            manager, data, day=1, group="GC", subject="7", trial=trial
+        )
+
+    def test_a_recorded_trial_asks(self) -> None:
+        question = self._ask(_Manager({(1, "GC", "7", 2)}), 2)
+        assert question == live_trial.replace_trial_question("7", 2)
+        assert "7" in str(question) and "2" in str(question)
+
+    def test_a_trial_not_recorded_just_starts(self) -> None:
+        assert self._ask(_Manager({(1, "GC", "7", 2)}), 3) is None
+
+    def test_an_unreadable_scan_asks_without_claiming(self) -> None:
+        question = self._ask(_Manager(readable=False), 2)
+        assert question == live_trial.replace_trial_question("7", 2, recorded=None)
+        assert question != live_trial.replace_trial_question("7", 2)
+
+    def test_no_trial_or_no_trials_never_asks(self) -> None:
+        manager = _Manager({(1, "GC", "7", 2)})
+        assert self._ask(manager, None) is None
+        assert self._ask(manager, 2, {}) is None
+
+    def test_trial_recorded_state(self) -> None:
+        scan = live_trial.TrialScan(frozenset({(1, "GC", "7", 2)}), readable=False)
+        assert live_trial.trial_recorded_state(scan, day=1, group="GC", subject="7", trial=2)
+        assert (
+            live_trial.trial_recorded_state(scan, day=1, group="GC", subject="7", trial=1) is None
+        )
+        readable = live_trial.TrialScan(scan.done)
+        assert (
+            live_trial.trial_recorded_state(readable, day=1, group="GC", subject="7", trial=1)
+            is False
+        )
+
+    def test_the_list_marks_recorded_trials(self) -> None:
+        assert live_trial.recorded_trials_label(2, False) == "2"
+        marked = live_trial.recorded_trials_label(2, True)
+        assert marked.startswith("2 ") and marked != "2"
+
+
+class TestTrialsDeclarationLost:
+    """Round 1, item 11: a corrupt trials_per_day next to Tentativa_N/ folders."""
+
+    def test_corrupt_with_trial_folders_is_lost(self) -> None:
+        manager = _Manager({(1, "GC", "1", 1)})
+        assert live_trial.trials_declaration_lost(manager, {"trials_per_day": "abc"}) is True
+
+    def test_corrupt_without_trial_folders_is_not(self) -> None:
+        assert live_trial.trials_declaration_lost(_Manager(), {"trials_per_day": 0}) is False
+
+    def test_a_valid_or_absent_declaration_never_scans(self) -> None:
+        manager = _Manager({(1, "GC", "1", 1)})
+        for data in ({}, {"trials_per_day": 1}, {"trials_per_day": 3}):
+            assert live_trial.trials_declaration_lost(manager, data) is False
+        assert manager.calls == 0
+
+    def test_a_scan_that_raises_or_is_missing_is_not_lost(self) -> None:
+        corrupt = {"trials_per_day": "abc"}
+        assert live_trial.trials_declaration_lost(_Manager(error=OSError()), corrupt) is False
+        assert live_trial.trials_declaration_lost(object(), corrupt) is False
+
+
+class TestRefusalTexts:
+    def test_each_refusal_has_its_own_text(self) -> None:
+        kwargs: dict[str, Any] = {"day": 1, "group": "GC", "subject": "7", "explicit": 5}
+        texts = {
+            refusal: live_trial.refusal_message(refusal, trials_per_day=3, **kwargs)
+            for refusal in live_trial.TrialRefusal
+        }
+        assert len(set(texts.values())) == 3
+        assert texts[live_trial.TrialRefusal.CELL_COMPLETE] == live_trial.cell_complete_message(
+            1, "GC", "7"
+        )
+        assert "5" in texts[live_trial.TrialRefusal.INVALID_TRIAL]
+        assert "3" in texts[live_trial.TrialRefusal.INVALID_TRIAL]
+        assert "7" in texts[live_trial.TrialRefusal.UNREADABLE]
+        titles = {live_trial.refusal_title(refusal) for refusal in live_trial.TrialRefusal}
+        assert len(titles) == 3
+
+    def test_the_status_and_folder_texts_name_the_trial(self) -> None:
+        assert "2" in live_trial.recording_trial_status(2)
+        message = live_trial.trial_folder_unavailable_message("7", 2, "disk full")
+        assert "disk full" in message and "7" in message
 
 
 def test_the_refusal_message_names_the_cell() -> None:

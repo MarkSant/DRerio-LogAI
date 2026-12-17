@@ -124,6 +124,32 @@ def test_trials_per_day_corrupt_degrades_with_a_warning(value: object) -> None:
     assert logs[0]["log_level"] == "warning"
 
 
+@pytest.mark.parametrize("value", ["abc", 0, -2, True, 2.5, [3]])
+def test_a_corrupt_count_is_corrupt_and_declares_nothing(value: object) -> None:
+    """Round 1, items 11/12: corrupt is told apart from "no trials"."""
+    project = _project(per_day=value)
+    assert tp.trials_per_day_is_corrupt(project) is True
+    assert tp.declared_trials_per_day(project) is None
+
+
+@pytest.mark.parametrize("project", [None, {}, {"trials_per_day": None}, _project(per_day=1)])
+def test_no_trials_is_never_corrupt(project: Any) -> None:
+    assert tp.trials_per_day_is_corrupt(project) is False
+
+
+@pytest.mark.parametrize(("value", "declared"), [(1, 1), (3, 3), ("4", 4), (15, 15), (10.0, 10)])
+def test_the_declared_count_is_read_as_written(value: object, declared: int) -> None:
+    project = _project(per_day=value)
+    assert tp.declared_trials_per_day(project) == declared
+    assert tp.trials_per_day_is_corrupt(project) is False
+
+
+def test_the_declared_count_of_nothing_is_none() -> None:
+    assert tp.declared_trials_per_day(None) is None
+    assert tp.declared_trials_per_day({}) is None
+    assert tp.MAX_TRIALS_PER_DAY == 10
+
+
 def test_trial_pattern_is_read_from_the_wizard_patterns() -> None:
     assert tp.trial_pattern(_project(pattern=LAB_PATTERN)) == LAB_PATTERN
 

@@ -17,6 +17,8 @@ from unittest.mock import MagicMock, patch
 import pandas as pd
 from docx import Document
 
+from zebtrack.core.services import live_trial
+from zebtrack.core.services.live_start_outcome import LiveStartOutcome
 from zebtrack.core.services.session_duration_resolver import duration_override_key
 from zebtrack.ui.dialogs.block_detail_dialog import BlockDetailDialog
 
@@ -50,9 +52,14 @@ def _build_dialog(
     session_coordinator.live_calibration_coordinator = SimpleNamespace(
         pending_zone_confirmation=pending_zone_confirmation,
     )
-    # Precisa de retorno EXPLÍCITO: um MagicMock cru devolve um filho truthy, o
-    # que faria todo start_session parecer "adiado" e engoliria erros reais.
-    session_coordinator.has_pending_external_trigger.return_value = pending_external_trigger
+    # What THIS start did (round 1, item 4): the per-call outcome, never the
+    # coordinator's current state. A raw MagicMock attribute counts as silent.
+    if pending_zone_confirmation:
+        session_coordinator.last_start_outcome = LiveStartOutcome.DEFERRED_ZONES
+    elif pending_external_trigger:
+        session_coordinator.last_start_outcome = LiveStartOutcome.ARMED_TRIGGER
+    else:
+        session_coordinator.last_start_outcome = LiveStartOutcome.FAILED_SILENT
     dialog.session_coordinator = session_coordinator
 
     return cast(BlockDetailDialog, dialog), session_coordinator
@@ -1813,9 +1820,53 @@ def test_start_session_shows_no_error_when_a_complete_trial_cell_was_refused():
     dialog, session_coordinator = _build_dialog(
         start_session_return=False, pending_zone_confirmation=False
     )
-    session_coordinator.last_start_refused = True
+    session_coordinator.last_start_outcome = LiveStartOutcome.REFUSED_SHOWN
 
     with patch("zebtrack.ui.dialogs.block_detail_dialog.messagebox.showerror") as mock_error:
         dialog.start_session("1")
 
     mock_error.assert_not_called()
+
+
+def test_start_session_reports_a_silent_failure_despite_stale_pending_zones():
+    """Round 1, item 4: zones still pending from an EARLIER start explain nothing."""
+    dialog, session_coordinator = _build_dialog(
+        start_session_return=False, pending_zone_confirmation=False
+    )
+    session_coordinator.live_calibration_coordinator.pending_zone_confirmation = True
+    session_coordinator.last_start_outcome = LiveStartOutcome.FAILED_SILENT
+
+    with patch("zebtrack.ui.dialogs.block_detail_dialog.messagebox.showerror") as mock_error:
+        dialog.start_session("1")
+
+    mock_error.assert_called_once()
+
+
+def test_an_unreadable_scan_sends_no_guessed_trial():
+    """Round 1, item 1: with an unreadable folder the dialog suggests nothing; the
+    coordinator refuses with its own message instead of recording "Trial 1"."""
+    dialog, session_coordinator = _build_dialog(
+        start_session_return=False, pending_zone_confirmation=False
+    )
+    dialog.project_manager.project_data["trials_per_day"] = 3
+    dialog.trial_scan = live_trial.TrialScan(frozenset(), readable=False)
+    dialog.completed_trials = set()
+    session_coordinator.last_start_outcome = LiveStartOutcome.REFUSED_SHOWN
+
+    assert dialog._next_trial_for("1") is None
+    with patch("zebtrack.ui.dialogs.block_detail_dialog.messagebox.showerror") as mock_error:
+        dialog.start_session("1")
+
+    assert "trial" not in session_coordinator.start_live_project_session.call_args.kwargs
+    mock_error.assert_not_called()
+
+
+def test_a_trial_being_recorded_counts_for_the_next_suggestion():
+    """Round 1, item 10: the block dialog reads the same scan as the coordinator."""
+    dialog, _ = _build_dialog(start_session_return=True, pending_zone_confirmation=False)
+    dialog.project_manager.project_data["trials_per_day"] = 3
+    dialog.completed_trials = {(1, "Controle", "01", 1), ("Dia_1", "Controle", 1, 2)}
+    dialog.trial_scan = live_trial.TrialScan(frozenset(dialog.completed_trials))
+
+    assert dialog._subject_trials_done("1") == {1, 2}
+    assert dialog._next_trial_for("1") == 3

@@ -29,6 +29,7 @@ from zebtrack.core.project.video_manager import VideoManager
 from zebtrack.core.project.zone_manager import ZoneManager
 from zebtrack.core.project.zone_orchestration_manager import ZoneOrchestrationManager
 from zebtrack.core.services import trial_policy
+from zebtrack.core.services.live_trial import TrialScan
 from zebtrack.core.state_manager import StateManager
 from zebtrack.i18n import _
 
@@ -1555,11 +1556,22 @@ class ProjectManager:
         Delegates to MetadataManager; the group is canonicalised back to the
         project's name like ``get_completed_sessions`` does.
         """
-        raw = MetadataManager.get_completed_trials(self.project_path)
+        return set(self.scan_completed_trials().done)
+
+    def scan_completed_trials(self) -> TrialScan:
+        """:meth:`get_completed_trials` plus whether every folder could be read.
+
+        ``readable=False`` means the answer may be missing trials: a decision such as
+        "which trial is next" must not take it as "nothing recorded" (TASK-089 S5).
+        """
+        scan = MetadataManager.scan_completed_trials(self.project_path)
         canonical = self._canonical_group_names()
         if not canonical:
-            return raw
-        return {(d, canonical.get(g, g), s, t) for (d, g, s, t) in raw}
+            return scan
+        return TrialScan(
+            frozenset((d, canonical.get(g, g), s, t) for (d, g, s, t) in scan.done),
+            readable=scan.readable,
+        )
 
     def _canonical_group_names(self) -> dict[str, str]:
         """Sanitised folder name -> the project's group name (empty without groups)."""

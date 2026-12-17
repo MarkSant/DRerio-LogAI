@@ -1426,3 +1426,67 @@ class TestDiscoveryAppliesLiveTrialTemplates:
         self._apply(wizard_data, {"schema_version": 5, **_LIVE_DESIGN})
 
         assert "trials_per_day" not in wizard_data
+
+    def test_a_corrupt_template_count_is_dropped_with_a_visible_notice(self):
+        """Round 1, item 12: no more "dropped with a log only"."""
+        from zebtrack.ui.wizard.discovery_step import DiscoveryStep
+
+        wizard_data: dict = {"trials_per_day": 3}
+        step = DiscoveryStep(self.root, wizard_data)
+        step.build_ui()
+        step._apply_template_data(
+            {"schema_version": 6, **_LIVE_DESIGN, "trials_per_day": "abc"}, "live.json"
+        )
+
+        assert "trials_per_day" not in wizard_data
+        (notice,) = step._template_notices
+        assert "unreadable" in notice
+        assert wizard_data["template_metadata"]["migration_notes"] == [notice]
+
+    def test_a_count_above_the_maximum_is_capped_with_a_visible_notice(self):
+        from zebtrack.core.services import trial_policy
+        from zebtrack.ui.wizard.discovery_step import DiscoveryStep
+
+        wizard_data: dict = {}
+        step = DiscoveryStep(self.root, wizard_data)
+        step.build_ui()
+        step._apply_template_data(
+            {"schema_version": 6, **_LIVE_DESIGN, "trials_per_day": 15}, "live.json"
+        )
+
+        assert wizard_data["trials_per_day"] == trial_policy.MAX_TRIALS_PER_DAY
+        (notice,) = step._template_notices
+        assert "15" in notice and str(trial_policy.MAX_TRIALS_PER_DAY) in notice
+        assert notice in wizard_data["template_metadata"]["migration_notes"]
+
+    def test_a_valid_count_brings_no_notice(self):
+        from zebtrack.ui.wizard.discovery_step import DiscoveryStep
+
+        wizard_data: dict = {}
+        step = DiscoveryStep(self.root, wizard_data)
+        step.build_ui()
+        step._apply_template_data({"schema_version": 6, **_LIVE_DESIGN, "trials_per_day": 10}, "l")
+
+        assert wizard_data["trials_per_day"] == 10
+        assert step._template_notices == []
+        assert "migration_notes" not in wizard_data["template_metadata"]
+
+    def test_the_load_message_shows_the_notice(self, tmp_path):
+        from unittest.mock import patch
+
+        from zebtrack.ui.wizard.discovery_step import DiscoveryStep
+
+        step = DiscoveryStep(self.root, {})
+        step.build_ui()
+        template = {"schema_version": 6, **_LIVE_DESIGN, "trials_per_day": 15}
+        with (
+            patch(
+                "zebtrack.ui.wizard.discovery_step.filedialog.askopenfilename",
+                return_value=str(tmp_path / "t.json"),
+            ),
+            patch.object(step.template_manager, "load_template_from_path", return_value=template),
+            patch("zebtrack.ui.wizard.discovery_step.messagebox.showinfo") as info,
+        ):
+            step._load_template()
+
+        assert "15" in info.call_args.args[1]

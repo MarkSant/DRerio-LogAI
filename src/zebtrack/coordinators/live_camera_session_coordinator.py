@@ -31,6 +31,7 @@ from zebtrack.coordinators.base_coordinator import (
     CoordinatorValidationError,
 )
 from zebtrack.core.services import live_trial, trial_policy
+from zebtrack.core.services.live_start_outcome import LiveStartOutcome, shown_or_silent
 from zebtrack.core.services.processing_interval_resolver import (
     resolve_processing_intervals,
     resolve_processing_offset,
@@ -85,6 +86,10 @@ class LiveCameraSessionCoordinatorError(CoordinatorError):
 # =============================================================================
 # MAIN COORDINATOR
 # =============================================================================
+
+
+class TrialFolderError(LiveCameraSessionCoordinatorError):
+    """A trial session's ``Tentativa_N/`` folder could not be resolved (TASK-089 S5)."""
 
 
 class LiveCameraSessionCoordinator(BaseCoordinator):
@@ -176,10 +181,10 @@ class LiveCameraSessionCoordinator(BaseCoordinator):
         # esperar o sinal), e compartilhar o slot faria o segundo apagar o
         # primeiro. Ver ``_external_trigger_allows_start``.
         self._pending_trigger_context: dict[str, Any] | None = None
-        # True when the LAST ``start_live_project_session`` returned False because
-        # every trial of the cell is recorded: the refusal already published its own
-        # error, so callers must not add "Failed to start" (``live_start_outcome``).
-        self.last_start_refused = False
+        # What the LAST ``start_live_project_session`` did (``live_start_outcome``):
+        # set on every return path, reset at the top of each call. Callers show
+        # their generic "Failed to start" only on FAILED_SILENT.
+        self.last_start_outcome: LiveStartOutcome | None = None
         # Id of the live session the Arduino's code 1 started. While that
         # session runs, its code 0 belongs HERE (end of protocol) — see
         # ``owns_arduino_events``. Reset by every other start; a stopped session
@@ -432,12 +437,18 @@ class LiveCameraSessionCoordinator(BaseCoordinator):
         metadata handed to the resolver, which reads it as explicit and appends
         ``Tentativa_N/``: ``<project>/Grupo_X/Dia_Y/Sujeito_Z/Tentativa_N/live_<ts>/``.
         ``None`` passes exactly the metadata it always passed.
+
+        A trial session NEVER falls back (regimes 3 and 4): a folder outside its
+        ``Tentativa_N/`` is counted by nothing while its entry claims the trial.
+        Anything short of the hierarchical folder raises :class:`TrialFolderError`.
         """
         if override is not None:
             return override, None
 
         project_path = getattr(self.project_manager, "project_path", None)
         if not project_path:
+            if trial is not None:
+                raise TrialFolderError("no project folder")
             return None, None
 
         # Hierarchical layout — requires all three fields so the resolver
@@ -465,7 +476,11 @@ class LiveCameraSessionCoordinator(BaseCoordinator):
                     experiment_id=experiment_id,
                     error=str(exc),
                 )
+                if trial is not None:
+                    raise TrialFolderError(str(exc)) from exc
 
+        if trial is not None:
+            raise TrialFolderError("incomplete session metadata")
         return Path(project_path) / "live_analysis_sessions", None
 
     def _on_resume_cancelled(
@@ -2165,6 +2180,13 @@ class LiveCameraSessionCoordinator(BaseCoordinator):
 
         if decision is ExternalTriggerDecision.PROCEED:
             return True
+        # Rejected: the error below is this call's own message. Armed: the notice.
+        self.last_start_outcome = shown_or_silent(
+            LiveStartOutcome.FAILED_SHOWN
+            if decision is not ExternalTriggerDecision.ARM_AND_WAIT
+            else LiveStartOutcome.ARMED_TRIGGER,
+            self.event_bus,
+        )
 
         if decision in (
             ExternalTriggerDecision.REJECT_NO_ARDUINO,
@@ -2244,10 +2266,6 @@ class LiveCameraSessionCoordinator(BaseCoordinator):
                 )
             )
         return False
-
-    def has_pending_external_trigger(self) -> bool:
-        """True quando uma sessão está armada aguardando o sinal do Arduino."""
-        return self._pending_trigger_context is not None
 
     def mark_manual_window_event(self) -> bool:
         """The "Mark start/stop" button: a manual event for the live analysis window.
@@ -2358,15 +2376,48 @@ class LiveCameraSessionCoordinator(BaseCoordinator):
         subject: str,
         explicit: int | None,
     ) -> live_trial.LiveTrialChoice:
-        """The trial this start records (``live_trial.resolve_live_trial``)."""
+        """The trial this start records (``live_trial.resolve_live_trial``).
+
+        The project folder is scanned only when the trial must be suggested: an
+        explicit trial (the block dialog, the Arduino's replay) never walks it.
+        """
         return live_trial.resolve_live_trial(
             project_data,
-            live_trial.completed_trials_for(self.project_manager, project_data),
+            lambda: live_trial.completed_trials_for(self.project_manager, project_data),
             day=day,
             group=group,
             subject=subject,
             explicit=explicit,
         )
+
+    def _show_start_error(self, title: str, message: str) -> LiveStartOutcome:
+        """Publish a start's own error; the outcome says whether it reached the user."""
+        if self.event_bus is None:
+            return LiveStartOutcome.FAILED_SILENT
+        self.event_bus.publish(
+            Event(
+                type=UIEvents.UI_SHOW_ERROR,
+                data=payloads.MessagePayload(title=title, message=message),
+                source="LiveCameraSessionCoordinator.start_live_project_session",
+            )
+        )
+        return LiveStartOutcome.FAILED_SHOWN
+
+    def _warn_if_trials_declaration_corrupt(self, project_data: dict[str, Any] | None) -> None:
+        """Warn when ``trials_per_day`` is unreadable while trial folders exist (S5)."""
+        if not live_trial.trials_declaration_lost(self.project_manager, project_data):
+            return
+        if self.event_bus is not None:
+            self.event_bus.publish(
+                Event(
+                    type=UIEvents.SHOW_WARNING,
+                    data=payloads.MessagePayload(
+                        title=_("Trials are off for this recording"),
+                        message=live_trial.trials_declaration_corrupt_message(),
+                    ),
+                    source="LiveCameraSessionCoordinator.start_live_project_session",
+                )
+            )
 
     @staticmethod
     def _replay_trial_kwargs(context: dict[str, Any]) -> dict[str, Any]:
@@ -2378,20 +2429,39 @@ class LiveCameraSessionCoordinator(BaseCoordinator):
         trial = live_trial.session_trial(context)
         return {} if trial is None else {"trial": trial}
 
-    def _publish_trial_cell_complete(self, day: int, group: str, subject: str) -> None:
-        """Tell the user why a start without a trial was refused (every trial recorded)."""
+    def _publish_trial_refusal(
+        self,
+        choice: live_trial.LiveTrialChoice,
+        project_data: dict[str, Any] | None,
+        *,
+        day: int,
+        group: str,
+        subject: str,
+        explicit: int | None,
+    ) -> LiveStartOutcome:
+        """Tell the user why the start was refused; REFUSED_SHOWN when it reached them."""
+        refusal = choice.refusal
+        assert refusal is not None
         if self.event_bus is None:
-            return
+            return LiveStartOutcome.FAILED_SILENT
         self.event_bus.publish(
             Event(
                 type=UIEvents.UI_SHOW_ERROR,
                 data=payloads.MessagePayload(
-                    title=_("Every trial is recorded"),
-                    message=live_trial.cell_complete_message(day, group, subject),
+                    title=live_trial.refusal_title(refusal),
+                    message=live_trial.refusal_message(
+                        refusal,
+                        day=day,
+                        group=group,
+                        subject=subject,
+                        explicit=explicit,
+                        trials_per_day=trial_policy.trials_per_day(project_data),
+                    ),
                 ),
                 source="LiveCameraSessionCoordinator.start_live_project_session",
             )
         )
+        return LiveStartOutcome.REFUSED_SHOWN
 
     def start_live_project_session(
         self,
@@ -2433,13 +2503,12 @@ class LiveCameraSessionCoordinator(BaseCoordinator):
 
         Returns:
             True if session started successfully, False otherwise.
-            **False does NOT always mean failure**: it also covers the two
-            legitimate deferrals (waiting for zone confirmation, waiting for the
-            external trigger) and the refusal of a complete trial cell, whose error
-            is already shown (``last_start_refused``). Callers that show an error on
-            False must ask ``live_start_outcome.live_start_was_explained`` first.
+            **False does NOT always mean failure**: ``last_start_outcome`` says what
+            this call did (``live_start_outcome.LiveStartOutcome``), set on every
+            return path. Callers show their generic error only when
+            ``live_start_outcome.caller_must_report`` (FAILED_SILENT).
         """
-        self.last_start_refused = False
+        self.last_start_outcome = LiveStartOutcome.FAILED_SILENT
         # Validate project type
         if self.project_manager.get_project_type() != "live":
             log.error(
@@ -2452,12 +2521,21 @@ class LiveCameraSessionCoordinator(BaseCoordinator):
 
         # Trial (TASK-089): resolved ONCE, here, before any deferral, so the zone
         # and trigger replays record the trial the user started.
+        explicit_trial = trial
         choice = self._resolve_live_trial(project_data, day, group, subject, trial)
-        if choice.cell_complete:
-            self._publish_trial_cell_complete(day, group, subject)
-            self.last_start_refused = True
+        if choice.refusal is not None:
+            self.last_start_outcome = self._publish_trial_refusal(
+                choice,
+                project_data,
+                day=day,
+                group=group,
+                subject=subject,
+                explicit=explicit_trial,
+            )
             return False
         trial = choice.trial
+        if trial is None:
+            self._warn_if_trials_declaration_corrupt(project_data)
 
         saved_camera_index = project_data.get("camera_index", 0)
         saved_camera_name = project_data.get("camera_friendly_name", "") or ""
@@ -2482,20 +2560,14 @@ class LiveCameraSessionCoordinator(BaseCoordinator):
                     saved_index=saved_camera_index,
                     saved_name=saved_camera_name,
                 )
-                self.event_bus.publish(  # type: ignore[union-attr]
-                    Event(
-                        type=UIEvents.UI_SHOW_ERROR,
-                        data=payloads.MessagePayload(
-                            title=_("Camera not found"),
-                            message=_(
-                                "The camera saved in the project ('{name}') was not "
-                                "detected.\n\n"
-                                "Connect the right device or use 'Change camera' in "
-                                "the recording dialog to pick another one."
-                            ).format(name=saved_camera_name),
-                        ),
-                        source="LiveCameraSessionCoordinator.start_live_project_session",
-                    )
+                self.last_start_outcome = self._show_start_error(
+                    _("Camera not found"),
+                    _(
+                        "The camera saved in the project ('{name}') was not "
+                        "detected.\n\n"
+                        "Connect the right device or use 'Change camera' in "
+                        "the recording dialog to pick another one."
+                    ).format(name=saved_camera_name),
                 )
                 return False
 
@@ -2577,8 +2649,15 @@ class LiveCameraSessionCoordinator(BaseCoordinator):
                         "live_camera_session_coordinator.live_project_session.calibrating",
                         experiment_id=experiment_id,
                     )
+                    # The calibration flow is on screen; it defers when it ends.
+                    self.last_start_outcome = shown_or_silent(
+                        LiveStartOutcome.DEFERRED_ZONES, self.event_bus
+                    )
                 elif self.live_calibration_coordinator.pending_zone_confirmation:
                     _defer_project_session()
+                    self.last_start_outcome = shown_or_silent(
+                        LiveStartOutcome.DEFERRED_ZONES, self.event_bus
+                    )
                 else:
                     log.info("live_camera_session_coordinator.live_project_session.zones_not_ready")
                 return False
@@ -2600,6 +2679,30 @@ class LiveCameraSessionCoordinator(BaseCoordinator):
         if not external_trigger_armed and not self._external_trigger_allows_start(
             project_data, trigger_ctx
         ):
+            # ``_external_trigger_allows_start`` set the outcome (armed or rejected).
+            return False
+
+        # The session folder, BEFORE any state changes: a trial session whose
+        # ``Tentativa_N/`` folder cannot be prepared records nothing (TASK-089 S5).
+        try:
+            resolved_base, session_folder = self._resolve_session_paths(
+                experiment_id=experiment_id,
+                group=group,
+                day=f"Dia_{day}",
+                subject=subject,
+                trial=trial,
+            )
+        except TrialFolderError as exc:
+            assert trial is not None
+            log.error(
+                "live_camera_session_coordinator.trial_folder_unavailable",
+                experiment_id=experiment_id,
+                error=str(exc),
+            )
+            self.last_start_outcome = self._show_start_error(
+                _("Recording not started"),
+                live_trial.trial_folder_unavailable_message(subject, trial, exc),
+            )
             return False
 
         # v2.3.1: Increment session count to track recordings for zone reuse dialog
@@ -2682,14 +2785,7 @@ class LiveCameraSessionCoordinator(BaseCoordinator):
         # Delegate to LiveCameraService (unified system).
         # Live project sessions always have full metadata, so the resolver
         # routes them into <project>/Grupo_X/Dia_Y/Sujeito_Z/live_{timestamp}/
-        # alongside the pre-recorded artifacts for the same subject.
-        resolved_base, session_folder = self._resolve_session_paths(
-            experiment_id=experiment_id,
-            group=group,
-            day=f"Dia_{day}",
-            subject=subject,
-            trial=trial,
-        )
+        # alongside the pre-recorded artifacts for the same subject (resolved above).
         success = self.live_camera_service.start_session(
             camera_index=camera_index,
             duration_s=duration_s,
@@ -2720,6 +2816,21 @@ class LiveCameraSessionCoordinator(BaseCoordinator):
             )
 
         if success:
+            self.last_start_outcome = LiveStartOutcome.STARTED
+            # A trial being recorded counts as done for the next suggestion until its
+            # trajectory reaches the disk (TASK-089 S5).
+            live_trial.note_trial_started(
+                self.project_manager,
+                day=day,
+                group=group,
+                subject=subject,
+                trial=trial,
+                session_folder=(
+                    Path(resolved_base) / session_folder
+                    if resolved_base is not None and session_folder
+                    else None
+                ),
+            )
             # Card "Processando" ao vivo: 1 aquário em sessão.
             self._publish_active_processing_count(1)
             # Polygon-source has been consumed for this session — reset so the next
@@ -2732,7 +2843,13 @@ class LiveCameraSessionCoordinator(BaseCoordinator):
                 day=f"Dia_{day}",
                 subject=subject,
             )
-            running_step = _("Live analysis in progress.")
+            # The trial being recorded is in the status line before the data is at
+            # stake (TASK-089 S5): a suggested trial was never typed by the user.
+            running_step = (
+                _("Live analysis in progress.")
+                if trial is None
+                else live_trial.recording_trial_status(trial)
+            )
             self._publish_live_task_status(
                 experiment_id=experiment_id,
                 step=running_step,

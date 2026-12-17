@@ -725,11 +725,18 @@ class DialogManager:
         # A trial row of the overview (TASK-089) records THAT trial; any other row
         # lets the coordinator suggest the next one, and sends no ``trial=`` at all.
         trial = live_trial.session_trial(scope)
+        # A recorded trial (a trial row, or a video under it, which only DEFAULTS to
+        # its trial) is never recorded again silently: "No" starts nothing (S5).
+        question = live_trial.replace_confirmation(
+            pm, pm.project_data, day=day_number, group=group, subject=subject, trial=trial
+        )
+        if question is not None and not self.ask_yes_no(_("Redo trial"), question):
+            return
         trial_kwargs: dict[str, Any] = {} if trial is None else {"trial": trial}
         success = hardware_vm.start_live_project_session(
             day=day_number, group=str(group), subject=str(subject), **trial_kwargs
         )
-        # ``is not True``: only a real "already explained" answer silences the error.
+        # Only a start that told the user nothing gets the generic error.
         if not success and hardware_vm.live_start_was_explained() is not True:
             self.show_error(
                 _("Recording Error"),

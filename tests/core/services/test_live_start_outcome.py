@@ -1,4 +1,4 @@
-"""``live_start_outcome``: which ``False`` live starts the user already sees explained."""
+"""``live_start_outcome``: a False live start is explained only by its own call (S5)."""
 
 from __future__ import annotations
 
@@ -7,38 +7,71 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from zebtrack.core.services.live_start_outcome import live_start_was_explained
+from zebtrack.core.services.live_start_outcome import (
+    LiveStartOutcome,
+    caller_must_report,
+    live_start_was_explained,
+    shown_or_silent,
+)
+
+EXPLAINED = (
+    LiveStartOutcome.DEFERRED_ZONES,
+    LiveStartOutcome.ARMED_TRIGGER,
+    LiveStartOutcome.REFUSED_SHOWN,
+    LiveStartOutcome.FAILED_SHOWN,
+    LiveStartOutcome.CANCELLED,
+    LiveStartOutcome.STARTED,
+)
 
 
-def _coordinator(*, zones: bool = False, trigger: bool = False, refused: bool = False):
-    return SimpleNamespace(
-        live_calibration_coordinator=SimpleNamespace(pending_zone_confirmation=zones),
-        has_pending_external_trigger=lambda: trigger,
-        last_start_refused=refused,
+@pytest.mark.parametrize("outcome", EXPLAINED)
+def test_an_outcome_the_call_showed_is_explained(outcome: LiveStartOutcome) -> None:
+    coordinator = SimpleNamespace(last_start_outcome=outcome)
+    assert live_start_was_explained(coordinator) is True
+    assert caller_must_report(coordinator) is False
+
+
+def test_a_silent_failure_must_be_reported() -> None:
+    coordinator = SimpleNamespace(last_start_outcome=LiveStartOutcome.FAILED_SILENT)
+    assert caller_must_report(coordinator) is True
+    assert live_start_was_explained(coordinator) is False
+
+
+def test_the_coordinators_current_state_is_not_an_explanation() -> None:
+    # Round 1, item 4: a deferral left over from an EARLIER start (zones still
+    # pending, a trigger still armed) must not hide this call's silent failure.
+    coordinator = SimpleNamespace(
+        last_start_outcome=LiveStartOutcome.FAILED_SILENT,
+        live_calibration_coordinator=SimpleNamespace(pending_zone_confirmation=True),
+        has_pending_external_trigger=lambda: True,
+        last_start_refused=True,
     )
-
-
-def test_a_genuine_failure_is_not_explained():
-    assert live_start_was_explained(_coordinator()) is False
+    assert caller_must_report(coordinator) is True
 
 
 @pytest.mark.parametrize(
-    "state",
-    [{"zones": True}, {"trigger": True}, {"refused": True}],
-    ids=["waiting_for_zones", "armed_for_trigger", "complete_trial_cell"],
+    "coordinator",
+    [None, SimpleNamespace(), MagicMock(), SimpleNamespace(last_start_outcome="refused_shown")],
+    ids=["none", "no_attribute", "mock", "plain_string"],
 )
-def test_each_deferral_or_refusal_is_explained(state):
-    assert live_start_was_explained(_coordinator(**state)) is True
+def test_anything_but_an_outcome_is_reported(coordinator: object) -> None:
+    assert caller_must_report(coordinator) is True
 
 
-def test_no_coordinator_is_not_explained():
-    assert live_start_was_explained(None) is False
+@pytest.mark.parametrize(
+    "outcome",
+    [
+        LiveStartOutcome.DEFERRED_ZONES,
+        LiveStartOutcome.ARMED_TRIGGER,
+        LiveStartOutcome.REFUSED_SHOWN,
+        LiveStartOutcome.FAILED_SHOWN,
+    ],
+)
+def test_without_an_event_bus_nothing_was_shown(outcome: LiveStartOutcome) -> None:
+    assert shown_or_silent(outcome, None) is LiveStartOutcome.FAILED_SILENT
+    assert shown_or_silent(outcome, object()) is outcome
 
 
-def test_a_coordinator_without_the_probes_is_not_explained():
-    assert live_start_was_explained(SimpleNamespace()) is False
-
-
-def test_a_mock_coordinator_never_swallows_an_error():
-    """Truthy mocks are not ``True``: a mock must not pass as "already explained"."""
-    assert live_start_was_explained(MagicMock()) is False
+@pytest.mark.parametrize("outcome", [LiveStartOutcome.STARTED, LiveStartOutcome.CANCELLED])
+def test_started_and_cancelled_need_no_bus(outcome: LiveStartOutcome) -> None:
+    assert shown_or_silent(outcome, None) is outcome

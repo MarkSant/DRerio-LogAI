@@ -141,16 +141,59 @@ class StartRecordingDialog(simpledialog.Dialog):
         """The trial dropdown, only when the project declares trials (TASK-089).
 
         "Next missing trial" lets the coordinator suggest it; a number records that
-        trial (again, if it is already recorded).
+        trial. A trial already recorded for the selected animal reads
+        "2 (recorded — replaces)", and choosing it asks before replacing it
+        (:meth:`validate`). The marks follow the day/group/subject selection.
         """
         planned = trial_policy.trials_per_day(self.pm.project_data)
         if planned is None:
             return
         automatic = self._automatic_trial_label()
         self.trial_var = StringVar(value=automatic)
+        self._trials_planned = planned
+        # One folder scan per dialog: the marks only re-filter it per animal.
+        self._trial_scan = live_trial.completed_trials_for(self.pm, self.pm.project_data)
         Label(master, text=_("Trial:")).grid(row=row, column=0, sticky="w", padx=5, pady=5)
-        options = [automatic, *(str(trial) for trial in range(1, planned + 1))]
-        OptionMenu(master, self.trial_var, *options).grid(row=row, column=1, sticky="ew", padx=5)
+        self._trial_menu = OptionMenu(master, self.trial_var, automatic)
+        self._trial_menu.grid(row=row, column=1, sticky="ew", padx=5)
+        self._refresh_trial_options()
+        for var in (self.day_var, self.group_var, self.subject_var):
+            var.trace_add("write", lambda *_args: self._refresh_trial_options())
+
+    def _trial_options(self) -> dict[str, int]:
+        """Label -> trial for the selected animal, recorded trials marked."""
+        planned = getattr(self, "_trials_planned", None)
+        if not planned:
+            return {}
+        scan = getattr(self, "_trial_scan", None) or live_trial.TrialScan(frozenset())
+        options: dict[str, int] = {}
+        for trial in range(1, planned + 1):
+            recorded = live_trial.trial_recorded_state(
+                scan,
+                day=self.day_var.get(),
+                group=self.group_var.get(),
+                subject=self.subject_var.get(),
+                trial=trial,
+            )
+            options[live_trial.recorded_trials_label(trial, recorded is True)] = trial
+        return options
+
+    def _refresh_trial_options(self) -> None:
+        """Rebuild the trial list for the selected animal, keeping the chosen trial."""
+        if self.trial_var is None:
+            return
+        previous = self.chosen_trial()
+        automatic = self._automatic_trial_label()
+        self._trial_labels = self._trial_options()
+        menu = self._trial_menu["menu"]
+        menu.delete(0, "end")
+        for label in (automatic, *self._trial_labels):
+            menu.add_command(label=label, command=lambda value=label: self.trial_var.set(value))
+        selected = next(
+            (label for label, trial in self._trial_labels.items() if trial == previous),
+            automatic,
+        )
+        self.trial_var.set(selected)
 
     def chosen_trial(self) -> int | None:
         """The trial picked in the dropdown; ``None`` = automatic or no trials."""
@@ -159,6 +202,9 @@ class StartRecordingDialog(simpledialog.Dialog):
         picked = self.trial_var.get()
         if picked == self._automatic_trial_label():
             return None
+        labels = getattr(self, "_trial_labels", None) or {}
+        if picked in labels:
+            return labels[picked]
         return trial_policy.parse_trial(picked)
 
     def _format_current_camera(self) -> str:
@@ -286,6 +332,19 @@ class StartRecordingDialog(simpledialog.Dialog):
         """
         if not all([self.day_var.get(), self.group_var.get(), self.subject_var.get()]):
             messagebox.showerror(_("Error"), _("All fields are required."))
+            return False
+        # A trial that is already recorded is never recorded again silently: the
+        # same question as "Redo trial…"; "No" keeps the dialog open and starts
+        # nothing. The zone and trigger replays of this start do not ask again.
+        question = live_trial.replace_confirmation(
+            self.pm,
+            self.pm.project_data,
+            day=self.day_var.get(),
+            group=self.group_var.get(),
+            subject=self.subject_var.get(),
+            trial=self.chosen_trial(),
+        )
+        if question is not None and not messagebox.askyesno(_("Redo trial"), question, parent=self):
             return False
         return True
 

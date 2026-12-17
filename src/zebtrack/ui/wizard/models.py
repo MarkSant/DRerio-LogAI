@@ -14,6 +14,7 @@ from typing import Annotated, Any, Literal
 import structlog
 from pydantic import BaseModel, BeforeValidator, Field, field_validator, model_validator
 
+from zebtrack.core.services import trial_policy
 from zebtrack.core.services.experiment_profile import (
     ANIMAL_MODEL_KEY,
     PROTOCOL_KEY,
@@ -253,9 +254,9 @@ class LiveConfigData(BaseModel):
         return v
 
 
-#: Highest number of trials per subject per day the wizard offers (TASK-089). The
-#: lab's protocols stay well under it; folders are unpadded ``Tentativa_N``.
-MAX_TRIALS_PER_DAY = 10
+#: Highest number of trials per subject per day the wizard offers (TASK-089); the
+#: one bound lives in ``trial_policy``.
+MAX_TRIALS_PER_DAY = trial_policy.MAX_TRIALS_PER_DAY
 
 
 class ExperimentalDesignData(BaseModel):

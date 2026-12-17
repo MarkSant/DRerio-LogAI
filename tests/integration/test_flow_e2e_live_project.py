@@ -58,7 +58,7 @@ from zebtrack.coordinators.recording_session_coordinator import RecordingSession
 from zebtrack.core.project.project_manager import ProjectManager
 from zebtrack.core.project.project_workflow_service import ProjectWorkflowService
 from zebtrack.core.services import trial_policy
-from zebtrack.core.services.live_start_outcome import live_start_was_explained
+from zebtrack.core.services.live_start_outcome import LiveStartOutcome, live_start_was_explained
 from zebtrack.ui.dialogs.block_detail_dialog import BlockDetailDialog
 from zebtrack.ui.event_bus_v2 import Event, UIEvents
 
@@ -336,7 +336,8 @@ def trial_sessions(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
 
         def _armed_then_fired() -> bool:
             assert _grid_start() is False
-            assert coordinator.has_pending_external_trigger()
+            assert coordinator._pending_trigger_context is not None
+            assert coordinator.last_start_outcome is LiveStartOutcome.ARMED_TRIGGER
             observed["armed_context"] = dict(coordinator._pending_trigger_context or {})
             coordinator.on_arduino_event(1)
             return coordinator.is_live_session_active()

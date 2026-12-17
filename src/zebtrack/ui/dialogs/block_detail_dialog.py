@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 import structlog
 
-from zebtrack.core.services import trial_policy, trial_view
+from zebtrack.core.services import live_trial, trial_policy, trial_view
 from zebtrack.core.services.experiment_notes import (
     NOTE_COLUMNS,
     NOTES_KEY,
@@ -126,14 +126,13 @@ class BlockDetailDialog(Toplevel):
             if hasattr(project_manager, "get_completed_sessions")
             else set()
         )
-        # (day, group, subject, trial) with a recorded session: only in a project that
+        # (day, group, subject, trial) with a recorded session, plus the trials started
+        # in this run whose trajectory is not on disk yet: only in a project that
         # declares trials. ``completed_sessions`` already requires EVERY trial of a cell.
-        self.completed_trials = (
-            set(project_manager.get_completed_trials())
-            if trial_policy.trials_enabled(project_data)
-            and hasattr(project_manager, "get_completed_trials")
-            else set()
-        )
+        # The SAME scan the coordinator suggests from (``live_trial``): an unreadable
+        # folder makes ``trial_scan.readable`` False and the dialog guesses no trial.
+        self.trial_scan = live_trial.completed_trials_for(project_manager, project_data)
+        self.completed_trials = set(self.trial_scan.done)
 
         # Cache project polygon status for the header indicator + per-subject
         # "reused" badge. Read once at dialog init so per-row rendering doesn't
@@ -566,14 +565,23 @@ class BlockDetailDialog(Toplevel):
 
     def _subject_trials_done(self, subject: str) -> set[int]:
         """The trials of ``subject`` that have a recorded session in this block."""
-        return {
-            trial
-            for day, group, who, trial in getattr(self, "completed_trials", ())
-            if day == self.day_num and group == self.group_name and who == subject
-        }
+        return live_trial.done_trials_of_cell(
+            getattr(self, "completed_trials", ()),
+            day=self.day_num,
+            group=self.group_name,
+            subject=subject,
+        )
 
     def _next_trial_for(self, subject: str) -> int | None:
-        """The trial to record next for ``subject``; ``None`` without trials or all done."""
+        """The trial to record next for ``subject``; ``None`` without trials or all done.
+
+        Also ``None`` when the project folder could not be read: the start then sends
+        no trial, and the coordinator refuses with its own message instead of this
+        dialog guessing "Trial 1" over a recording it could not see (TASK-089 S5).
+        """
+        scan = getattr(self, "trial_scan", None)
+        if isinstance(scan, live_trial.TrialScan) and not scan.readable:
+            return None
         return trial_policy.next_trial(self._subject_trials_done(subject), self._trials_per_day())
 
     def _get_polygon_source_for_subject(self, subject: str) -> str | None:
@@ -1385,11 +1393,11 @@ class BlockDetailDialog(Toplevel):
 
             if not success:
                 # ``start_live_project_session`` returns False for a genuine failure
-                # AND for three outcomes the user already sees explained: waiting for
+                # AND for outcomes the call already explained itself: waiting for
                 # zone confirmation (the LIVE_RECORDING_PENDING banner), armed for the
-                # external trigger (the "waiting for external signal" notice), and a
-                # complete trial cell refused (its own error). A popup on top of any
-                # of those would be a lie; the one rule is ``live_start_outcome``.
+                # external trigger, a refused trial, a failure it showed. The call's
+                # own ``last_start_outcome`` says which (``live_start_outcome``); only
+                # FAILED_SILENT gets this popup.
                 if live_start_was_explained(self.session_coordinator):
                     log.info(
                         "block_detail.start_session.deferred_for_zones",

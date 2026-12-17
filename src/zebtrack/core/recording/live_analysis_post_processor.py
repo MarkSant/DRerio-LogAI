@@ -24,6 +24,7 @@ from zebtrack.core.services.experiment_profile import resolve_experiment_profile
 from zebtrack.core.services.live_calibration_scale import resolve_live_pixel_per_cm
 from zebtrack.core.services.live_trial import session_trial
 from zebtrack.core.services.roi_rule_resolver import resolve_roi_rule
+from zebtrack.core.services.trial_policy import TRIAL_COLUMN
 from zebtrack.i18n import _
 
 if TYPE_CHECKING:
@@ -774,6 +775,11 @@ class LiveAnalysisPostProcessorMixin:
                     for key in ["group", "day", "subject_id"]:
                         if key in self._analysis_params:
                             metadata[key] = self._analysis_params[key]
+                    # The session's trial, as the pre-recorded report stamps it
+                    # (TASK-089 S5); without trials the metadata is unchanged.
+                    trial = session_trial(self._analysis_params)
+                    if trial is not None:
+                        metadata[TRIAL_COLUMN] = trial
 
                 # Analysis window (ADR-011): the OFFLINE window, recomputed from
                 # what was recorded, governs the metrics; the online one written

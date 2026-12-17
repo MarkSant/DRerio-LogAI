@@ -1499,6 +1499,35 @@ class TestPostAnalysisFlow:
 
         assert host.root.after.call_args.args[2:] == (output_dir, False, None, "error")
 
+    @pytest.mark.parametrize("trial", [2, None])
+    def test_the_session_report_carries_the_trial(self, tmp_path, monkeypatch, trial):
+        """Round 1, item 7: the per-session report stamps TRIAL_COLUMN, as the
+        pre-recorded report does; a session without a trial adds no key."""
+        from unittest.mock import patch
+
+        from zebtrack.core.services import live_trial
+        from zebtrack.core.services.trial_policy import TRIAL_COLUMN
+
+        params: dict = {"group": "Controle", "day": 1, "subject_id": "S07"}
+        live_trial.stamp_session_trial(params, trial)
+        host, output_dir = self._host(tmp_path, monkeypatch, analysis_params=params)
+        _write_trajectory(output_dir)
+        service = _analysis_service_double()
+        host._build_post_analysis_service = lambda: service  # type: ignore[method-assign]
+
+        with (
+            patch("zebtrack.analysis.reporters.ExcelReporter"),
+            patch("zebtrack.analysis.reporters.WordReporter"),
+            patch("zebtrack.analysis.reporters.ReporterContext"),
+        ):
+            host._on_session_complete(output_dir)
+
+        metadata = service.run_full_analysis_as_dto.call_args.kwargs["metadata"]
+        if trial is None:
+            assert TRIAL_COLUMN not in metadata
+        else:
+            assert metadata[TRIAL_COLUMN] == trial
+
     def test_session_overrides_reach_the_analysis(self, tmp_path, monkeypatch):
         from unittest.mock import patch
 

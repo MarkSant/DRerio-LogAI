@@ -513,9 +513,10 @@ class HardwareStatusViewModel:
     def live_start_was_explained(self) -> bool:
         """True when the last ``False`` live start already told the user why.
 
-        Waiting for zones, armed for the external trigger, or a complete trial
-        cell refused: callers must not add a generic "Failed to start" on top
-        (``live_start_outcome``).
+        The coordinator's per-call ``last_start_outcome`` (``live_start_outcome``):
+        anything but FAILED_SILENT published its own message (pending zones, armed
+        trigger, a refused trial, a failure it showed), and callers must not add a
+        generic "Failed to start" on top.
         """
         from zebtrack.core.services.live_start_outcome import live_start_was_explained
 

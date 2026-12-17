@@ -759,13 +759,30 @@ class DiscoveryStep(WizardStep):
 
         self._apply_template_data(template, template_path)
 
-        messagebox.showinfo(
-            _("Template Loaded"),
-            _("Settings loaded. Review each step before continuing."),
-            parent=self,
-        )
+        message = _("Settings loaded. Review each step before continuing.")
+        if self._template_notices:
+            message = "\n\n".join([message, *self._template_notices])
+        messagebox.showinfo(_("Template Loaded"), message, parent=self)
+
+    @staticmethod
+    def _template_trials(template: dict) -> tuple[int | None, str | None]:
+        """The trials per day a template brings, and the notice when it was changed."""
+        if trial_policy.trials_per_day_is_corrupt(template):
+            return None, _(
+                "The template's 'trials per day' is unreadable: this project starts "
+                "without trials. Set it in the experimental design step if needed."
+            )
+        declared = trial_policy.declared_trials_per_day(template)
+        if declared is not None and declared > trial_policy.MAX_TRIALS_PER_DAY:
+            return trial_policy.MAX_TRIALS_PER_DAY, _(
+                "The template asks for {count} trials per day, above the maximum of "
+                "{max}: set to {max}. Review it in the experimental design step."
+            ).format(count=declared, max=trial_policy.MAX_TRIALS_PER_DAY)
+        return trial_policy.trials_per_day(template), None
 
     def _apply_template_data(self, template: dict, template_path: Path | str):
+        # What this template load changed on its own, shown by ``_load_template``.
+        self._template_notices: list[str] = []
         # Older schemas are upgraded first (v3 → v4 turns the legacy external
         # trigger into an analysis window); the notes reach the confirmation step.
         template, migration_notes = migrate_template(template)
@@ -838,8 +855,13 @@ class DiscoveryStep(WizardStep):
         # against the weight chosen there (#646).
         self.wizard_data[WIZARD_TEMPLATE_ROLES_KEY] = deepcopy(template.get(TEMPLATE_OVERRIDES_KEY))
         # Trials per day (v6, live): a template without them clears what an earlier
-        # template left, through the one writer (TASK-089).
-        trial_policy.set_trials_per_day(self.wizard_data, trial_policy.trials_per_day(template))
+        # template left, through the one writer (TASK-089). A corrupt value or one
+        # above the maximum is never dropped or clamped silently (S5).
+        trials_count, trials_notice = self._template_trials(template)
+        trial_policy.set_trials_per_day(self.wizard_data, trials_count)
+        if trials_notice:
+            metadata["migration_notes"] = [*(migration_notes or ()), trials_notice]
+            self._template_notices.append(trials_notice)
         # Report aggregation (v6): a template without one clears what an earlier template
         # left, so a project without trials never inherits another project's choices.
         stored_aggregation = template.get(AGGREGATION_KEY)

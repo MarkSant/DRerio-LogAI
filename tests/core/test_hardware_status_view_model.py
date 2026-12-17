@@ -867,13 +867,13 @@ def test_live_project_session_forwards_a_chosen_trial(view_model):
 
 
 def test_live_start_was_explained_asks_the_one_rule(view_model):
+    from zebtrack.core.services.live_start_outcome import LiveStartOutcome
+
     coordinator = view_model.live_camera_session_coordinator
-    coordinator.live_calibration_coordinator.pending_zone_confirmation = False
-    coordinator.has_pending_external_trigger.return_value = False
-    coordinator.last_start_refused = False
+    coordinator.last_start_outcome = LiveStartOutcome.FAILED_SILENT
     assert view_model.live_start_was_explained() is False
 
-    coordinator.last_start_refused = True
+    coordinator.last_start_outcome = LiveStartOutcome.REFUSED_SHOWN
     assert view_model.live_start_was_explained() is True
 
     view_model.live_camera_session_coordinator = None

@@ -1,43 +1,69 @@
-"""Was a ``False`` from ``start_live_project_session`` already explained to the user?
+"""What the LAST live start did, and whether it already told the user (TASK-089 S5).
 
-``LiveCameraSessionCoordinator.start_live_project_session`` returns ``False`` in four
-situations, and only one of them is a failure the caller must report:
+``LiveCameraSessionCoordinator.start_live_project_session`` (and the legacy
+``RecordingSessionCoordinator.start_recording``) return ``False`` for very different
+reasons. Each call sets its coordinator's ``last_start_outcome`` to one
+:class:`LiveStartOutcome`, on EVERY return path, after resetting it at the top:
 
-* a genuine failure (camera missing, wrong project type, ...) -> the caller shows it;
-* waiting for zone confirmation -> the zone tab already shows the pending banner;
-* armed, waiting for the external trigger -> the "waiting for external signal" notice
-  is already on screen;
-* refused because every trial of the cell is recorded (TASK-089) -> the coordinator
-  already published its own error, which names "Redo trial…".
+* ``STARTED`` -- recording;
+* ``DEFERRED_ZONES`` -- waiting for the zones; the call published the pending banner;
+* ``ARMED_TRIGGER`` -- armed for the external trigger; the call published the notice;
+* ``REFUSED_SHOWN`` -- refused before recording (a complete trial cell, unreadable
+  trials, an invalid trial); the call published its own error;
+* ``FAILED_SHOWN`` -- failed, and the call published its own error;
+* ``FAILED_SILENT`` -- failed, and NOTHING told the user why;
+* ``CANCELLED`` -- the user cancelled the recording dialog: nothing to report.
 
-A caller that showed its generic "Failed to start" after any of the last three would
-put a second, wrong popup on top of the right message. This module is the one rule
-every such caller asks; never re-derive the three probes at a call site.
+"Shown" means the call itself published the message. Without an event bus nothing
+can be shown, so those outcomes become ``FAILED_SILENT``.
 
-Every probe compares with ``is True``: a ``MagicMock`` coordinator (tests, legacy
-builds) answers a truthy mock for any attribute, which must never pass for "already
-explained" and swallow a real error.
+A caller that shows a generic "Failed to start" does so ONLY on ``FAILED_SILENT``
+(:func:`caller_must_report`). Asking the coordinator's CURRENT state instead
+(``pending_zone_confirmation``, an armed trigger) was wrong both ways: a deferral left
+over from an earlier start made a later genuine failure look explained, and an error
+the call published itself got a second popup on top.
 """
 
 from __future__ import annotations
 
+from enum import StrEnum
 from typing import Any
 
-__all__ = ["live_start_was_explained"]
+__all__ = ["LiveStartOutcome", "caller_must_report", "live_start_was_explained", "shown_or_silent"]
+
+
+class LiveStartOutcome(StrEnum):
+    """The outcome of one live start call."""
+
+    STARTED = "started"
+    DEFERRED_ZONES = "deferred_zones"
+    ARMED_TRIGGER = "armed_trigger"
+    REFUSED_SHOWN = "refused_shown"
+    FAILED_SHOWN = "failed_shown"
+    FAILED_SILENT = "failed_silent"
+    CANCELLED = "cancelled"
+
+
+def shown_or_silent(outcome: LiveStartOutcome, event_bus: object) -> LiveStartOutcome:
+    """``outcome`` when its message could be published, else ``FAILED_SILENT``."""
+    if outcome in (LiveStartOutcome.STARTED, LiveStartOutcome.CANCELLED) or event_bus is not None:
+        return outcome
+    return LiveStartOutcome.FAILED_SILENT
+
+
+def caller_must_report(coordinator: Any) -> bool:
+    """True when the last ``False`` start told the user nothing: show the generic error.
+
+    Anything that is not a :class:`LiveStartOutcome` (no coordinator, a test double, a
+    build without the attribute) counts as silent: an error is never swallowed on a
+    guess.
+    """
+    outcome = getattr(coordinator, "last_start_outcome", None)
+    if not isinstance(outcome, LiveStartOutcome):
+        return True
+    return outcome is LiveStartOutcome.FAILED_SILENT
 
 
 def live_start_was_explained(coordinator: Any) -> bool:
-    """True when the last ``False`` start already told the user why (never a failure).
-
-    Args:
-        coordinator: The ``LiveCameraSessionCoordinator`` that refused, or ``None``.
-    """
-    if coordinator is None:
-        return False
-    calibration = getattr(coordinator, "live_calibration_coordinator", None)
-    if getattr(calibration, "pending_zone_confirmation", False) is True:
-        return True
-    probe = getattr(coordinator, "has_pending_external_trigger", None)
-    if callable(probe) and probe() is True:
-        return True
-    return getattr(coordinator, "last_start_refused", False) is True
+    """The negation of :func:`caller_must_report` (kept for the callers' wording)."""
+    return not caller_must_report(coordinator)
