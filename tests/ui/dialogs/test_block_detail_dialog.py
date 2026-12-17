@@ -825,7 +825,7 @@ def _started(dialog) -> MagicMock:
     coordinator = MagicMock()
     coordinator.start_live_project_session.return_value = True
     coordinator.live_calibration_coordinator = SimpleNamespace(pending_zone_confirmation=False)
-    coordinator.has_pending_external_trigger.return_value = False
+    coordinator.last_start_outcome = LiveStartOutcome.STARTED
     cast(Any, dialog).session_coordinator = coordinator
     return coordinator
 
