@@ -2016,8 +2016,13 @@ def test_a_failing_version_check_is_said_and_never_stops_the_report(tmp_path, pa
     with patch(_VERSION_NOTE, side_effect=KeyError("barnes_status")):
         if path == "button":
             _ready_for_partial_report(dialog)
-            with patch("zebtrack.ui.dialogs.block_detail_dialog.messagebox.showwarning") as warn:
+            with (
+                patch("zebtrack.ui.dialogs.block_detail_dialog.messagebox.showwarning") as warn,
+                # Patched so a regression fails here instead of blocking on a real box.
+                patch("zebtrack.ui.dialogs.block_detail_dialog.messagebox.showerror") as error,
+            ):
                 dialog.generate_partial_report()
+            error.assert_not_called()
             dialog._notify_partial_report_success.assert_called_once()
         else:
             box, _warned = _run_mark_batch_complete(dialog)

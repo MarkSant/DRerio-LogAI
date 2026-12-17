@@ -9868,8 +9868,8 @@ _load_registry()"
         replace: "                    self._warn_replaced_videos(unified_df)"
       - id: warning-ignores-its-parent
         description: "o aviso de substituicao descarta a janela-mae recebida"
-        find: '        options = {} if parent is None else {"parent": parent}'
-        replace: "        options: dict[str, Any] = {}"
+        find: "        options = {} if parent is None else {\"parent\": parent}\n        messagebox.showwarning(\n            _(\"Trials recorded more than once\"),"
+        replace: "        options: dict[str, Any] = {}\n        messagebox.showwarning(\n            _(\"Trials recorded more than once\"),"
 
   # --- TASK-089 S2 ---
   wizard_trial_pattern_combination:
@@ -11459,6 +11459,55 @@ _load_registry()"
         description: "a versao das metricas exibida (Barnes Metrics Version) vira nivel de tentativa"
         find: "        \"Barnes Metrics Version\",\n"
         replace: ""
+  s6_partc_block_dialog:
+    source: src/zebtrack/ui/dialogs/block_detail_dialog.py
+    tests:
+      - tests/ui/dialogs/test_block_detail_dialog.py
+    mutations:
+      - id: version-popup-not-on-the-button
+        description: "o botao do relatorio parcial nao avisa de tentativas da versao 1"
+        find: "            self._show_barnes_version_warning(self._barnes_version_warning(unified_df))\n"
+        replace: ""
+      - id: version-popup-not-on-mark-batch
+        description: "marcar o lote como completo nao avisa de tentativas da versao 1"
+        find: "                    self._show_barnes_version_warning(barnes_warning, parent=master)\n"
+        replace: ""
+      - id: version-popup-loses-its-parent
+        description: "o aviso de versao ao marcar o lote perde a janela-mae"
+        find: "                    self._show_barnes_version_warning(barnes_warning, parent=master)\n"
+        replace: "                    self._show_barnes_version_warning(barnes_warning)\n"
+      - id: version-check-failure-raises
+        description: "uma falha na checagem de versao derruba o relatorio do bloco"
+        find: "            return _(\"Barnes Section Unavailable\"), barnes_unavailable_text(error)"
+        replace: "            raise"
+      - id: silent-version-check-warns
+        description: "um bloco sem tentativa da versao 1 ganha aviso de versao"
+        find: "        if note is None:\n            return None\n        return _(\"Barnes metrics of an older version\"), note"
+        replace: "        return _(\"Barnes metrics of an older version\"), note"
+      - id: unreadable-not-recorded
+        description: "um resumo ilegivel volta a sair so no log"
+        find: "        unified_df.attrs[UNREADABLE_SUMMARIES_ATTR] = unreadable\n"
+        replace: "        unified_df.attrs[UNREADABLE_SUMMARIES_ATTR] = []\n"
+      - id: unreadable-not-in-the-word
+        description: "o Word deixa de dizer que sessoes ilegiveis faltam"
+        find: "        if unreadable:\n            document.add_paragraph("
+        replace: "        if False:\n            document.add_paragraph("
+      - id: unreadable-popup-not-on-the-button
+        description: "o botao do relatorio parcial nao avisa de resumos ilegiveis"
+        find: "            self._warn_unreadable_summaries(unified_df)\n"
+        replace: ""
+      - id: unreadable-popup-loses-its-parent
+        description: "o aviso de resumo ilegivel ao marcar o lote perde a janela-mae"
+        find: "                    self._warn_unreadable_summaries(unified_df, parent=master)\n"
+        replace: "                    self._warn_unreadable_summaries(unified_df)\n"
+      - id: unreadable-label-without-trial
+        description: "o rotulo de uma sessao ilegivel perde a tentativa"
+        find: "                    if trial is None\n                    else _(\"{animal}, trial {trial} ({file})\")"
+        replace: "                    if True\n                    else _(\"{animal}, trial {trial} ({file})\")"
+      - id: per-animal-failure-raises
+        description: "uma falha na tabela de Barnes por animal derruba o relatorio do bloco"
+        find: "        except Exception as error:\n            log.error(\"block_detail.partial_report.barnes_failed\""
+        replace: "        except ZeroDivisionError as error:\n            log.error(\"block_detail.partial_report.barnes_failed\""
   # --- TASK-089 S5 ---
   s5_live_trial_rule:
     source: src/zebtrack/core/services/live_trial.py
