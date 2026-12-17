@@ -173,6 +173,7 @@ DISPLAY_COLUMN_MAPPING = {
     "barnes_first_hole_score": "Barnes First Hole Score",
     "barnes_first_error_latency_s": "Barnes First Error Latency (s)",
     "barnes_attempts_to_target": "Barnes Attempts to Target",
+    "barnes_visit_rule": "Barnes Visit Rule",
     # Metrics v1 (DRerio 8.1) names: an 8.1 summary in a unified or partial report
     # still gets its header, and ``barnes_aggregates`` reads it back by this name.
     "barnes_probe_first_hole_offset": "Barnes Probe First Hole Offset",

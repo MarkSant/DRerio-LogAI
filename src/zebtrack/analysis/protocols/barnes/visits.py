@@ -8,6 +8,13 @@ the first frame of the run. A processed frame without a detection counts as belo
 With ``visit_max_speed_cm_s`` set, a visit also needs one covered frame below that
 speed (a rat running over a hole is not poking it).
 
+What "covered" means is ``BarnesParams.visit_rule`` (TASK-089 S8): ``bbox_cover`` is the
+cover above; ``head_point`` (``head_point.py``) is the head point inside the hole disk
+on a frame where the subject is not shrunk into a hole. Everything after that — the
+debounce, the slowdown filter, :class:`HoleVisit` — is shared, so nothing downstream
+knows which rule ran. Both are OFFLINE only: the live analysis window never evaluates
+hole visits.
+
 Visits are detected over the WHOLE trajectory (the debounce needs the frames before
 START) and only then cut to the trial by :func:`visits_in_trial`. Every geometry is
 in the space of the ``ProtocolContext``; timestamps are the trajectory's event clock.
@@ -26,6 +33,7 @@ import pandas as pd
 import shapely
 
 from zebtrack.analysis.protocols.barnes.contract import BarnesParams
+from zebtrack.analysis.protocols.barnes.head_point import head_point_frames
 from zebtrack.analysis.protocols.barnes.layout import LayoutHole
 
 __all__ = [
@@ -307,9 +315,9 @@ def _sort_visits(visits: list[HoleVisit]) -> list[HoleVisit]:
 
 
 def _visits_of_hole(
-    samples: SubjectSamples, hole: LayoutHole, params: BarnesParams
+    samples: SubjectSamples, hole: LayoutHole, params: BarnesParams, covered: np.ndarray
 ) -> VisitDetection:
-    covered = _hole_cover(samples, hole) >= params.visit_min_cover
+    """Debounced visits of one hole from its per-sample ``covered`` flags (either rule)."""
     if not covered.any():
         return VisitDetection([], [])
     max_speed = params.visit_max_speed_cm_s
@@ -338,10 +346,27 @@ def _visits_of_hole(
 
 
 def detect_hole_visits(
-    samples: SubjectSamples, holes: Sequence[LayoutHole], params: BarnesParams
+    samples: SubjectSamples,
+    holes: Sequence[LayoutHole],
+    params: BarnesParams,
+    *,
+    area_span: tuple[float, float] | None = None,
 ) -> VisitDetection:
-    """Every visit to every hole over the whole recording (see :class:`VisitDetection`)."""
-    per_hole = [_visits_of_hole(samples, hole, params) for hole in holes]
+    """Every visit to every hole over the whole recording (see :class:`VisitDetection`).
+
+    Dispatches on ``params.visit_rule``. ``area_span`` (``(t0, trial_end)``) is where
+    ``head_point`` takes the subject's median size; ``bbox_cover`` ignores it.
+    """
+    if params.visit_rule == "head_point":
+        frames = head_point_frames(samples, params, area_span=area_span)
+        per_hole = [_visits_of_hole(samples, hole, params, frames.covers(hole)) for hole in holes]
+    else:
+        per_hole = [
+            _visits_of_hole(
+                samples, hole, params, _hole_cover(samples, hole) >= params.visit_min_cover
+            )
+            for hole in holes
+        ]
     return VisitDetection(
         visits=_sort_visits([visit for found in per_hole for visit in found.visits]),
         unmeasured=_sort_visits([visit for found in per_hole for visit in found.unmeasured]),

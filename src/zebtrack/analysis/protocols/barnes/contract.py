@@ -49,6 +49,7 @@ __all__ = [
     "STOP_REASON_BURROW_ENTRY",
     "TARGET_ROI",
     "VISIT_FIELDS",
+    "VISIT_RULES",
     "BarnesEllipse",
     "BarnesHole",
     "BarnesLayout",
@@ -62,6 +63,7 @@ __all__ = [
     "StartSource",
     "StrategySource",
     "TrialType",
+    "VisitRule",
     "barnes_tidy_columns",
     "circular_offset",
     "error_score",
@@ -118,6 +120,12 @@ _HOLE_NAME_RE = re.compile(r"^buraco_([+-])(\d{2})$")
 #: Range of ``BarnesParams.n_holes``.
 _MIN_HOLES: Final = 3
 _MAX_HOLES: Final = 99
+
+
+#: Rules that decide whether a frame pokes a hole (``BarnesParams.visit_rule``).
+#: Persistence tokens: never translated.
+VisitRule = Literal["bbox_cover", "head_point"]
+VISIT_RULES: Final[tuple[str, ...]] = ("bbox_cover", "head_point")
 
 
 class TrialType(StrEnum):
@@ -367,8 +375,22 @@ class BarnesParams(BaseModel):
     #: Consecutive uncovered frames that close a visit (back-dated).
     visit_exit_frames: int = Field(default=3, ge=1)
     #: Optional slowdown filter: a visit also needs the subject below this speed
-    #: (cm/s) on at least one covered frame. ``None`` disables it.
+    #: (cm/s) on at least one covered frame. ``None`` disables it. Both rules use it.
     visit_max_speed_cm_s: float | None = Field(default=None, gt=0.0)
+    #: How a frame "covers" a hole (TASK-089 S8, #651). ``bbox_cover``: the subject
+    #: bbox covers ``visit_min_cover`` of the hole disk (the body or the tail passing
+    #: beside a hole counts). ``head_point``: the head point (the bbox's front edge
+    #: along the heading) is inside the hole disk and the subject is not shrunk below
+    #: ``poke_min_area_fraction`` of its median size. Offline only: the live analysis
+    #: window never evaluates visits. The default stays ``bbox_cover`` until the
+    #: calibration against the lab's sheet says otherwise.
+    visit_rule: VisitRule = "bbox_cover"
+    #: ``head_point``: the heading is the centre's displacement over this window (s),
+    #: held through pauses.
+    heading_window_s: float = Field(default=0.5, gt=0.0, allow_inf_nan=False)
+    #: ``head_point``: a frame whose bbox area is below this fraction of the trial's
+    #: median area is an entry (the rat going down a hole), not a poke.
+    poke_min_area_fraction: float = Field(default=0.6, gt=0.0, le=1.0, allow_inf_nan=False)
 
     # -- burrow entry (four paws in): BurrowEntry trigger of preset v2 -------
     #: Fraction of the subject BBOX inside the target ROI.
@@ -740,6 +762,10 @@ METRICS_KEYS: Final[tuple[str, ...]] = (
     "first_error_latency_s",  # float | None (None when the first hole is the target,
     #                           or when its visit was already under way at START)
     "attempts_to_target",  # int | None: holes up to and incl. the 1st target hole
+    # TASK-089 S8: which rule decided the visits (BarnesParams.visit_rule token), so a
+    # validation run can tell the rules apart. Metrics, strategy and reports never
+    # depend on it.
+    "visit_rule",  # VisitRule token
 )
 
 #: Fields of each ``visit_sequence`` entry (also the ``barnes_visits`` sheet).
@@ -790,6 +816,7 @@ _SCALAR_TIDY_COLUMNS: tuple[tuple[str, str], ...] = (
     ("barnes_first_hole_score", "first_hole_score"),
     ("barnes_first_error_latency_s", "first_error_latency_s"),
     ("barnes_attempts_to_target", "attempts_to_target"),
+    ("barnes_visit_rule", "visit_rule"),
 )
 
 #: Tidy columns of metrics v1 (DRerio 8.1) and their v2 name. An 8.1 summary next

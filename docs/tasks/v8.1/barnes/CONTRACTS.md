@@ -187,10 +187,13 @@ its default with a warning; unknown keys are ignored.
 | `max_trial_s` | 240.0 | s, > 0 and finite (`inf`/`nan` fall back with a warning); the UI accepts ≤ 3600 | entry preset (window ceiling), metrics (censoring, trial span) |
 | `default_trial_type` | `training` | `training` / `probe` | metrics |
 | `probe_score_cap` | 10 | ≥ 1 | metrics (`error_score`, every trial since metrics v2) |
-| `visit_min_cover` | 0.3 | (0, 1], fraction of the hole DISK | metrics |
+| `visit_min_cover` | 0.3 | (0, 1], fraction of the hole DISK | metrics (`bbox_cover` only) |
 | `visit_enter_frames` | 2 | processed frames | metrics |
 | `visit_exit_frames` | 3 | processed frames | metrics |
-| `visit_max_speed_cm_s` | `None` | cm/s; `None` = filter off | metrics |
+| `visit_max_speed_cm_s` | `None` | cm/s; `None` = filter off | metrics (both visit rules) |
+| `visit_rule` | `bbox_cover` | `bbox_cover` / `head_point` (TASK-089 S8; not calibrated, no UI) | metrics |
+| `heading_window_s` | 0.5 | s, > 0 and finite | metrics (`head_point` only) |
+| `poke_min_area_fraction` | 0.6 | (0, 1], finite, of the trial's median bbox area | metrics (`head_point` only) |
 | `entry_min_cover` | 0.5 | (0, 1], fraction of the subject BBOX | entry |
 | `entry_max_visible_fraction` | 0.35 | (0, 1) | entry |
 | `entry_hold_s` | 0.5 | s | entry |
@@ -401,7 +404,26 @@ registration of `BARNES_SPEC` in `registry._builtin_specs()`.
   / area(hole ROI)`. A visit opens after `visit_enter_frames` consecutive frames with cover ≥
   `visit_min_cover` and closes after `visit_exit_frames` consecutive frames below it, both
   back-dated; a frame without a detection counts as below. With `visit_max_speed_cm_s` set, a
-  visit also needs one covered frame below that speed. A visit already open at t0 starts at t0
+  visit also needs one covered frame below that speed.
+  **Visit rule (`visit_rule`, TASK-089 S8, #651).** The above is `bbox_cover`, the default. With
+  `head_point` (`head_point.py`), a frame "covers" a hole when BOTH hold: the HEAD POINT is inside
+  the hole ROI (border included), and the bbox area is ≥ `poke_min_area_fraction` × the median
+  bbox area over `[t0, trial end]` (the whole recording when that span has no detection; a smaller
+  subject is going DOWN a hole, an entry, not a poke). The head point is where the ray from the
+  bbox centre along the HEADING leaves the bbox (its front edge: the tail trails behind and never
+  becomes the head). The heading is the subject centre's displacement over `heading_window_s`
+  (reference: the earliest detection within the window; with none, the previous detection when
+  no processed frame is missing in between); it changes only when that displacement is ≥
+  `HEADING_MIN_DISPLACEMENT_FRACTION` (0.25) × the bbox's shorter side, and is HELD otherwise, so
+  a rat paused at a hole keeps pointing at it; a tracking gap longer than `heading_window_s` drops
+  it. Without a heading the head point is the bbox centre (debug log
+  `barnes.head_point.centre_fallback`). Debounce, slowdown filter (same `visit_max_speed_cm_s`),
+  unmeasured candidates and `HoleVisit` are shared: metrics, strategy and reports never depend on
+  the rule; `visit_rule` is recorded in `protocol_metrics` and the tidy `barnes_visit_rule`. Both
+  rules are OFFLINE only: the live analysis window never evaluates visits. The default switches
+  only if the calibration against the lab's sheet shows `head_point` is better
+  (`VALIDATION.md` §7).
+  A visit already open at t0 starts at t0
   (`visits_in_trial`); the metrics recognise it (the same ROI has a detected visit that began
   before t0 and had not ended by t0) and never take a latency from it (see Encounter and First
   hole).
@@ -497,7 +519,8 @@ registration of `BARNES_SPEC` in `registry._builtin_specs()`.
 
 ## 7. `report["protocol_metrics"]` for Barnes (status `ok`)
 
-Keys in order: `contract.METRICS_KEYS` (35 keys, metrics v2); visit entries:
+Keys in order: `contract.METRICS_KEYS` (36 keys, metrics v2; `visit_rule` appended last by
+TASK-089 S8, no version bump: it changes no value); visit entries:
 `contract.VISIT_FIELDS`.
 
 ```json
@@ -523,7 +546,8 @@ Keys in order: `contract.METRICS_KEYS` (35 keys, metrics v2); visit entries:
   "strategy_features": {"errors_before_target": 2, "center_crossings": 0,
                         "adjacent_transition_fraction": 1.0, "n_transitions": 2},
   "first_hole_offset": 3, "first_hole_score": 4,
-  "first_error_latency_s": 20.0, "attempts_to_target": 3
+  "first_error_latency_s": 20.0, "attempts_to_target": 3,
+  "visit_rule": "bbox_cover"
 }
 ```
 

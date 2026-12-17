@@ -496,7 +496,7 @@ def compute_barnes_metrics(context: ProtocolContext) -> dict[str, Any]:
         )
 
     trial_type = inputs.trial_type or params.default_trial_type
-    detection = detect_hole_visits(samples, layout.holes, params)
+    detection = detect_hole_visits(samples, layout.holes, params, area_span=(t0, trial_end))
     visits = visits_in_trial(detection.visits, t0, trial_end)
     unmeasured = visits_in_trial(detection.unmeasured, t0, trial_end)
     if unmeasured:
@@ -611,6 +611,7 @@ def compute_barnes_metrics(context: ProtocolContext) -> dict[str, Any]:
         encounter_source=encounter_source.value,
         entry_source=entry_source.value,
         strategy=None if strategy is None else strategy.value,
+        visit_rule=params.visit_rule,
     )
     return {
         "status": "ok",
@@ -654,4 +655,5 @@ def compute_barnes_metrics(context: ProtocolContext) -> dict[str, Any]:
         "first_hole_score": first_hole[1],
         "first_error_latency_s": first_hole[2],
         "attempts_to_target": first_hole[3],
+        "visit_rule": params.visit_rule,
     }
