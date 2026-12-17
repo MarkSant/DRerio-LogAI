@@ -184,7 +184,7 @@ its default with a warning; unknown keys are ignored.
 | `quadrant_half_holes` | 2 | ≥ 0, `2k+1 ≤ n_holes` | arena, metrics |
 | `hole_roi_dilation` | 1.25 | 1–3 | arena |
 | `center_radius_ratio` | 0.5 | (0, 1), of the hole-ring radius | metrics (strategy) |
-| `max_trial_s` | 240.0 | s, > 0; the UI accepts ≤ 3600 | entry preset (window ceiling), metrics (censoring, trial span) |
+| `max_trial_s` | 240.0 | s, > 0 and finite (`inf`/`nan` fall back with a warning); the UI accepts ≤ 3600 | entry preset (window ceiling), metrics (censoring, trial span) |
 | `default_trial_type` | `training` | `training` / `probe` | metrics |
 | `probe_score_cap` | 10 | ≥ 1 | metrics (`error_score`, every trial since metrics v2) |
 | `visit_min_cover` | 0.3 | (0, 1], fraction of the hole DISK | metrics |
@@ -225,7 +225,8 @@ has **18** holes; the 2020 protocol photos show a 20-hole table. With 18, the pr
 when the field differs from what the carried parameters already give, so an untouched field adds
 nothing to the project, and also when the carried value is not a valid ceiling (the field shows
 the default in its place and a notice under it says so; saving writes what the field shows). The
-field refuses `inf` and `nan`.
+field refuses `inf` and `nan`. That parse notice is kept apart from any other notice (the wizard's
+window notice is added after it, never put in its place) until the next `set_values()`.
 
 The window's own ceiling is `contract.window_ceiling_s(spec)`: a `delay` after `start` that is the
 STOP or a direct child of a top-level `first_of`, earliest wins; `None` without one. It is the one
@@ -485,6 +486,9 @@ registration of `BARNES_SPEC` in `registry._builtin_specs()`.
     `attempts_to_target` and `strategy_auto` are `None`, warned
     (`barnes.no_hole_visit_detected`, translated): a "perfect run" there would be a detection
     failure. The encounter := entry still holds; a manual `strategy_override` still applies.
+    The individual report says the strategy was "Not measured (no hole visit was detected, only
+    the burrow entry)", never "no hole was visited", and a manual correction's automatic result
+    reads "not measured".
 - **Version:** `version = METRICS_VERSION = 2`. Readers of older summaries map the 8.1 tidy names
   with `contract.LEGACY_TIDY_COLUMNS` (a v1 value only fills a cell the v2 column leaves empty)
   and say so: `barnes_aggregates.metrics_version_note()` feeds the Word paragraph, the
@@ -554,13 +558,16 @@ int-keyed.
     (`trial_policy.day_key`), so two spellings of one day are one session; a row without a trial
     number is left out of it and kept in the curves by day (noted).
   - **Strategy** (`barnes_strategy`): a strategy belongs to a TRIAL, so this is the one table of
-    trials: `n_trials` = trials of that strategy, `n_trials_total` = trials with a strategy in the
-    block (the denominator of `fraction`), `n_animals` = animals the block's trials come from. The
-    figure labels both ("trials: k / animals: m").
+    trials. Columns `group, day, strategy, n_strategy_trials, n_trials, n_animals, fraction`:
+    `n_strategy_trials` = trials of that strategy (8.1 called it `n`), `n_trials` = trials with a
+    strategy in the block, the denominator of `fraction` (its 8.1 meaning, which 8.1 scripts
+    divide by), `n_animals` = animals the block's trials come from. The figure labels both
+    ("trials: k / animals: m").
   - **Probe** (`barnes_probe`): `n` = animals.
   - **Notes** (`aggregate_notes`): `identity`, `untrialed` and `metrics_version`, in the
     `barnes_notes` sheet and the Word section. The version-1 note names every metric whose v1
-    value differs or is missing and names the videos by group / day / subject / trial (the
+    value differs or is missing (the distance to the encounter included: v1 left it empty when the
+    poke was not detected) and names the videos by group / day / subject / trial (the
     experiment id only without an identity). `barnes_metrics_version` is a label, never a trial
     level of the block report.
   - **Failure degrades:** the Barnes note, sheets and Word section are guarded; a failure leaves a
