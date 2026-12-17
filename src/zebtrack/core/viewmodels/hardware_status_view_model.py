@@ -491,10 +491,14 @@ class HardwareStatusViewModel:
         subject: str,
         duration_s: float | None = None,
         *,
+        trial: int | None = None,
         camera_index_override: int | None = None,
         camera_friendly_name_override: str | None = None,
     ) -> Any:
         if self.live_camera_session_coordinator:
+            # ``trial`` (TASK-089) travels only when chosen: without it the
+            # coordinator suggests the next trial, or ignores it without trials.
+            trial_kwargs: dict[str, Any] = {} if trial is None else {"trial": trial}
             return self.live_camera_session_coordinator.start_live_project_session(
                 day=day,
                 group=group,
@@ -502,8 +506,21 @@ class HardwareStatusViewModel:
                 duration_s=duration_s,
                 camera_index_override=camera_index_override,
                 camera_friendly_name_override=camera_friendly_name_override,
+                **trial_kwargs,
             )
         return None
+
+    def live_start_was_explained(self) -> bool:
+        """True when the last ``False`` live start already told the user why.
+
+        The coordinator's per-call ``last_start_outcome`` (``live_start_outcome``):
+        anything but FAILED_SILENT published its own message (pending zones, armed
+        trigger, a refused trial, a failure it showed), and callers must not add a
+        generic "Failed to start" on top.
+        """
+        from zebtrack.core.services.live_start_outcome import live_start_was_explained
+
+        return live_start_was_explained(self.live_camera_session_coordinator)
 
     def start_live_session(self, **kwargs: Any) -> None:
         """Start a live session (delegates to LiveCameraSessionCoordinator)."""

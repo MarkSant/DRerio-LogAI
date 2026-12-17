@@ -18,7 +18,9 @@ from typing import TYPE_CHECKING, Any
 
 import structlog
 
+from zebtrack.core.project.output_registration_manager import LEGACY_NO_SUBJECT_DIRNAME
 from zebtrack.core.services import trial_policy
+from zebtrack.core.services.live_trial import TrialScan
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping
@@ -398,20 +400,54 @@ class MetadataManager:
 
         Scans ``Grupo_X/Dia_YY/Sujeito_Z/Tentativa_N/``. A trial is done when its
         folder holds a non-cancelled ``<session>/`` with a trajectory (live,
-        ``Tentativa_N/live_<ts>/``) or a trajectory of its own (pre-recorded,
+        ``Tentativa_N/live_<ts>/``, or ``live_<ts>/aquarium_N/`` for a
+        multi-aquarium session) or a trajectory of its own (pre-recorded,
         ``Tentativa_N/3_CoordMovimento_*.parquet``). Day, group and subject are
         read exactly as ``get_completed_sessions`` reads them. A project without
         trial folders answers an empty set.
+
+        A folder that could not be read hides what it holds: for a decision that
+        must not mistake "unreadable" for "nothing recorded" (the next trial to
+        record) use :meth:`scan_completed_trials`, which says so.
+        """
+        return set(MetadataManager.scan_completed_trials(project_path).done)
+
+    @staticmethod
+    def scan_completed_trials(project_path: Path | str | None) -> TrialScan:
+        """:meth:`get_completed_trials`, plus whether every folder could be read.
+
+        ``readable=False`` when any group/day/subject/trial/session folder raised
+        ``OSError`` (OneDrive placeholders and locks are routine): what that folder
+        holds is unknown, and the live start refuses to GUESS the next trial
+        (TASK-089 S5). Each unreadable folder is a warning in the log.
         """
         if not project_path:
-            return set()
-        return {
-            (day, group, subject, trial)
-            for day, group, subject, subject_dir in MetadataManager._iter_subject_dirs(
-                Path(project_path)
+            return TrialScan(frozenset())
+        problems: list[str] = []
+        unknown: list[tuple[Any, ...]] = []
+        done: set[tuple[int, str, str, int]] = set()
+        for day, group, subject, subject_dir in MetadataManager._iter_subject_dirs(
+            Path(project_path), problems=problems, unknown=unknown
+        ):
+            before = len(problems)
+            for trial in MetadataManager._completed_trials_of_subject(
+                subject_dir, problems=problems
+            ):
+                done.add((day, group, subject, trial))
+            if len(problems) > before:
+                # The cell's own folder, or a trial/session folder inside it.
+                unknown.append((group, day, subject))
+        if problems:
+            log.warning(
+                "project.scan.completed_trials_incomplete",
+                unreadable=len(problems),
+                first=problems[0],
             )
-            for trial in MetadataManager._completed_trials_of_subject(subject_dir)
-        }
+        return TrialScan(
+            frozenset(done),
+            readable=not problems,
+            unknown_cells=frozenset(unknown),
+        )
 
     @staticmethod
     def _scan_hierarchical_live_sessions(
@@ -435,45 +471,72 @@ class MetadataManager:
                 completed.add((day, group, subject))
 
     @staticmethod
-    def _iter_subject_dirs(project_root: Path) -> Iterator[tuple[int, str, str, Path]]:
+    def _iter_subject_dirs(
+        project_root: Path,
+        *,
+        problems: list[str] | None = None,
+        unknown: list[tuple[Any, ...]] | None = None,
+    ) -> Iterator[tuple[int, str, str, Path]]:
         """``(day, group, subject, folder)`` of every ``Grupo_X/Dia_Y/Sujeito_Z/`` folder.
 
         "007" and "7" are one subject, as the padded folders always were. Any
         subject the folder rule writes is accepted: a number (``Sujeito_01``) or
         text kept as written (``Sujeito_S05``; digits only missed every text
         subject, which then never showed as done, INVENTORY B8).
+
+        ``Sujeito_Indefinido`` is NOT a subject: it is where the resolver puts a
+        result whose subject is unknown. Before B8's relaxed pattern it never
+        matched; counting it let the Progress grid show more recorded animals than
+        the block has (TASK-089 S5, the B8 side effect).
+
+        ``unknown`` receives the ``(group, day)`` prefix of every folder that could
+        not be listed (``()`` for the root): the cells under it are unknown.
         """
         group_re = re.compile(r"^Grupo_(.+)$")
         day_re = re.compile(r"^Dia_0*(\d+)$")
         subject_re = re.compile(r"^Sujeito_(.+)$")
-        for group_entry in MetadataManager._child_dirs(project_root, root=True):
+
+        def listed(folder: Path, prefix: tuple[Any, ...], **kwargs: Any) -> list[Any]:
+            before = len(problems) if problems is not None else 0
+            entries = MetadataManager._child_dirs(folder, problems=problems, **kwargs)
+            if problems is not None and unknown is not None and len(problems) > before:
+                unknown.append(prefix)
+            return entries
+
+        for group_entry in listed(project_root, (), root=True):
             group_match = group_re.match(group_entry.name)
             if not group_match:
                 continue
-            for day_entry in MetadataManager._child_dirs(Path(group_entry.path)):
+            group_name = group_match.group(1)
+            for day_entry in listed(Path(group_entry.path), (group_name,)):
                 day_match = day_re.match(day_entry.name)
                 if not day_match:
                     continue
                 day_num = int(day_match.group(1))
-                for subject_entry in MetadataManager._child_dirs(Path(day_entry.path)):
+                for subject_entry in listed(Path(day_entry.path), (group_name, day_num)):
+                    if subject_entry.name == LEGACY_NO_SUBJECT_DIRNAME:
+                        continue
                     subject_match = subject_re.match(subject_entry.name)
                     if not subject_match:
                         continue
                     subject = subject_match.group(1)
                     yield (
                         day_num,
-                        group_match.group(1),
+                        group_name,
                         str(int(subject)) if subject.isdigit() else subject,
                         Path(subject_entry.path),
                     )
 
     @staticmethod
-    def _child_dirs(folder: Path, *, root: bool = False) -> list[os.DirEntry[str]]:
+    def _child_dirs(
+        folder: Path, *, root: bool = False, problems: list[str] | None = None
+    ) -> list[os.DirEntry[str]]:
         """The sub-folders of ``folder``; an unreadable folder has none.
 
         An unreadable folder hides whatever sessions it holds, so it is a warning
-        at every level (``project.scan.folder_unreadable``). Only a project root
-        that does not exist yet is expected, and stays a debug line.
+        at every level (``project.scan.folder_unreadable``) and is appended to
+        ``problems`` when given. Only a project root that does not exist yet is
+        expected, and stays a debug line.
         """
         try:
             # ``with``: an open iterator keeps the folder locked on Windows (A8-003).
@@ -488,27 +551,31 @@ class MetadataManager:
                 )
             else:
                 log.warning("project.scan.folder_unreadable", folder=str(folder), error=str(exc))
+                if problems is not None:
+                    problems.append(str(folder))
             return []
 
     @staticmethod
-    def _completed_trials_of_subject(subject_dir: Path) -> set[int]:
+    def _completed_trials_of_subject(
+        subject_dir: Path, *, problems: list[str] | None = None
+    ) -> set[int]:
         """The trials of a subject folder that have a session or a trajectory of their own."""
         done: set[int] = set()
-        for trial_entry in MetadataManager._child_dirs(subject_dir):
+        for trial_entry in MetadataManager._child_dirs(subject_dir, problems=problems):
             trial = trial_policy.parse_trial_dirname(trial_entry.name)
             if trial is None:
                 continue
             trial_dir = Path(trial_entry.path)
             if (trial_dir / ".cancelled").exists():
                 continue
-            if MetadataManager._subject_dir_has_session(trial_dir) or any(
+            if MetadataManager._subject_dir_has_session(trial_dir, problems=problems) or any(
                 trial_dir.glob("3_CoordMovimento_*.parquet")
             ):
                 done.add(trial)
         return done
 
     @staticmethod
-    def _subject_dir_has_session(subject_dir: Path) -> bool:
+    def _subject_dir_has_session(subject_dir: Path, *, problems: list[str] | None = None) -> bool:
         """A subject folder counts as completed iff at least one nested
         session folder has a trajectory parquet AND is not marked as
         cancelled (``.cancelled`` marker file — audit Erro 1 round 4,
@@ -522,7 +589,13 @@ class MetadataManager:
         Progresso grid show a session as done (yellow/green, N/M videos)
         for a folder with zero actual frames or trajectory — misleading the
         user into thinking a video existed when only a stray, aborted
-        session folder did."""
+        session folder did.
+
+        A multi-aquarium live session writes one trajectory per ``aquarium_N/``
+        inside the session folder: those count too (until TASK-089 S5 such a cell
+        never completed). An unreadable folder is a warning, appended to
+        ``problems`` when given: it hides its sessions, it does not prove there
+        are none."""
         try:
             # ``with``: returning from inside the loop left the iterator open,
             # and on Windows that keeps the subject folder locked (A8-003).
@@ -533,14 +606,18 @@ class MetadataManager:
                     session_path = Path(session_entry.path)
                     if (session_path / ".cancelled").exists():
                         continue
-                    if any(session_path.glob("3_CoordMovimento_*.parquet")):
+                    if any(session_path.glob("3_CoordMovimento_*.parquet")) or any(
+                        session_path.glob("aquarium_*/3_CoordMovimento_*.parquet")
+                    ):
                         return True
-        except OSError:
-            log.debug(
+        except OSError as exc:
+            log.warning(
                 "project.scan.hierarchical_session_scan_failed",
                 subject_dir=str(subject_dir),
-                exc_info=True,
+                error=str(exc),
             )
+            if problems is not None:
+                problems.append(str(subject_dir))
         return False
 
     @staticmethod

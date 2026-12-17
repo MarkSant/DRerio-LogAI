@@ -93,6 +93,22 @@ zebrafish-em-aquário. Plano e contratos em `docs/tasks/v8.1/barnes/`; decisão 
   (bloco) traz os níveis do S3, aplica a regra do vídeo mais recente com aviso — também ao
   marcar o lote como concluído — e lista os animais que ainda não têm todas as tentativas.
   Projeto sem tentativas: telas iguais às de hoje.
+- **Tentativas no fluxo ao vivo** (TASK-089, S5).
+  - **Assistente:** pede "Tentativas por dia". O padrão 1 deixa as tentativas desligadas. Um
+    template leva o valor, e um valor inválido ou acima de 10 vem com aviso.
+  - **Gravação:** os dois caminhos que iniciam gravação (a grade de Progresso e o botão do painel)
+    recebem a tentativa. A sessão vai para `Grupo_X/Dia_YY/Sujeito_ZZ/Tentativa_N/live_<ts>/`, e o
+    `experiment_id` ganha `_t<N>`.
+  - **Próxima tentativa:** sem tentativa escolhida, vale a primeira que falta, inclusive as que
+    começaram nesta execução. A barra de status mostra "Gravando Tentativa N…".
+  - **Recusas:** o app recusa, com mensagem, um sujeito com todas as tentativas gravadas, uma
+    célula que uma pasta ilegível esconde (só ela, não o projeto todo) e uma tentativa inválida.
+  - **Regravar:** regravar uma tentativa já gravada pede confirmação. O bloco ganha "Iniciar
+    Tentativa N" e "Refazer tentativa…", e o diálogo de gravação mostra quais tentativas já
+    foram gravadas.
+  - **Relatórios:** o relatório de cada sessão ao vivo traz a tentativa. O gatilho externo
+    guarda a tentativa até o sinal.
+  - **Sem tentativas:** nada muda.
 - `scripts/barnes_validation.py` (TASK-089, S7): `import-wide` lê a planilha larga do
   laboratório (um animal por linha, blocos Dia × Treino) para o formato longo; `--censor-at`
   aplica o mesmo teto às latências e à janela da análise; `calibrate --split-by subject
@@ -165,6 +181,14 @@ zebrafish-em-aquário. Plano e contratos em `docs/tasks/v8.1/barnes/`; decisão 
 - **Cada aquário da árvore de relatórios lista só os próprios documentos** (TASK-089, S4), em vez
   dos de todos os vídeos que dividem a pasta; relatórios antigos, sem o nome do vídeo, continuam
   visíveis. Dois cliques numa linha de tentativa do seletor não apagam mais o vídeo ativo.
+- **Um início de gravação ao vivo recusado ou adiado mostra uma mensagem, não duas** (TASK-089,
+  S5). Isso vale para aguardar zonas, gatilho armado, gatilho indisponível e câmera não
+  encontrada. Antes, o aviso próprio vinha seguido de um "Falha ao iniciar" genérico. Um
+  adiamento que sobrou de um início anterior também não esconde mais uma falha real. Cada
+  chamada grava o próprio resultado (`last_start_outcome`).
+- **Uma sessão ao vivo com dois aquários passa a contar como concluída na grade de Progresso**
+  (TASK-089, S5). As trajetórias dela ficam em `live_<ts>/aquarium_N/`, e a busca só olhava um
+  nível.
 - **Iniciar com o Python errado diz qual é o problema, em vez de "A fatal error occurred".**
   A configuração "ZebTrack: Run App" do VS Code usava o interpretador selecionado — o Python
   3.14 do sistema, fora do `>=3.12,<3.14` do `pyproject.toml` e sem `shapely`/`punq` — e a

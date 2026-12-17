@@ -6,6 +6,7 @@ from unittest.mock import ANY, Mock, patch
 
 import pytest
 
+from zebtrack.core.services import live_trial
 from zebtrack.ui.components.dialog_manager import DialogManager
 from zebtrack.ui.event_bus_v2 import UIEvents
 
@@ -1097,6 +1098,36 @@ class TestGridCellClick:
         )
         mock_gui.widget_factory.render_progress_grid.assert_called_once()
 
+    def _fallback_start(self, mock_dialog, dialog_manager, mock_gui, *, explained: bool):
+        dialog_instance = Mock()
+        dialog_instance.result = 2
+        mock_dialog.return_value = dialog_instance
+        mock_gui.controller.live_batch_coordinator = None
+        mock_gui.controller.live_camera_session_coordinator = None
+        mock_gui.controller.project_manager.get_completed_sessions.return_value = []
+        mock_gui.controller.project_manager.project_data["subjects_per_group"] = 3
+        mock_gui.controller.project_manager.get_project_type.return_value = "live"
+        mock_gui.controller.hardware_vm.start_live_project_session = Mock(return_value=False)
+        mock_gui.controller.hardware_vm.live_start_was_explained = Mock(return_value=explained)
+        mock_gui.widget_factory = Mock()
+        with patch.object(dialog_manager, "show_error") as mock_error:
+            dialog_manager.handle_grid_cell_click(1, "G1")
+        return mock_error
+
+    @patch("zebtrack.ui.dialogs.subject_selection_dialog.SubjectSelectionDialog")
+    def test_fallback_explained_false_start_shows_no_second_error(
+        self, mock_dialog, dialog_manager, mock_gui
+    ):
+        mock_error = self._fallback_start(mock_dialog, dialog_manager, mock_gui, explained=True)
+        mock_error.assert_not_called()
+
+    @patch("zebtrack.ui.dialogs.subject_selection_dialog.SubjectSelectionDialog")
+    def test_fallback_unexplained_false_start_shows_the_error(
+        self, mock_dialog, dialog_manager, mock_gui
+    ):
+        mock_error = self._fallback_start(mock_dialog, dialog_manager, mock_gui, explained=False)
+        mock_error.assert_called_once()
+
     @patch("zebtrack.ui.dialogs.block_detail_dialog.BlockDetailDialog")
     def test_handle_grid_cell_click_batch_dialog(self, mock_dialog, dialog_manager, mock_gui):
         """Batch-aware path should open BlockDetailDialog and refresh grid."""
@@ -1135,6 +1166,93 @@ class TestStartRecordingButtonClick:
         """A failed start surfaces an error dialog instead of failing silently."""
         mock_gui.controller.project_manager.get_project_type.return_value = "live"
         mock_gui.controller.hardware_vm.start_live_project_session = Mock(return_value=False)
+        mock_gui.widget_factory = Mock()
+        mock_gui.project_overview_widget = SimpleNamespace(
+            get_selected_scope=Mock(return_value={"group": "G1", "day": "Dia_1", "subject": "1"})
+        )
+
+        with patch.object(dialog_manager, "show_error") as mock_error:
+            dialog_manager.handle_start_recording_button_click()
+
+        mock_error.assert_called_once()
+
+    def test_a_trial_row_records_that_trial(self, dialog_manager, mock_gui):
+        """TASK-089 S5: a trial row of the overview passes its trial."""
+        mock_gui.controller.project_manager.get_project_type.return_value = "live"
+        mock_gui.controller.hardware_vm.start_live_project_session = Mock(return_value=True)
+        mock_gui.widget_factory = Mock()
+        mock_gui.project_overview_widget = SimpleNamespace(
+            get_selected_scope=Mock(
+                return_value={"group": "G1", "day": "Dia_1", "subject": "01", "trial": 2}
+            )
+        )
+
+        dialog_manager.handle_start_recording_button_click()
+
+        mock_gui.controller.hardware_vm.start_live_project_session.assert_called_once_with(
+            day=1, group="G1", subject="1", trial=2
+        )
+
+    def _recorded_trial_row(self, mock_gui, scope_trial: int, recorded: set) -> Mock:
+        pm = mock_gui.controller.project_manager
+        pm.get_project_type.return_value = "live"
+        pm.project_data = {"trials_per_day": 3}
+        pm.get_completed_trials.return_value = recorded
+        start = Mock(return_value=True)
+        mock_gui.controller.hardware_vm.start_live_project_session = start
+        mock_gui.widget_factory = Mock()
+        mock_gui.project_overview_widget = SimpleNamespace(
+            get_selected_scope=Mock(
+                return_value={"group": "G1", "day": "Dia_1", "subject": "01", "trial": scope_trial}
+            )
+        )
+        return start
+
+    def test_a_recorded_trial_asks_before_recording_again(self, dialog_manager, mock_gui):
+        """Round 1, item 2: a recorded trial row (or a video under it) never re-records
+        silently; "No" starts nothing."""
+        start = self._recorded_trial_row(mock_gui, 2, {(1, "G1", "1", 2)})
+
+        with patch.object(dialog_manager, "ask_yes_no", return_value=False) as ask:
+            dialog_manager.handle_start_recording_button_click()
+
+        assert ask.call_args.args[1] == live_trial.replace_trial_question("1", 2)
+        start.assert_not_called()
+
+        with patch.object(dialog_manager, "ask_yes_no", return_value=True):
+            dialog_manager.handle_start_recording_button_click()
+        start.assert_called_once_with(day=1, group="G1", subject="1", trial=2)
+
+    def test_a_trial_not_yet_recorded_starts_without_asking(self, dialog_manager, mock_gui):
+        start = self._recorded_trial_row(mock_gui, 3, {(1, "G1", "1", 2)})
+
+        with patch.object(dialog_manager, "ask_yes_no") as ask:
+            dialog_manager.handle_start_recording_button_click()
+
+        ask.assert_not_called()
+        start.assert_called_once_with(day=1, group="G1", subject="1", trial=3)
+
+    def test_an_explained_false_start_shows_no_second_error(self, dialog_manager, mock_gui):
+        """Waiting for zones, armed for the trigger or a complete trial cell refused:
+        the user already sees why, so no generic "Failed to start" on top (TASK-089)."""
+        mock_gui.controller.project_manager.get_project_type.return_value = "live"
+        mock_gui.controller.hardware_vm.start_live_project_session = Mock(return_value=False)
+        mock_gui.controller.hardware_vm.live_start_was_explained = Mock(return_value=True)
+        mock_gui.widget_factory = Mock()
+        mock_gui.project_overview_widget = SimpleNamespace(
+            get_selected_scope=Mock(return_value={"group": "G1", "day": "Dia_1", "subject": "1"})
+        )
+
+        with patch.object(dialog_manager, "show_error") as mock_error:
+            dialog_manager.handle_start_recording_button_click()
+
+        mock_error.assert_not_called()
+        mock_gui.widget_factory.render_progress_grid.assert_called_once()
+
+    def test_an_unexplained_false_start_still_shows_the_error(self, dialog_manager, mock_gui):
+        mock_gui.controller.project_manager.get_project_type.return_value = "live"
+        mock_gui.controller.hardware_vm.start_live_project_session = Mock(return_value=False)
+        mock_gui.controller.hardware_vm.live_start_was_explained = Mock(return_value=False)
         mock_gui.widget_factory = Mock()
         mock_gui.project_overview_widget = SimpleNamespace(
             get_selected_scope=Mock(return_value={"group": "G1", "day": "Dia_1", "subject": "1"})

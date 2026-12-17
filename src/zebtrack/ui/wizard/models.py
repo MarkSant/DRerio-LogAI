@@ -14,6 +14,7 @@ from typing import Annotated, Any, Literal
 import structlog
 from pydantic import BaseModel, BeforeValidator, Field, field_validator, model_validator
 
+from zebtrack.core.services import trial_policy
 from zebtrack.core.services.experiment_profile import (
     ANIMAL_MODEL_KEY,
     PROTOCOL_KEY,
@@ -253,6 +254,11 @@ class LiveConfigData(BaseModel):
         return v
 
 
+#: Highest number of trials per subject per day the wizard offers (TASK-089); the
+#: one bound lives in ``trial_policy``.
+MAX_TRIALS_PER_DAY = trial_policy.MAX_TRIALS_PER_DAY
+
+
 class ExperimentalDesignData(BaseModel):
     """Experimental design step data with validation."""
 
@@ -261,6 +267,13 @@ class ExperimentalDesignData(BaseModel):
     subjects_per_group: int = Field(ge=1, le=20, description="Number of subjects per group")
     group_names: list[str] = Field(
         min_length=1, max_length=6, description="Names of experimental groups"
+    )
+    #: Trials per subject per day (TASK-089). ``1`` = no trials, the default: the
+    #: project is created exactly as before. Above one, each subject is recorded that
+    #: many times a day, each session in its own ``Tentativa_N`` folder. Persisted as
+    #: ``project_data["trials_per_day"]`` through ``trial_policy.set_trials_per_day``.
+    trials_per_day: int = Field(
+        default=1, ge=1, le=MAX_TRIALS_PER_DAY, description="Trials per subject per day"
     )
 
     @field_validator("group_names")

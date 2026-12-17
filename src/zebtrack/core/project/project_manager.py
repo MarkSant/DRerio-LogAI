@@ -6,6 +6,7 @@ creation, loading, configuration management, and asset tracking for zebrafish be
 
 from __future__ import annotations
 
+import dataclasses
 import threading
 from collections.abc import Iterator, Sequence
 from pathlib import Path
@@ -29,6 +30,7 @@ from zebtrack.core.project.video_manager import VideoManager
 from zebtrack.core.project.zone_manager import ZoneManager
 from zebtrack.core.project.zone_orchestration_manager import ZoneOrchestrationManager
 from zebtrack.core.services import trial_policy
+from zebtrack.core.services.live_trial import TrialScan
 from zebtrack.core.state_manager import StateManager
 from zebtrack.i18n import _
 
@@ -1263,8 +1265,9 @@ class ProjectManager:
         day: str | None = None,
         subject_id: str | None = None,
         polygon_source: str | None = None,
+        trial: int | None = None,
     ) -> bool:
-        """Update project metadata with analysis artifacts."""
+        """Update project metadata with analysis artifacts (``trial``: TASK-089, live)."""
         return self.output_registration_manager.register_processing_outputs(
             video_path,
             project_path=self.project_path,
@@ -1282,6 +1285,7 @@ class ProjectManager:
             day=day,
             subject_id=subject_id,
             polygon_source=polygon_source,
+            trial=trial,
         )
 
     # =========================================================================
@@ -1553,11 +1557,26 @@ class ProjectManager:
         Delegates to MetadataManager; the group is canonicalised back to the
         project's name like ``get_completed_sessions`` does.
         """
-        raw = MetadataManager.get_completed_trials(self.project_path)
+        return set(self.scan_completed_trials().done)
+
+    def scan_completed_trials(self) -> TrialScan:
+        """:meth:`get_completed_trials` plus whether every folder could be read.
+
+        ``readable=False`` means the answer may be missing trials: a decision such as
+        "which trial is next" must not take it as "nothing recorded" (TASK-089 S5).
+        """
+        scan = MetadataManager.scan_completed_trials(self.project_path)
         canonical = self._canonical_group_names()
         if not canonical:
-            return raw
-        return {(d, canonical.get(g, g), s, t) for (d, g, s, t) in raw}
+            return scan
+        return dataclasses.replace(
+            scan,
+            done=frozenset((d, canonical.get(g, g), s, t) for (d, g, s, t) in scan.done),
+            unknown_cells=frozenset(
+                (canonical.get(prefix[0], prefix[0]), *prefix[1:]) if prefix else prefix
+                for prefix in scan.unknown_cells
+            ),
+        )
 
     def _canonical_group_names(self) -> dict[str, str]:
         """Sanitised folder name -> the project's group name (empty without groups)."""

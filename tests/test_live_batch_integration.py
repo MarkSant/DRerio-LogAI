@@ -9,6 +9,7 @@ from pandas import DataFrame
 from tests.helpers.fake_backends import stop_session_that_completes
 from zebtrack.coordinators.live_batch_coordinator import LiveBatchCoordinator
 from zebtrack.coordinators.live_camera_session_coordinator import LiveCameraSessionCoordinator
+from zebtrack.core.services.live_start_outcome import LiveStartOutcome
 
 
 def test_wizard_to_batch_coordinator_flow(test_settings, tmp_path):
@@ -694,7 +695,8 @@ def test_external_trigger_arms_instead_of_recording(test_settings):
 
     assert success is False
     coord.live_camera_service.start_session.assert_not_called()
-    assert coord.has_pending_external_trigger() is True
+    assert coord._pending_trigger_context is not None
+    assert coord.last_start_outcome is LiveStartOutcome.ARMED_TRIGGER
 
 
 def test_external_trigger_without_arduino_is_refused(test_settings):
@@ -710,7 +712,8 @@ def test_external_trigger_without_arduino_is_refused(test_settings):
 
     assert success is False
     coord.live_camera_service.start_session.assert_not_called()
-    assert coord.has_pending_external_trigger() is False
+    assert coord._pending_trigger_context is None
+    assert coord.last_start_outcome is LiveStartOutcome.FAILED_SHOWN
 
 
 def test_arduino_start_code_records_the_armed_session(test_settings):
@@ -735,7 +738,7 @@ def test_arduino_start_code_records_the_armed_session(test_settings):
     assert kwargs["duration_s"] == 600.0
     assert kwargs["experiment_id"] == "day2_Tratado_3"
     # Desarmado: um segundo código 1 não pode disparar outra gravação.
-    assert coord.has_pending_external_trigger() is False
+    assert coord._pending_trigger_context is None
     coord.on_arduino_event(1)
     assert coord.live_camera_service.start_session.call_count == 1
 
@@ -753,7 +756,7 @@ def test_arduino_stop_code_disarms_pending_session(test_settings):
 
     coord.on_arduino_event(0)
 
-    assert coord.has_pending_external_trigger() is False
+    assert coord._pending_trigger_context is None
     coord.live_camera_service.start_session.assert_not_called()
 
 
@@ -772,7 +775,7 @@ def test_unknown_arduino_codes_are_ignored(test_settings):
     for code in (2, 7, -1, 99):
         coord.on_arduino_event(code)
 
-    assert coord.has_pending_external_trigger() is True
+    assert coord._pending_trigger_context is not None
     coord.live_camera_service.start_session.assert_not_called()
 
 
@@ -789,7 +792,7 @@ def test_trigger_off_records_immediately(test_settings):
 
     assert success is True
     coord.live_camera_service.start_session.assert_called_once()
-    assert coord.has_pending_external_trigger() is False
+    assert coord._pending_trigger_context is None
 
 
 def test_session_started_by_code_one_owns_code_zero(test_settings):
@@ -804,7 +807,7 @@ def test_session_started_by_code_one_owns_code_zero(test_settings):
 
     coord.on_arduino_event(1)
 
-    assert coord.has_pending_external_trigger() is False
+    assert coord._pending_trigger_context is None
     assert coord.owns_arduino_events() is True  # the triggered session runs
 
 

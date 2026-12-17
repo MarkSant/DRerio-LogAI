@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 import structlog
 
-from zebtrack.core.services import trial_policy, trial_view
+from zebtrack.core.services import live_trial, trial_policy, trial_view
 from zebtrack.core.services.experiment_notes import (
     NOTE_COLUMNS,
     NOTES_KEY,
@@ -28,6 +28,7 @@ from zebtrack.core.services.experiment_notes import (
     note_rows,
     set_note,
 )
+from zebtrack.core.services.live_start_outcome import live_start_was_explained
 from zebtrack.core.services.session_duration_resolver import (
     SUBJECT_WILDCARD,
     collect_block_durations,
@@ -125,14 +126,13 @@ class BlockDetailDialog(Toplevel):
             if hasattr(project_manager, "get_completed_sessions")
             else set()
         )
-        # (day, group, subject, trial) with a recorded session: only in a project that
+        # (day, group, subject, trial) with a recorded session, plus the trials started
+        # in this run whose trajectory is not on disk yet: only in a project that
         # declares trials. ``completed_sessions`` already requires EVERY trial of a cell.
-        self.completed_trials = (
-            set(project_manager.get_completed_trials())
-            if trial_policy.trials_enabled(project_data)
-            and hasattr(project_manager, "get_completed_trials")
-            else set()
-        )
+        # The SAME scan the coordinator suggests from (``live_trial``): an unreadable
+        # folder makes ``trial_scan.readable`` False and the dialog guesses no trial.
+        self.trial_scan = live_trial.completed_trials_for(project_manager, project_data)
+        self.completed_trials = set(self.trial_scan.done)
 
         # Cache project polygon status for the header indicator + per-subject
         # "reused" badge. Read once at dialog init so per-row rendering doesn't
@@ -565,14 +565,33 @@ class BlockDetailDialog(Toplevel):
 
     def _subject_trials_done(self, subject: str) -> set[int]:
         """The trials of ``subject`` that have a recorded session in this block."""
-        return {
-            trial
-            for day, group, who, trial in getattr(self, "completed_trials", ())
-            if day == self.day_num and group == self.group_name and who == subject
-        }
+        return live_trial.done_trials_of_cell(
+            getattr(self, "completed_trials", ()),
+            day=self.day_num,
+            group=self.group_name,
+            subject=subject,
+        )
+
+    def _subject_cell_known(self, subject: str) -> bool:
+        """Whether the scan could read every folder of ``subject``'s cell (S5 round 2).
+
+        Only the cell's own folder, an ancestor or something inside it makes the
+        cell unknown: an unreadable folder of another group says nothing here.
+        """
+        scan = getattr(self, "trial_scan", None)
+        if not isinstance(scan, live_trial.TrialScan):
+            return True
+        return scan.knows_cell(day=self.day_num, group=self.group_name, subject=subject)
 
     def _next_trial_for(self, subject: str) -> int | None:
-        """The trial to record next for ``subject``; ``None`` without trials or all done."""
+        """The trial to record next for ``subject``; ``None`` without trials or all done.
+
+        Also ``None`` when the project folder could not be read: the start then sends
+        no trial, and the coordinator refuses with its own message instead of this
+        dialog guessing "Trial 1" over a recording it could not see (TASK-089 S5).
+        """
+        if not self._subject_cell_known(subject):
+            return None
         return trial_policy.next_trial(self._subject_trials_done(subject), self._trials_per_day())
 
     def _get_polygon_source_for_subject(self, subject: str) -> str | None:
@@ -805,11 +824,26 @@ class BlockDetailDialog(Toplevel):
                 text=_("📊 View Results"),
                 command=lambda: self.view_results(subject),
             ).pack(side="right", padx=5, pady=10)
-        if not is_completed:
+        if trials_planned and (trials_done or not self._subject_cell_known(subject)):
+            # Recording a trial again is allowed (CONTRACTS §4.2): the new session
+            # replaces that trial's earlier one in the reports. A cell whose folder
+            # could not be read gets it too: an automatic start is refused there,
+            # and this is the way to choose the trial (S5 review round 2).
             Button(
                 row,
-                text=_("▶️ Start"),
-                command=lambda: self.start_session(subject),
+                text=_("🔁 Redo trial…"),
+                command=lambda: self._redo_trial(subject),
+            ).pack(side="right", padx=5, pady=10)
+        if not is_completed:
+            next_trial = self._next_trial_for(subject) if trials_planned else None
+            Button(
+                row,
+                text=(
+                    _("▶️ Start")
+                    if next_trial is None
+                    else _("▶️ Start Trial {trial}").format(trial=next_trial)
+                ),
+                command=lambda: self.start_session(subject, trial=next_trial),
             ).pack(side="right", padx=5, pady=10)
             Button(
                 row,
@@ -1291,11 +1325,51 @@ class BlockDetailDialog(Toplevel):
         """Subject IDs of this block, as strings ("1", "2", ...)."""
         return [str(i + 1) for i in range(self.subjects_per_group)]
 
-    def start_session(self, subject: str):
+    def _redo_trial(self, subject: str) -> None:
+        """Ask which trial of ``subject`` to record again, then start it."""
+        planned = self._trials_per_day()
+        if not planned:
+            return
+        done = sorted(self._subject_trials_done(subject))
+        if self._subject_cell_known(subject):
+            prompt = _(
+                "Which trial of Animal {subject} do you want to record again (1-{last})?\n"
+                "Recorded: {done}.\n\n"
+                "The new recording replaces that trial's earlier one in the reports; "
+                "the earlier one stays on disk."
+            ).format(
+                subject=subject,
+                last=planned,
+                done=", ".join(str(t) for t in done) or "—",
+            )
+        else:
+            prompt = _(
+                "Could not read which trials of Animal {subject} are already recorded: "
+                "part of its folder is unavailable.\n\n"
+                "Which trial do you want to record (1-{last})? If it is already "
+                "recorded, the new recording replaces that trial's earlier one in the "
+                "reports; the earlier one stays on disk."
+            ).format(subject=subject, last=planned)
+        trial = simpledialog.askinteger(
+            _("Redo trial"),
+            prompt,
+            parent=self,
+            minvalue=1,
+            maxvalue=planned,
+            initialvalue=done[-1] if done else 1,
+        )
+        if trial is None:
+            return
+        self.start_session(subject, trial=trial)
+
+    def start_session(self, subject: str, trial: int | None = None):
         """Start live session for subject.
 
         Args:
             subject: Subject ID to start session for
+            trial: The trial to record (TASK-089). ``None`` records the next trial
+                the subject lacks (the coordinator's suggestion); a project without
+                trials never passes one.
         """
         # Resolver ANTES do destroy: depois de fechar o diálogo ainda dá para ler
         # project_manager, mas manter a leitura aqui deixa o valor no log junto
@@ -1303,8 +1377,9 @@ class BlockDetailDialog(Toplevel):
         duration_s = resolve_session_duration(
             self._project_data(), self.day_num, self.group_name, subject
         )
-        # The trial this start would record, for the log only (see the call below).
-        next_trial = self._next_trial_for(subject)
+        # The trial this start records: the chosen one, else the next one missing.
+        # ``None`` = a project without trials, which never sends ``trial=``.
+        next_trial = trial if trial is not None else self._next_trial_for(subject)
 
         log.info(
             "block_detail.start_session",
@@ -1325,8 +1400,9 @@ class BlockDetailDialog(Toplevel):
             # Close dialog first so it doesn't block
             self.destroy()
 
-            # Start the live project session. The trial is NOT passed yet: the live start
-            # path takes no ``trial`` argument until S5 adds it together with this call.
+            # Start the live project session; ``trial=`` only when there is one, so a
+            # project without trials makes exactly the call it always made.
+            trial_kwargs: dict[str, Any] = {} if next_trial is None else {"trial": next_trial}
             success = self.session_coordinator.start_live_project_session(
                 day=self.day_num,
                 group=str(self.group_name),
@@ -1334,26 +1410,17 @@ class BlockDetailDialog(Toplevel):
                 duration_s=duration_s,
                 camera_index_override=override_index,
                 camera_friendly_name_override=override_name,
+                **trial_kwargs,
             )
 
             if not success:
-                # ``start_live_project_session`` returns False in three distinct
-                # situations: a genuine failure (camera missing, bad project
-                # type) AND two legitimate deferrals — "awaiting zone
-                # confirmation" after the auto-detect flow approves a polygon,
-                # and "armed, awaiting the external Arduino trigger". In both
-                # deferred cases the user already has the right affordance on
-                # screen (the LIVE_RECORDING_PENDING banner, or the "Aguardando
-                # sinal externo" notice) — an error popup here would be a lie.
-                cal_coord = getattr(self.session_coordinator, "live_calibration_coordinator", None)
-                deferred = bool(
-                    cal_coord is not None and getattr(cal_coord, "pending_zone_confirmation", False)
-                )
-                if not deferred and hasattr(
-                    self.session_coordinator, "has_pending_external_trigger"
-                ):
-                    deferred = bool(self.session_coordinator.has_pending_external_trigger())
-                if deferred:
+                # ``start_live_project_session`` returns False for a genuine failure
+                # AND for outcomes the call already explained itself: waiting for
+                # zone confirmation (the LIVE_RECORDING_PENDING banner), armed for the
+                # external trigger, a refused trial, a failure it showed. The call's
+                # own ``last_start_outcome`` says which (``live_start_outcome``); only
+                # FAILED_SILENT gets this popup.
+                if live_start_was_explained(self.session_coordinator):
                     log.info(
                         "block_detail.start_session.deferred_for_zones",
                         subject=subject,

@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING
 
 import structlog
 
+from zebtrack.core.services import live_trial, trial_policy
 from zebtrack.i18n import _
 from zebtrack.utils.report_files import find_summary_excel_file, has_summary_excel_output
 
@@ -298,6 +299,12 @@ class LiveBatchCoordinator:
             ),
         }
 
+        # The trial of a session of a trials project (TASK-089), stored through the
+        # one writer; a project without trials stores nothing.
+        session_trial = live_trial.session_trial(metadata)
+        if session_trial is not None:
+            trial_policy.set_trial(video_entry, session_trial)
+
         # Try to find an existing entry for this video path (idempotent).
         existing = None
         for batch in project_data.get("batches", []):
@@ -327,6 +334,8 @@ class LiveBatchCoordinator:
                 and existing.get("has_trajectory")
             )
             existing.setdefault("metadata", {}).update(normalized_metadata)
+            if session_trial is not None:
+                trial_policy.set_trial(existing, session_trial)
             self.logger.info(
                 "live_batch.persist.entry_updated",
                 experiment_id=experiment_id,

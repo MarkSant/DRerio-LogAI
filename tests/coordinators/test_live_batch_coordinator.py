@@ -413,3 +413,34 @@ class TestUnifiedReportCountsWhatItContains:
         assert coordinator._generate_unified_report(self._batch(tmp_path, ["a.mp4", "b.mp4"]))
 
         assert self._registered_count(coordinator) == 1
+
+
+def test_persist_session_stores_the_trial_of_a_trials_session(coordinator):
+    """TASK-089 S5: the registered entry carries the session's trial."""
+    coordinator.project_manager.project_data = {"batches": []}
+    metadata = {"group": "G1", "day": "Dia_1", "subject_id": "1", "trial": 2}
+
+    coordinator._persist_session_to_project_data(
+        experiment_id="day1_G1_1_t2", video_path=Path("fake_dir/t2.mp4"), metadata=metadata
+    )
+    entry = coordinator.project_manager.project_data["batches"][0]["videos"][0]
+    assert entry["trial"] == 2 and entry["metadata"]["trial"] == 2
+
+    # Registered again (the post-processor's entry first, then the batch): updated.
+    metadata["trial"] = 3
+    coordinator._persist_session_to_project_data(
+        experiment_id="day1_G1_1_t2", video_path=Path("fake_dir/t2.mp4"), metadata=metadata
+    )
+    assert entry["metadata"]["trial"] == 3
+
+
+def test_persist_session_without_a_trial_writes_no_trial_key(coordinator):
+    coordinator.project_manager.project_data = {"batches": []}
+
+    coordinator._persist_session_to_project_data(
+        experiment_id="exp1",
+        video_path=Path("fake_dir/test.mp4"),
+        metadata={"group": "G1", "day": "Dia_1", "subject_id": "1"},
+    )
+    entry = coordinator.project_manager.project_data["batches"][0]["videos"][0]
+    assert "trial" not in entry and "trial" not in entry["metadata"]

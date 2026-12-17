@@ -15046,3 +15046,136 @@ msgstr ""
 #: src/zebtrack/coordinators/_unified_report_mixin.py
 msgid "Barnes Section Unavailable"
 msgstr ""
+
+#: src/zebtrack/coordinators/live_camera_session_coordinator.py
+#: src/zebtrack/coordinators/recording_session_coordinator.py
+msgid "Every trial is recorded"
+msgstr ""
+
+#: src/zebtrack/core/services/live_trial.py
+#, python-brace-format
+msgid "Every trial of Animal {subject} ({group}, day {day}) is already recorded.\n\nTo record one again, open the block in the Progress grid and use 'Redo trial…' to choose which trial: the new recording replaces that trial's earlier one in the reports."
+msgstr ""
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+msgid "Redo trial"
+msgstr ""
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+#, python-brace-format
+msgid "Which trial of Animal {subject} do you want to record again (1-{last})?\nRecorded: {done}.\n\nThe new recording replaces that trial's earlier one in the reports; the earlier one stays on disk."
+msgstr ""
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+msgid "🔁 Redo trial…"
+msgstr ""
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+#, python-brace-format
+msgid "▶️ Start Trial {trial}"
+msgstr ""
+
+#: src/zebtrack/ui/dialogs/start_recording_dialog.py
+msgid "Next missing trial"
+msgstr ""
+
+#: src/zebtrack/ui/dialogs/start_recording_dialog.py
+msgid "Trial:"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/confirmation_step.py
+#, python-brace-format
+msgid "  • Trials per day: {trials} (one Tentativa_N folder each)"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/experimental_design_step.py
+msgid "Trials per Day\n\nHow many times each animal is recorded on the same day.\n\n• 1 (default): one recording per animal per day, as usual\n• 3: e.g. three sequential Barnes maze trials\n\nWith more than one, each recording is saved in its own Tentativa_N folder and the reports count animals, not trials."
+msgstr ""
+
+#: src/zebtrack/ui/wizard/experimental_design_step.py
+msgid "Trials per Day:"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/experimental_design_step.py
+msgid "trials/animal/day"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/experimental_design_step.py
+#, python-brace-format
+msgid "📊 Total: {sessions} recordings ({animals} animals x {days} days x {trials} trials)"
+msgstr ""
+
+#: src/zebtrack/coordinators/live_camera_session_coordinator.py
+#: src/zebtrack/coordinators/recording_session_coordinator.py
+msgid "Recording not started"
+msgstr ""
+
+#: src/zebtrack/coordinators/live_camera_session_coordinator.py
+#: src/zebtrack/coordinators/recording_session_coordinator.py
+msgid "Trials are off for this recording"
+msgstr ""
+
+#: src/zebtrack/core/services/live_trial.py
+msgid "Invalid trial"
+msgstr ""
+
+#: src/zebtrack/core/services/live_trial.py
+msgid "Recorded trials could not be read"
+msgstr ""
+
+#: src/zebtrack/core/services/live_trial.py
+msgid "This project's 'trials per day' setting is unreadable, so trials are OFF for this recording, but the project already has recorded trial folders (Tentativa_N).\n\nThis session is saved WITHOUT a trial, outside the trial folders. Fix the setting in the project file before recording more trials."
+msgstr ""
+
+#: src/zebtrack/core/services/live_trial.py
+#, python-brace-format
+msgid "'{trial}' is not a trial of this project: each animal has trials 1 to {count} per day.\n\nNothing was recorded. Choose a trial between 1 and {count}."
+msgstr ""
+
+#: src/zebtrack/core/services/live_trial.py
+#, python-brace-format
+msgid "{trial} of Animal {subject} is already recorded.\n\nThe new recording replaces that trial's earlier one in the reports; the earlier one stays on disk.\n\nRecord it again?"
+msgstr ""
+
+#: src/zebtrack/core/services/live_trial.py
+#, python-brace-format
+msgid "{trial} (recorded — replaces)"
+msgstr ""
+
+#: src/zebtrack/core/services/live_trial.py
+#, python-brace-format
+msgid "The folder of {trial} of Animal {subject} could not be prepared ({error}).\n\nNothing was recorded: a trial session is never saved outside its trial folder, where nothing would count it."
+msgstr ""
+
+#: src/zebtrack/core/services/live_trial.py
+#, python-brace-format
+msgid "Recording {trial}…"
+msgstr ""
+
+#: src/zebtrack/core/services/live_trial.py
+#, python-brace-format
+msgid "Could not read which trials of Animal {subject} ({group}, day {day}) are already recorded: part of the project folder is unavailable (for example a OneDrive file that is not on this computer).\n\nNothing was recorded. Choose the trial yourself: open this block in the Progress grid and use 'Redo trial…' on the animal's row, or pick the trial in the recording dialog's trial list. Or make the folder available and try again."
+msgstr ""
+
+#: src/zebtrack/core/services/live_trial.py
+#, python-brace-format
+msgid "Could not read whether {trial} of Animal {subject} is already recorded.\n\nIf it is, the new recording replaces that trial's earlier one in the reports; the earlier one stays on disk.\n\nRecord {trial}?"
+msgstr ""
+
+#: src/zebtrack/core/services/wizard_service.py
+#, python-brace-format
+msgid "The number of trials per day must be a whole number between 1 and {max}"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/discovery_step.py
+msgid "The template's 'trials per day' is unreadable: this project starts without trials. Set it in the experimental design step if needed."
+msgstr ""
+
+#: src/zebtrack/ui/wizard/discovery_step.py
+#, python-brace-format
+msgid "The template asks for {count} trials per day, above the maximum of {max}: set to {max}. Review it in the experimental design step."
+msgstr ""
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+msgid "Could not read which trials of Animal {subject} are already recorded: part of its folder is unavailable.\n\nWhich trial do you want to record (1-{last})? If it is already recorded, the new recording replaces that trial's earlier one in the reports; the earlier one stays on disk."
+msgstr ""

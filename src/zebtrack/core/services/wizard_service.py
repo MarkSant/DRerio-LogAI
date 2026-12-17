@@ -26,6 +26,7 @@ from zebtrack.core.project.project_lifecycle_manager import (
     MIN_AQUARIUM_DIMENSION_CM,
     MIN_INTERVAL_FRAMES,
 )
+from zebtrack.core.services import trial_policy
 from zebtrack.i18n import _
 from zebtrack.io.arduino import Arduino
 from zebtrack.utils.cache import TTLCache
@@ -713,6 +714,24 @@ class WizardService:
         subjects = data.get("subjects_per_group")
         if not isinstance(subjects, int) or subjects < 1 or subjects > 20:
             return (False, _("The number of subjects per group must be between 1 and 20"))
+
+        # Trials per day (TASK-089): absent = 1 (no trials). The bounds are checked
+        # HERE, in the validation the wizard runs, not only in the widget.
+        if trial_policy.trials_per_day_is_corrupt(data):
+            return (
+                False,
+                _("The number of trials per day must be a whole number between 1 and {max}").format(
+                    max=trial_policy.MAX_TRIALS_PER_DAY
+                ),
+            )
+        declared_trials = trial_policy.declared_trials_per_day(data)
+        if declared_trials is not None and declared_trials > trial_policy.MAX_TRIALS_PER_DAY:
+            return (
+                False,
+                _("The number of trials per day must be a whole number between 1 and {max}").format(
+                    max=trial_policy.MAX_TRIALS_PER_DAY
+                ),
+            )
 
         # Group names validation
         group_names = data.get("group_names", [])

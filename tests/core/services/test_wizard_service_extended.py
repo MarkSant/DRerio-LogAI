@@ -12,6 +12,7 @@ from typing import Any, ClassVar, cast
 from unittest.mock import MagicMock, patch
 
 import numpy as np
+import pytest
 
 from zebtrack.core.services.wizard_service import WizardService
 
@@ -131,6 +132,31 @@ class TestWizardServiceValidation:
             {"experiment_days": 1, "num_groups": 2, "subjects_per_group": 21}
         )
         assert valid is False
+
+    @pytest.mark.parametrize("trials", [0, 11, "abc", 2.5, True])
+    def test_validate_experimental_design_rejects_trials_out_of_bounds(self, trials):
+        """Round 1, item 12: the bounds live in the validation the wizard runs."""
+        data = {
+            "experiment_days": 1,
+            "num_groups": 1,
+            "subjects_per_group": 1,
+            "group_names": ["A"],
+            "trials_per_day": trials,
+        }
+        valid, message = WizardService.validate_experimental_design(data)
+        assert valid is False
+        assert "10" in message
+
+    @pytest.mark.parametrize("trials", [None, 1, 3, 10])
+    def test_validate_experimental_design_accepts_trials_in_bounds(self, trials):
+        data = {
+            "experiment_days": 1,
+            "num_groups": 1,
+            "subjects_per_group": 1,
+            "group_names": ["A"],
+            "trials_per_day": trials,
+        }
+        assert WizardService.validate_experimental_design(data) == (True, "")
 
         # Invalid group_names
         valid, _ = WizardService.validate_experimental_design(

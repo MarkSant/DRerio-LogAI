@@ -107,6 +107,7 @@ class ProjectWidgetsBuilder:
 
         # Local: importing ``core.services`` pulls the detector stack, which this
         # module must not pay for at import time.
+        from zebtrack.core.services import trial_policy, trial_view
         from zebtrack.core.services.experiment_notes import block_has_notes
 
         try:
@@ -134,6 +135,11 @@ class ProjectWidgetsBuilder:
 
             completed_sessions = pm.get_completed_sessions()
             completed_blocks = self._get_completed_blocks(pm)
+            # Trials (TASK-089): the cell also counts the block's recorded trials.
+            trials_per_day = trial_policy.trials_per_day(pm.project_data)
+            completed_trials = (
+                pm.get_completed_trials() if trials_per_day is not None else frozenset()
+            )
 
             ttk.Label(
                 self.gui.grid_container, text=_("Day/Group"), font=("Helvetica", 10, "bold")
@@ -157,11 +163,24 @@ class ProjectWidgetsBuilder:
                 ).grid(row=i + 1, column=0, padx=5, pady=5, sticky="nsew")
 
                 for j, group_name in enumerate(groups):
-                    completed_count = sum(
-                        1 for (d, g, s) in completed_sessions if d == day and g == group_name
+                    completed_count = self.count_block_subjects(
+                        completed_sessions, day, group_name, subjects_per_group
                     )
 
                     status_text = f"{completed_count}/{subjects_per_group}"
+                    trials_done = 0
+                    if trials_per_day is not None:
+                        trials_done = self.count_block_trials(
+                            completed_trials, day, group_name, subjects_per_group, trials_per_day
+                        )
+                        status_text = "\n".join(
+                            (
+                                status_text,
+                                trial_view.trials_recorded_label(
+                                    trials_done, subjects_per_group * trials_per_day
+                                ),
+                            )
+                        )
                     # A block with notes says so on the grid: the note matters
                     # most BEFORE the next session of that block is recorded.
                     if block_has_notes(pm.project_data, day, group_name):
@@ -171,7 +190,7 @@ class ProjectWidgetsBuilder:
                     # verde mesmo com menos sujeitos que o planejado.
                     if (group_name, day) in completed_blocks:
                         color = "#90EE90"
-                    elif completed_count == 0:
+                    elif completed_count == 0 and trials_done == 0:
                         color = "#E0E0E0"
                     elif completed_count < subjects_per_group:
                         color = "#FFFACD"
@@ -216,6 +235,52 @@ class ProjectWidgetsBuilder:
                 ).pack(pady=20)
             except tk.TclError:
                 log.debug("widget_factory.error_label.double_fault", exc_info=True)
+
+    @staticmethod
+    def count_block_subjects(
+        completed_sessions, day: int, group_name: str, subjects_per_group: int
+    ) -> int:
+        """How many of the block's PLANNED subjects (``1..subjects_per_group``) are done.
+
+        A folder that is not one of the block's animals never counts: the cell can
+        never read more than ``subjects_per_group`` (``Sujeito_Indefinido``, or a
+        ``Sujeito_04`` left over from a design that had 4 animals, TASK-089 S5).
+        ``"01"`` and ``"1"`` are one subject (``trial_policy.subject_key``).
+        """
+        from zebtrack.core.services import trial_policy
+
+        planned = {str(number) for number in range(1, int(subjects_per_group) + 1)}
+        return len(
+            {
+                trial_policy.subject_key(subject)
+                for (done_day, group, subject) in completed_sessions
+                if done_day == day and group == group_name
+            }
+            & planned
+        )
+
+    @staticmethod
+    def count_block_trials(
+        completed_trials,
+        day: int,
+        group_name: str,
+        subjects_per_group: int,
+        trials_per_day: int,
+    ) -> int:
+        """How many of the block's planned (subject, trial) recordings exist."""
+        from zebtrack.core.services import trial_policy
+
+        planned_subjects = {str(number) for number in range(1, int(subjects_per_group) + 1)}
+        return len(
+            {
+                (trial_policy.subject_key(subject), trial)
+                for (done_day, group, subject, trial) in completed_trials
+                if done_day == day
+                and group == group_name
+                and 1 <= trial <= trials_per_day
+                and trial_policy.subject_key(subject) in planned_subjects
+            }
+        )
 
     @staticmethod
     def _get_completed_blocks(pm) -> set[tuple[str, int]]:

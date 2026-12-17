@@ -10,7 +10,8 @@ This document tracks all major agent interventions, technical debt resolutions, 
 
 __ID:__ TASK-089
 __Agent:__ Claude Code (Opus 5.5) — hub + sub-sessões em worktrees
-__Status:__ In Progress 🔄 (S0, S1, S7, S2, S3, S1b mesclados em 2026-12-15 e S4 em 2026-12-16: M1 e M2 completos no hub; S5, S6, S8 a lançar)
+__Status:__ In Progress 🔄 (S0, S1, S7, S2, S3, S1b mesclados em 2026-12-15 e S4 em 2026-12-16, S5 em 2026-12-17: M1, M2 e M3 completos no hub; S6 em revisão; S8a, S9 e o PR
+único para a `main` a seguir; calibração da S8 depois dos 45 vídeos)
 __Branch:__ hub `claude/barnes-maze-protocol-audit-b66457` (a partir de `main`, 64f44211); cada
 sessão trabalha na sua própria branch, mesclada pelo hub com aprovação do usuário.
 __Description:__
@@ -56,6 +57,12 @@ __Progresso:__
   com todas as sessões do sujeito (B9), níveis do S3, regra do mais recente e animais
   incompletos; "Refazer análises" da tentativa restrito ao aquário; documentos por aquário. Duas
   rodadas de revisão. O botão "Iniciar Tentativa N" ficou para a S5.
+- S5 ✅ (2026-12-17, fast-forward até `622228a2`): tentativas ao vivo nos dois caminhos de início
+  (`live_trial.py`), resultado por chamada (`live_start_outcome.py`), recusas com mensagem
+  (célula completa, célula ilegível, tentativa inválida), confirmação ao regravar, "Iniciar
+  Tentativa N"/"Refazer tentativa…", `trials_per_day` no assistente, e2e ao vivo com 3 tentativas.
+  Três rodadas de revisão. O usuário autorizou (2026-12-16) mesclar etapas revisadas sem
+  perguntar a cada uma; só o PR final para a `main` depende dele.
 
 ### [2026-12-02] Nightly "Flaky Tests Detected" with no test run (#749)
 

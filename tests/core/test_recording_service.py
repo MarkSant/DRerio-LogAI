@@ -1146,6 +1146,36 @@ class TestRecordingMetadataAndArduino:
         # The subject is persisted under ``subject``, the key ProjectManager reads.
         assert saved == {"day": 2, "group": "Controle", "subject": "4"}
 
+    def test_a_trial_session_writes_its_trial_and_the_scan_registers_it(
+        self, recording_service, mock_controller, tmp_path
+    ):
+        """Round 1, item 6: the legacy fallback must not resolve to trial 1."""
+        import json
+
+        from zebtrack.core.project.video_manager import VideoManager
+        from zebtrack.core.services import trial_policy
+
+        mock_controller.recorder.start_recording.return_value = True
+        context = {
+            "folder_name": "live_1",
+            "output_folder": str(tmp_path),
+            "camera_width": 640,
+            "camera_height": 480,
+            "day": 1,
+            "group": "G1",
+            "cobaia": "1",
+            "trial": 2,
+        }
+
+        recording_service.start_session(context, {}, "manual")
+
+        saved = json.loads((tmp_path / "_recording_metadata.json").read_text(encoding="utf-8"))
+        assert saved == {"day": 1, "group": "G1", "subject": "1", "trial": 2}
+        video = tmp_path / "live_1.mp4"
+        video.write_bytes(b"")
+        (entry,) = VideoManager.scan_input_paths([str(video)])
+        assert trial_policy.resolve_entry_trial(entry, {"trials_per_day": 3}) == 2
+
     def test_no_session_keys_writes_no_metadata(self, recording_service, mock_controller, tmp_path):
         mock_controller.recorder.start_recording.return_value = True
         context = {

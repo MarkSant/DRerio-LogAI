@@ -17,6 +17,8 @@ from unittest.mock import MagicMock, patch
 import pandas as pd
 from docx import Document
 
+from zebtrack.core.services import live_trial
+from zebtrack.core.services.live_start_outcome import LiveStartOutcome
 from zebtrack.core.services.session_duration_resolver import duration_override_key
 from zebtrack.ui.dialogs.block_detail_dialog import BlockDetailDialog
 
@@ -50,9 +52,14 @@ def _build_dialog(
     session_coordinator.live_calibration_coordinator = SimpleNamespace(
         pending_zone_confirmation=pending_zone_confirmation,
     )
-    # Precisa de retorno EXPLÍCITO: um MagicMock cru devolve um filho truthy, o
-    # que faria todo start_session parecer "adiado" e engoliria erros reais.
-    session_coordinator.has_pending_external_trigger.return_value = pending_external_trigger
+    # What THIS start did (round 1, item 4): the per-call outcome, never the
+    # coordinator's current state. A raw MagicMock attribute counts as silent.
+    if pending_zone_confirmation:
+        session_coordinator.last_start_outcome = LiveStartOutcome.DEFERRED_ZONES
+    elif pending_external_trigger:
+        session_coordinator.last_start_outcome = LiveStartOutcome.ARMED_TRIGGER
+    else:
+        session_coordinator.last_start_outcome = LiveStartOutcome.FAILED_SILENT
     dialog.session_coordinator = session_coordinator
 
     return cast(BlockDetailDialog, dialog), session_coordinator
@@ -819,7 +826,7 @@ def _started(dialog) -> MagicMock:
     coordinator = MagicMock()
     coordinator.start_live_project_session.return_value = True
     coordinator.live_calibration_coordinator = SimpleNamespace(pending_zone_confirmation=False)
-    coordinator.has_pending_external_trigger.return_value = False
+    coordinator.last_start_outcome = LiveStartOutcome.STARTED
     cast(Any, dialog).session_coordinator = coordinator
     return coordinator
 
@@ -1076,7 +1083,7 @@ def test_a_gap_in_the_recorded_trials_is_filled_first(tmp_path):
 
 
 def test_start_session_does_not_send_a_trial_the_coordinator_cannot_take(tmp_path):
-    """The live start path has no ``trial`` parameter until S5 adds it with the call."""
+    """Every keyword the dialog sends is one the live start path accepts (S5: ``trial``)."""
     import inspect
 
     from zebtrack.coordinators.live_camera_session_coordinator import (
@@ -1094,6 +1101,7 @@ def test_start_session_does_not_send_a_trial_the_coordinator_cannot_take(tmp_pat
         inspect.signature(LiveCameraSessionCoordinator.start_live_project_session).parameters
     )
     assert sent <= accepted
+    assert coordinator.start_live_project_session.call_args.kwargs["trial"] == 3
 
 
 def test_start_session_without_trials_has_no_trial_argument(tmp_path):
@@ -1695,3 +1703,225 @@ def test_marking_a_block_without_a_retake_complete_shows_no_replacement_warning(
 
     box.showwarning.assert_not_called()
     assert dialog.live_batch_coordinator.mark_block_complete.call_args.kwargs["session_count"] == 5
+
+
+# ---------------------------------------------------------------------------
+# TASK-089 (S5): Start Trial N and Redo trial
+# ---------------------------------------------------------------------------
+
+
+def _row_buttons(dialog, subject: str) -> dict[str, Any]:
+    """Build ``subject``'s row with fake widgets; map each button's text to its command."""
+    buttons: dict[str, Any] = {}
+
+    def _button(*_args, text="", command=None, **_kwargs):
+        buttons[text] = command
+        return MagicMock()
+
+    cast(Any, dialog)._project_has_polygon = False
+    module = "zebtrack.ui.dialogs.block_detail_dialog"
+    with (
+        patch(f"{module}.Frame", MagicMock()),
+        patch(f"{module}.Label", MagicMock()),
+        patch(f"{module}.Button", side_effect=_button),
+    ):
+        dialog.create_subject_row(MagicMock(), subject)
+    return buttons
+
+
+def test_the_start_button_names_the_trial_it_records_and_sends_it(tmp_path):
+    dialog = _lab_block(tmp_path, trials=True, subjects=3)
+    coordinator = _started(dialog)
+
+    buttons = _row_buttons(dialog, "2")
+
+    assert "▶️ Start Trial 3" in buttons and "▶️ Start" not in buttons
+    buttons["▶️ Start Trial 3"]()
+    assert coordinator.start_live_project_session.call_args.kwargs["trial"] == 3
+
+
+def test_a_subject_with_every_trial_recorded_has_no_start_button(tmp_path):
+    dialog = _lab_block(tmp_path, trials=True, subjects=3)
+
+    buttons = _row_buttons(dialog, "1")
+
+    assert not [text for text in buttons if text.startswith("▶️")]
+    assert "🔁 Redo trial…" in buttons
+
+
+def test_redo_is_offered_only_once_a_trial_is_recorded(tmp_path):
+    dialog = _lab_block(tmp_path, trials=True, subjects=3)
+
+    assert "🔁 Redo trial…" in _row_buttons(dialog, "2")
+    buttons = _row_buttons(dialog, "3")
+    assert "🔁 Redo trial…" not in buttons
+    assert "▶️ Start Trial 1" in buttons
+
+
+def test_without_trials_the_row_keeps_the_plain_start_and_no_redo(tmp_path):
+    dialog = _lab_block(tmp_path, trials=False, subjects=3)
+    coordinator = _started(dialog)
+
+    buttons = _row_buttons(dialog, "3")
+
+    assert "▶️ Start" in buttons
+    assert "🔁 Redo trial…" not in buttons
+    buttons["▶️ Start"]()
+    assert "trial" not in coordinator.start_live_project_session.call_args.kwargs
+
+
+def test_an_explicit_trial_wins_over_the_suggested_one(tmp_path):
+    dialog = _lab_block(tmp_path, trials=True, subjects=3)
+    coordinator = _started(dialog)
+
+    with patch("zebtrack.ui.dialogs.block_detail_dialog.messagebox.showerror"):
+        dialog.start_session("2", trial=1)
+
+    assert coordinator.start_live_project_session.call_args.kwargs["trial"] == 1
+
+
+def test_redo_trial_records_the_trial_the_user_picks(tmp_path):
+    dialog = _lab_block(tmp_path, trials=True, subjects=3)
+    coordinator = _started(dialog)
+
+    with (
+        patch(
+            "zebtrack.ui.dialogs.block_detail_dialog.simpledialog.askinteger", return_value=2
+        ) as ask,
+        patch("zebtrack.ui.dialogs.block_detail_dialog.messagebox.showerror"),
+    ):
+        dialog._redo_trial("1")
+
+    kwargs = ask.call_args.kwargs
+    assert (kwargs["minvalue"], kwargs["maxvalue"], kwargs["initialvalue"]) == (1, 3, 3)
+    assert "1, 2, 3" in ask.call_args.args[1]
+    assert coordinator.start_live_project_session.call_args.kwargs["trial"] == 2
+
+
+def test_cancelling_redo_trial_starts_nothing(tmp_path):
+    dialog = _lab_block(tmp_path, trials=True, subjects=3)
+    coordinator = _started(dialog)
+
+    with patch(
+        "zebtrack.ui.dialogs.block_detail_dialog.simpledialog.askinteger", return_value=None
+    ):
+        dialog._redo_trial("1")
+
+    coordinator.start_live_project_session.assert_not_called()
+
+
+def _unreadable(dialog, *prefixes) -> None:
+    """The dialog's scan, with the given ``(group, day, subject)`` prefixes unreadable."""
+    cast(Any, dialog).trial_scan = live_trial.TrialScan(
+        frozenset(dialog.completed_trials), readable=False, unknown_cells=frozenset(prefixes)
+    )
+
+
+def test_an_unreadable_folder_of_another_group_keeps_the_suggestion(tmp_path):
+    """S5 review round 2, item 1: a locked Grupo_B/Dia_01 says nothing about Controle."""
+    dialog = _lab_block(tmp_path, trials=True, subjects=3)
+    _unreadable(dialog, ("B", 1), ("Controle", 2))
+
+    buttons = _row_buttons(dialog, "2")
+
+    assert "▶️ Start Trial 3" in buttons
+    assert "🔁 Redo trial…" in buttons
+
+
+def test_an_unreadable_cell_offers_redo_and_no_guessed_trial(tmp_path):
+    """Round 2, item 2: the refusal points at "Redo trial…", so the row must show it,
+    even for an animal with nothing readable recorded."""
+    dialog = _lab_block(tmp_path, trials=True, subjects=3)
+    _unreadable(dialog, ("Controle", 1, "03"))
+    coordinator = _started(dialog)
+
+    buttons = _row_buttons(dialog, "3")
+
+    assert "🔁 Redo trial…" in buttons
+    assert "▶️ Start" in buttons and "▶️ Start Trial 1" not in buttons
+    with (
+        patch(
+            "zebtrack.ui.dialogs.block_detail_dialog.simpledialog.askinteger", return_value=2
+        ) as ask,
+        patch("zebtrack.ui.dialogs.block_detail_dialog.messagebox.showerror"),
+    ):
+        buttons["🔁 Redo trial…"]()
+
+    assert "Could not read" in ask.call_args.args[1]
+    assert coordinator.start_live_project_session.call_args.kwargs["trial"] == 2
+
+
+def test_an_unreadable_ancestor_makes_the_cell_unknown(tmp_path):
+    dialog = _lab_block(tmp_path, trials=True, subjects=3)
+    _unreadable(dialog, ("Controle",))
+
+    assert dialog._next_trial_for("2") is None
+    assert "🔁 Redo trial…" in _row_buttons(dialog, "3")
+
+
+def test_redo_trial_without_trials_asks_nothing(tmp_path):
+    dialog = _lab_block(tmp_path, trials=False, subjects=3)
+    coordinator = _started(dialog)
+
+    with patch("zebtrack.ui.dialogs.block_detail_dialog.simpledialog.askinteger") as ask:
+        dialog._redo_trial("1")
+
+    ask.assert_not_called()
+    coordinator.start_live_project_session.assert_not_called()
+
+
+def test_start_session_shows_no_error_when_a_complete_trial_cell_was_refused():
+    """The coordinator already showed "Every trial is recorded"; no second popup."""
+    dialog, session_coordinator = _build_dialog(
+        start_session_return=False, pending_zone_confirmation=False
+    )
+    session_coordinator.last_start_outcome = LiveStartOutcome.REFUSED_SHOWN
+
+    with patch("zebtrack.ui.dialogs.block_detail_dialog.messagebox.showerror") as mock_error:
+        dialog.start_session("1")
+
+    mock_error.assert_not_called()
+
+
+def test_start_session_reports_a_silent_failure_despite_stale_pending_zones():
+    """Round 1, item 4: zones still pending from an EARLIER start explain nothing."""
+    dialog, session_coordinator = _build_dialog(
+        start_session_return=False, pending_zone_confirmation=False
+    )
+    session_coordinator.live_calibration_coordinator.pending_zone_confirmation = True
+    session_coordinator.last_start_outcome = LiveStartOutcome.FAILED_SILENT
+
+    with patch("zebtrack.ui.dialogs.block_detail_dialog.messagebox.showerror") as mock_error:
+        dialog.start_session("1")
+
+    mock_error.assert_called_once()
+
+
+def test_an_unreadable_scan_sends_no_guessed_trial():
+    """Round 1, item 1: with an unreadable folder the dialog suggests nothing; the
+    coordinator refuses with its own message instead of recording "Trial 1"."""
+    dialog, session_coordinator = _build_dialog(
+        start_session_return=False, pending_zone_confirmation=False
+    )
+    dialog.project_manager.project_data["trials_per_day"] = 3
+    dialog.trial_scan = live_trial.TrialScan(frozenset(), readable=False)
+    dialog.completed_trials = set()
+    session_coordinator.last_start_outcome = LiveStartOutcome.REFUSED_SHOWN
+
+    assert dialog._next_trial_for("1") is None
+    with patch("zebtrack.ui.dialogs.block_detail_dialog.messagebox.showerror") as mock_error:
+        dialog.start_session("1")
+
+    assert "trial" not in session_coordinator.start_live_project_session.call_args.kwargs
+    mock_error.assert_not_called()
+
+
+def test_a_trial_being_recorded_counts_for_the_next_suggestion():
+    """Round 1, item 10: the block dialog reads the same scan as the coordinator."""
+    dialog, _ = _build_dialog(start_session_return=True, pending_zone_confirmation=False)
+    dialog.project_manager.project_data["trials_per_day"] = 3
+    dialog.completed_trials = {(1, "Controle", "01", 1), ("Dia_1", "Controle", 1, 2)}
+    dialog.trial_scan = live_trial.TrialScan(frozenset(dialog.completed_trials))
+
+    assert dialog._subject_trials_done("1") == {1, 2}
+    assert dialog._next_trial_for("1") == 3

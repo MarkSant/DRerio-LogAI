@@ -992,18 +992,16 @@ class ValidationManager:
 
     @staticmethod
     def _normalize_subject_session_key(value: Any) -> str:
-        """Normalize subject values for planned-vs-recorded key matching."""
+        """Normalize subject values for planned-vs-recorded key matching.
+
+        The planned placeholder is labelled ``"01"`` while a live session records
+        ``"1"`` (and a project file may hold ``1`` or ``1.0``): all are one subject,
+        through ``trial_policy.subject_key``, the rule the trial views and the
+        reports use. Text labels still compare case-insensitively.
+        """
         if value in (None, "", "None"):
             return ""
-
-        text = str(value).strip()
-        if not text:
-            return ""
-
-        if text.isdigit():
-            return str(int(text))
-
-        return text.lower()
+        return trial_policy.subject_key(value).lower()
 
     def _add_live_planned_session_placeholders(
         self,

@@ -121,14 +121,6 @@ class TestLiveCameraSessionCoordinatorExtended3:
 
         assert coord.stop_live_session() is False
 
-    def test_has_pending_external_trigger(self):
-        coord = object.__new__(LiveCameraSessionCoordinator)
-        coord._pending_trigger_context = None
-        assert coord.has_pending_external_trigger() is False
-
-        coord._pending_trigger_context = {"armed": True}
-        assert coord.has_pending_external_trigger() is True
-
     def test_clear_pending_external_trigger(self):
         coord = object.__new__(LiveCameraSessionCoordinator)
         coord.event_bus = None

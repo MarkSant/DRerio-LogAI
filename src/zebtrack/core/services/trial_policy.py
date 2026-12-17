@@ -63,6 +63,7 @@ from zebtrack.core.services.video_recency import Recency
 log = structlog.get_logger()
 
 __all__ = [
+    "MAX_TRIALS_PER_DAY",
     "SUPERSEDED_COLUMN",
     "TRIALS_PER_DAY_KEY",
     "TRIAL_COLUMN",
@@ -72,6 +73,7 @@ __all__ = [
     "Recency",
     "SupersededVideo",
     "day_key",
+    "declared_trials_per_day",
     "duplicate_cells",
     "extract_trial",
     "group_key",
@@ -81,12 +83,14 @@ __all__ = [
     "parse_trial_dirname",
     "resolve_entry_trial",
     "set_trial",
+    "set_trials_per_day",
     "subject_key",
     "trial_dirname",
     "trial_of_entry",
     "trial_pattern",
     "trials_enabled",
     "trials_per_day",
+    "trials_per_day_is_corrupt",
 ]
 
 TRIAL_KEY: Final = "trial"
@@ -164,6 +168,63 @@ def trials_per_day(project_data: Mapping[str, Any] | None) -> int | None:
         log.warning("trial_policy.trials_per_day.invalid", value=repr(raw))
         return None
     return count if count >= 2 else None
+
+
+#: Highest number of trials per subject per day a project may declare (TASK-089).
+#: The lab's protocols stay well under it; folders are unpadded ``Tentativa_N``.
+MAX_TRIALS_PER_DAY = 10
+
+
+def declared_trials_per_day(project_data: Mapping[str, Any] | None) -> int | None:
+    """The declared count AS WRITTEN, ``1`` and values above the maximum included.
+
+    ``None`` when absent or corrupt (see :func:`trials_per_day_is_corrupt`). Only
+    for validating what a template or the wizard declares; every other reader uses
+    :func:`trials_per_day`.
+    """
+    if not isinstance(project_data, Mapping):
+        return None
+    raw = project_data.get(TRIALS_PER_DAY_KEY)
+    if raw is None:
+        return None
+    count = _positive_int(raw)
+    if count is None and isinstance(raw, str):
+        count = parse_trial(raw)
+    return count
+
+
+def trials_per_day_is_corrupt(project_data: Mapping[str, Any] | None) -> bool:
+    """True when ``trials_per_day`` is present but unreadable (TASK-089 S5).
+
+    :func:`trials_per_day` turns such a value into "no trials" (with a log line); a
+    live start that finds it next to recorded ``Tentativa_N/`` folders warns the user,
+    because its sessions would silently stop going to a trial folder. ``None`` and
+    ``1`` are valid "no trials" values, never corrupt.
+    """
+    if not isinstance(project_data, Mapping) or project_data.get(TRIALS_PER_DAY_KEY) is None:
+        return False
+    return declared_trials_per_day(project_data) is None
+
+
+def set_trials_per_day(project_data: MutableMapping[str, Any], count: int | None) -> None:
+    """Declare ``count`` trials per subject per day on a live project (the only writer).
+
+    ``None`` or ``1`` mean "no trials" and REMOVE the key: a project without trials
+    never carries it (absent means undeclared), so creating one through the wizard
+    writes exactly what it wrote before trials existed. ``2`` and above are stored as
+    a JSON integer at the top level (``CONTRACTS.md`` §2.1).
+
+    Raises:
+        ValueError: ``count`` is not an ``int >= 1`` (``bool`` included).
+    """
+    if count is None:
+        project_data.pop(TRIALS_PER_DAY_KEY, None)
+        return
+    value = _require_trial(count)
+    if value == 1:
+        project_data.pop(TRIALS_PER_DAY_KEY, None)
+        return
+    project_data[TRIALS_PER_DAY_KEY] = value
 
 
 def trial_pattern(project_data: Mapping[str, Any] | None) -> str | None:

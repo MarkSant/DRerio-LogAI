@@ -124,6 +124,32 @@ def test_trials_per_day_corrupt_degrades_with_a_warning(value: object) -> None:
     assert logs[0]["log_level"] == "warning"
 
 
+@pytest.mark.parametrize("value", ["abc", 0, -2, True, 2.5, [3]])
+def test_a_corrupt_count_is_corrupt_and_declares_nothing(value: object) -> None:
+    """Round 1, items 11/12: corrupt is told apart from "no trials"."""
+    project = _project(per_day=value)
+    assert tp.trials_per_day_is_corrupt(project) is True
+    assert tp.declared_trials_per_day(project) is None
+
+
+@pytest.mark.parametrize("project", [None, {}, {"trials_per_day": None}, _project(per_day=1)])
+def test_no_trials_is_never_corrupt(project: Any) -> None:
+    assert tp.trials_per_day_is_corrupt(project) is False
+
+
+@pytest.mark.parametrize(("value", "declared"), [(1, 1), (3, 3), ("4", 4), (15, 15), (10.0, 10)])
+def test_the_declared_count_is_read_as_written(value: object, declared: int) -> None:
+    project = _project(per_day=value)
+    assert tp.declared_trials_per_day(project) == declared
+    assert tp.trials_per_day_is_corrupt(project) is False
+
+
+def test_the_declared_count_of_nothing_is_none() -> None:
+    assert tp.declared_trials_per_day(None) is None
+    assert tp.declared_trials_per_day({}) is None
+    assert tp.MAX_TRIALS_PER_DAY == 10
+
+
 def test_trial_pattern_is_read_from_the_wizard_patterns() -> None:
     assert tp.trial_pattern(_project(pattern=LAB_PATTERN)) == LAB_PATTERN
 
@@ -642,3 +668,35 @@ def test_no_warning_is_logged_for_a_project_without_trials(
         tp.trials_enabled({"project_type": "pre-recorded"})
         tp.resolve_entry_trial({"path": "a.mp4"}, {})
     assert logs == []
+
+
+# --- set_trials_per_day (TASK-089 S5: the only writer of the live count) -----------------
+
+
+@pytest.mark.parametrize("count", [2, 3, 10])
+def test_set_trials_per_day_writes_a_count_above_one_as_an_integer(count: int) -> None:
+    project: dict[str, Any] = {"num_groups": 1}
+    tp.set_trials_per_day(project, count)
+    assert project == {"num_groups": 1, "trials_per_day": count}
+    assert tp.trials_per_day(project) == count
+
+
+@pytest.mark.parametrize("count", [None, 1])
+def test_set_trials_per_day_one_or_none_removes_the_key(count: int | None) -> None:
+    project: dict[str, Any] = {"num_groups": 1, "trials_per_day": 3}
+    tp.set_trials_per_day(project, count)
+    assert project == {"num_groups": 1}
+
+
+def test_set_trials_per_day_never_adds_a_key_to_a_project_without_trials() -> None:
+    project: dict[str, Any] = {"num_groups": 1}
+    tp.set_trials_per_day(project, 1)
+    assert project == {"num_groups": 1}
+
+
+@pytest.mark.parametrize("count", [0, -2, True, 2.0, "3"])
+def test_set_trials_per_day_rejects_an_invalid_count(count: Any) -> None:
+    project: dict[str, Any] = {"trials_per_day": 3}
+    with pytest.raises(ValueError):
+        tp.set_trials_per_day(project, count)
+    assert project == {"trials_per_day": 3}

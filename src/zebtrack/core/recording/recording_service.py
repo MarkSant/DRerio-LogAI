@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any
 
 import structlog
 
+from zebtrack.core.services import live_trial
 from zebtrack.i18n import _
 
 if TYPE_CHECKING:
@@ -167,6 +168,9 @@ class RecordingService:
             metadata_to_save["subject"] = context[
                 "cobaia"
             ]  # Use 'subject' key as per project_manager
+        # The trial of a trials project (TASK-089 S5): without it the scanned entry
+        # would resolve to trial 1 and silently supersede the real trial 1.
+        live_trial.stamp_session_trial(metadata_to_save, live_trial.session_trial(context))
 
         if metadata_to_save:
             import json

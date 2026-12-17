@@ -18,6 +18,7 @@ Architecture:
 
 from __future__ import annotations
 
+import datetime
 import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -30,6 +31,8 @@ from zebtrack.coordinators.base_coordinator import (
     CoordinatorError,
     CoordinatorValidationError,
 )
+from zebtrack.core.services import live_trial, trial_policy
+from zebtrack.core.services.live_start_outcome import LiveStartOutcome, shown_or_silent
 from zebtrack.core.services.processing_interval_resolver import resolve_processing_offset
 from zebtrack.core.state_manager import StateCategory
 from zebtrack.i18n import _
@@ -127,6 +130,8 @@ class RecordingSessionCoordinator(BaseCoordinator):
         self._pending_recording_context: dict[str, Any] | None = None
         self._pending_recording_trigger_source: str | None = None
         self._pending_recording_project_data: dict[str, Any] | None = None
+        # What the last ``start_recording`` did (``live_start_outcome``).
+        self.last_start_outcome: LiveStartOutcome | None = None
 
         # The plain RecordingService path (legacy Record button, external trigger)
         # reports through these callbacks. Nothing wired them, so a timed
@@ -262,6 +267,9 @@ class RecordingSessionCoordinator(BaseCoordinator):
 
         log.info("recording_session_coordinator.recording.start", trigger_source=trigger_source)
 
+        # What this call did (``live_start_outcome``): set on every return path.
+        self.last_start_outcome = LiveStartOutcome.FAILED_SILENT
+
         # Clear any pending external trigger
         self._clear_external_trigger_wait()
 
@@ -269,6 +277,7 @@ class RecordingSessionCoordinator(BaseCoordinator):
         if context is None and (day is not None or output_path is None):
             # Legacy code path from RecordingSessionOrchestrator
             # OR called from UI without any parameters - need to ask user
+            explicit_trial: int | None = None
             if not all((day, group, cobaia)):
                 if not self.view:
                     raise RecordingSessionCoordinatorError(
@@ -278,22 +287,40 @@ class RecordingSessionCoordinator(BaseCoordinator):
                 details = self.view.ask_recording_details_unified()
                 if not details:
                     log.warning("recording_session_coordinator.recording.cancelled_by_user")
+                    self.last_start_outcome = LiveStartOutcome.CANCELLED
                     return False
                 day, group, cobaia = details["day"], details["group"], details["cobaia"]
+                # ``details["trial"]`` (TASK-089, CONTRACTS §4.1): optional, read
+                # through the one rule.
+                explicit_trial = live_trial.session_trial(details)
+
+            project_data = project_data or self.project_manager.project_data or {}
+
+            # Trial (TASK-089): the same rule as the Progress grid's start path, and
+            # its ``Tentativa_N/live_<ts>/`` folder; ``None`` = refused (already told).
+            trial_session = self._resolve_trial_session(
+                project_data, day, group, cobaia, explicit_trial
+            )
+            if trial_session is None:
+                return False
+            trial, trial_folder = trial_session
 
             # Save session details if valid
             if day is not None and group is not None:
                 self.project_manager.save_last_session_details(int(day), str(group))
 
-            # Create output folder
-            folder_name = f"D{day}_G{group}_S{cobaia}"
-            output_folder = os.path.join(str(self.project_manager.project_path or ""), folder_name)
+            # Create output folder (a trial session: its own, prepared above)
+            folder_name, output_folder = trial_folder or (
+                f"D{day}_G{group}_S{cobaia}",
+                os.path.join(
+                    str(self.project_manager.project_path or ""), f"D{day}_G{group}_S{cobaia}"
+                ),
+            )
             os.makedirs(output_folder, exist_ok=True)
 
             # Setup Arduino if needed
             from zebtrack.core.services.external_trigger_gate import normalize_arduino_port
 
-            project_data = project_data or self.project_manager.project_data or {}
             arduino_enabled = bool(project_data.get("use_arduino"))
 
             # Build recording context
@@ -306,6 +333,10 @@ class RecordingSessionCoordinator(BaseCoordinator):
                 "arduino_enabled": arduino_enabled,
                 "arduino_port": normalize_arduino_port(project_data.get("arduino_port")),
             }
+            if trial is not None:
+                context["experiment_id"] = live_trial.live_experiment_id(day, group, cobaia, trial)
+                context["session_folder_name"] = folder_name
+                live_trial.stamp_session_trial(context, trial)
 
             # Inject camera dimensions AND index into context (if camera available)
             camera_width = None
@@ -330,9 +361,9 @@ class RecordingSessionCoordinator(BaseCoordinator):
             else:
                 context["camera_index"] = camera_index
 
-            # Handle external trigger (may wait for signal)
+            # Handle external trigger (may wait for signal); it sets the outcome.
             if self._handle_external_trigger(context, arduino_enabled):
-                return False  # Waiting for trigger
+                return False  # Waiting for trigger, or refused with its own error
 
         elif context is None:
             # Special code path: explicit output_path provided programmatically
@@ -368,6 +399,9 @@ class RecordingSessionCoordinator(BaseCoordinator):
             if calibrator.pending_zone_confirmation:
                 # Don't clear context - will be resumed later
                 log.info("recording_session_coordinator.recording.waiting_for_zones")
+                self.last_start_outcome = shown_or_silent(
+                    LiveStartOutcome.DEFERRED_ZONES, self.event_bus
+                )
                 return False
             else:
                 # User cancelled or error - clear context
@@ -384,6 +418,8 @@ class RecordingSessionCoordinator(BaseCoordinator):
 
         # Clear context after successful start
         self._clear_pending_recording_context()
+        self.last_start_outcome = LiveStartOutcome.STARTED
+        self._note_trial_session(context)
 
         # FIX: Navigate to Analysis View to show recording progress
         if self.event_bus:
@@ -401,6 +437,192 @@ class RecordingSessionCoordinator(BaseCoordinator):
             )
 
         return True
+
+    def _resolve_live_trial(
+        self,
+        project_data: dict[str, Any],
+        day: Any,
+        group: Any,
+        cobaia: Any,
+        explicit: int | None,
+    ) -> live_trial.LiveTrialChoice:
+        """The trial this start records: the rule both live start paths share.
+
+        The project folder is scanned only when the trial must be suggested.
+        """
+        return live_trial.resolve_live_trial(
+            project_data,
+            lambda: live_trial.completed_trials_for(self.project_manager, project_data),
+            day=day,
+            group=group,
+            subject=cobaia,
+            explicit=explicit,
+        )
+
+    def _resolve_trial_session(
+        self,
+        project_data: dict[str, Any],
+        day: Any,
+        group: Any,
+        cobaia: Any,
+        explicit_trial: int | None,
+    ) -> tuple[int | None, tuple[str, str] | None] | None:
+        """``(trial, trial folder)`` of this start; ``None`` when it must not record.
+
+        Without trials: ``(None, None)``, the legacy ``D{d}_G{g}_S{s}`` folder as
+        always. A refused trial or a trial folder that cannot be made publishes its
+        own error and sets ``last_start_outcome`` (TASK-089 S5).
+        """
+        choice = self._resolve_live_trial(project_data, day, group, cobaia, explicit_trial)
+        if choice.refusal is not None:
+            self.last_start_outcome = self._publish_trial_refusal(
+                choice,
+                project_data,
+                day=day,
+                group=group,
+                cobaia=cobaia,
+                explicit=explicit_trial,
+            )
+            return None
+        if choice.trial is None:
+            if self.event_bus and live_trial.trials_declaration_lost(
+                self.project_manager, project_data
+            ):
+                self.event_bus.publish(
+                    Event(
+                        type=UIEvents.SHOW_WARNING,
+                        data=payloads.MessagePayload(
+                            title=_("Trials are off for this recording"),
+                            message=live_trial.trials_declaration_corrupt_message(),
+                        ),
+                    )
+                )
+            return None, None
+        # ``Grupo_X/Dia_YY/Sujeito_ZZ/Tentativa_N/live_<ts>/`` (CONTRACTS §3.5) and
+        # NOWHERE else: a trial folder that cannot be made records nothing.
+        prepared = self._prepare_trial_folder(day, group, cobaia, choice.trial)
+        if prepared is None:
+            return None
+        return choice.trial, prepared
+
+    def _prepare_trial_folder(
+        self, day: Any, group: Any, cobaia: Any, trial: int
+    ) -> tuple[str, str] | None:
+        """``(folder_name, folder)`` of a trial session, created; ``None`` = refused.
+
+        A trial session never falls back to an untrialed folder (TASK-089 S5): on any
+        failure the user is told, the outcome is recorded and nothing is recorded.
+        """
+        try:
+            folder_name, output_folder = self._trial_session_folder(day, group, cobaia, trial)
+            os.makedirs(output_folder, exist_ok=True)
+        # except Exception justified: the resolver reads user data and the folder is
+        # on disk (OneDrive); every failure means "no trial folder".
+        except Exception as exc:
+            log.error(
+                "recording_session_coordinator.trial_folder_unavailable",
+                trial=trial,
+                error=str(exc),
+            )
+            self.last_start_outcome = self._show_start_error(
+                _("Recording not started"),
+                live_trial.trial_folder_unavailable_message(cobaia, trial, exc),
+            )
+            return None
+        return folder_name, output_folder
+
+    def _note_trial_session(self, context: dict[str, Any]) -> None:
+        """A started trial session: counted for the next suggestion, named in the status.
+
+        Until its trajectory is on disk the folder scan does not see it (TASK-089 S5).
+        """
+        session_trial = live_trial.session_trial(context)
+        if session_trial is None:
+            return
+        live_trial.note_trial_started(
+            self.project_manager,
+            day=context.get("day"),
+            group=context.get("group"),
+            subject=context.get("cobaia"),
+            trial=session_trial,
+            session_folder=context.get("output_folder"),
+        )
+        if self.event_bus:
+            self.event_bus.publish(
+                Event(
+                    type=UIEvents.UI_SET_STATUS,
+                    data=payloads.StatusPayload(
+                        message=live_trial.recording_trial_status(session_trial)
+                    ),
+                )
+            )
+
+    def _show_start_error(self, title: str, message: str) -> LiveStartOutcome:
+        """Publish a start's own error; the outcome says whether it reached the user."""
+        if not self.event_bus:
+            return LiveStartOutcome.FAILED_SILENT
+        self.event_bus.publish(
+            Event(
+                type=UIEvents.UI_SHOW_ERROR,
+                data=payloads.ErrorOccurredPayload(title=title, message=message),
+            )
+        )
+        return LiveStartOutcome.FAILED_SHOWN
+
+    def _publish_trial_refusal(
+        self,
+        choice: live_trial.LiveTrialChoice,
+        project_data: dict[str, Any],
+        *,
+        day: Any,
+        group: Any,
+        cobaia: Any,
+        explicit: int | None,
+    ) -> LiveStartOutcome:
+        """Tell the user why the start was refused; REFUSED_SHOWN when it reached them."""
+        refusal = choice.refusal
+        assert refusal is not None
+        if not self.event_bus:
+            return LiveStartOutcome.FAILED_SILENT
+        self.event_bus.publish(
+            Event(
+                type=UIEvents.UI_SHOW_ERROR,
+                data=payloads.ErrorOccurredPayload(
+                    title=live_trial.refusal_title(refusal),
+                    message=live_trial.refusal_message(
+                        refusal,
+                        day=day,
+                        group=group,
+                        subject=cobaia,
+                        explicit=explicit,
+                        trials_per_day=trial_policy.trials_per_day(project_data),
+                    ),
+                ),
+            )
+        )
+        return LiveStartOutcome.REFUSED_SHOWN
+
+    def _trial_session_folder(
+        self, day: Any, group: Any, cobaia: Any, trial: int
+    ) -> tuple[str, str]:
+        """``(folder_name, folder)`` of a trial session: ``.../Tentativa_N/live_<ts>``.
+
+        The SAME folder the Progress grid's start path writes and
+        ``get_completed_trials`` counts; the resolver appends ``Tentativa_N`` from
+        the trial in the metadata (read as explicit).
+        """
+        design: dict[str, Any] = {
+            "group": group,
+            "day": f"Dia_{day}",
+            "subject_id": str(cobaia),
+        }
+        live_trial.stamp_session_trial(design, trial)
+        trial_dir = self.project_manager.resolve_results_directory(
+            live_trial.live_experiment_id(day, group, cobaia, trial),
+            metadata=design,
+        )
+        folder_name = f"live_{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}"
+        return folder_name, str(Path(trial_dir) / folder_name)
 
     def _clear_pending_recording_context(self):
         """Clear pending recording context."""
@@ -429,6 +651,8 @@ class RecordingSessionCoordinator(BaseCoordinator):
 
             # Delegate to RecordingService
             self.recording_service.stop_session()
+            # The trial being recorded is in progress no more (S5 review round 2).
+            live_trial.forget_started_trials(self.project_manager)
 
             # Update state
             self._update_state(
@@ -537,6 +761,7 @@ class RecordingSessionCoordinator(BaseCoordinator):
             ExternalTriggerDecision.REJECT_ARDUINO_OFFLINE,
             ExternalTriggerDecision.REJECT_CONFLICTING_TRIGGERS,
         ):
+            self.last_start_outcome = shown_or_silent(LiveStartOutcome.FAILED_SHOWN, self.event_bus)
             if decision is ExternalTriggerDecision.REJECT_CONFLICTING_TRIGGERS:
                 message = conflicting_triggers_message()
             elif decision is ExternalTriggerDecision.REJECT_ARDUINO_OFFLINE:
@@ -559,6 +784,9 @@ class RecordingSessionCoordinator(BaseCoordinator):
             return True
 
         if decision is ExternalTriggerDecision.ARM_AND_WAIT:
+            self.last_start_outcome = shown_or_silent(
+                LiveStartOutcome.ARMED_TRIGGER, self.event_bus
+            )
             self._pending_external_trigger = context
             port = context.get("arduino_port", "")
             if self.event_bus:
@@ -607,6 +835,9 @@ class RecordingSessionCoordinator(BaseCoordinator):
             self.event_bus.publish(Event(type=UIEvents.UI_CLEAR_EXTERNAL_TRIGGER_NOTICE))
         project_data = self.project_manager.project_data or {}
         self._schedule_recording(context, project_data, trigger_source="external")
+        # The armed start returned before ``_note_trial_session``: the session the
+        # Arduino started is named in the status and counted as in progress here.
+        self._note_trial_session(context)
 
     def on_arduino_event(self, event_code: int):
         """Handle Arduino event signals for external trigger control.
@@ -709,6 +940,20 @@ class RecordingSessionCoordinator(BaseCoordinator):
                 "subject_id": context.get("cobaia"),
                 "camera_index": camera_index,
             }
+            # The trial goes into the session metadata next to subject_id, only
+            # with trials (TASK-089, CONTRACTS §4.1).
+            session_trial = live_trial.session_trial(context)
+            live_trial.stamp_session_trial(analysis_config, session_trial)
+            # A trial session folder is named, not invented by the session manager:
+            # it is ``Tentativa_N/live_<ts>/`` itself (see ``_trial_session_folder``).
+            # Without a trial the call is exactly the one it always was.
+            folder_kwargs: dict[str, Any] = {"output_base_dir": output_folder}
+            session_folder_name = context.get("session_folder_name")
+            if session_trial is not None and session_folder_name and output_folder:
+                folder_kwargs = {
+                    "output_base_dir": str(Path(str(output_folder)).parent),
+                    "session_folder_name": session_folder_name,
+                }
 
             # Prepara a aba "Análise" (zera contadores, re-inscreve o canvas e
             # religa o modo de análise) ANTES de iniciar a sessão — mesmo
@@ -730,7 +975,7 @@ class RecordingSessionCoordinator(BaseCoordinator):
                 ),
                 display_interval_frames=1,  # Default
                 record_video=True,
-                output_base_dir=output_folder,
+                **folder_kwargs,
                 animals_per_aquarium=1,
                 use_external_preview=False,  # Use integrated canvas in Analysis tab
                 analysis_config=analysis_config,

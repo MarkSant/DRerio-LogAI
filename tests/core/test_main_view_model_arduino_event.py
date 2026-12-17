@@ -67,7 +67,7 @@ def _make_with_live(*, owns: bool):
 def test_code_goes_to_the_grid_coordinator_while_it_owns_the_codes():
     """The triggered grid session (no longer pending) still receives code 0."""
     controller, legacy, live = _make_with_live(owns=True)
-    live.has_pending_external_trigger.return_value = False
+    live._pending_trigger_context = None  # armed no longer: the session is recording
 
     controller.on_arduino_event(0)
 

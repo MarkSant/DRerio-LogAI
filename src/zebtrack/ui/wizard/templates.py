@@ -607,6 +607,9 @@ class TemplateManager:
                 "has_folder_structure": wizard_data.get("has_folder_structure"),
                 "folder_meaning": wizard_data.get("folder_meaning"),
             }
+            # Trials per day (v6, live): only above one, through the one writer, so a
+            # template without trials keeps exactly its schema-5 bytes.
+            trial_policy.set_trials_per_day(template, trial_policy.trials_per_day(wizard_data))
             # Report aggregation (v6): only a project that declares trials has choices to
             # keep; written through the policy so the file holds its contract JSON.
             if trials_declared(wizard_data):

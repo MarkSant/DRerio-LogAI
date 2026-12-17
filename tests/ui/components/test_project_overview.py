@@ -708,11 +708,31 @@ class TestTrialLevel:
         tree.selection_set(trial)
 
         assert overview_widget.resolve_selected_video_paths() == ["C:/lab/GC1-1.mp4"]
+        # S5: the trial row adds its trial, so a recording started from it records it.
         assert overview_widget.get_selected_scope() == {
             "group": "GC",
             "day": "Dia_1",
             "subject": "1",
+            "trial": 1,
         }
+
+    def test_a_video_under_a_trial_takes_its_trials_scope(self, overview_widget):
+        overview_widget.update_tree(_trial_snapshot(with_trials=True))
+        tree = overview_widget.project_overview_tree
+        trial = tree.get_children(self._subject_iid(overview_widget))[1]
+        (video,) = tree.get_children(trial)
+
+        tree.selection_set(video)
+
+        assert (overview_widget.get_selected_scope() or {}).get("trial") == 2
+
+    def test_the_subject_row_of_a_trials_project_has_no_trial(self, overview_widget):
+        overview_widget.update_tree(_trial_snapshot(with_trials=True))
+        tree = overview_widget.project_overview_tree
+
+        tree.selection_set(self._subject_iid(overview_widget))
+
+        assert "trial" not in (overview_widget.get_selected_scope() or {})
 
     def test_without_trials_the_subject_holds_its_videos_directly(self, overview_widget):
         overview_widget.update_tree(_trial_snapshot(with_trials=False))

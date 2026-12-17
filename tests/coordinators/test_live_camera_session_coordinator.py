@@ -17,7 +17,9 @@ from zebtrack.coordinators.live_camera_session_coordinator import (
 )
 from zebtrack.core.project.project_manager import ProjectManager
 from zebtrack.core.recording.live_camera_service import LiveCameraService
+from zebtrack.core.services import live_trial
 from zebtrack.core.services.detector_service import DetectorService
+from zebtrack.core.services.live_start_outcome import LiveStartOutcome
 from zebtrack.core.state_manager import StateManager
 from zebtrack.settings import Settings
 from zebtrack.ui.event_bus_v2 import EventBusV2, UIEvents
@@ -966,6 +968,22 @@ class TestStartLiveProjectSessionExtended:
 
         assert success is False
         mock_event_bus.publish.assert_called()
+        # The call showed its own error: callers add nothing (round 1, item 4).
+        assert coordinator.last_start_outcome is LiveStartOutcome.FAILED_SHOWN
+
+    def test_camera_missing_without_a_bus_is_silent(self, coordinator):
+        coordinator.event_bus = None
+        coordinator.project_manager.get_project_type.return_value = "live"
+        coordinator.project_manager.project_data = {"camera_index": 99}
+
+        from unittest.mock import patch
+
+        with patch(
+            "zebtrack.core.services.wizard_service.WizardService.resolve_camera_index",
+            return_value=(-1, "MISSING"),
+        ):
+            assert coordinator.start_live_project_session(day=1, group="C", subject="1") is False
+        assert coordinator.last_start_outcome is LiveStartOutcome.FAILED_SILENT
 
     def test_start_live_project_session_zones_deferred(self, coordinator):
         coordinator.project_manager.get_project_type.return_value = "live"
@@ -980,6 +998,38 @@ class TestStartLiveProjectSessionExtended:
         assert success is False
         assert coordinator._pending_live_kind == "project"
         assert coordinator._pending_live_context["experiment_id"] == "day1_Ctrl_F1"
+        assert coordinator.last_start_outcome is LiveStartOutcome.DEFERRED_ZONES
+
+    def test_zones_not_ready_and_not_pending_is_a_silent_failure(self, coordinator):
+        coordinator.project_manager.get_project_type.return_value = "live"
+        coordinator.project_manager.project_data = {"camera_index": 0}
+        calibration = coordinator.live_calibration_coordinator
+        calibration.ensure_zones_before_recording.return_value = False
+        calibration.pending_zone_confirmation = False
+        calibration.calibration_in_progress = False
+
+        assert (
+            coordinator.start_live_project_session(
+                day=1, group="Ctrl", subject="F1", camera_index_override=0
+            )
+            is False
+        )
+        assert coordinator.last_start_outcome is LiveStartOutcome.FAILED_SILENT
+
+    def test_a_calibration_on_screen_is_a_zone_deferral(self, coordinator):
+        coordinator.project_manager.get_project_type.return_value = "live"
+        coordinator.project_manager.project_data = {"camera_index": 0}
+        calibration = coordinator.live_calibration_coordinator
+        calibration.ensure_zones_before_recording.return_value = False
+        calibration.calibration_in_progress = True
+
+        assert (
+            coordinator.start_live_project_session(
+                day=1, group="Ctrl", subject="F1", camera_index_override=0
+            )
+            is False
+        )
+        assert coordinator.last_start_outcome is LiveStartOutcome.DEFERRED_ZONES
 
     def test_start_session_from_config_defers_only_when_the_calibration_ends(self, coordinator):
         """A6-03: no "Start Recording" banner before a polygon exists."""
@@ -1107,7 +1157,9 @@ class TestSessionPersistenceAndTriggers:
         )
 
         assert allowed is False
-        assert coordinator.has_pending_external_trigger() is False
+        assert coordinator._pending_trigger_context is None
+        # The rejection is this call's own message (round 1, item 4).
+        assert coordinator.last_start_outcome is LiveStartOutcome.FAILED_SHOWN
         (event,) = [c.args[0] for c in mock_event_bus.publish.call_args_list]
         assert event.data.message == conflicting_triggers_message()
 
@@ -1127,7 +1179,7 @@ class TestSessionPersistenceAndTriggers:
         )
 
         assert allowed is True
-        assert coordinator.has_pending_external_trigger() is False
+        assert coordinator._pending_trigger_context is None
         mock_event_bus.publish.assert_not_called()
 
     def test_external_trigger_allows_start_armed(self, coordinator, mock_event_bus):
@@ -1207,3 +1259,394 @@ class TestManualWindowMark:
     def test_no_window_running_reports_false(self, coordinator):
         coordinator.live_camera_service.push_manual_condition_event = Mock(return_value=False)
         assert coordinator.mark_manual_window_event() is False
+
+
+class TestLiveProjectSessionTrials:
+    """TASK-089 S5: the Progress grid's start path takes the trial (CONTRACTS §4.1)."""
+
+    TRIAL_DIR = "/mock/project/Grupo_G1/Dia_01/Sujeito_01/Tentativa_2"
+
+    @pytest.fixture
+    def trials_coordinator(self, coordinator):
+        pm = coordinator.project_manager
+        pm.get_project_type.return_value = "live"
+        pm.project_data = {"camera_index": 0, "trials_per_day": 3}
+        pm.get_completed_trials.return_value = {(1, "G1", "1", 1)}
+        pm.resolve_results_directory.return_value = self.TRIAL_DIR
+        coordinator.live_camera_service.start_session.return_value = True
+        return coordinator
+
+    @staticmethod
+    def _start(coordinator, **kwargs):
+        return coordinator.start_live_project_session(
+            day=1, group="G1", subject="1", camera_index_override=0, **kwargs
+        )
+
+    def test_the_next_missing_trial_names_folder_metadata_and_id(self, trials_coordinator):
+        assert self._start(trials_coordinator, zones_validated=True) is True
+
+        kwargs = trials_coordinator.live_camera_service.start_session.call_args.kwargs
+        assert kwargs["experiment_id"] == "day1_G1_1_t2"
+        assert kwargs["analysis_config"]["trial"] == 2
+        assert Path(kwargs["output_base_dir"]) == Path(self.TRIAL_DIR)
+        assert kwargs["session_folder_name"].startswith("live_")
+        resolve = trials_coordinator.project_manager.resolve_results_directory
+        assert resolve.call_args.kwargs["metadata"] == {
+            "group": "G1",
+            "day": "Dia_1",
+            "subject_id": "1",
+            "trial": 2,
+        }
+        assert trials_coordinator._active_wizard_data["trial"] == 2
+
+    def test_an_explicit_trial_is_recorded_even_when_already_done(self, trials_coordinator):
+        self._start(trials_coordinator, trial=1, zones_validated=True)
+
+        kwargs = trials_coordinator.live_camera_service.start_session.call_args.kwargs
+        assert kwargs["experiment_id"] == "day1_G1_1_t1"
+        assert kwargs["analysis_config"]["trial"] == 1
+
+    def test_a_complete_cell_without_a_trial_is_refused_with_a_reason(
+        self, trials_coordinator, mock_event_bus
+    ):
+        trials_coordinator.project_manager.get_completed_trials.return_value = {
+            (1, "G1", "01", trial) for trial in (1, 2, 3)
+        }
+
+        assert self._start(trials_coordinator, zones_validated=True) is False
+
+        trials_coordinator.live_camera_service.start_session.assert_not_called()
+        assert trials_coordinator._active_live_session_id is None
+        event = mock_event_bus.publish.call_args[0][0]
+        assert event.type == UIEvents.UI_SHOW_ERROR
+        assert event.data.title == live_trial.refusal_title(live_trial.TrialRefusal.CELL_COMPLETE)
+        assert trials_coordinator.last_start_outcome is LiveStartOutcome.REFUSED_SHOWN
+
+    def test_the_outcome_is_reset_by_the_next_start(self, trials_coordinator):
+        """Only THIS call counts: a later genuine failure must still be reported."""
+        from zebtrack.core.services.live_start_outcome import live_start_was_explained
+
+        pm = trials_coordinator.project_manager
+        pm.get_completed_trials.return_value = {(1, "G1", "1", t) for t in (1, 2, 3)}
+        assert self._start(trials_coordinator, zones_validated=True) is False
+        assert live_start_was_explained(trials_coordinator) is True
+
+        # A deferral left over from an earlier start (zones still pending) does not
+        # explain this call's failure (round 1, item 4).
+        trials_coordinator.live_calibration_coordinator.pending_zone_confirmation = True
+        pm.get_project_type.return_value = "pre-recorded"  # a genuine failure
+        assert self._start(trials_coordinator, zones_validated=True) is False
+        assert trials_coordinator.last_start_outcome is LiveStartOutcome.FAILED_SILENT
+        assert live_start_was_explained(trials_coordinator) is False
+
+    def test_a_started_trial_is_started(self, trials_coordinator):
+        assert self._start(trials_coordinator, zones_validated=True) is True
+        assert trials_coordinator.last_start_outcome is LiveStartOutcome.STARTED
+
+    def test_a_refusal_without_a_bus_is_silent(self, trials_coordinator):
+        trials_coordinator.event_bus = None
+        pm = trials_coordinator.project_manager
+        pm.get_completed_trials.return_value = {(1, "G1", "1", t) for t in (1, 2, 3)}
+        assert self._start(trials_coordinator, zones_validated=True) is False
+        assert trials_coordinator.last_start_outcome is LiveStartOutcome.FAILED_SILENT
+
+    def test_an_unreadable_folder_refuses_an_automatic_start(
+        self, trials_coordinator, mock_event_bus
+    ):
+        """Round 1, item 1: never "nothing recorded" -> trial 1 over a hidden trial 1."""
+        pm = trials_coordinator.project_manager
+        pm.scan_completed_trials.return_value = live_trial.TrialScan(frozenset(), readable=False)
+
+        assert self._start(trials_coordinator, zones_validated=True) is False
+
+        trials_coordinator.live_camera_service.start_session.assert_not_called()
+        event = mock_event_bus.publish.call_args[0][0]
+        assert event.type == UIEvents.UI_SHOW_ERROR
+        assert event.data.title == live_trial.refusal_title(live_trial.TrialRefusal.UNREADABLE)
+        assert trials_coordinator.last_start_outcome is LiveStartOutcome.REFUSED_SHOWN
+
+    def test_an_explicit_trial_never_scans_the_folder(self, trials_coordinator):
+        """Round 1, item 8: the explicit trial starts even with an unreadable folder."""
+        pm = trials_coordinator.project_manager
+        pm.scan_completed_trials.return_value = live_trial.TrialScan(frozenset(), readable=False)
+
+        assert self._start(trials_coordinator, trial=2, zones_validated=True) is True
+        pm.scan_completed_trials.assert_not_called()
+        pm.get_completed_trials.assert_not_called()
+
+    @pytest.mark.parametrize("explicit", [4, 0, "x"])
+    def test_an_invalid_explicit_trial_is_refused(
+        self, trials_coordinator, mock_event_bus, explicit
+    ):
+        """Round 1, item 5: never Tentativa_4 in a 3-trial project, never the suggestion."""
+        assert self._start(trials_coordinator, trial=explicit, zones_validated=True) is False
+
+        trials_coordinator.live_camera_service.start_session.assert_not_called()
+        event = mock_event_bus.publish.call_args[0][0]
+        assert event.data.title == live_trial.refusal_title(live_trial.TrialRefusal.INVALID_TRIAL)
+        assert trials_coordinator.last_start_outcome is LiveStartOutcome.REFUSED_SHOWN
+
+    def test_a_trial_folder_failure_never_falls_back(self, trials_coordinator, mock_event_bus):
+        """Round 1, item 3: no ``live_analysis_sessions`` for a trial session."""
+        pm = trials_coordinator.project_manager
+        pm.resolve_results_directory.side_effect = RuntimeError("bad metadata")
+
+        assert self._start(trials_coordinator, zones_validated=True) is False
+
+        trials_coordinator.live_camera_service.start_session.assert_not_called()
+        assert trials_coordinator._active_live_session_id is None
+        event = mock_event_bus.publish.call_args[0][0]
+        assert event.type == UIEvents.UI_SHOW_ERROR
+        assert "bad metadata" in event.data.message
+        assert trials_coordinator.last_start_outcome is LiveStartOutcome.FAILED_SHOWN
+
+    def test_without_a_trial_the_folder_failure_still_falls_back(self, coordinator):
+        pm = coordinator.project_manager
+        pm.get_project_type.return_value = "live"
+        pm.project_data = {"camera_index": 0}
+        pm.resolve_results_directory.side_effect = RuntimeError("bad metadata")
+        coordinator.live_camera_service.start_session.return_value = True
+
+        assert self._start(coordinator, zones_validated=True) is True
+        kwargs = coordinator.live_camera_service.start_session.call_args.kwargs
+        assert Path(kwargs["output_base_dir"]) == Path("/mock/project/live_analysis_sessions")
+
+    def test_a_second_automatic_start_gets_the_next_trial(self, trials_coordinator, tmp_path):
+        """Round 1, item 10: before the first flush the folder scan sees nothing."""
+        pm = trials_coordinator.project_manager
+        pm.project_path = str(tmp_path)
+        pm.get_completed_trials.return_value = set()
+        pm.resolve_results_directory.return_value = str(tmp_path / "Tentativa")
+
+        assert self._start(trials_coordinator, zones_validated=True) is True
+        first = trials_coordinator.live_camera_service.start_session.call_args.kwargs
+        assert first["analysis_config"]["trial"] == 1
+        Path(first["output_base_dir"], first["session_folder_name"]).mkdir(parents=True)
+
+        trials_coordinator._active_live_session_id = None
+        assert self._start(trials_coordinator, zones_validated=True) is True
+        second = trials_coordinator.live_camera_service.start_session.call_args.kwargs
+        assert second["analysis_config"]["trial"] == 2
+
+    def test_a_suggested_trial_is_named_in_the_status(self, trials_coordinator):
+        """Round 1, item 9: the user sees which trial is being recorded."""
+        assert self._start(trials_coordinator, zones_validated=True) is True
+        steps = [
+            c.args[0].data.step
+            for c in trials_coordinator.event_bus.publish.call_args_list
+            if c.args[0].type == UIEvents.UI_UPDATE_ANALYSIS_TASK_STATUS
+        ]
+        assert live_trial.recording_trial_status(2) in steps
+
+    def test_a_corrupt_trials_per_day_with_trial_folders_warns(
+        self, trials_coordinator, mock_event_bus
+    ):
+        """Round 1, item 11: the session goes outside the trial folders, so say so."""
+        pm = trials_coordinator.project_manager
+        pm.project_data["trials_per_day"] = "abc"
+        pm.scan_completed_trials.return_value = live_trial.TrialScan(frozenset({(1, "G1", "1", 1)}))
+        pm.resolve_results_directory.return_value = "/mock/project/Grupo_G1/Dia_01/Sujeito_01"
+
+        assert self._start(trials_coordinator) is True
+        warnings = [
+            c.args[0]
+            for c in mock_event_bus.publish.call_args_list
+            if c.args[0].type == UIEvents.SHOW_WARNING
+        ]
+        assert [w.data.message for w in warnings] == [
+            live_trial.trials_declaration_corrupt_message()
+        ]
+
+    @pytest.mark.parametrize(
+        "replay", [{"zones_validated": True}, {"external_trigger_armed": True}]
+    )
+    def test_a_replay_neither_warns_again_nor_scans(
+        self, trials_coordinator, mock_event_bus, replay
+    ):
+        """S5 review round 2, item 4: one warning per start, no scan at the trigger."""
+        pm = trials_coordinator.project_manager
+        pm.project_data["trials_per_day"] = "abc"
+        pm.scan_completed_trials.return_value = live_trial.TrialScan(frozenset({(1, "G1", "1", 1)}))
+        pm.resolve_results_directory.return_value = "/mock/project/Grupo_G1/Dia_01/Sujeito_01"
+
+        assert self._start(trials_coordinator, **replay) is True
+
+        pm.scan_completed_trials.assert_not_called()
+        assert not [
+            c
+            for c in mock_event_bus.publish.call_args_list
+            if c.args[0].type == UIEvents.SHOW_WARNING
+        ]
+
+    def test_another_groups_lock_keeps_the_automatic_start(self, trials_coordinator):
+        """Round 2, item 1: only the cell's own folders can make it unknown."""
+        pm = trials_coordinator.project_manager
+        pm.scan_completed_trials.return_value = live_trial.TrialScan(
+            frozenset({(1, "G1", "1", 1)}),
+            readable=False,
+            unknown_cells=frozenset({("B", 1)}),
+        )
+
+        assert self._start(trials_coordinator, zones_validated=True) is True
+        kwargs = trials_coordinator.live_camera_service.start_session.call_args.kwargs
+        assert kwargs["analysis_config"]["trial"] == 2
+
+    def test_a_stopped_session_frees_its_in_progress_trial(self, trials_coordinator, tmp_path):
+        """Round 2, item 6: a session that wrote nothing no longer holds its trial."""
+        pm = trials_coordinator.project_manager
+        pm.project_path = str(tmp_path)
+        pm.get_completed_trials.return_value = set()
+        pm.resolve_results_directory.return_value = str(tmp_path / "Tentativa")
+
+        assert self._start(trials_coordinator, zones_validated=True) is True
+        first = trials_coordinator.live_camera_service.start_session.call_args.kwargs
+        Path(first["output_base_dir"], first["session_folder_name"]).mkdir(parents=True)
+        trials_coordinator._active_live_session_id = None
+        trials_coordinator._on_live_service_session_stopped(False)
+
+        assert self._start(trials_coordinator, zones_validated=True) is True
+        second = trials_coordinator.live_camera_service.start_session.call_args.kwargs
+        assert second["analysis_config"]["trial"] == 1
+
+    def test_the_manual_stop_funnel_forgets_the_trial(self, trials_coordinator, tmp_path):
+        pm = trials_coordinator.project_manager
+        pm.project_path = str(tmp_path)
+        pm.get_completed_trials.return_value = set()
+        pm.resolve_results_directory.return_value = str(tmp_path / "Tentativa")
+
+        assert self._start(trials_coordinator, zones_validated=True) is True
+        first = trials_coordinator.live_camera_service.start_session.call_args.kwargs
+        Path(first["output_base_dir"], first["session_folder_name"]).mkdir(parents=True)
+        trials_coordinator._finalize_live_session_ui(cancelled=False, publish_refresh=False)
+
+        assert live_trial.completed_trials_for(pm, pm.project_data).done == frozenset()
+
+    def test_a_corrupt_trials_per_day_without_trial_folders_is_quiet(
+        self, trials_coordinator, mock_event_bus
+    ):
+        pm = trials_coordinator.project_manager
+        pm.project_data["trials_per_day"] = "abc"
+        pm.scan_completed_trials.return_value = live_trial.TrialScan(frozenset())
+        pm.resolve_results_directory.return_value = "/mock/project/Grupo_G1/Dia_01/Sujeito_01"
+
+        assert self._start(trials_coordinator) is True
+        assert not [
+            c
+            for c in mock_event_bus.publish.call_args_list
+            if c.args[0].type == UIEvents.SHOW_WARNING
+        ]
+
+    def test_a_project_without_trials_starts_exactly_as_before(self, coordinator):
+        pm = coordinator.project_manager
+        pm.get_project_type.return_value = "live"
+        pm.project_data = {"camera_index": 0}
+        pm.resolve_results_directory.return_value = "/mock/project/Grupo_G1/Dia_01/Sujeito_01"
+        coordinator.live_camera_service.start_session.return_value = True
+
+        self._start(coordinator, trial=2, zones_validated=True)
+
+        pm.get_completed_trials.assert_not_called()
+        kwargs = coordinator.live_camera_service.start_session.call_args.kwargs
+        assert kwargs["experiment_id"] == "day1_G1_1"
+        assert "trial" not in kwargs["analysis_config"]
+        assert pm.resolve_results_directory.call_args.kwargs["metadata"] == {
+            "group": "G1",
+            "day": "Dia_1",
+            "subject_id": "1",
+        }
+        assert "trial" not in coordinator._active_wizard_data
+
+    def test_the_zone_deferral_keeps_the_trial_and_replays_it(self, trials_coordinator):
+        calibration = trials_coordinator.live_calibration_coordinator
+        calibration.ensure_zones_before_recording.return_value = False
+        calibration.calibration_in_progress = False
+        calibration.pending_zone_confirmation = True
+
+        assert self._start(trials_coordinator, zones_validated=False) is False
+        assert trials_coordinator._pending_live_context["trial"] == 2
+        assert trials_coordinator._pending_live_context["experiment_id"] == "day1_G1_1_t2"
+
+        # Meanwhile trial 2 got recorded elsewhere: the replay must not re-suggest.
+        trials_coordinator.project_manager.get_completed_trials.return_value = {
+            (1, "G1", "1", 1),
+            (1, "G1", "1", 2),
+        }
+        trials_coordinator.root = None
+        replay = Mock(return_value=True)
+        trials_coordinator.start_live_project_session = replay
+        trials_coordinator._on_resume_requested()
+
+        assert replay.call_args.kwargs["trial"] == 2
+        assert replay.call_args.kwargs["zones_validated"] is True
+
+    def test_the_armed_trigger_keeps_the_trial_and_fires_it(self, trials_coordinator):
+        def _arm(_project_data, context):
+            trials_coordinator._pending_trigger_context = dict(context)
+            return False
+
+        trials_coordinator._external_trigger_allows_start = Mock(side_effect=_arm)
+
+        assert self._start(trials_coordinator, zones_validated=True) is False
+        assert trials_coordinator._pending_trigger_context["trial"] == 2
+        assert trials_coordinator._pending_trigger_context["folder_name"] == "day1_G1_1_t2"
+
+        fire = Mock(return_value=True)
+        trials_coordinator.start_live_project_session = fire
+        trials_coordinator.on_arduino_event(1)
+
+        assert fire.call_args.kwargs["trial"] == 2
+        assert fire.call_args.kwargs["external_trigger_armed"] is True
+
+    def test_the_batch_registration_carries_the_trial(self, coordinator):
+        coordinator._active_wizard_data = {
+            "experimental_group": "G1",
+            "experiment_day": "Dia_1",
+            "subject_id": "1",
+            "trial": 3,
+        }
+        coordinator._active_live_session_id = "day1_G1_1_t3"
+        coordinator._find_video_in_live_session = Mock(return_value=Path("/tmp/live.mp4"))
+        batch = Mock()
+        coordinator.live_batch_coordinator = batch
+
+        coordinator._register_batch_session()
+
+        assert batch.register_session.call_args.kwargs["metadata"]["trial"] == 3
+
+    def test_the_fallback_persist_stores_the_trial_on_the_entry(self, coordinator, tmp_path):
+        coordinator_any: Any = coordinator
+        video = tmp_path / "live_1" / "live_1.mp4"
+        video.parent.mkdir()
+        coordinator.project_manager.project_data = {"batches": []}
+
+        coordinator_any._persist_session_to_project_data_fallback(
+            video_path=video,
+            experiment_id="day1_G1_1_t2",
+            metadata={"group": "G1", "day": "Dia_1", "subject_id": "1", "trial": 2},
+        )
+        entry = coordinator.project_manager.project_data["batches"][0]["videos"][0]
+        assert entry["trial"] == 2
+        assert entry["metadata"]["trial"] == 2
+
+        # A second registration of the same video (a retake of the entry) keeps it.
+        coordinator_any._persist_session_to_project_data_fallback(
+            video_path=video,
+            experiment_id="day1_G1_1_t2",
+            metadata={"group": "G1", "day": "Dia_1", "subject_id": "1", "trial": 3},
+        )
+        assert entry["metadata"]["trial"] == 3
+
+    def test_the_fallback_persist_without_a_trial_writes_no_key(self, coordinator, tmp_path):
+        coordinator_any: Any = coordinator
+        video = tmp_path / "live_1" / "live_1.mp4"
+        video.parent.mkdir()
+        coordinator.project_manager.project_data = {"batches": []}
+
+        coordinator_any._persist_session_to_project_data_fallback(
+            video_path=video,
+            experiment_id="day1_G1_1",
+            metadata={"group": "G1", "day": "Dia_1", "subject_id": "1"},
+        )
+        entry = coordinator.project_manager.project_data["batches"][0]["videos"][0]
+        assert "trial" not in entry
+        assert "trial" not in entry["metadata"]

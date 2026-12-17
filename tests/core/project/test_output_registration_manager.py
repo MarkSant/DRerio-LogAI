@@ -436,6 +436,35 @@ class TestRegisterProcessingOutputs:
 
         assert "has_arena" not in entry
 
+    def test_a_live_trial_is_stored_on_the_entry(self, tmp_path):
+        """TASK-089 S5: the session's trial reaches the entry the reports read."""
+        entry = {"path": (tmp_path / "v.mp4").as_posix()}
+        traj = str(tmp_path / "3.parquet")
+
+        ok, _batches, saves = self._register(tmp_path, entry, trajectory_path=traj, trial=2)
+
+        assert ok is True
+        assert entry["trial"] == 2 and entry["metadata"]["trial"] == 2
+        assert saves == [1]
+
+    def test_a_trial_alone_is_saved(self, tmp_path):
+        entry = {"path": (tmp_path / "v.mp4").as_posix()}
+        traj = str(tmp_path / "3.parquet")
+        self._register(tmp_path, entry, trajectory_path=traj)
+
+        _ok, _batches, saves = self._register(tmp_path, entry, trajectory_path=traj, trial=3)
+        assert entry["metadata"]["trial"] == 3 and saves == [1]
+
+        _ok, _batches, saves = self._register(tmp_path, entry, trajectory_path=traj, trial=3)
+        assert saves == []
+
+    def test_without_a_trial_no_key_is_written(self, tmp_path):
+        entry = {"path": (tmp_path / "v.mp4").as_posix()}
+
+        self._register(tmp_path, entry, trajectory_path=str(tmp_path / "3.parquet"))
+
+        assert "trial" not in entry and "trial" not in entry.get("metadata", {})
+
 
 class TestMultiAquariumRegistration:
     def test_directories_are_created_only_for_aquariums_with_a_group(self, tmp_path):
