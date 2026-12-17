@@ -697,7 +697,6 @@ class TestCompletedTrials:
 
         assert scan.readable is False
         assert scan.unknown_cells == frozenset({prefix})
-        assert scan.unreadable_paths == frozenset({str(blocked)})
         assert scan.knows_cell(day=1, group="Ctrl", subject="1") is (prefix != ())
         assert scan.knows_cell(day=1, group="B", subject="1") is False
         if prefix:

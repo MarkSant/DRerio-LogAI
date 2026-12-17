@@ -447,7 +447,6 @@ class MetadataManager:
             frozenset(done),
             readable=not problems,
             unknown_cells=frozenset(unknown),
-            unreadable_paths=frozenset(problems),
         )
 
     @staticmethod

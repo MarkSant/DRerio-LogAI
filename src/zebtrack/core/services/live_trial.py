@@ -91,8 +91,6 @@ class TrialScan:
     #: ``(group, day, subject)`` that cell or anything inside it. Empty while
     #: ``readable`` is False means "somewhere": every cell is unknown.
     unknown_cells: frozenset[tuple[Any, ...]] = frozenset()
-    #: The unreadable folders themselves, for the log and the message.
-    unreadable_paths: frozenset[str] = frozenset()
 
     def knows_cell(self, *, day: object, group: object, subject: object) -> bool:
         """Whether ``done`` is complete for one cell (TASK-089 S5, review round 2).
