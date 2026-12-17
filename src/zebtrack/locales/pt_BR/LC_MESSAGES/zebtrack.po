@@ -17114,10 +17114,6 @@ msgid "NOTE — these animals have more than one session and no trial to tell th
 msgstr "NOTA — estes animais têm mais de uma sessão e nenhuma tentativa que as distinga: {animals}. Todas as sessões estão incluídas; a tabela-resumo calcula a média delas por animal. Confira a tabela 'Sessões incluídas'."
 
 #: src/zebtrack/ui/dialogs/block_detail_dialog.py
-msgid "In the Barnes Maze tables each of these sessions is listed on its own line, and the block means, standard errors and sheets count every session as a separate observation, so these animals weigh more than the others."
-msgstr "Nas tabelas do Labirinto de Barnes cada uma destas sessões aparece em sua própria linha, e as médias, os erros-padrão e as planilhas do bloco contam cada sessão como uma observação separada; por isso estes animais pesam mais que os demais."
-
-#: src/zebtrack/ui/dialogs/block_detail_dialog.py
 #, python-brace-format
 msgid "NOTE — these animals have not recorded every trial, so their per-animal means cover fewer trials than the others: {animals}."
 msgstr "NOTA — estes animais não gravaram todas as tentativas; por isso as médias por animal deles cobrem menos tentativas que as dos demais: {animals}."
@@ -17709,6 +17705,34 @@ msgstr "O modelo pede {count} tentativas por dia, acima do máximo de {max}: aju
 #: src/zebtrack/ui/dialogs/block_detail_dialog.py
 msgid "Could not read which trials of Animal {subject} are already recorded: part of its folder is unavailable.\n\nWhich trial do you want to record (1-{last})? If it is already recorded, the new recording replaces that trial's earlier one in the reports; the earlier one stays on disk."
 msgstr "Não foi possível ler quais tentativas do Animal {subject} já foram gravadas: parte da pasta dele está indisponível.\n\nQual tentativa você quer gravar (1-{last})? Se ela já estiver gravada, a nova gravação substitui a anterior dessa tentativa nos relatórios; a anterior continua no disco."
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+msgid "Sessions left out of the report"
+msgstr "Sessões fora do relatório"
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+msgid "In the Barnes Maze results per animal each of these sessions is listed on its own line. The Barnes block means and standard errors average each animal's sessions first, so n counts animals and these animals weigh the same as the others; only the strategy table counts trials, and it says how many animals they come from."
+msgstr "Nos resultados do Labirinto de Barnes por animal, cada uma destas sessões aparece em sua própria linha. As médias e os erros-padrão do bloco de Barnes calculam primeiro a média das sessões de cada animal, então o n conta animais e estes animais pesam o mesmo que os demais; só a tabela de estratégias conta tentativas, e ela informa de quantos animais elas vêm."
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+#, python-brace-format
+msgid "The summary of these sessions exists but could not be read, so they are missing from the report (the log has the details):\n\n{detail}{extra}"
+msgstr "O resumo destas sessões existe, mas não pôde ser lido, então elas faltam no relatório (o log tem os detalhes):\n\n{detail}{extra}"
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+#, python-brace-format
+msgid "NOTE — these sessions are missing from this report: their summary exists but could not be read (the log has the details): {sessions}."
+msgstr "NOTA — estas sessões faltam neste relatório: o resumo delas existe, mas não pôde ser lido (o log tem os detalhes): {sessions}."
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+#, python-brace-format
+msgid "{animal} ({file})"
+msgstr "{animal} ({file})"
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+#, python-brace-format
+msgid "{animal}, trial {trial} ({file})"
+msgstr "{animal}, tentativa {trial} ({file})"
 
 #~ msgid "Detector parameters updated."
 #~ msgstr "Parâmetros do detector atualizados."

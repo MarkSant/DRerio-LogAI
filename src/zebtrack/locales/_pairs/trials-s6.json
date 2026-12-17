@@ -17,5 +17,11 @@
   "Barnes Trial Ceiling": "Teto da Tentativa de Barnes",
   "The analysis window stops the session at most {window} s after the start, before the Barnes trial ceiling of {field} s. A live session that stops early cannot be recorded again: the time after {window} s is lost, and the Barnes metrics will use {window} s.\n\nStart anyway?": "A janela de análise encerra a sessão no máximo {window} s após o início, antes do teto da tentativa de Barnes de {field} s. Uma sessão ao vivo encerrada cedo não pode ser gravada de novo: o tempo depois de {window} s se perde, e as métricas de Barnes usarão {window} s.\n\nIniciar mesmo assim?",
   "The analysis window runs until {window} s after the start, past the Barnes trial ceiling of {field} s: the Barnes metrics will stop at {field} s.\n\nStart anyway?": "A janela de análise vai até {window} s após o início, além do teto da tentativa de Barnes de {field} s: as métricas de Barnes vão parar em {field} s.\n\nIniciar mesmo assim?",
-  "Barnes Section Unavailable": "Seção de Barnes indisponível"
+  "Barnes Section Unavailable": "Seção de Barnes indisponível",
+  "Sessions left out of the report": "Sessões fora do relatório",
+  "In the Barnes Maze results per animal each of these sessions is listed on its own line. The Barnes block means and standard errors average each animal's sessions first, so n counts animals and these animals weigh the same as the others; only the strategy table counts trials, and it says how many animals they come from.": "Nos resultados do Labirinto de Barnes por animal, cada uma destas sessões aparece em sua própria linha. As médias e os erros-padrão do bloco de Barnes calculam primeiro a média das sessões de cada animal, então o n conta animais e estes animais pesam o mesmo que os demais; só a tabela de estratégias conta tentativas, e ela informa de quantos animais elas vêm.",
+  "The summary of these sessions exists but could not be read, so they are missing from the report (the log has the details):\n\n{detail}{extra}": "O resumo destas sessões existe, mas não pôde ser lido, então elas faltam no relatório (o log tem os detalhes):\n\n{detail}{extra}",
+  "NOTE — these sessions are missing from this report: their summary exists but could not be read (the log has the details): {sessions}.": "NOTA — estas sessões faltam neste relatório: o resumo delas existe, mas não pôde ser lido (o log tem os detalhes): {sessions}.",
+  "{animal} ({file})": "{animal} ({file})",
+  "{animal}, trial {trial} ({file})": "{animal}, tentativa {trial} ({file})"
 }

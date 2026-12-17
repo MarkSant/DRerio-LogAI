@@ -14580,10 +14580,6 @@ msgid "NOTE — these animals have more than one session and no trial to tell th
 msgstr ""
 
 #: src/zebtrack/ui/dialogs/block_detail_dialog.py
-msgid "In the Barnes Maze tables each of these sessions is listed on its own line, and the block means, standard errors and sheets count every session as a separate observation, so these animals weigh more than the others."
-msgstr ""
-
-#: src/zebtrack/ui/dialogs/block_detail_dialog.py
 #, python-brace-format
 msgid "NOTE — these animals have not recorded every trial, so their per-animal means cover fewer trials than the others: {animals}."
 msgstr ""
@@ -15178,4 +15174,32 @@ msgstr ""
 
 #: src/zebtrack/ui/dialogs/block_detail_dialog.py
 msgid "Could not read which trials of Animal {subject} are already recorded: part of its folder is unavailable.\n\nWhich trial do you want to record (1-{last})? If it is already recorded, the new recording replaces that trial's earlier one in the reports; the earlier one stays on disk."
+msgstr ""
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+msgid "Sessions left out of the report"
+msgstr ""
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+msgid "In the Barnes Maze results per animal each of these sessions is listed on its own line. The Barnes block means and standard errors average each animal's sessions first, so n counts animals and these animals weigh the same as the others; only the strategy table counts trials, and it says how many animals they come from."
+msgstr ""
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+#, python-brace-format
+msgid "The summary of these sessions exists but could not be read, so they are missing from the report (the log has the details):\n\n{detail}{extra}"
+msgstr ""
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+#, python-brace-format
+msgid "NOTE — these sessions are missing from this report: their summary exists but could not be read (the log has the details): {sessions}."
+msgstr ""
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+#, python-brace-format
+msgid "{animal} ({file})"
+msgstr ""
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+#, python-brace-format
+msgid "{animal}, trial {trial} ({file})"
 msgstr ""
