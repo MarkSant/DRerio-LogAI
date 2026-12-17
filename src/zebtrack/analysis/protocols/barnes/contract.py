@@ -350,7 +350,9 @@ class BarnesParams(BaseModel):
     #: Protocol ceiling: an entry that never happens is censored at this latency,
     #: and the trial span ends here without an entry. User-editable; the analysis
     #: window's ceiling follows it (``spec.barnes_window_with_ceiling``).
-    max_trial_s: float = Field(default=240.0, gt=0.0)
+    # Finite only: a hand-edited inf or "inf" would censor at infinity (round 2 of the
+    # S6 review); it falls back to the default with the usual parse warning.
+    max_trial_s: float = Field(default=240.0, gt=0.0, allow_inf_nan=False)
     #: Trial type of a video that does not declare its own.
     default_trial_type: TrialType = TrialType.TRAINING
     #: Error score ceiling (see :func:`error_score`). The name predates metrics v2,

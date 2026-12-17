@@ -271,6 +271,9 @@ def test_parse_params_ignores_unknown_keys():
         ("entry_max_visible_fraction", 1.0),
         ("default_trial_type", "exam"),
         ("max_trial_s", "long"),
+        ("max_trial_s", float("inf")),
+        ("max_trial_s", "inf"),
+        ("max_trial_s", float("nan")),
     ],
 )
 def test_a_bad_field_falls_back_to_its_default_with_a_warning(field, value):
