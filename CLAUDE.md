@@ -408,6 +408,25 @@ timestamp, frame, track_id, x1, y1, x2, y2, confidence,
 - **Entrada na toca ≠ encontro.** O preset Barnes v2 fecha a janela no `burrow_entry` (rato sobre
   a toca e pequeno, ou sumido nela), não no `RoiEdge` do primeiro toque. A geometria do sujeito
   (`subject_geometry.py`) é UMA para ao vivo e offline, e só é calculada quando a janela a lê.
+- **Métricas Barnes v2 (TASK-089 S6, `METRICS_VERSION = 2`), fiéis à planilha do laboratório:**
+  - **Primeiro buraco em toda tentativa:** score do 1º buraco ("Score Erro"), latência do 1º
+    erro e buracos até o alvo saem em toda tentativa, não só no probe (chaves sem `probe_`).
+  - **Direta:** até 2 erros.
+  - **Encontro:** nunca depois da entrada. Sem cutucada detectada, o encontro é a entrada, com
+    aviso.
+  - **Intervalo da tentativa:** vai do início à entrada; sem entrada, até o teto, limitado ao fim
+    da gravação, e nunca passa do STOP da janela (com aviso). Distância e tempo no quadrante
+    (toca/fora) são medidos nele.
+  - **Teto efetivo:** `min(max_trial_s, teto da janela)`. Uma janela que parou antes não deixa
+    reportar censura num tempo que ninguém observou.
+  - **Visita aberta no START:** guarda o buraco, mas a latência fica `None`, nunca 0.
+  - **Nenhuma visita real detectada:** score, buracos até o alvo e estratégia automática ficam
+    `None`; nunca se inventa uma corrida perfeita.
+  - **Agregados:** n = animais distintos.
+  - **Versões misturadas:** relatório que mistura v1 e v2 avisa quais métricas mudaram, e regerar
+    os relatórios individuais atualiza.
+  - **Falhas:** uma falha só do Barnes vira a linha "Barnes section unavailable" e nunca derruba as
+    exportações genéricas.
 - **Vocabulário por animal só na EXIBIÇÃO** (`ui/terminology.term`): frase inteira por animal,
   nunca substantivo traduzido interpolado (gênero em português). Chaves `aquarium_*`, pastas,
   colunas e cabeçalhos exportados do `.xlsx` nunca mudam (ADR-012).

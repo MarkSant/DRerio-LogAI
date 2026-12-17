@@ -135,7 +135,35 @@ zebrafish-em-aquário. Plano e contratos em `docs/tasks/v8.1/barnes/`; decisão 
   mesmo desenho — sobrescreviam). Projetos já processados mantêm os arquivos antigos; a árvore
   de relatórios e as ações reconhecem os dois nomes.
 - Um vídeo registrado sem sumário nem trajetória agora é nomeado num aviso ao gerar o relatório
-  unificado (antes, só no log).
+  unificado (antes, só no log). Vale também para um sumário que existe mas não pode ser lido,
+  no unificado e no parcial.
+- **Métricas Barnes v2, fiéis à planilha do laboratório** (TASK-089, S6; `barnes_metrics_version`
+  = 2).
+  - **Primeiro buraco em toda tentativa:** score do 1º buraco ("Score Erro"), latência do 1º erro
+    e buracos até o alvo saem em toda tentativa, não só no probe. As colunas `barnes_probe_*`
+    viram `barnes_first_hole_offset`, `barnes_first_hole_score`, `barnes_first_error_latency_s`
+    e `barnes_attempts_to_target`.
+  - **Estratégia direta:** até 2 erros (eram 3).
+  - **Encontro:** nunca depois da entrada. Sem cutucada detectada antes da entrada medida, o
+    encontro é a entrada, com aviso.
+  - **Distância e tempos de quadrante:** medidos no intervalo da tentativa, do início à entrada
+    ou, sem entrada, ao teto, como a planilha. São as colunas `barnes_trial_path_length_cm`,
+    `barnes_target_quadrant_time_s`, a nova `barnes_outside_quadrant_time_s` (toca + fora =
+    intervalo) e `barnes_trial_span_undetected_s`, o tempo sem detecção dentro do intervalo.
+  - **Janela que para antes:** quando a janela de análise para antes da entrada ou do teto, o
+    intervalo termina nela, com aviso.
+  - **Teto efetivo:** é o menor entre o da tentativa e o da janela, e o aviso diz qual valeu.
+  - **Teto editável:** "Teto da tentativa" aparece nas configurações de comportamento (Barnes).
+    O assistente reaplica a janela só quando ela seguia o teto, e o ao vivo pergunta antes de
+    começar se os dois discordam.
+  - **Visita já aberta no início:** guarda o buraco, mas a latência fica "não medida", em vez de 0.
+  - **Sem visita real detectada:** score, buracos até o alvo e estratégia ficam "não medidos",
+    em vez de uma corrida perfeita. Os agregados contam os encontros tirados da entrada.
+  - **Agregados:** contam animais distintos (n = animais) e têm curva por sessão (D1-T1, D1-T2…).
+  - **Aba `barnes_strategy`:** a contagem por estratégia passa de `n` para `n_strategy_trials`,
+    `n_trials` continua o total do bloco e `n_animals` é nova.
+  - **Relatórios com métricas da versão anterior:** avisam quais métricas mudaram de definição.
+    Regerar os relatórios individuais os atualiza.
 
 ### Fixed
 
@@ -186,6 +214,9 @@ zebrafish-em-aquário. Plano e contratos em `docs/tasks/v8.1/barnes/`; decisão 
   encontrada. Antes, o aviso próprio vinha seguido de um "Falha ao iniciar" genérico. Um
   adiamento que sobrou de um início anterior também não esconde mais uma falha real. Cada
   chamada grava o próprio resultado (`last_start_outcome`).
+- **Uma falha nas seções Barnes não derruba mais o relatório unificado nem o parcial**
+  (TASK-089, S6). Ela vira a linha "Seção Barnes indisponível", e as exportações genéricas saem
+  normalmente.
 - **Uma sessão ao vivo com dois aquários passa a contar como concluída na grade de Progresso**
   (TASK-089, S5). As trajetórias dela ficam em `live_<ts>/aquarium_N/`, e a busca só olhava um
   nível.

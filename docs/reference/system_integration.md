@@ -591,6 +591,14 @@ publish `REPORT_GENERATE` with `report_type="unified"` and a `report_scope`
   `group_id, subject, day, experiment_id, aquarium_id`; `day` has one type per
   report (`Int64` with NA when every day is a number, else text with `N/A`);
   `Descriptive Stats` never aggregates identity columns (`_NON_METRIC_COLUMNS`).
+- **Barnes metrics versions (TASK-089 S6):** `_warn_barnes_metrics_versions` publishes
+  `UI_SHOW_WARNING` when the report mixes 8.1 summaries (`barnes_metrics_version` 1) with
+  v2 ones. It names the metrics whose definition changed and the videos by group, day,
+  subject and trial. The partial report shows the same warning in both of its paths. The
+  Barnes note, sheets and `.docx` sections are guarded: a Barnes failure leaves a
+  translated "Barnes section unavailable" line and a popup with that title, and the generic
+  exports are still written. A summary that exists but cannot be read is named in the
+  user-visible "missing" warning (unified and partial).
 - **UI access buttons:** `ProcessingReportsWidget._open_latest_unified_file` and
   `_update_button_states` scan `unified_reports/` recursively (both subfolders +
   legacy root); open-latest prefers the newest `latest_unified_run.json` artifact,

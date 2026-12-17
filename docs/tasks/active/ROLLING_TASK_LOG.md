@@ -10,7 +10,7 @@ This document tracks all major agent interventions, technical debt resolutions, 
 
 __ID:__ TASK-089
 __Agent:__ Claude Code (Opus 5.5) — hub + sub-sessões em worktrees
-__Status:__ In Progress 🔄 (S0, S1, S7, S2, S3, S1b mesclados em 2026-12-15 e S4 em 2026-12-16, S5 em 2026-12-17: M1, M2 e M3 completos no hub; S6 em revisão; S8a, S9 e o PR
+__Status:__ In Progress 🔄 (S0, S1, S7, S2, S3, S1b mesclados em 2026-12-15 e S4 em 2026-12-16, S5 e S6 em 2026-12-17: M1–M4 completos no hub; S8a, S9 e o PR
 único para a `main` a seguir; calibração da S8 depois dos 45 vídeos)
 __Branch:__ hub `claude/barnes-maze-protocol-audit-b66457` (a partir de `main`, 64f44211); cada
 sessão trabalha na sua própria branch, mesclada pelo hub com aprovação do usuário.
@@ -63,6 +63,11 @@ __Progresso:__
   Tentativa N"/"Refazer tentativa…", `trials_per_day` no assistente, e2e ao vivo com 3 tentativas.
   Três rodadas de revisão. O usuário autorizou (2026-12-16) mesclar etapas revisadas sem
   perguntar a cada uma; só o PR final para a `main` depende dele.
+- S6 ✅ (2026-12-17, fast-forward até `1f8edddb`): métricas Barnes v2 (`METRICS_VERSION = 2`),
+  primeiro buraco em toda tentativa, direta ≤ 2 erros, encontro ≤ entrada, intervalo da tentativa
+  (nunca além do STOP da janela), teto efetivo e editável, visita aberta no START sem latência,
+  nada inventado sem visita real, agregados com n = animais, aviso de versões misturadas, seções
+  Barnes protegidas. Quatro rodadas de revisão (incluindo a parte C no diálogo do bloco).
 
 ### [2026-12-02] Nightly "Flaky Tests Detected" with no test run (#749)
 
