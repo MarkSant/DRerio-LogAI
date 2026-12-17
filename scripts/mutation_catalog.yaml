@@ -10970,8 +10970,8 @@ _load_registry()"
         replace: "            pass"
       - id: complete-cell-not-flagged
         description: "a celula completa deixa de ser recusada"
-        find: "return LiveTrialChoice(trial=None, cell_complete=True)"
-        replace: "return LiveTrialChoice(trial=None)"
+        find: "return LiveTrialChoice(trial=None, refusal=TrialRefusal.CELL_COMPLETE)"
+        replace: "return LiveTrialChoice(trial=suggestion, suggested=True)"
       - id: other-cells-count-as-done
         description: "tentativas de outra cobaia contam como feitas"
         find: "        if key == cell and trial is not None:"
@@ -10986,29 +10986,73 @@ _load_registry()"
         replace: "    if trial is None:\n        metadata[\"trial\"] = None\n        return\n    trial_policy.set_trial("
       - id: scan-disk-without-trials
         description: "um projeto sem tentativas varre o disco"
-        find: "    if trial_policy.trials_per_day(project_data) is None:\n        return set()\n    get_completed"
-        replace: "    get_completed"
+        find: "    if trial_policy.trials_per_day(project_data) is None:\n        return TrialScan(frozenset())\n    scan_fn"
+        replace: "    scan_fn"
+      - id: explicit-above-count-accepted
+        description: "Tentativa_5 num projeto de 3 tentativas"
+        find: "if chosen is not None and chosen <= count:"
+        replace: "if chosen is not None:"
+      - id: invalid-explicit-falls-back
+        description: "tentativa invalida vira a sugerida"
+        find: "        return LiveTrialChoice(trial=None, refusal=TrialRefusal.INVALID_TRIAL)\n"
+        replace: ""
+      - id: unreadable-is-nothing-recorded
+        description: "pasta ilegivel vira nada gravado"
+        find: "    if not scan.readable:"
+        replace: "    if False:"
+      - id: explicit-trial-scans-anyway
+        description: "a tentativa explicita varre a pasta"
+        find: "    count = trial_policy.trials_per_day(project_data)\n    if count is None:\n        if explicit"
+        replace: "    _as_scan(completed)\n    count = trial_policy.trials_per_day(project_data)\n    if count is None:\n        if explicit"
+      - id: raising-scan-is-readable
+        description: "um scan que levanta vira legivel"
+        find: "        return TrialScan(frozenset(), readable=False)\n    in_progress"
+        replace: "        return TrialScan(frozenset())\n    in_progress"
+      - id: in-progress-ignored
+        description: "a tentativa em gravacao nao conta"
+        find: "    if in_progress:\n"
+        replace: "    if False:\n"
+      - id: cancelled-session-still-counts
+        description: "sessao cancelada segura a tentativa"
+        find: "if path.is_dir() and not (path / \".cancelled\").exists():"
+        replace: "if path.is_dir():"
+      - id: other-project-sees-trial
+        description: "a tentativa de outro projeto conta"
+        find: "    started = _started_registry(project_manager).get(project_path) or {}"
+        replace: "    started = {k: v for d in _started_registry(project_manager).values() for k, v in d.items()}"
+      - id: recorded-trial-never-asks
+        description: "regravar tentativa gravada sem perguntar"
+        find: "    if recorded is False:\n        return None"
+        replace: "    if recorded is not False:\n        return None"
+      - id: unknown-claims-recorded
+        description: "estado desconhecido diz que esta gravada"
+        find: "    if recorded is None:\n        return _("
+        replace: "    if False:\n        return _("
+      - id: label-never-marked
+        description: "a lista nao marca a tentativa gravada"
+        find: "    if not recorded:\n        return str(trial)"
+        replace: "    return str(trial)"
+      - id: declaration-lost-without-folders
+        description: "aviso sem pastas de tentativa"
+        find: "    if not isinstance(scan, TrialScan) or not scan.done:\n        return False\n    log.warning(\"live_trial.trials_per_day_corrupt_with_trial_folders\")"
+        replace: "    if not isinstance(scan, TrialScan):\n        return False\n    log.warning(\"live_trial.trials_per_day_corrupt_with_trial_folders\")"
   s5_live_start_outcome:
     source: src/zebtrack/core/services/live_start_outcome.py
     tests:
       - tests/core/services/test_live_start_outcome.py
     mutations:
-      - id: zone-wait-not-explained
-        description: "esperar zonas vira erro generico"
-        find: "if getattr(calibration, \"pending_zone_confirmation\", False) is True:"
-        replace: "if False:"
-      - id: trigger-wait-not-explained
-        description: "aguardar o gatilho vira erro generico"
-        find: "if callable(probe) and probe() is True:"
-        replace: "if False:"
-      - id: mock-refusal-swallows-error
-        description: "um mock passa por recusa ja explicada"
-        find: "return getattr(coordinator, \"last_start_refused\", False) is True"
-        replace: "return bool(getattr(coordinator, \"last_start_refused\", False))"
-      - id: no-coordinator-explained
-        description: "sem coordinator o erro some"
-        find: "    if coordinator is None:\n        return False"
-        replace: "    if coordinator is None:\n        return True"
+      - id: silent-failure-not-reported
+        description: "falha silenciosa nao gera erro"
+        find: "    return outcome is LiveStartOutcome.FAILED_SILENT"
+        replace: "    return False"
+      - id: non-outcome-trusted
+        description: "um mock passa por inicio explicado"
+        find: "    if not isinstance(outcome, LiveStartOutcome):\n        return True"
+        replace: "    if not isinstance(outcome, LiveStartOutcome):\n        return False"
+      - id: shown-without-a-bus
+        description: "sem barramento a mensagem conta como mostrada"
+        find: "or event_bus is not None:"
+        replace: "or True:"
   s5_trials_per_day_writer:
     source: src/zebtrack/core/services/trial_policy.py
     tests:
@@ -11022,6 +11066,10 @@ _load_registry()"
         description: "None deixa a contagem antiga no projeto"
         find: "    if count is None:\n        project_data.pop(TRIALS_PER_DAY_KEY, None)\n        return\n    value = _require_trial(count)"
         replace: "    if count is None:\n        return\n    value = _require_trial(count)"
+      - id: absent-count-is-corrupt
+        description: "trials_per_day ausente vira corrompido"
+        find: "    if not isinstance(project_data, Mapping) or project_data.get(TRIALS_PER_DAY_KEY) is None:\n        return False\n    return declared_trials_per_day(project_data) is None"
+        replace: "    if not isinstance(project_data, Mapping):\n        return False\n    return declared_trials_per_day(project_data) is None"
   s5_wizard_persists_trials:
     source: src/zebtrack/core/project/project_workflow_service.py
     tests:
@@ -11041,38 +11089,90 @@ _load_registry()"
       - tests/coordinators/test_live_camera_session_coordinator.py
     mutations:
       - id: refusal-not-recorded
-        description: "a recusa nao marca last_start_refused (popup duplo)"
-        find: "            self.last_start_refused = True\n            return False"
-        replace: "            return False"
-      - id: refusal-flag-sticks
-        description: "a recusa anterior silencia a falha seguinte"
-        find: "        self.last_start_refused = False\n        # Validate project type"
+        description: "a recusa da grade nao marca o resultado"
+        find: "            self.last_start_outcome = self._publish_trial_refusal("
+        replace: "            self._publish_trial_refusal("
+      - id: outcome-not-reset
+        description: "o resultado de um inicio anterior sobrevive"
+        find: "        self.last_start_outcome = LiveStartOutcome.FAILED_SILENT\n        # Validate project type"
         replace: "        # Validate project type"
       - id: complete-cell-records-anyway
-        description: "a celula completa grava mesmo assim"
-        find: "        if choice.cell_complete:\n            self._publish_trial_cell_complete("
-        replace: "        if False:\n            self._publish_trial_cell_complete("
+        description: "a celula completa grava assim mesmo"
+        find: "        if choice.refusal is not None:\n            self.last_start_outcome = self._publish_trial_refusal("
+        replace: "        if False:\n            self.last_start_outcome = self._publish_trial_refusal("
       - id: replay-drops-the-trial
-        description: "o replay das zonas/gatilho perde a tentativa"
+        description: "o replay perde a tentativa"
         find: "        trial = live_trial.session_trial(context)\n        return {} if trial is None else {\"trial\": trial}"
         replace: "        return {}"
+      - id: trial-folder-falls-back
+        description: "sessao de tentativa cai em live_analysis_sessions"
+        find: "                if trial is not None:\n                    raise TrialFolderError(str(exc)) from exc\n"
+        replace: ""
+      - id: started-not-recorded
+        description: "inicio com sucesso nao marca STARTED"
+        find: "            self.last_start_outcome = LiveStartOutcome.STARTED\n            # A trial being recorded"
+        replace: "            # A trial being recorded"
+      - id: camera-missing-silent
+        description: "camera ausente nao marca mensagem propria"
+        find: "                self.last_start_outcome = self._show_start_error(\n                    _(\"Camera not found\"),"
+        replace: "                self._show_start_error(\n                    _(\"Camera not found\"),"
+      - id: zone-deferral-not-recorded
+        description: "espera de zonas nao marca o resultado"
+        find: "                    _defer_project_session()\n                    self.last_start_outcome = shown_or_silent("
+        replace: "                    _defer_project_session()\n                    shown_or_silent("
+      - id: trigger-outcome-dropped
+        description: "recusa do gatilho nao marca o resultado"
+        find: "        self.last_start_outcome = shown_or_silent(\n            LiveStartOutcome.FAILED_SHOWN\n"
+        replace: "        shown_or_silent(\n            LiveStartOutcome.FAILED_SHOWN\n"
+      - id: in-progress-not-noted
+        description: "a tentativa iniciada nao e lembrada"
+        find: "            live_trial.note_trial_started(\n                self.project_manager,"
+        replace: "            (lambda *a, **k: None)(\n                self.project_manager,"
+      - id: status-without-the-trial
+        description: "o status nao diz qual tentativa grava"
+        find: "                else live_trial.recording_trial_status(trial)"
+        replace: "                else _(\"Live analysis in progress.\")"
+      - id: corrupt-declaration-quiet
+        description: "trials_per_day corrompido sem aviso"
+        find: "        if trial is None:\n            self._warn_if_trials_declaration_corrupt(project_data)"
+        replace: "        if False:\n            self._warn_if_trials_declaration_corrupt(project_data)"
   s5_legacy_start_path:
     source: src/zebtrack/coordinators/recording_session_coordinator.py
     tests:
       - tests/coordinators/test_recording_session_coordinator.py
     mutations:
       - id: legacy-complete-cell-records
-        description: "o seletor legado grava a celula completa"
-        find: "            if choice.cell_complete:\n                self._publish_trial_cell_complete(day, group, cobaia)\n                return False\n"
-        replace: ""
+        description: "o caminho legado grava a celula completa"
+        find: "        if choice.refusal is not None:\n            self.last_start_outcome = self._publish_trial_refusal("
+        replace: "        if False:\n            self.last_start_outcome = self._publish_trial_refusal("
       - id: legacy-trial-folder-ignored
-        description: "a sessao legada nao vai para Tentativa_N"
-        find: "            if trial is not None:\n                # With trials the session goes"
-        replace: "            if False:\n                # With trials the session goes"
+        description: "o caminho legado ignora a pasta da tentativa"
+        find: "        prepared = self._prepare_trial_folder(day, group, cobaia, choice.trial)\n        if prepared is None:\n            return None\n"
+        replace: "        prepared = None\n"
       - id: legacy-trial-not-in-metadata
-        description: "a sessao legada nao leva a tentativa ao metadado"
+        description: "a tentativa nao chega ao analysis_config"
         find: "            live_trial.stamp_session_trial(analysis_config, session_trial)"
         replace: "            pass"
+      - id: legacy-folder-failure-falls-back
+        description: "falha da pasta da tentativa cai em D_G_S"
+        find: "            return None\n        return folder_name, output_folder"
+        replace: "            folder_name = f\"D{day}_G{group}_S{cobaia}\"\n            output_folder = os.path.join(str(self.project_manager.project_path or \"\"), folder_name)\n        return folder_name, output_folder"
+      - id: legacy-started-not-recorded
+        description: "o inicio legado nao marca STARTED"
+        find: "        self.last_start_outcome = LiveStartOutcome.STARTED\n        self._note_trial_session(context)"
+        replace: "        self._note_trial_session(context)"
+      - id: legacy-in-progress-not-noted
+        description: "a tentativa legada iniciada nao e lembrada"
+        find: "        live_trial.note_trial_started(\n            self.project_manager,"
+        replace: "        (lambda *a, **k: None)(\n            self.project_manager,"
+      - id: legacy-cancel-not-recorded
+        description: "cancelar o dialogo vira falha silenciosa"
+        find: "                    self.last_start_outcome = LiveStartOutcome.CANCELLED\n"
+        replace: ""
+      - id: legacy-corrupt-declaration-quiet
+        description: "caminho legado sem aviso de trials_per_day"
+        find: "            if self.event_bus and live_trial.trials_declaration_lost("
+        replace: "            if False and live_trial.trials_declaration_lost("
   s5_progress_grid_counts:
     source: src/zebtrack/ui/builders/project_widgets.py
     tests:
@@ -11112,6 +11212,10 @@ _load_registry()"
         description: "o seletor legado mostra erro sobre a recusa/espera"
         find: "if not success and explained is not True:"
         replace: "if not success:"
+      - id: recorded-trial-row-never-asks
+        description: "a linha da tentativa gravada regrava sem perguntar"
+        find: "        if question is not None and not self.ask_yes_no(_(\"Redo trial\"), question):"
+        replace: "        if False:"
   s5_block_dialog_trials:
     source: src/zebtrack/ui/dialogs/block_detail_dialog.py
     tests:
@@ -11133,6 +11237,10 @@ _load_registry()"
         description: "cancelar Refazer tentativa inicia a sessao"
         find: "        if trial is None:\n            return\n        self.start_session(subject, trial=trial)"
         replace: "        self.start_session(subject, trial=trial)"
+      - id: unreadable-scan-guesses-trial
+        description: "pasta ilegivel vira Tentativa 1 no dialogo"
+        find: "        if isinstance(scan, live_trial.TrialScan) and not scan.readable:\n            return None"
+        replace: "        if False:\n            return None"
   s5_overview_trial_scope:
     source: src/zebtrack/ui/components/project_overview.py
     tests:
@@ -11177,6 +11285,18 @@ _load_registry()"
         description: "a tentativa escolhida nao chega aos detalhes"
         find: "        live_trial.stamp_session_trial(self.result, self.chosen_trial())"
         replace: "        pass"
+      - id: recorded-trial-not-marked
+        description: "a lista nao marca a tentativa gravada"
+        find: "            options[live_trial.recorded_trials_label(trial, recorded is True)] = trial"
+        replace: "            options[live_trial.recorded_trials_label(trial, False)] = trial"
+      - id: re-record-never-asks
+        description: "regravar pelo dialogo sem perguntar"
+        find: "        if question is not None and not messagebox.askyesno("
+        replace: "        if False and not messagebox.askyesno("
+      - id: marks-not-refreshed
+        description: "as marcas nao seguem a cobaia escolhida"
+        find: "            var.trace_add(\"write\", lambda *_args: self._refresh_trial_options())"
+        replace: "            pass"
   s5_post_processor_trial:
     source: src/zebtrack/core/recording/live_analysis_post_processor.py
     tests:
@@ -11186,6 +11306,10 @@ _load_registry()"
         description: "a pos-analise registra a sessao sem tentativa"
         find: "        trial = session_trial(self._analysis_params or {})\n        return {} if trial is None else {\"trial\": trial}"
         replace: "        return {}"
+      - id: session-report-drops-trial
+        description: "o relatorio da sessao perde a tentativa"
+        find: "                    if trial is not None:\n                        metadata[TRIAL_COLUMN] = trial"
+        replace: "                    if False:\n                        metadata[TRIAL_COLUMN] = trial"
   s5_batch_persist_trial:
     source: src/zebtrack/coordinators/live_batch_coordinator.py
     tests:
@@ -11241,6 +11365,61 @@ _load_registry()"
       - tests/ui/wizard/test_wizard_templates.py
     mutations:
       - id: applied-template-drops-trials
-        description: "aplicar o template perde as tentativas"
-        find: "        trial_policy.set_trials_per_day(self.wizard_data, trial_policy.trials_per_day(template))\n"
+        description: "o template aplicado perde as tentativas"
+        find: "        trial_policy.set_trials_per_day(self.wizard_data, trials_count)\n"
         replace: ""
+      - id: corrupt-template-silent
+        description: "template corrompido sem aviso"
+        find: "        if trial_policy.trials_per_day_is_corrupt(template):"
+        replace: "        if False:"
+      - id: over-maximum-silent
+        description: "template acima do maximo sem aviso"
+        find: "        if declared is not None and declared > trial_policy.MAX_TRIALS_PER_DAY:"
+        replace: "        if declared is not None and declared > 99:"
+      - id: notice-not-in-load-message
+        description: "o aviso nao aparece ao carregar"
+        find: "            message = \"\\n\\n\".join([message, *self._template_notices])"
+        replace: "            pass"
+  s5_wizard_validates_trials:
+    source: src/zebtrack/core/services/wizard_service.py
+    tests:
+      - tests/core/services/test_wizard_service_extended.py
+    mutations:
+      - id: corrupt-trials-accepted
+        description: "o wizard aceita tentativas corrompidas"
+        find: "        if trial_policy.trials_per_day_is_corrupt(data):"
+        replace: "        if False:"
+      - id: too-many-trials-accepted
+        description: "o wizard aceita mais de 10 tentativas"
+        find: "        if declared_trials is not None and declared_trials > trial_policy.MAX_TRIALS_PER_DAY:"
+        replace: "        if False:"
+  s5_trial_scan_readability:
+    source: src/zebtrack/core/project/metadata_manager.py
+    tests:
+      - tests/core/project/test_metadata_manager.py
+    mutations:
+      - id: aquarium-sessions-ignored
+        description: "sessao multi-aquario nao conta"
+        find: "session_path.glob(\"aquarium_*/3_CoordMovimento_*.parquet\")"
+        replace: "session_path.glob(\"aquarium_*/__no_such_file__\")"
+      - id: unreadable-scan-readable
+        description: "o scan ilegivel se diz legivel"
+        find: "        return TrialScan(done, readable=not problems)"
+        replace: "        return TrialScan(done)"
+      - id: session-dir-problem-hidden
+        description: "pasta de tentativa ilegivel some"
+        find: "            if problems is not None:\n                problems.append(str(subject_dir))"
+        replace: "            pass"
+      - id: child-dir-problem-hidden
+        description: "pasta de grupo/dia/sujeito ilegivel some"
+        find: "                if problems is not None:\n                    problems.append(str(folder))"
+        replace: "                pass"
+  s5_recording_service_trial:
+    source: src/zebtrack/core/recording/recording_service.py
+    tests:
+      - tests/core/test_recording_service.py
+    mutations:
+      - id: fallback-drops-trial
+        description: "o caminho RecordingService perde a tentativa"
+        find: "        live_trial.stamp_session_trial(metadata_to_save, live_trial.session_trial(context))"
+        replace: "        pass"
