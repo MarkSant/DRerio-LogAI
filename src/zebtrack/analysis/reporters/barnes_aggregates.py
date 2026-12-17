@@ -96,6 +96,7 @@ __all__ = [
     "strategy_distribution",
     "to_internal_columns",
     "trial_learning_curves",
+    "visit_rule_note",
 ]
 
 #: Search strategies in display order (persistence tokens, never translated as stored).
@@ -128,6 +129,11 @@ TRIAL_CURVES_SHEET: Final = "barnes_trial_curves"
 VERSION_NOTES_SHEET: Final = "barnes_notes"
 #: Tidy column of ``report["protocol_metrics"]["version"]`` (absent in 8.1 summaries).
 VERSION_COLUMN: Final = "barnes_metrics_version"
+#: Tidy column of ``report["protocol_metrics"]["visit_rule"]`` (TASK-089 S8; absent or
+#: blank in a summary written before the rule existed).
+VISIT_RULE_COLUMN: Final = "barnes_visit_rule"
+#: The only rule there was before TASK-089 S8: a blank rule on a computed trial.
+LEGACY_VISIT_RULE: Final = "bbox_cover"
 
 #: Columns this module adds to a frame (internal, never written out).
 _ANIMAL: Final = "_barnes_animal"
@@ -672,6 +678,38 @@ def metrics_version_note(
     return " ".join((which, differences, update))
 
 
+def visit_rule_note(df: pd.DataFrame) -> str | None:
+    """The warning for a report pooling Barnes trials of different visit rules, or ``None``.
+
+    The rule (``bbox_cover`` / ``head_point``, TASK-089 S8) decides the hole visits, so
+    the errors, the first hole and the strategy of trials measured with different rules
+    are not comparable. A computed trial (status ``ok``) with no rule, or a blank one,
+    was measured before the rule existed: ``bbox_cover``, the only rule there was.
+    """
+    frame = _without_superseded(to_internal_columns(df))
+    if "barnes_status" not in frame.columns:
+        return None
+    ok = (frame["barnes_status"].astype("string") == "ok").fillna(False).astype(bool)
+    if VISIT_RULE_COLUMN in frame.columns:
+        rules = frame[VISIT_RULE_COLUMN].map(
+            lambda value: str(value).strip() if _present(value) else LEGACY_VISIT_RULE
+        )
+    else:
+        rules = pd.Series(LEGACY_VISIT_RULE, index=frame.index, dtype=object)
+    counts = rules[ok].value_counts()
+    if len(counts) < 2:
+        return None
+    log.warning("barnes_aggregates.visit_rules_mixed", rules=counts.to_dict())
+    listed = ", ".join(f"{rule} ({int(count)})" for rule, count in sorted(counts.items()))
+    return _(
+        "The Barnes trials of this report were measured with different visit rules: "
+        "{rules}. The rule decides which hole visits count, so the errors, the first "
+        "hole, its score and the search strategy of trials measured with different "
+        "rules are not comparable. Regenerate the individual reports with one rule "
+        "before comparing them."
+    ).format(rules=listed)
+
+
 def aggregate_notes(
     df: pd.DataFrame,
     *,
@@ -686,6 +724,7 @@ def aggregate_notes(
     animal (the note ``trial_aggregates`` writes). ``untrialed``: in a trials project,
     computed trials without a trial number, left out of the curves by session and kept
     in the curves by day. ``metrics_version``: :func:`metrics_version_note`.
+    ``visit_rule``: :func:`visit_rule_note`.
     """
     prepared = _prepared(df, group_col=group_col, subject_col=subject_col, trial_col=trial_col)
     computed = _ok_trials(prepared, None)
@@ -727,6 +766,9 @@ def aggregate_notes(
     )
     if note is not None:
         notes.append(("metrics_version", note))
+    rule_note = visit_rule_note(df)
+    if rule_note is not None:
+        notes.append(("visit_rule", rule_note))
     return notes
 
 

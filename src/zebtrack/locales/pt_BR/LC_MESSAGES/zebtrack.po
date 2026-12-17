@@ -19896,3 +19896,13 @@ msgstr "🐾 {label}"
 #, python-brace-format
 msgid "The head_point visit rule had no heading on {pct:.0f} % of this Barnes trial's frames (the rat had not moved yet, or reappeared after a tracking gap) and judged them by the body centre, which can only miss nose pokes."
 msgstr "A regra de visita head_point ficou sem direção em {pct:.0f} % dos quadros desta tentativa de Barnes (o rato ainda não tinha se movido, ou reapareceu após uma lacuna de rastreamento) e os julgou pelo centro do corpo, o que só pode deixar de contar investigações com o focinho."
+
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+msgid "Barnes trials of different visit rules"
+msgstr "Tentativas de Barnes com regras de visita diferentes"
+
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+msgid "Barnes trials measured differently"
+msgstr "Tentativas de Barnes medidas de formas diferentes"

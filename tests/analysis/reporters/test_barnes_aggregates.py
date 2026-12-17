@@ -29,6 +29,7 @@ from zebtrack.analysis.reporters.barnes_aggregates import (
     strategy_figure,
     to_internal_columns,
     trial_learning_curves,
+    visit_rule_note,
 )
 
 pytestmark = pytest.mark.unit
@@ -942,3 +943,83 @@ def test_the_strategy_figure_says_trials_and_animals():
     assert figure is not None
     labels = [text.get_text() for text in figure.axes[0].texts]
     assert labels == ["trials: 2\nanimals: 1"]
+
+
+# --- TASK-089 S8 review: trials of different visit rules -----------------------------
+
+
+def test_a_report_mixing_visit_rules_says_so_everywhere():
+    df = _frame(
+        tidy_row("CTL", "Dia_1", "1", visit_rule="bbox_cover"),
+        tidy_row("CTL", "Dia_1", "2", visit_rule="head_point"),
+        tidy_row("CTL", "Dia_1", "3", visit_rule="head_point"),
+    )
+
+    note = visit_rule_note(df)
+    sheets = barnes_sheets(df)
+    document = Document()
+    render_barnes_aggregates(document, df)
+
+    assert note is not None
+    assert note.startswith(
+        "The Barnes trials of this report were measured with different visit rules: "
+        "bbox_cover (1), head_point (2)."
+    )
+    assert "not comparable" in note
+    assert sheets[VERSION_NOTES_SHEET].to_dict("records") == [{"topic": "visit_rule", "note": note}]
+    assert note in _text(document)
+    assert ("visit_rule", note) in aggregate_notes(df)
+
+
+def test_a_blank_rule_on_a_computed_trial_reads_as_bbox_cover():
+    # A summary written before the rule existed: its column is blank (or absent).
+    blank = tidy_row("CTL", "Dia_1", "1")
+    assert blank["barnes_visit_rule"] is None
+    head = tidy_row("CTL", "Dia_1", "2", visit_rule="head_point")
+    v1 = legacy_v1_row(tidy_row("CTL", "Dia_1", "3"))
+    v1.pop("barnes_visit_rule", None)
+
+    mixed = visit_rule_note(_frame(blank, head))
+    with_v1 = visit_rule_note(_frame(v1, head))
+    no_column = visit_rule_note(_frame(v1, legacy_v1_row(tidy_row("CTL", "Dia_1", "4"))))
+
+    assert mixed is not None and "bbox_cover (1), head_point (1)" in mixed
+    assert with_v1 is not None and "bbox_cover (1), head_point (1)" in with_v1
+    assert no_column is None
+    assert visit_rule_note(_frame(blank, tidy_row("CTL", "Dia_1", "5", visit_rule=" "))) is None
+    assert (
+        visit_rule_note(_frame(blank, tidy_row("CTL", "Dia_1", "6", visit_rule="bbox_cover")))
+        is None
+    )
+
+
+def test_only_computed_current_trials_count_for_the_rule_note():
+    head = tidy_row("CTL", "Dia_1", "1", visit_rule="head_point")
+    failed = tidy_row("CTL", "Dia_1", "2", status="unavailable")
+    replaced = {**tidy_row("CTL", "Dia_1", "3"), "superseded_by": "new.mp4"}
+
+    assert visit_rule_note(_frame(head, failed)) is None
+    assert visit_rule_note(_frame(head, replaced)) is None
+    assert visit_rule_note(pd.DataFrame({"group_id": ["A"]})) is None
+
+
+def test_the_rule_note_reads_display_names():
+    df = _frame(
+        tidy_row("CTL", "Dia_1", "1"),
+        tidy_row("CTL", "Dia_1", "2", visit_rule="head_point"),
+    )
+    shown = DataTransformer().prepare_for_display(df)
+    assert "Barnes Visit Rule" in shown.columns
+
+    note = visit_rule_note(shown)
+
+    assert note is not None and "bbox_cover (1), head_point (1)" in note
+
+
+def test_a_report_of_one_rule_and_an_old_version_has_only_the_version_note():
+    df = _frame(
+        legacy_v1_row(tidy_row("CTL", "Dia_1", "1")),
+        tidy_row("CTL", "Dia_1", "2", visit_rule="bbox_cover"),
+    )
+
+    assert [topic for topic, _note in aggregate_notes(df)] == ["metrics_version"]

@@ -853,3 +853,8 @@ msgstr ""
 #: src/zebtrack/analysis/reporters/barnes_section.py
 msgid "not measured"
 msgstr ""
+
+#: src/zebtrack/analysis/reporters/barnes_aggregates.py
+#, python-brace-format
+msgid "The Barnes trials of this report were measured with different visit rules: {rules}. The rule decides which hole visits count, so the errors, the first hole, its score and the search strategy of trials measured with different rules are not comparable. Regenerate the individual reports with one rule before comparing them."
+msgstr ""

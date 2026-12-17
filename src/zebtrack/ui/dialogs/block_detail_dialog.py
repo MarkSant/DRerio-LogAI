@@ -2340,19 +2340,23 @@ class BlockDetailDialog(Toplevel):
 
     @staticmethod
     def _barnes_version_warning(unified_df) -> tuple[str, str] | None:
-        """``(title, message)`` of the Barnes metrics-version popup; ``None`` when silent.
+        """``(title, message)`` of the Barnes pooling popup; ``None`` when silent.
 
-        Off the Tk thread is fine (no widget is touched): "Mark batch complete" computes
-        it in its worker and shows it in ``_on_done``. A failure degrades to the
-        "Barnes section unavailable" line, never an exception.
+        Says when the block pools trials of metrics version 1 (8.1) or trials of
+        different visit rules (TASK-089 S8). Off the Tk thread is fine (no widget is
+        touched): "Mark batch complete" computes it in its worker and shows it in
+        ``_on_done``. A failure degrades to the "Barnes section unavailable" line,
+        never an exception.
         """
         from zebtrack.analysis.reporters.barnes_aggregates import (
             barnes_unavailable_text,
             metrics_version_note,
+            visit_rule_note,
         )
 
         try:
-            note = metrics_version_note(unified_df, group_col="grupo", day_col="dia")
+            version = metrics_version_note(unified_df, group_col="grupo", day_col="dia")
+            rule = visit_rule_note(unified_df)
         # except Exception justified: a Barnes-only reading must never cost the block
         # report; logged with its traceback and said in place of the note.
         except Exception as error:
@@ -2360,9 +2364,15 @@ class BlockDetailDialog(Toplevel):
                 "block_detail.partial_report.barnes_note_failed", error=str(error), exc_info=True
             )
             return _("Barnes Section Unavailable"), barnes_unavailable_text(error)
-        if note is None:
+        if version is None and rule is None:
             return None
-        return _("Barnes metrics of an older version"), note
+        if rule is None:
+            title = _("Barnes metrics of an older version")
+        elif version is None:
+            title = _("Barnes trials of different visit rules")
+        else:
+            title = _("Barnes trials measured differently")
+        return title, "\n\n".join(text for text in (version, rule) if text is not None)
 
     @staticmethod
     def _show_barnes_version_warning(warning: tuple[str, str] | None, parent: Any = None) -> None:
