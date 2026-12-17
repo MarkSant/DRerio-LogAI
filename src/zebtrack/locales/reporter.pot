@@ -810,11 +810,6 @@ msgstr ""
 
 #: src/zebtrack/analysis/reporters/barnes_aggregates.py
 #, python-brace-format
-msgid "These metrics of a version-1 trial differ from version {version} or are missing: the encounter latency (version 1 censored it at the ceiling when the nose poke was not detected; now the burrow entry stands in for it); the primary errors (counted up to that encounter); the search strategy ('direct' allowed 3 errors, now 2); the time in the target quadrant (measured over the analysis window, now over the trial span); the first hole, its score, the first-error latency and the attempts to the target (probe trials only in version 1); and the trial span, the distance over it, the time outside the target quadrant and the undetected time, which version 1 does not have, so their n is smaller."
-msgstr ""
-
-#: src/zebtrack/analysis/reporters/barnes_aggregates.py
-#, python-brace-format
 msgid "Regenerate the individual reports of these videos to update them: {videos}."
 msgstr ""
 
@@ -844,4 +839,17 @@ msgstr ""
 
 #: src/zebtrack/analysis/reporters/barnes_aggregates.py
 msgid "Training trials with a strategy, per group and day. Unlike the curves, these counts are TRIALS (a strategy belongs to a trial); the Animals column says how many animals they come from."
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/barnes_aggregates.py
+#, python-brace-format
+msgid "These metrics of a version-1 trial differ from version {version} or are missing: the encounter latency and the distance to the encounter (when the nose poke was not detected, version 1 censored the latency at the ceiling and left the distance empty; now the burrow entry stands in for the poke, and both are empty only when the rat was already in the escape hole at the start); the primary errors (counted up to that encounter); the search strategy ('direct' allowed 3 errors, now 2); the time in the target quadrant (measured over the analysis window, now over the trial span); the first hole, its score, the first-error latency and the attempts to the target (probe trials only in version 1); and the trial span, the distance over it, the time outside the target quadrant and the undetected time, which version 1 does not have, so their n is smaller."
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/barnes_section.py
+msgid "Not measured (no hole visit was detected, only the burrow entry)"
+msgstr ""
+
+#: src/zebtrack/analysis/reporters/barnes_section.py
+msgid "not measured"
 msgstr ""

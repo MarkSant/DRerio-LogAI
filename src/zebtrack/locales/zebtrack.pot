@@ -15042,3 +15042,7 @@ msgstr ""
 #, python-brace-format
 msgid "The analysis window runs until {window} s after the start, past the Barnes trial ceiling of {field} s: the Barnes metrics will stop at {field} s.\n\nStart anyway?"
 msgstr ""
+
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+msgid "Barnes Section Unavailable"
+msgstr ""

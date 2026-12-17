@@ -16,5 +16,6 @@
   "{video} ({path}: its summary could not be read)": "{video} ({path}: não foi possível ler o sumário)",
   "Barnes Trial Ceiling": "Teto da Tentativa de Barnes",
   "The analysis window stops the session at most {window} s after the start, before the Barnes trial ceiling of {field} s. A live session that stops early cannot be recorded again: the time after {window} s is lost, and the Barnes metrics will use {window} s.\n\nStart anyway?": "A janela de análise encerra a sessão no máximo {window} s após o início, antes do teto da tentativa de Barnes de {field} s. Uma sessão ao vivo encerrada cedo não pode ser gravada de novo: o tempo depois de {window} s se perde, e as métricas de Barnes usarão {window} s.\n\nIniciar mesmo assim?",
-  "The analysis window runs until {window} s after the start, past the Barnes trial ceiling of {field} s: the Barnes metrics will stop at {field} s.\n\nStart anyway?": "A janela de análise vai até {window} s após o início, além do teto da tentativa de Barnes de {field} s: as métricas de Barnes vão parar em {field} s.\n\nIniciar mesmo assim?"
+  "The analysis window runs until {window} s after the start, past the Barnes trial ceiling of {field} s: the Barnes metrics will stop at {field} s.\n\nStart anyway?": "A janela de análise vai até {window} s após o início, além do teto da tentativa de Barnes de {field} s: as métricas de Barnes vão parar em {field} s.\n\nIniciar mesmo assim?",
+  "Barnes Section Unavailable": "Seção de Barnes indisponível"
 }

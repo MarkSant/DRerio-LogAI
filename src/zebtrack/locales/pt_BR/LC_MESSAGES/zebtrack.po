@@ -17573,6 +17573,10 @@ msgstr "A janela de análise encerra a sessão no máximo {window} s após o in�
 msgid "The analysis window runs until {window} s after the start, past the Barnes trial ceiling of {field} s: the Barnes metrics will stop at {field} s.\n\nStart anyway?"
 msgstr "A janela de análise vai até {window} s após o início, além do teto da tentativa de Barnes de {field} s: as métricas de Barnes vão parar em {field} s.\n\nIniciar mesmo assim?"
 
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+msgid "Barnes Section Unavailable"
+msgstr "Seção de Barnes indisponível"
+
 #~ msgid "Detector parameters updated."
 #~ msgstr "Parâmetros do detector atualizados."
 
