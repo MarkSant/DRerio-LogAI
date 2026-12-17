@@ -178,6 +178,8 @@ APP_COLUMNS: Final = (
     "path_length_cm",
     # TASK-089 S8: the rule that decided the visits (``bbox_cover`` / ``head_point``).
     "visit_rule",
+    # S8 review: the share of a head_point trial judged by the body centre (blank otherwise).
+    "head_point_fallback_fraction",
 )
 _APP_NUMERIC: Final = (
     "t_start_s",
@@ -191,6 +193,7 @@ _APP_NUMERIC: Final = (
     "target_quadrant_time_s",
     "outside_quadrant_time_s",
     "path_length_cm",
+    "head_point_fallback_fraction",
 )
 _APP_FLAGS: Final = ("encounter_censored", "entry_censored")
 #: Who a row is (kept when a recompute fills in the metrics).
@@ -231,6 +234,7 @@ UNIFIED_COLUMNS: Final[dict[str, tuple[str, ...]]] = {
     "path_length_cm": ("barnes_trial_path_length_cm", "barnes_entry_path_cm"),
     # TASK-089 S8. A report without the column predates the rule: its visits are bbox_cover.
     "visit_rule": ("barnes_visit_rule",),
+    "head_point_fallback_fraction": ("barnes_head_point_fallback_fraction",),
 }
 #: The only visit rule an app version without ``barnes_visit_rule`` knew.
 LEGACY_VISIT_RULE: Final = "bbox_cover"
@@ -242,6 +246,7 @@ _METRIC_KEYS: Final[dict[str, tuple[str, ...]]] = {
     "path_length_cm": ("trial_path_length_cm", "entry_path_length_cm"),
     "target_quadrant_time_s": ("target_quadrant_time_s",),
     "outside_quadrant_time_s": ("outside_quadrant_time_s",),
+    "head_point_fallback_fraction": ("head_point_fallback_fraction",),
 }
 
 _ID_PREFIX_RE: Final = re.compile(
@@ -655,12 +660,19 @@ def agreement_block(app: Numbers, lab: Numbers) -> dict[str, Any]:
 
 
 def count_block(app: Numbers, lab: Numbers) -> dict[str, Any]:
-    """Agreement of two integer counts: exact rate, ±1 rate, MAD, bias, Spearman."""
-    a, b = _paired(app, lab)
+    """Agreement of two integer counts: exact rate, ±1 rate, MAD, bias, Spearman.
+
+    ``app_missing`` counts the pairs the lab measured and the app did not (a blank app
+    value): they are out of every statistic, so a calibration must see them separately.
+    """
+    app_values = np.asarray(app, dtype=float)
+    lab_values = np.asarray(lab, dtype=float)
+    a, b = _paired(app_values, lab_values)
     n = len(a)
     rho, p_value = spearman(a, b)
     return {
         "n": n,
+        "app_missing": int((np.isfinite(lab_values) & ~np.isfinite(app_values)).sum()),
         "exact_agreement": exact_agreement(a, b),
         "within_1": float((np.abs(a - b) <= 1).mean()) if n else _NAN,
         "mad": float(np.abs(a - b).mean()) if n else _NAN,
@@ -1922,6 +1934,15 @@ def read_unified(
                 _fallback_note(target.name, canonical, present[0], int(values.notna().sum()))
             )
     app = coerce_app_frame(out)
+    blank_rule = (app["status"] == "ok") & app["visit_rule"].isna()
+    if blank_rule.any():
+        # A computed trial with a blank rule was measured before TASK-089 S8 (its summary
+        # predates the column): bbox_cover, the only rule there was.
+        app.loc[blank_rule, "visit_rule"] = LEGACY_VISIT_RULE
+        notes.append(
+            f"{target.name}: {int(blank_rule.sum())} computed row(s) have a blank visit rule "
+            f"(summaries written before the rule existed): read as {LEGACY_VISIT_RULE}"
+        )
     app, trial_notes = derive_identity(app, match, label=target.name)
     app, censor_notes = derive_censoring(app, ceiling_s=max_trial_s, label=target.name)
     return app, [*notes, *trial_notes, *censor_notes]
@@ -1952,24 +1973,67 @@ def coerce_app_frame(frame: pd.DataFrame) -> pd.DataFrame:
     return out.reset_index(drop=True)
 
 
+#: How :func:`visit_rule_notes` lists the rows whose rule nobody recorded.
+UNKNOWN_VISIT_RULE: Final = "unknown"
+
+
 def visit_rule_notes(app: pd.DataFrame, indexes: Iterable[int] | None = None) -> list[str]:
     """Which visit rule measured the app rows (TASK-089 S8); a WARNING when they mix rules.
 
     A comparison that pools ``bbox_cover`` and ``head_point`` rows measures neither rule, so the
-    report says so instead of averaging them silently.
+    report says so instead of averaging them silently. A row that may carry metrics (status
+    ``ok`` or unknown) with no rule is counted as ``unknown`` and warned about: nothing says
+    which rule measured it. A row the app could not compute has no rule to report.
     """
     rows = app if indexes is None else app.loc[[i for i in indexes if i in app.index]]
     if "visit_rule" not in rows.columns or rows.empty:
         return []
-    counts = rows["visit_rule"].dropna().astype(str).value_counts().sort_index()
+    status = rows["status"] if "status" in rows.columns else pd.Series(None, index=rows.index)
+    measured = status.map(lambda v: _is_missing(v) or str(v) == "ok").astype(bool)
+    rules = rows.loc[measured, "visit_rule"].map(
+        lambda v: UNKNOWN_VISIT_RULE if _is_missing(v) else str(v)
+    )
+    counts = rules.value_counts().sort_index()
     if counts.empty:
         return []
     listed = ", ".join(f"{rule} ({n})" for rule, n in counts.items())
-    if len(counts) == 1:
-        return [f"Visit rule of the app rows: {listed}."]
+    notes = []
+    unknown = int(counts.get(UNKNOWN_VISIT_RULE, 0))
+    if unknown:
+        notes.append(
+            f"WARNING: {unknown} app row(s) have no visit rule, so the rule that measured them "
+            f"is unknown ({listed}). Recompute them, or read a report that records the rule."
+        )
+    known = counts.drop(UNKNOWN_VISIT_RULE, errors="ignore")
+    if len(known) > 1:
+        notes.append(
+            f"WARNING: the app rows mix visit rules: {listed}. Compare one rule at a time "
+            "(recompute with --set visit_rule=...)."
+        )
+    elif not unknown:
+        notes.append(f"Visit rule of the app rows: {listed}.")
+    return notes
+
+
+def fallback_notes(app: pd.DataFrame, indexes: Iterable[int] | None = None) -> list[str]:
+    """How much of the ``head_point`` rows was judged by the body centre (S8 review).
+
+    Those frames can only miss pokes, so a calibration that rewards ``head_point`` on rows
+    with a large share has to be read with it. Nothing when no row has the share.
+    """
+    from zebtrack.analysis.protocols.barnes.head_point import FALLBACK_WARN_FRACTION
+
+    rows = app if indexes is None else app.loc[[i for i in indexes if i in app.index]]
+    if "head_point_fallback_fraction" not in rows.columns:
+        return []
+    shares = pd.to_numeric(rows["head_point_fallback_fraction"], errors="coerce").dropna()
+    if shares.empty:
+        return []
+    above = int((shares > FALLBACK_WARN_FRACTION).sum())
     return [
-        f"WARNING: the app rows mix visit rules: {listed}. Compare one rule at a time "
-        "(recompute with --set visit_rule=...)."
+        f"head_point centre fallback over {len(shares)} row(s): median {shares.median():.0%}, "
+        f"max {shares.max():.0%}; {above} row(s) above {FALLBACK_WARN_FRACTION:.0%} (those "
+        "frames can only miss nose pokes; see app_head_point_fallback_fraction in the pairs)."
     ]
 
 
@@ -2414,10 +2478,11 @@ def evaluate(
 PARAM_GROUPS: Final[dict[str, tuple[str, ...]]] = {
     "visits": ("visit_min_cover", "visit_enter_frames", "visit_exit_frames"),
     # TASK-089 S8: the nose-poke rule. Judged on the same metrics as "visits"; a candidate
-    # whose rule is not head_point is "keep the current rule" (see HEAD_POINT_GROUP).
+    # whose rule is not head_point keeps the head_point-only values (see HEAD_POINT_GROUP).
     "head_point": (
         "visit_rule",
         "heading_window_s",
+        "heading_min_displacement_fraction",
         "poke_min_area_fraction",
         "visit_max_speed_cm_s",
     ),
@@ -2442,9 +2507,13 @@ DEFAULT_GRID: Final[dict[str, list[Any]]] = {
     "visit_min_cover": [0.2, 0.3, 0.4, 0.5],
     "visit_enter_frames": [1, 2, 3],
     "visit_exit_frames": [2, 3, 5],
-    # head_point (TASK-089 S8): 3 x 3 x 2 = 18 head_point candidates + "keep the current rule".
+    # head_point (TASK-089 S8): 3 x 3 x 2 = 18 head_point candidates + 2 bbox_cover ones (the
+    # slowdown filter off and on: it applies to both rules, so bbox_cover is tried with it
+    # too and a gain from the filter alone is never credited to the rule). heading_window_s
+    # only bounds the tracking gaps the heading survives; it stays at its value here and is
+    # reachable through --set or a --grid file.
     "visit_rule": ["bbox_cover", "head_point"],
-    "heading_window_s": [0.3, 0.5, 1.0],
+    "heading_min_displacement_fraction": [0.15, 0.25, 0.4],
     "poke_min_area_fraction": [0.5, 0.6, 0.7],
     "visit_max_speed_cm_s": [None, 5.0],
     "entry_min_cover": [0.4, 0.5, 0.65],
@@ -2458,11 +2527,14 @@ DEFAULT_GRID: Final[dict[str, list[Any]]] = {
     "strategy_adjacent_max_step": [2],
 }
 
-#: The group whose candidates are visit rules. Its other parameters only mean something to
-#: ``head_point``: a candidate with another rule keeps them at their current values (one
-#: candidate, not one per meaningless combination).
+#: The group whose candidates are visit rules. Its parameters other than the rule and the
+#: slowdown filter only mean something to ``head_point``: a candidate with another rule keeps
+#: them at their current values (one candidate per filter value, not one per meaningless
+#: combination). The default grid gives 18 ``head_point`` + 2 ``bbox_cover`` candidates.
 HEAD_POINT_GROUP: Final = "head_point"
 _HEAD_POINT_RULE: Final = "head_point"
+#: The ``head_point`` group's parameters that apply to every rule (kept in the pruning).
+_RULE_SHARED_KEYS: Final = ("visit_max_speed_cm_s",)
 
 _PRESET_KEYS: Final = (
     "entry_min_cover",
@@ -3028,6 +3100,7 @@ _LOSS_EPS: Final[dict[str, float]] = {
     "mad_attempts": 0.05,
     "mad_first_error": 0.5,
     "strategy_disagreement": 0.02,
+    "unmeasured_trials": 0.5,
 }
 
 
@@ -3040,12 +3113,82 @@ def _get(block: Mapping[str, Any], *path: str) -> float:
     return float(node) if isinstance(node, int | float) and node is not None else _NAN
 
 
+#: Where each loss metric's statistic and its pair count (``n``) live in a summary.
+_LOSS_PATHS: Final[dict[str, tuple[str, ...]]] = {
+    "mad_encounter": ("latencies", "encounter", "observed"),
+    "encounter_censoring_mismatch": ("latencies", "encounter", "censoring"),
+    "mad_entry": ("latencies", "entry", "observed"),
+    "entry_censoring_mismatch": ("latencies", "entry", "censoring"),
+    "mad_primary_errors": ("latencies", "primary_errors"),
+    "mad_total_errors": ("latencies", "total_errors"),
+    "mad_probe_score": ("probe", "score"),
+    "mad_attempts": ("probe", "attempts"),
+    "mad_first_error": ("probe", "first_error_latency", "agreement"),
+    "strategy_disagreement": ("strategy", "strategy", "kappa"),
+}
+
+
+def _unmeasured(summary: Mapping[str, Any]) -> tuple[int, int] | None:
+    """``(unmeasured, lab values)`` over the visit-driven metrics; ``None`` without any.
+
+    A trial the lab measured and the app left blank (no real visit found, so no first hole,
+    score, attempts or first-error latency) is out of every MAD. Counted here, a candidate
+    can no longer score better by leaving the hard trials unmeasured.
+    """
+    lat = summary.get("latencies", {})
+    probe = summary.get("probe", {})
+    unmeasured = 0
+    checked = 0
+    found = False
+    for block in (
+        lat.get("primary_errors"),
+        lat.get("total_errors"),
+        probe.get("score"),
+        probe.get("attempts"),
+    ):
+        if isinstance(block, Mapping) and "app_missing" in block:
+            found = True
+            unmeasured += int(block["app_missing"])
+            checked += int(block.get("n", 0)) + int(block["app_missing"])
+    counts = lat.get("encounter", {}).get("counts")
+    if isinstance(counts, Mapping) and "app_missing" in counts:
+        found = True
+        unmeasured += int(counts["app_missing"])
+        checked += int(counts.get("compared", 0)) + int(counts["app_missing"])
+    missing = probe.get("first_error_latency", {}).get("missing")
+    if isinstance(missing, Mapping) and "lab_only" in missing:
+        found = True
+        unmeasured += int(missing["lab_only"])
+        checked += int(missing.get("both_present", 0)) + int(missing["lab_only"])
+    return (unmeasured, checked) if found else None
+
+
+def group_counts(group: str, summary: Mapping[str, Any]) -> dict[str, int]:
+    """How many pairs each of :func:`group_losses`'s metrics was computed on (its ``n``).
+
+    ``unmeasured_trials`` counts the lab values it was checked against.
+    """
+    counts: dict[str, int] = {}
+    for name in group_losses(group, summary):
+        if name == "unmeasured_trials":
+            unmeasured = _unmeasured(summary)
+            counts[name] = 0 if unmeasured is None else unmeasured[1]
+            continue
+        node: Any = summary
+        for step in _LOSS_PATHS[name]:
+            node = node.get(step, {}) if isinstance(node, Mapping) else {}
+        value = node.get("n") if isinstance(node, Mapping) else None
+        counts[name] = int(value) if isinstance(value, int | float) else 0
+    return counts
+
+
 def group_losses(group: str, summary: Mapping[str, Any]) -> dict[str, float]:
     """The lower-is-better values a parameter group is judged on, from an evaluation summary.
 
     * ``visits`` and ``head_point``: MAD of encounter latency (both observed) and the number
       of pairs the two sides disagree on being censored, primary and total error MAD, and the
-      probe score / attempts / first-error latency, whichever the lab sheets provide;
+      probe score / attempts / first-error latency, whichever the lab sheets provide, plus
+      ``unmeasured_trials``: the lab values the app left blank (:func:`_unmeasured`);
     * ``entry``: MAD of entry latency (both observed) and the number of pairs the two sides
       disagree on being censored;
     * ``strategy``: share of pairs whose automatic strategy differs from the lab's.
@@ -3067,6 +3210,11 @@ def group_losses(group: str, summary: Mapping[str, Any]) -> dict[str, float]:
         values["mad_probe_score"] = _get(probe, "score", "mad")
         values["mad_attempts"] = _get(probe, "attempts", "mad")
         values["mad_first_error"] = _get(probe, "first_error_latency", "agreement", "mad")
+        unmeasured = _unmeasured(summary)
+        if unmeasured is not None and unmeasured[1]:
+            # The twin of the censoring term: a stricter rule that finds no real visit in a
+            # trial blanks its first hole, score and attempts, and the MAD would shrink.
+            values["unmeasured_trials"] = float(unmeasured[0])
     elif group == "entry":
         values["mad_entry"] = _get(lat, "entry", "observed", "mad")
         cens = lat.get("entry", {}).get("censoring", {})
@@ -3310,10 +3458,11 @@ def group_candidates(
 ) -> list[dict[str, Any]]:
     """The candidates of one group: :func:`grid_candidates`, then the visit-rule pruning.
 
-    In :data:`HEAD_POINT_GROUP` the other parameters only mean something to ``head_point``: a
-    candidate with any other rule keeps them at their current values, so it is ONE candidate
-    (``{"visit_rule": rule}``), not one per meaningless combination. Order is kept; duplicates
-    go.
+    In :data:`HEAD_POINT_GROUP` the parameters other than the rule and the slowdown filter
+    (:data:`_RULE_SHARED_KEYS`) only mean something to ``head_point``: a candidate with any
+    other rule keeps them at their current values, so it is one candidate per filter value
+    (``{"visit_rule": rule, "visit_max_speed_cm_s": v}``), not one per meaningless
+    combination. Order is kept; duplicates go.
     """
     candidates = grid_candidates(grid, keys)
     if group != HEAD_POINT_GROUP:
@@ -3322,7 +3471,10 @@ def group_candidates(
     for candidate in candidates:
         rule = candidate.get("visit_rule")
         if rule is not None and rule != _HEAD_POINT_RULE:
-            candidate = {"visit_rule": rule}
+            candidate = {
+                "visit_rule": rule,
+                **{k: candidate[k] for k in _RULE_SHARED_KEYS if k in candidate},
+            }
         if candidate not in pruned:
             pruned.append(candidate)
     return pruned
@@ -3416,12 +3568,22 @@ def loso_folds(
     return folds
 
 
+#: :func:`_choice_counts`'s label for a fold whose group was skipped (defaults kept).
+SKIPPED_CHOICE: Final = "skipped (defaults)"
+
+
 def _choice_counts(folds: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, int]]:
-    """How many folds chose each value of each parameter (the stability of the choice)."""
+    """How many folds chose each value of each parameter (the stability of the choice).
+
+    A fold whose group was skipped (its training animals had no pair for it) kept the
+    defaults for that group's parameters: counted as :data:`SKIPPED_CHOICE`, never hidden.
+    """
     counts: dict[str, dict[str, int]] = {}
     for fold in folds:
-        for key, value in fold["chosen"].items():
-            label = json.dumps(jsonable(value))
+        labels = {key: json.dumps(jsonable(value)) for key, value in fold["chosen"].items()}
+        for key in fold.get("skipped_params", ()):
+            labels.setdefault(key, SKIPPED_CHOICE)
+        for key, label in labels.items():
             counts.setdefault(key, {})
             counts[key][label] = counts[key].get(label, 0) + 1
     return {key: dict(sorted(values.items())) for key, values in sorted(counts.items())}
@@ -3507,7 +3669,7 @@ def _search_groups(
 
 
 def _cross_validate(
-    identities: pd.DataFrame,
+    folds_of: Sequence[tuple[tuple[str, str], list[int], list[int]]],
     calibration_cases: Sequence[int],
     *,
     search: Any,
@@ -3515,20 +3677,27 @@ def _cross_validate(
     defaults: Mapping[str, Any],
     pooled_default: Mapping[str, Any],
     groups: Sequence[str],
+    group_keys: Mapping[str, Sequence[str]],
 ) -> dict[str, Any]:
     """``--cv loso``: search on every fold's training animals, pool the held-out rows.
 
+    ``folds_of`` is :func:`loso_folds`'s output, checked before the main search.
     ``search(cases, log=...)`` returns ``(chosen, per_group)`` and sees ONLY ``cases`` (the
     fold's training videos); ``summarise_rows(params_of, indexes)`` evaluates each video with
     its own parameters. A held-out animal's videos are analysed only with the values chosen
-    without them.
+    without them. A group a fold could not search (no pair for it among its training animals)
+    leaves the held-out animal at the defaults of ``group_keys[group]``: listed per fold, with
+    the reason, and counted in the choice counts.
     """
     folds = []
     params_of: dict[int, dict[str, Any]] = {}
-    for animal, held, train in loso_folds(identities, calibration_cases):
+    for animal, held, train in folds_of:
         fold_current, fold_groups = search(train, log=False)
         for i in held:
             params_of[i] = {**defaults, **fold_current}
+        skipped = {
+            g: info["reason"] for g, info in fold_groups.items() if info["status"] == "skipped"
+        }
         folds.append(
             {
                 "held_out": {"group": animal[0], "subject": animal[1]},
@@ -3536,6 +3705,8 @@ def _cross_validate(
                 "train_videos": train,
                 "chosen": fold_current,
                 "searched": [g for g, i in fold_groups.items() if i["status"] == "searched"],
+                "skipped": skipped,
+                "skipped_params": [k for g in skipped for k in group_keys.get(g, ())],
             }
         )
         logger.info(
@@ -3644,6 +3815,9 @@ def calibrate(
 
     if not held_out_cases:
         logger.warning("barnes_validation.calibrate.no_held_out", animals=len(matched))
+    # Checked BEFORE the main search: a run with one calibration animal must not search for
+    # nothing and fail at the end.
+    cv_folds = loso_folds(identities, calibration_cases) if cv == "loso" else []
     cache: dict[tuple[int, tuple[tuple[str, Any], ...]], dict[str, Any]] = {}
 
     def frame_for(params: Mapping[str, Any], indexes: Sequence[int]) -> pd.DataFrame:
@@ -3710,13 +3884,14 @@ def calibrate(
     validation_chosen = summarise({**defaults, **current}, validation_cases) if revealed else {}
     cv_info = (
         _cross_validate(
-            identities,
+            cv_folds,
             calibration_cases,
             search=search,
             summarise_rows=summarise_rows,
             defaults=defaults,
             pooled_default=cal_default,
             groups=searched,
+            group_keys={g: [k for k in PARAM_GROUPS[g] if grid.get(k)] for g in groups},
         )
         if cv == "loso"
         else {}
@@ -3765,6 +3940,8 @@ def _held_out_verdict(
         verdict[group] = {
             "default_metrics": ref,
             "calibrated_metrics": new,
+            "default_n": group_counts(group, default),
+            "calibrated_n": group_counts(group, chosen),
             "relative_loss": loss,
             "evaluated": evaluated,
             "improves": (bool(math.isfinite(loss) and loss < 1.0) if evaluated else None),
@@ -4092,6 +4269,42 @@ def render_markdown(
     return "\n".join(lines) + "\n"
 
 
+_IMPROVES: Final = {True: "yes", False: "no - keep the defaults", None: "not evaluated"}
+
+
+def _verdict_table(verdict: Mapping[str, Any], calibrated_label: str) -> str:
+    """A verdict as a table: each side's metrics and the ``n`` each metric was computed on."""
+    rows = [
+        [
+            group,
+            json.dumps(info["default_metrics"]),
+            json.dumps(info.get("default_n", {})),
+            json.dumps(info["calibrated_metrics"]),
+            json.dumps(info.get("calibrated_n", {})),
+            info["relative_loss"],
+            _IMPROVES[info["improves"]],
+        ]
+        for group, info in verdict.items()
+    ]
+    return md_table(
+        [
+            "group",
+            "defaults",
+            "n (defaults)",
+            calibrated_label,
+            f"n ({calibrated_label})",
+            "relative loss",
+            "improves",
+        ],
+        rows,
+    )
+
+
+def cv_evaluated(cv: Mapping[str, Any]) -> bool:
+    """Whether a ``--cv loso`` run evaluated anything (some group judged on held-out rows)."""
+    return any(info.get("evaluated") for info in (cv.get("verdict") or {}).values())
+
+
 def _render_calibration(cal: Mapping[str, Any]) -> list[str]:
     sets = (cal.get("split") or {}).get("sets") or {}
     validation_cases = cal.get("validation_cases") or []
@@ -4133,7 +4346,7 @@ def _render_calibration(cal: Mapping[str, Any]) -> list[str]:
             "",
         ]
     lines += ["### Held-out evaluation (videos the thresholds were NOT fitted on)", ""]
-    if not cal["held_out_cases"] and cal.get("cv"):
+    if not cal["held_out_cases"] and cv_evaluated(cal.get("cv") or {}):
         lines += [
             "There are no test videos: the leave-one-animal-out cross-validation below is the "
             "held-out evaluation of this run.",
@@ -4147,20 +4360,7 @@ def _render_calibration(cal: Mapping[str, Any]) -> list[str]:
             "--calibration-fraction.",
             "",
         ]
-    rows = []
-    for group, info in cal["held_out_verdict"].items():
-        rows.append(
-            [
-                group,
-                json.dumps(info["default_metrics"]),
-                json.dumps(info["calibrated_metrics"]),
-                info["relative_loss"],
-                {True: "yes", False: "no - keep the defaults", None: "not evaluated"}[
-                    info["improves"]
-                ],
-            ]
-        )
-    lines.append(md_table(["group", "defaults", "calibrated", "relative loss", "improves"], rows))
+    lines.append(_verdict_table(cal["held_out_verdict"], "calibrated"))
     lines += _render_cv(cal.get("cv") or {})
     if validation_cases and not cal.get("validation_revealed"):
         lines += [
@@ -4173,23 +4373,7 @@ def _render_calibration(cal: Mapping[str, Any]) -> list[str]:
         ]
     elif cal.get("validation_revealed"):
         lines += ["", "### Validation (revealed - the set the choice was never shown)", ""]
-        validation_rows = [
-            [
-                group,
-                json.dumps(info["default_metrics"]),
-                json.dumps(info["calibrated_metrics"]),
-                info["relative_loss"],
-                {True: "yes", False: "no - keep the defaults", None: "not evaluated"}[
-                    info["improves"]
-                ],
-            ]
-            for group, info in cal["validation_verdict"].items()
-        ]
-        lines.append(
-            md_table(
-                ["group", "defaults", "calibrated", "relative loss", "improves"], validation_rows
-            )
-        )
+        lines.append(_verdict_table(cal["validation_verdict"], "calibrated"))
     lines += [
         "",
         "### Suggested `protocol_params.barnes` block",
@@ -4220,28 +4404,23 @@ def _render_cv(cv: Mapping[str, Any]) -> list[str]:
         "SEARCH, not the single choice above.",
         "",
     ]
-    rows = [
-        [
-            group,
-            json.dumps(info["default_metrics"]),
-            json.dumps(info["calibrated_metrics"]),
-            info["relative_loss"],
-            {True: "yes", False: "no - keep the defaults", None: "not evaluated"}[info["improves"]],
+    if not cv_evaluated(cv):
+        lines += [
+            "**WARNING: the cross-validation evaluated NOTHING** (no group could be judged on the "
+            "held-out animals' rows); it supports no choice.",
+            "",
         ]
-        for group, info in (cv.get("verdict") or {}).items()
-    ]
-    lines.append(
-        md_table(["group", "defaults", "cross-validated", "relative loss", "improves"], rows)
-    )
+    lines.append(_verdict_table(cv.get("verdict") or {}, "cross-validated"))
     lines += ["", "Choices per fold:", ""]
     lines.append(
         md_table(
-            ["held-out animal", "videos", "chosen"],
+            ["held-out animal", "videos", "chosen", "skipped (held out at the defaults)"],
             [
                 [
                     f"{fold['held_out']['group']} / {fold['held_out']['subject']}",
                     len(fold["held_out_videos"]),
                     json.dumps(fold["chosen"]),
+                    _skipped_text(fold.get("skipped") or {}),
                 ]
                 for fold in folds
             ],
@@ -4257,6 +4436,11 @@ def _render_cv(cv: Mapping[str, Any]) -> list[str]:
             )
         )
     return lines
+
+
+def _skipped_text(skipped: Mapping[str, str]) -> str:
+    """A fold's skipped groups with their reasons; ``-`` when it skipped none."""
+    return "; ".join(f"{group}: {reason}" for group, reason in skipped.items()) or "-"
 
 
 def flatten_summary(summary: Mapping[str, Any]) -> pd.DataFrame:
@@ -4373,6 +4557,7 @@ def write_outputs(
                             "held_out_videos": len(fold["held_out_videos"]),
                             "train_videos": len(fold["train_videos"]),
                             "chosen": json.dumps(jsonable(fold["chosen"])),
+                            "skipped": _skipped_text(fold.get("skipped") or {}),
                         }
                         for fold in calibration.cv["folds"]
                     ]
@@ -4787,7 +4972,13 @@ def run(argv: Sequence[str] | None = None) -> int:
             matches = match_all(lab_tables, app, mapping.match)
             keep, hold_notes = hold_back_validation(app, matches, args)
             result = evaluate(lab_tables, app, matches, only_app_rows=keep)
-            result.notes = [*notes, *app_notes, *hold_notes, *visit_rule_notes(app, keep)]
+            result.notes = [
+                *notes,
+                *app_notes,
+                *hold_notes,
+                *visit_rule_notes(app, keep),
+                *fallback_notes(app, keep),
+            ]
             paths = write_outputs(
                 args.out, result, title="Barnes validation — unified report vs lab"
             )
@@ -4804,7 +4995,12 @@ def run(argv: Sequence[str] | None = None) -> int:
                 keep, hold_notes = hold_back_validation(identities, matches, args)
                 app = recomputer.run_all(overrides, indexes=keep)
                 app["video_path"] = identities.loc[app.index, "video_path"].to_numpy()
-                notes = [*recomputer.notes, *hold_notes, *visit_rule_notes(app)]
+                notes = [
+                    *recomputer.notes,
+                    *hold_notes,
+                    *visit_rule_notes(app),
+                    *fallback_notes(app),
+                ]
                 if mapping is None:
                     result = ValidationResult(summary={}, pair_tables={}, notes=notes)
                 else:
@@ -4848,7 +5044,7 @@ def run(argv: Sequence[str] | None = None) -> int:
                 title="Barnes calibration — held-out evaluation",
                 calibration=outcome,
             )
-            if not outcome.held_out_cases and not outcome.cv:
+            if not outcome.held_out_cases and not cv_evaluated(outcome.cv):
                 print(
                     "warning: no held-out videos; nothing was evaluated, do not use the suggested "
                     "block",
