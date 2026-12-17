@@ -10998,7 +10998,7 @@ _load_registry()"
         replace: ""
       - id: unreadable-is-nothing-recorded
         description: "pasta ilegivel vira nada gravado"
-        find: "    if not scan.readable:"
+        find: "    if not scan.knows_cell(day=day, group=group, subject=subject):"
         replace: "    if False:"
       - id: explicit-trial-scans-anyway
         description: "a tentativa explicita varre a pasta"
@@ -11134,7 +11134,7 @@ _load_registry()"
         replace: "                else _(\"Live analysis in progress.\")"
       - id: corrupt-declaration-quiet
         description: "trials_per_day corrompido sem aviso"
-        find: "        if trial is None:\n            self._warn_if_trials_declaration_corrupt(project_data)"
+        find: "        if trial is None and not is_replay:\n            self._warn_if_trials_declaration_corrupt(project_data)"
         replace: "        if False:\n            self._warn_if_trials_declaration_corrupt(project_data)"
   s5_legacy_start_path:
     source: src/zebtrack/coordinators/recording_session_coordinator.py
@@ -11231,7 +11231,7 @@ _load_registry()"
         replace: "                if False:"
       - id: redo-button-missing
         description: "o botao Refazer tentativa some"
-        find: "        if trials_planned and trials_done:"
+        find: "        if trials_planned and (trials_done or not self._subject_cell_known(subject)):"
         replace: "        if False:"
       - id: redo-cancel-starts
         description: "cancelar Refazer tentativa inicia a sessao"
@@ -11239,7 +11239,7 @@ _load_registry()"
         replace: "        self.start_session(subject, trial=trial)"
       - id: unreadable-scan-guesses-trial
         description: "pasta ilegivel vira Tentativa 1 no dialogo"
-        find: "        if isinstance(scan, live_trial.TrialScan) and not scan.readable:\n            return None"
+        find: "        if not self._subject_cell_known(subject):\n            return None"
         replace: "        if False:\n            return None"
   s5_overview_trial_scope:
     source: src/zebtrack/ui/components/project_overview.py
@@ -11404,8 +11404,8 @@ _load_registry()"
         replace: "session_path.glob(\"aquarium_*/__no_such_file__\")"
       - id: unreadable-scan-readable
         description: "o scan ilegivel se diz legivel"
-        find: "        return TrialScan(done, readable=not problems)"
-        replace: "        return TrialScan(done)"
+        find: "            readable=not problems,"
+        replace: "            readable=True,"
       - id: session-dir-problem-hidden
         description: "pasta de tentativa ilegivel some"
         find: "            if problems is not None:\n                problems.append(str(subject_dir))"
@@ -11423,3 +11423,133 @@ _load_registry()"
         description: "o caminho RecordingService perde a tentativa"
         find: "        live_trial.stamp_session_trial(metadata_to_save, live_trial.session_trial(context))"
         replace: "        pass"
+  s5_r2_unknown_cells:
+    source: src/zebtrack/core/services/live_trial.py
+    tests:
+      - tests/core/services/test_live_trial.py
+    mutations:
+      - id: unlocated-unreadable-known
+        description: "ilegivel sem local vira tudo conhecido"
+        find: "        if not self.unknown_cells:\n            return False"
+        replace: "        if not self.unknown_cells:\n            return True"
+      - id: readable-scan-doubts
+        description: "scan legivel ainda duvida de celulas"
+        find: "        if self.readable:\n            return True"
+        replace: "        if False:\n            return True"
+      - id: any-prefix-hides-cell
+        description: "qualquer pasta ilegivel esconde a celula"
+        find: "            if cell[: len(normalised)] == normalised:"
+        replace: "            if True:"
+      - id: prefix-not-normalised
+        description: "prefixo comparado sem normalizar dia/sujeito"
+        find: "                key(value)\n                for key, value in zip("
+        replace: "                value\n                for key, value in zip("
+      - id: whole-project-refused
+        description: "uma pasta ilegivel recusa o projeto inteiro"
+        find: "    if not scan.knows_cell(day=day, group=group, subject=subject):"
+        replace: "    if not scan.readable:"
+      - id: recorded-state-whole-project
+        description: "tentativa nao gravada em outro grupo pergunta"
+        find: "    return None if not scan.knows_cell(day=day, group=group, subject=subject) else False"
+        replace: "    return None if not scan.readable else False"
+      - id: in-progress-drops-unknown
+        description: "mesclar em andamento perde as celulas ilegiveis"
+        find: "        scan = dataclasses.replace(scan, done=scan.done | frozenset(in_progress))"
+        replace: "        scan = TrialScan(scan.done | frozenset(in_progress), readable=scan.readable)"
+      - id: forget-does-nothing
+        description: "parar a sessao nao libera a tentativa"
+        find: "    if isinstance(registry, dict) and registry.pop(project_path, None):"
+        replace: "    if False:"
+  s5_r2_scan_cells:
+    source: src/zebtrack/core/project/metadata_manager.py
+    tests:
+      - tests/core/project/test_metadata_manager.py
+    mutations:
+      - id: cell-problem-not-located
+        description: "pasta ilegivel dentro da celula nao a marca"
+        find: "                unknown.append((group, day, subject))"
+        replace: "                pass"
+      - id: folder-prefix-not-located
+        description: "raiz/grupo/dia ilegivel nao marca as celulas abaixo"
+        find: "                unknown.append(prefix)"
+        replace: "                pass"
+      - id: unknown-cells-dropped
+        description: "o scan nao devolve as celulas ilegiveis"
+        find: "            unknown_cells=frozenset(unknown),"
+        replace: "            unknown_cells=frozenset(),"
+  s5_r2_pm_unknown_cells:
+    source: src/zebtrack/core/project/project_manager.py
+    tests:
+      - tests/core/project/test_metadata_manager.py
+    mutations:
+      - id: unknown-group-not-canonical
+        description: "celula ilegivel fica com o nome da pasta"
+        find: "                (canonical.get(prefix[0], prefix[0]), *prefix[1:]) if prefix else prefix"
+        replace: "                prefix"
+  s5_r2_block_dialog_unknown:
+    source: src/zebtrack/ui/dialogs/block_detail_dialog.py
+    tests:
+      - tests/ui/dialogs/test_block_detail_dialog.py
+    mutations:
+      - id: dialog-whole-project-unknown
+        description: "outro grupo ilegivel apaga a sugestao"
+        find: "        return scan.knows_cell(day=self.day_num, group=self.group_name, subject=subject)"
+        replace: "        return scan.readable"
+      - id: redo-prompt-claims-known
+        description: "refazer numa celula ilegivel lista gravadas falsas"
+        find: "        if self._subject_cell_known(subject):\n            prompt = _("
+        replace: "        if True:\n            prompt = _("
+  s5_r2_grid_stop_and_replay:
+    source: src/zebtrack/coordinators/live_camera_session_coordinator.py
+    tests:
+      - tests/coordinators/test_live_camera_session_coordinator.py
+    mutations:
+      - id: replay-warns-again
+        description: "replay repete o aviso e o scan"
+        find: "        is_replay = zones_validated or external_trigger_armed"
+        replace: "        is_replay = False"
+      - id: service-stop-keeps-trial
+        description: "parada do servico nao libera a tentativa"
+        find: "        # the trial it was recording is in progress no more (S5 review round 2).\n        live_trial.forget_started_trials(self.project_manager)"
+        replace: "        pass"
+      - id: manual-stop-keeps-trial
+        description: "parada manual nao libera a tentativa"
+        find: "        # The manual stop suppresses the service callback: forget here as well.\n        live_trial.forget_started_trials(self.project_manager)"
+        replace: "        pass"
+  s5_r2_legacy_trigger_and_outcomes:
+    source: src/zebtrack/coordinators/recording_session_coordinator.py
+    tests:
+      - tests/coordinators/test_recording_session_coordinator.py
+    mutations:
+      - id: armed-trigger-not-noted
+        description: "inicio pelo Arduino sem status nem em andamento"
+        find: "        # Arduino started is named in the status and counted as in progress here.\n        self._note_trial_session(context)"
+        replace: "        pass"
+      - id: stop-keeps-trial
+        description: "parar a gravacao nao libera a tentativa"
+        find: "            # The trial being recorded is in progress no more (S5 review round 2).\n            live_trial.forget_started_trials(self.project_manager)"
+        replace: "            pass"
+      - id: deferred-zones-outcome-lost
+        description: "aguardando zonas vira falha silenciosa"
+        find: "                self.last_start_outcome = shown_or_silent(\n                    LiveStartOutcome.DEFERRED_ZONES, self.event_bus\n                )"
+        replace: "                pass"
+      - id: deferred-zones-ignores-bus
+        description: "aguardando zonas sem barramento se diz explicado"
+        find: "                    LiveStartOutcome.DEFERRED_ZONES, self.event_bus"
+        replace: "                    LiveStartOutcome.DEFERRED_ZONES, object()"
+      - id: trigger-reject-outcome-lost
+        description: "gatilho recusado vira falha silenciosa"
+        find: "            self.last_start_outcome = shown_or_silent(LiveStartOutcome.FAILED_SHOWN, self.event_bus)"
+        replace: "            pass"
+      - id: trigger-reject-ignores-bus
+        description: "gatilho recusado sem barramento se diz explicado"
+        find: "            self.last_start_outcome = shown_or_silent(LiveStartOutcome.FAILED_SHOWN, self.event_bus)"
+        replace: "            self.last_start_outcome = LiveStartOutcome.FAILED_SHOWN"
+      - id: armed-outcome-lost
+        description: "gatilho armado vira falha silenciosa"
+        find: "                LiveStartOutcome.ARMED_TRIGGER, self.event_bus"
+        replace: "                LiveStartOutcome.FAILED_SILENT, self.event_bus"
+      - id: armed-ignores-bus
+        description: "gatilho armado sem barramento se diz explicado"
+        find: "                LiveStartOutcome.ARMED_TRIGGER, self.event_bus"
+        replace: "                LiveStartOutcome.ARMED_TRIGGER, object()"
