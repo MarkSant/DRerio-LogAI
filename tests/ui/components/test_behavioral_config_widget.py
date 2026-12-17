@@ -481,6 +481,20 @@ class TestTrialCeiling:
         # The field shows 240: saving writes 240, never keeps the bad value.
         assert built.get_protocol_params() == {"max_trial_s": 240.0}
 
+    def test_the_notice_is_shown_only_while_it_has_something_to_say(self, tkinter_root):
+        built = BehavioralConfigWidget(tkinter_root)
+        built.pack()
+        built.set_values({"protocol": "barnes"})
+        label = _need(built._trial_ceiling_notice_label)
+        assert label.winfo_manager() == ""
+
+        built.set_trial_ceiling_notice("The window stops sooner.")
+        assert label.winfo_manager() == "pack"
+        assert built.trial_ceiling_notice_var.get() == "The window stops sooner."
+
+        built.set_trial_ceiling_notice("")
+        assert label.winfo_manager() == ""
+
     def test_a_valid_stored_ceiling_has_no_notice(self, tkinter_root):
         built = BehavioralConfigWidget(tkinter_root)
 

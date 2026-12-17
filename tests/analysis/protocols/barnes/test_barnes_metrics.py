@@ -1037,6 +1037,25 @@ def test_the_path_and_the_undetected_time_stop_at_the_window_stop():
     assert whole["trial_span_undetected_s"] == pytest.approx(2.1)
 
 
+def test_the_undetected_time_counts_the_edges_of_the_span():
+    """START inside a tracking gap and the rat gone again before the STOP: both edge
+    stretches are time with no detection, not only the gaps between detections."""
+    script = rat(0).stay(1.0)
+    gap_start = script.t
+    script.vanish(2.0).stay(1.0).vanish(1.5)
+
+    result, _warnings = run(
+        script,
+        window=window(gap_start + 0.5, script.t, reason="end_of_stream"),
+        gap_threshold_s=0.5,
+    )
+
+    assert result["trial_span_s"] == pytest.approx(4.0)
+    # 1.6 s from START to the first detection after the gap + 1.5 s from the last
+    # detection to the STOP.
+    assert result["trial_span_undetected_s"] == pytest.approx(3.1)
+
+
 def test_the_quadrant_never_exceeds_the_span_and_a_longer_answer_is_warned():
     script = rat(0, dwell_s=2.0)
 

@@ -10993,9 +10993,9 @@ _load_registry()"
         find: "\"trial_path_length_cm\": path_to(span_end),"
         replace: "\"trial_path_length_cm\": path_to(entry_t),"
       - id: span-reported-as-the-window
-        description: "o intervalo relatado e o da janela, nao o da tentativa"
+        description: "o intervalo relatado ignora o corte no STOP da janela (trial_end ja e o intervalo cortado: a troca antiga por trial_end ficou equivalente)"
         find: "\"trial_span_s\": span_end - t0,"
-        replace: "\"trial_span_s\": trial_end - t0,"
+        replace: "\"trial_span_s\": (span_end if lab_end is None else lab_end) - t0,"
       - id: first-hole-only-in-probes
         description: "o primeiro buraco volta a ser pontuado so na sonda"
         find: "    first_hole = _first_hole(holes, t0, params, open_at_start=open_at_start)"
@@ -11004,10 +11004,10 @@ _load_registry()"
         description: "encontro tirado da entrada conta como alvo nao achado na estrategia"
         find: "features, found_target=encounter_t is not None, n_visits=len(holes), params=params"
         replace: "features, found_target=encounter_source is EncounterSource.VISIT, n_visits=len(holes), params=params"
-      - id: visits-ignore-the-entry
-        description: "a estrategia conta so as visitas detectadas, sem o alvo da entrada"
+      - id: visits-ignore-the-target
+        description: "a estrategia deixa de contar o buraco-alvo como visita (len(visits) no lugar de len(holes) ficou equivalente: sem visita detectada so resta o alvo da entrada, que a A4 ja anula)"
         find: "features, found_target=encounter_t is not None, n_visits=len(holes), params=params"
-        replace: "features, found_target=encounter_t is not None, n_visits=len(visits), params=params"
+        replace: "features, found_target=encounter_t is not None, n_visits=len(holes) - 1, params=params"
       - id: encounter-source-always-visit
         description: "a origem do encontro sai sempre visit"
         find: "\"encounter_source\": encounter_source.value,"

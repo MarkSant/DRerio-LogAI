@@ -1659,6 +1659,29 @@ class TestBarnesCeilingBeforeStart:
         assert started is True
         ask.assert_not_called()
 
+    @pytest.mark.parametrize("answer", [False, True])
+    def test_start_validation_asks_and_honours_the_answer(self, answer):
+        from types import SimpleNamespace
+
+        from zebtrack.core.conditions.presets import barnes_maze_preset_v2
+
+        dialog = self._dialog("barnes", 240.0)
+        spec = barnes_maze_preset_v2(max_s=180.0)
+        dialog.analysis_window_panel = SimpleNamespace(  # type: ignore[assignment]
+            current_spec=lambda: spec
+        )
+        dialog._trigger_context = {}
+        dialog._arduino_manager = None
+
+        with patch(
+            "zebtrack.ui.dialogs.live_analysis_dialog.messagebox.askyesno", return_value=answer
+        ) as ask:
+            accepted = dialog._validate_analysis_window()
+
+        ask.assert_called_once()
+        assert accepted is answer
+        assert dialog._analysis_window_spec is (spec if answer else None)
+
     def test_a_window_without_a_ceiling_asks_nothing(self):
         dialog = self._dialog("barnes", 240.0)
 
