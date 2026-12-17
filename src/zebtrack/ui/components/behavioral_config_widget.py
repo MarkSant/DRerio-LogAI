@@ -199,6 +199,9 @@ class BehavioralConfigWidget(BaseWidget):
         # disagrees): empty and hidden when there is nothing to say.
         self.trial_ceiling_notice_var = StringVar(value="")
         self._trial_ceiling_notice_label: ttk.Label | None = None
+        # The parse warning of a bad stored ceiling: shown before any caller's notice
+        # (the wizard's window notice) until the next set_values(), never replaced.
+        self._trial_ceiling_parse_warning = ""
         # Labels whose wording follows the animal model (ui/terminology).
         self._perspective_frame: ttk.LabelFrame | None = None
         self._perspective_help_label: ttk.Label | None = None
@@ -556,7 +559,13 @@ class BehavioralConfigWidget(BaseWidget):
         )
 
     def set_trial_ceiling_notice(self, text: str) -> None:
-        """Show ``text`` under the trial ceiling; an empty text hides the notice."""
+        """Show ``text`` under the trial ceiling; an empty text hides the notice.
+
+        A bad stored ceiling's parse warning (:meth:`set_values`) always comes first:
+        a caller's notice is added to it, never put in its place, so the researcher
+        still sees that the field shows the default instead of the stored value.
+        """
+        text = " ".join(part for part in (self._trial_ceiling_parse_warning, text) if part)
         self.trial_ceiling_notice_var.set(text)
         label = self._trial_ceiling_notice_label
         if label is None:
@@ -929,6 +938,7 @@ class BehavioralConfigWidget(BaseWidget):
         self.animal_model_var.set(profile.animal_model.value)
         self.protocol_var.set(profile.protocol.value)
         self._protocol_params = dict(profile.protocol_params)
+        self._trial_ceiling_parse_warning = ""
         if profile.protocol is ProtocolId.BARNES:
             params, warnings = parse_barnes_params(self._protocol_params)
             self.trial_ceiling_var.set(params.max_trial_s)
@@ -939,7 +949,8 @@ class BehavioralConfigWidget(BaseWidget):
                     "behavioral_config_widget.trial_ceiling.invalid",
                     value=repr(self._protocol_params.get(MAX_TRIAL_KEY)),
                 )
-            self.set_trial_ceiling_notice(" ".join(bad))
+            self._trial_ceiling_parse_warning = " ".join(bad)
+        self.set_trial_ceiling_notice("")
         trial_type = self._protocol_params.get(DEFAULT_TRIAL_TYPE_KEY)
         if trial_type in _TRIAL_TYPES:
             self.trial_type_var.set(trial_type)

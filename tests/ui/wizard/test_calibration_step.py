@@ -706,6 +706,50 @@ class TestCalibrationStepBarnesProfile:
             "the last step of the wizard to change it."
         )
 
+    _INVALID_CEILING = "Invalid Barnes parameter max_trial_s=-5; its default is used."
+
+    def test_an_invalid_stored_ceiling_stays_said_in_the_wizard(self):
+        """Round 2: on_show re-reads the window after set_values(); the parse warning of
+        a bad stored ceiling must survive it, and saving writes what the field shows."""
+        step = self._step(
+            {
+                "behavioral_analysis": {
+                    "animal_model": "rodent",
+                    "protocol": "barnes",
+                    "protocol_params": {"barnes": {"max_trial_s": -5}},
+                }
+            }
+        )
+        widget = _need(step.behavioral_config_widget)
+
+        data = step.get_data()
+
+        assert widget.trial_ceiling_s() == 240.0
+        assert widget.trial_ceiling_notice_var.get() == self._INVALID_CEILING
+        assert data["behavioral_analysis"]["protocol_params"]["barnes"]["max_trial_s"] == 240.0
+
+    def test_an_invalid_stored_ceiling_is_said_next_to_the_window_notice(self):
+        from zebtrack.core.conditions.presets import barnes_maze_preset_v2
+
+        step = self._step(
+            {
+                "behavioral_analysis": {
+                    "animal_model": "rodent",
+                    "protocol": "barnes",
+                    "protocol_params": {"barnes": {"max_trial_s": -5}},
+                },
+                "analysis_window": self._window(barnes_maze_preset_v2(max_s=180.0)),
+            }
+        )
+        widget = _need(step.behavioral_config_widget)
+
+        notice = widget.trial_ceiling_notice_var.get()
+
+        assert notice.startswith(self._INVALID_CEILING + " The analysis window of this project")
+        # Editing the field to agree with the window clears the window notice only.
+        widget.trial_ceiling_var.set(180.0)
+        assert widget.trial_ceiling_notice_var.get() == self._INVALID_CEILING
+
     def test_agreeing_again_clears_the_notice(self):
         from zebtrack.core.conditions.presets import barnes_maze_preset_v2
 
