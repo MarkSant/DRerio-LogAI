@@ -3328,10 +3328,10 @@ modules:
       - id: standard-summary-without-homography
         description: "sumario padrao mede trajetoria crua contra arena e ROIs retificadas (#640)"
         find: |-
-          # multi-aquarium summary always did.
+          # trajectory is already in the arena's space.
                           calibration=cal,
         replace: |-
-          # multi-aquarium summary always did.
+          # trajectory is already in the arena's space.
                           calibration=None,
 
   mask_sidecar_local_space:
@@ -12489,3 +12489,131 @@ _load_registry()"
         description: "a tabela do app perde a fracao de fallback das metricas"
         find: '    "head_point_fallback_fraction": ("head_point_fallback_fraction",),'
         replace: '    "head_point_fallback_fraction": ("missing_key",),'
+
+# TASK-089 S8b parity (VALIDATION.md §7.6): the summary computes in the individual
+# report's space when the arena is not a quadrilateral, and the unified report
+# regenerates a summary written in another space.
+  summary_space_rule:
+    source: src/zebtrack/analysis/summary_space.py
+    tests:
+      - tests/analysis/test_summary_space.py
+    mutations:
+      - id: consecutive-repeats-kept
+        description: "um ponto repetido logo em seguida conta como um canto a mais"
+        find: "        if not distinct or point != distinct[-1]:"
+        replace: "        if True:"
+      - id: closing-point-kept
+        description: "o ponto de fechamento igual ao primeiro conta como um canto a mais"
+        find: "    if len(distinct) > 1 and distinct[0] == distinct[-1]:"
+        replace: "    if False:"
+      - id: four-vertices-simplified
+        description: "uma arena de quatro pontos passa pela simplificacao e pode perder a homografia"
+        find: "    if len(points) == 4:\n        return True"
+        replace: "    if False:\n        return True"
+      - id: triangle-is-quadrilateral
+        description: "menos de quatro vertices passa a valer como quadrilatero"
+        find: "    if len(points) < 4:\n        return False"
+        replace: "    if len(points) < 4:\n        return True"
+      - id: epsilon-halved
+        description: "a tolerancia cai para 1 % do perimetro e um contorno de segmentacao deixa de ser quadrilatero"
+        find: "    epsilon = QUADRILATERAL_EPSILON * float(cv2.arcLength(contour, True))"
+        replace: "    epsilon = 0.5 * QUADRILATERAL_EPSILON * float(cv2.arcLength(contour, True))"
+      - id: three-corners-are-four
+        description: "um triangulo desenhado com pontos extras vira quadrilatero"
+        find: "    return len(cv2.approxPolyDP(contour, epsilon, True)) == 4"
+        replace: "    return len(cv2.approxPolyDP(contour, epsilon, True)) <= 4"
+      - id: local-needs-four
+        description: "uma arena triangular volta para a homografia"
+        find: "    return len(points) >= 3 and not arena_is_quadrilateral(points)"
+        replace: "    return len(points) >= 4 and not arena_is_quadrilateral(points)"
+      - id: local-inverted
+        description: "o retangulo vai para o espaco local e a mesa redonda fica com a homografia"
+        find: "    return len(points) >= 3 and not arena_is_quadrilateral(points)"
+        replace: "    return len(points) >= 3 and arena_is_quadrilateral(points)"
+      - id: mark-not-written
+        description: "um sumario no espaco local nao e marcado e o unificado o regenera sempre"
+        find: "        target[SUMMARY_SPACE_KEY] = SUMMARY_SPACE_ARENA_LOCAL"
+        replace: "        pass"
+      - id: mark-not-cleared
+        description: "o sumario de uma arena redesenhada como retangulo continua marcado como local"
+        find: "        target.pop(SUMMARY_SPACE_KEY, None)"
+        replace: "        pass"
+      - id: outdated-ignores-mark
+        description: "o unificado regenera um sumario que ja esta no espaco da regra"
+        find: "    return recorded != summary_in_arena_local_space(polygon)"
+        replace: "    return summary_in_arena_local_space(polygon)"
+  report_generation_summary_space:
+    source: src/zebtrack/coordinators/report_generation_coordinator.py
+    tests:
+      - tests/coordinators/test_report_generation_coordinator.py
+      - tests/integration/test_summary_space_parity.py
+    mutations:
+      - id: standard-summary-always-homography
+        description: "o sumario de uma mesa redonda volta para a homografia de quatro cantos"
+        find: "            arena_local = summary_in_arena_local_space(arena)"
+        replace: "            arena_local = False"
+      - id: aquarium-summary-always-homography
+        description: "o sumario de um aquario redondo volta para a homografia de quatro cantos"
+        find: "        arena_local = summary_in_arena_local_space(aq_zone.polygon)"
+        replace: "        arena_local = False"
+      - id: standard-window-masks-not-shifted
+        description: "a janela do sumario local recebe as mascaras 3b em pixels crus"
+        find: "                pixelcm=(px_x, px_y),\n                local_offset=local_offset,"
+        replace: "                pixelcm=(px_x, px_y),\n                local_offset=(0.0, 0.0),"
+      - id: aquarium-window-masks-not-shifted
+        description: "a janela do sumario local de um aquario recebe as mascaras 3b em pixels crus"
+        find: "            pixelcm=(px_x, px_y),\n            local_offset=local_offset,\n        )"
+        replace: "            pixelcm=(px_x, px_y),\n            local_offset=(0.0, 0.0),\n        )"
+      - id: standard-local-units-pixels
+        description: "um sumario local com tanque e marcado como pixels"
+        find: "                cal, local_offset, units_source = None, local.offset, local.tank"
+        replace: "                cal, local_offset, units_source = None, local.offset, None"
+      - id: aquarium-local-units-pixels
+        description: "o sumario local de um aquario com tanque e marcado como pixels"
+        find: "            )\n            cal, local_offset, units_source = None, local.offset, local.tank"
+        replace: "            )\n            cal, local_offset, units_source = None, local.offset, None"
+      - id: standard-space-not-recorded
+        description: "o sumario de um video nao registra o espaco e o unificado o regenera sempre"
+        find: "                record_summary_space(video, arena_local=arena_local)"
+        replace: "                pass"
+      - id: aquarium-space-not-recorded
+        description: "o sumario de um aquario nao registra o espaco"
+        find: "        record_summary_space(aq_output, arena_local=arena_local)"
+        replace: "        pass"
+      - id: standard-pixel-override-dropped
+        description: "o espelho do relatorio individual ignora o pixel_per_cm do projeto"
+        find: "                    pixelcm_override=(\n                        float(calib.get(\"pixel_per_cm_x\", 1.0)),"
+        replace: "                    pixelcm_override=(\n                        1.0,"
+      - id: local-trajectory-not-clipped
+        description: "a trajetoria do sumario local nao e deslocada nem recortada como no relatorio individual"
+        find: "        local_df = self._normalize_df_to_local_space(trajectory, off_x, off_y, loc_w, loc_h)"
+        replace: "        local_df = trajectory.copy()"
+      - id: local-override-ignored
+        description: "o espaco local ignora o pixel_per_cm recebido"
+        find: "        px_x, px_y = self._resolve_pixel_cm(metadata or {}, calib, loc_w, loc_h, *pixelcm_override)"
+        replace: "        px_x, px_y = self._resolve_pixel_cm(metadata or {}, calib, loc_w, loc_h)"
+      - id: probe-skips-aquariums
+        description: "a sonda nunca acha defasado o sumario de um aquario redondo"
+        find: "                    if aquarium is not None and summary_space_outdated(out, aquarium.polygon):"
+        replace: "                    if False:"
+      - id: probe-ignores-the-arena
+        description: "a sonda julga o sumario sem olhar a arena do video"
+        find: "            return summary_space_outdated(entry, polygon)"
+        replace: "            return summary_space_outdated(entry, [])"
+      - id: probe-failure-regenerates
+        description: "uma falha na sonda regenera o sumario em vez de mante-lo"
+        find: "\"report_generation.summary_space.probe_failed\", video=str(path), exc_info=True\n            )\n            return False"
+        replace: "\"report_generation.summary_space.probe_failed\", video=str(path), exc_info=True\n            )\n            return True"
+  unified_report_summary_space:
+    source: src/zebtrack/coordinators/_unified_report_mixin.py
+    tests:
+      - tests/integration/test_summary_space_parity.py
+    mutations:
+      - id: outdated-summary-reused
+        description: "o unificado reaproveita um sumario feito com a homografia antes da regra"
+        find: "                elif self._summary_space_outdated(entry, path):"
+        replace: "                elif False:"
+      - id: outdated-summary-not-regenerated
+        description: "o sumario defasado e detectado mas nao e regenerado"
+        find: "            self.generate_parquet_summaries(to_regen + stale_pixel + stale_space)"
+        replace: "            self.generate_parquet_summaries(to_regen + stale_pixel)"
