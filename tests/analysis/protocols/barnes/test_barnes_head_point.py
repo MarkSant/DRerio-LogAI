@@ -481,6 +481,28 @@ def test_only_head_point_reports_a_fallback_fraction():
     assert head.head_point_fallback_fraction == pytest.approx(4 / 31)
 
 
+#: A rat 70 px long (head 35 px ahead of the centre) and 20 px wide: heading threshold 5 px.
+LONG_POSE = (35.0, 35.0, 10.0, 10.0)
+
+
+def test_the_centre_fallback_can_add_a_poke_the_head_would_not_make():
+    # Never moved, body centre over hole +5 for 2 s: no heading for the whole trial, so the
+    # centre stands in for the head and the rule counts a visit (the fraction and the warning
+    # tell the user). Its head, wherever it points, is 35 px from the hole.
+    still = stay(HOLE_5, 2.0, LONG_POSE)
+    # The same pose reached by a 20 px shuffle to the right: the heading is +x from the third
+    # frame (6 px >= 5 px), before the centre is within 10 px of the hole, and the head at
+    # x = 485 .. 505 never comes near it. The head rule makes no visit.
+    shuffled = walk((450.0, 214.0), HOLE_5, 1.0, LONG_POSE) + stay(HOLE_5, 2.0, LONG_POSE)
+
+    assert [v.roi for v in detect(still, visit_rule="head_point")] == ["buraco_+05"]
+    assert detect(shuffled, visit_rule="head_point") == []
+    assert head_point_frames(samples_of(still), BarnesParams(n_holes=20)).fallback_fraction == 1.0
+    reached = head_point_frames(samples_of(shuffled), BarnesParams(n_holes=20))
+    assert reached.has_heading.tolist()[:4] == [False, False, False, True]
+    assert reached.hx[-1] == pytest.approx(505.0)
+
+
 def still_then_poke(still_s: float) -> pd.DataFrame:
     """``still_s`` without moving, then 2 s to hole +5 and 2 s poking it."""
     frames = stay(TABLE.center, still_s, (10.0, 10.0, 10.0, 10.0))
@@ -517,6 +539,8 @@ def test_the_metrics_report_and_warn_the_centre_fallback(rule, still_s, fraction
     assert len(noted) == int(warned)
     if warned:
         assert f"{100 * fraction:.0f} %" in noted[0]
+        # The centre may miss a poke AND add one (a still rat over a rim hole).
+        assert noted[0].endswith("which may miss or add nose pokes.")
 
 
 # --- the metrics never know which rule ran ------------------------------------

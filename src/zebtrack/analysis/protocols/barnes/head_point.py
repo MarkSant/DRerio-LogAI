@@ -34,9 +34,11 @@ blind spot; ``heading_min_displacement_fraction`` is what the calibration tunes
 against it.
 
 Without a heading (the first frames, a rat that has not moved yet, or the frames after
-a long tracking gap) the head point falls back to the bbox CENTRE. The centre sits
-behind the head, so the fallback can only MISS pokes, never invent one; the share of
-the trial's samples judged that way is reported (:attr:`HeadPointFrames.fallback_fraction`
+a long tracking gap) the head point falls back to the bbox CENTRE, which may miss or
+add pokes: it misses the poke of a head that reaches a hole while the centre stays off
+it, and adds one when a still rat's body centre sits over a rim hole its head is not in
+(from the trial start, or after a gap longer than the window). The share of the trial's
+samples judged that way is reported (:attr:`HeadPointFrames.fallback_fraction`
 → ``protocol_metrics["head_point_fallback_fraction"]``) and warned above
 :data:`FALLBACK_WARN_FRACTION`.
 
@@ -76,7 +78,7 @@ __all__ = [
 logger = structlog.get_logger()
 
 #: Above this share of the trial's samples judged by the bbox centre (no heading), the
-#: Barnes metrics warn: those frames can only miss pokes.
+#: Barnes metrics warn: those frames may miss or add pokes.
 FALLBACK_WARN_FRACTION: Final = 0.2
 
 

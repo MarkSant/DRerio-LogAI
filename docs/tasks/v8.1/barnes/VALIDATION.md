@@ -328,7 +328,7 @@ poke_min_area_fraction=0.6` (CONTRACTS §6 "Visit rule"). The `app_results` shee
 visits were `bbox_cover`; a computed row whose cell is blank is read as `bbox_cover` too, and the
 notes count those rows) and WARNS when the rows mix rules, or when a row that may carry metrics has
 no rule at all (counted as `unknown`). The `head_point_fallback_fraction` column (the share of a
-`head_point` trial judged by the body centre, which can only miss pokes) is in `app_results` and
+`head_point` trial judged by the body centre, which may miss or add pokes) is in `app_results` and
 the `pairs_*` tabs, and the notes give its median, maximum and the rows above 20 %. Mirroring the
 individual report, it works in the arena's local pixel space and uses the report's pixel/cm rule
 (falling back to the table diameter, `--table-diameter-cm`, when the project has no calibration).
@@ -391,7 +391,7 @@ python scripts/barnes_validation.py calibrate `
 
    | Group | Parameters (current default → default grid) | Judged on |
    |---|---|---|
-   | `visits` | `visit_min_cover` (0.3 → 0.2, 0.3, 0.4, 0.5); `visit_enter_frames` (2 → 1, 2, 3); `visit_exit_frames` (3 → 2, 3, 5) — 36 candidates | encounter-latency MAD **and the number of pairs the two sides disagree on being censored**, primary/total-error MAD, first-hole score / attempts / first-error MAD, **and the number of trials the lab measured and the app left blank** (`unmeasured_trials`, item 3) |
+   | `visits` | `visit_min_cover` (0.3 → 0.2, 0.3, 0.4, 0.5); `visit_enter_frames` (2 → 1, 2, 3); `visit_exit_frames` (3 → 2, 3, 5) — 36 candidates | encounter-latency MAD **and the number of pairs the two sides disagree on being censored**, primary/total-error MAD, first-hole score / attempts / first-error MAD, **and the share of the trials the lab measured in which the app left a visit metric blank** (`unmeasured_trials`, item 3) |
    | `head_point` (TASK-089 S8) | `visit_rule` (`bbox_cover` → `bbox_cover`, `head_point`); `heading_min_displacement_fraction` (0.25 → 0.15, 0.25, 0.4); `poke_min_area_fraction` (0.6 → 0.5, 0.6, 0.7); `visit_max_speed_cm_s` (`None` → `None`, 5.0) — 20 candidates: the 18 `head_point` combinations and 2 `bbox_cover` ones, with the slowdown filter off and on. The filter applies to both rules, so `bbox_cover` is tried with it too and a gain that comes from the filter alone goes to `bbox_cover` + filter, never to the rule; the `head_point`-only values of a `bbox_cover` candidate stay at their current values (not repeated per meaningless combination). `heading_window_s` (0.5) belongs to the group but is not in the default grid: it only bounds the tracking gaps a heading survives; give it values with `--set` or a `--grid` file | the same as `visits` |
    | `entry` | `entry_min_cover` (0.5 → 0.4, 0.5, 0.65); `entry_max_visible_fraction` (0.35 → 0.25, 0.35, 0.5); `entry_hold_s` (0.5 → 0.3, 0.5, 1.0); `entry_absent_s` (3.0 → 2, 3, 5) — 81 candidates | entry-latency MAD and the number of pairs the two sides disagree on being censored |
    | `strategy` | `center_radius_ratio` (0.5 → 0.4, 0.5, 0.6); `strategy_direct_max_errors` (3 → 2, 3, 4); `strategy_serial_min_adjacent_fraction` (⅔ → 0.5, ⅔, 0.8); `strategy_serial_max_center_crossings` (1 → 0, 1, 2) — 81 candidates | share of strategies that differ from the lab's |
@@ -402,8 +402,8 @@ python scripts/barnes_validation.py calibrate `
    parameters are not searched by default.
 3. The score of a candidate is the **relative loss**: the mean over the group's metrics of
    `(m + ε) / (m_start + ε)`, where `m_start` is the metric at the group's starting values and ε a
-   small constant (0.5 s, 0.05 errors, 0.02 disagreement, 0.5 trials) so a perfect start does not
-   divide by zero.
+   small constant (0.5 s, 0.05 errors, 0.02 disagreement, 0.03 for the unmeasured-trial rate) so a
+   perfect start does not divide by zero.
    `1.0` = no better than where it started; `< 1` = better. It is scale-free because seconds, error
    counts and a disagreement rate cannot be added. A candidate that leaves any of the starting
    metrics **undefined** (for instance every latency became censored, so no pair is left to compare)
@@ -411,8 +411,15 @@ python scripts/barnes_validation.py calibrate `
    (the censoring-mismatch term closes the same loophole from the other side). The
    `unmeasured_trials` term closes it for the visits: a stricter rule that finds no real visit in a
    trial leaves its first hole, score, attempts and first-error latency blank, which takes the trial
-   out of those MADs; the term counts every value the lab has and the app left blank (encounter,
-   errors, score, attempts, first-error latency), so measuring less never scores better.
+   out of those MADs; the term is the share of the trials the lab measured (encounter, errors, score,
+   attempts or first-error latency) in which the app left at least one of those values blank, so
+   measuring less never scores better. It counts distinct TRIALS, not cells (a trial with no real
+   visit blanks three or four values at once), and it is a RATE, so it scales with the data set:
+   from a start with nothing unmeasured, one lost trial of 39 multiplies the term by
+   (1/39 + 0.03) / 0.03 = 1.85 and one of 200 by 1.17, which a clearly better rest of the group
+   outweighs, while a rule that loses one trial in ten multiplies it by 4.3 and loses. ε = 0.03 is
+   about one trial of the decided 39-video calibration set. The pooled LOSO verdict uses the same
+   term. `summary.json` records the counts under `visit_trials`.
 4. The best candidate wins; **ties go to the one closest to the current values** — the tool does not
    move a threshold without evidence. A value that is not a number (a different visit rule, a filter
    switched on from `None`) counts as one unit of distance, so a tie keeps the current rule.

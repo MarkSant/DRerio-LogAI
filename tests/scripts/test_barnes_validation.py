@@ -4414,28 +4414,146 @@ def test_count_block_reports_the_pairs_the_app_left_blank():
     assert bv.count_block([], [])["app_missing"] == 0
 
 
-def test_unmeasured_trials_count_every_visit_metric_the_lab_has_and_the_app_does_not():
-    summary = {
-        "latencies": {
-            "encounter": {"counts": {"compared": 6, "app_missing": 1}},
-            "primary_errors": {"n": 5, "app_missing": 2},
-            "total_errors": {"n": 7, "app_missing": 0},
-        },
-        "probe": {
-            "score": {"n": 3, "app_missing": 4},
-            "attempts": {"n": 2, "app_missing": 8},
-            "first_error_latency": {"missing": {"both_present": 1, "lab_only": 16}},
-        },
-    }
+def _visit_pair_tables() -> dict[str, pd.DataFrame]:
+    """Trials 0-4 in the latency sheet, 0-2 and 9 in the probe sheet (app rows = trials)."""
+    nan = math.nan
+    latencies = pd.DataFrame(
+        {
+            "lab_index": range(5),
+            "app_index": [0, 1, 2, 3, 4],
+            # trial 3: censored by the lab with a blank cell -> still measured
+            "lab_encounter_latency_s": [10.0, 20.0, 30.0, nan, nan],
+            "lab_encounter_censored": [False, False, False, True, False],
+            # the app writes its ceiling into a censored latency
+            "app_encounter_latency_s": [11.0, nan, 31.0, 180.0, nan],
+            "lab_primary_errors": [1.0, 2.0, 3.0, nan, nan],
+            "app_primary_errors": [1.0, nan, 3.0, 1.0, nan],
+        }
+    )
+    probe = pd.DataFrame(
+        {
+            "lab_index": range(4),
+            "app_index": [0, 1, 2, 9],
+            "lab_first_hole_score": [0.0, 1.0, 2.0, 1.0],
+            "app_first_hole_score": [nan, nan, 2.0, 1.0],
+            "lab_attempts": [1.0, 2.0, nan, 1.0],
+            "app_attempts_to_target": [nan, nan, nan, 1.0],
+            "lab_first_error_latency_s": [5.0, 6.0, nan, nan],
+            "app_first_error_latency_s": [nan, nan, 4.0, nan],
+        }
+    )
+    return {"latencies": latencies, "probe": probe}
 
-    assert bv._unmeasured(summary) == (1 + 2 + 0 + 4 + 8 + 16, 7 + 7 + 7 + 7 + 10 + 17)
-    assert bv.group_losses("visits", summary)["unmeasured_trials"] == 31.0
-    assert bv.group_losses("head_point", summary)["unmeasured_trials"] == 31.0
+
+def test_unmeasured_trials_are_distinct_trials_not_blank_cells():
+    counts = bv.visit_trial_counts(_visit_pair_tables())
+
+    # Trial 1 blanks 6 cells (encounter, errors, score, attempts, first error) and trial 0
+    # 3 probe cells: two trials, not nine values. Trial 3 is checked through its censored
+    # encounter; trial 4 has no lab value at all and is not checked; trial 2's blank app
+    # attempts do not count (the lab left them blank too). Trial 9 is in the probe sheet only.
+    assert counts == {"checked": 5, "unmeasured": 2, "rate": pytest.approx(2 / 5)}
+    summary = {"visit_trials": counts}
+    assert bv._unmeasured(summary) == (2, 5)
+    assert bv.group_losses("visits", summary)["unmeasured_trials"] == pytest.approx(0.4)
+    assert bv.group_losses("head_point", summary)["unmeasured_trials"] == pytest.approx(0.4)
     assert "unmeasured_trials" not in bv.group_losses("entry", summary)
+    assert bv.group_counts("visits", summary) == {"unmeasured_trials": 5}
+    # No visit-driven metric anywhere: no term, and nothing checked is no term either (an
+    # empty sheet is not a perfect score).
+    assert bv.visit_trial_counts({"spatial": pd.DataFrame({"app_index": [0]})}) is None
     assert bv._unmeasured({"latencies": {}}) is None
-    # nothing checked: no term (an empty sheet is not a perfect score)
-    empty = {"latencies": {"primary_errors": {"n": 0, "app_missing": 0}}}
+    empty = {"visit_trials": {"checked": 0, "unmeasured": 0, "rate": math.nan}}
     assert "unmeasured_trials" not in bv.group_losses("visits", empty)
+
+
+def test_evaluate_records_the_visit_trials():
+    lab = {
+        "latencies": lab_frame(
+            {"group": "A", "day": "1", "subject": "1", "primary_errors": 2},
+            {"group": "A", "day": "1", "subject": "2", "primary_errors": 2},
+        )
+    }
+    app = app_frame(
+        {"status": "ok", "group": "A", "day": "1", "subject": "1", "primary_errors": 2},
+        {"status": "ok", "group": "A", "day": "1", "subject": "2", "primary_errors": None},
+    )
+
+    summary = bv.evaluate(lab, app, bv.match_all(lab, app, bv.MatchSpec())).summary
+
+    assert summary["visit_trials"] == {"checked": 2, "unmeasured": 1, "rate": 0.5}
+    # The report sections are per sheet; the entry is read by the loss, not rendered as one.
+    assert "## Sheet: visit_trials" not in bv.render_markdown(summary, title="t")
+
+
+def _loss_case(n: int, *, enc_off: float, err_off: float, blank: int) -> dict[str, float]:
+    """``group_losses`` of a corpus of ``n`` trials evaluated like a real run: the app is
+    ``enc_off`` s late on every encounter, ``err_off`` of the error counts are one too many,
+    and the first ``blank`` trials found no real visit (encounter and errors blank)."""
+    lab_rows = [
+        {
+            "group": "GC",
+            "day": "1",
+            "subject": str(i),
+            "encounter_latency_s": 10.0 + i,
+            "encounter_censored": False,
+            "primary_errors": 2,
+        }
+        for i in range(n)
+    ]
+    app_rows = [
+        {
+            "status": "ok",
+            "group": "GC",
+            "day": "1",
+            "subject": str(i),
+            "encounter_latency_s": None if i < blank else 10.0 + i + enc_off,
+            "encounter_censored": False,
+            "primary_errors": None if i < blank else 2 + (1 if i < err_off * n else 0),
+        }
+        for i in range(n)
+    ]
+    lab = {"latencies": lab_frame(*lab_rows)}
+    app = app_frame(*app_rows)
+    summary = bv.evaluate(lab, app, bv.match_all(lab, app, bv.MatchSpec())).summary
+    return bv.group_losses("head_point", summary)
+
+
+def test_one_lost_trial_among_many_does_not_outweigh_clearly_better_metrics():
+    start = _loss_case(200, enc_off=3.0, err_off=1.0, blank=0)
+    assert start["unmeasured_trials"] == 0.0
+
+    # Every other metric 30 % better, one trial of 200 lost: counted per cell with eps 0.5
+    # this scored 1.009 and was rejected.
+    better = _loss_case(200, enc_off=2.1, err_off=0.7, blank=1)
+    assert better["unmeasured_trials"] == pytest.approx(1 / 200)
+    assert bv.relative_loss(better, start) < 0.95
+    # Every other metric halved, two trials lost (1.098 before).
+    halved = _loss_case(200, enc_off=1.5, err_off=0.5, blank=2)
+    assert bv.relative_loss(halved, start) < 0.9
+    # The term itself: one trial of 200 costs (1/200 + 0.03) / 0.03 on its own.
+    assert (better["unmeasured_trials"] + bv._LOSS_EPS["unmeasured_trials"]) / (
+        start["unmeasured_trials"] + bv._LOSS_EPS["unmeasured_trials"]
+    ) == pytest.approx(1 + 1 / (200 * 0.03))
+
+
+def test_leaving_a_large_share_of_trials_unmeasured_still_loses():
+    start = _loss_case(200, enc_off=3.0, err_off=1.0, blank=0)
+
+    # The others halved, but one trial in ten found no real visit: the term is (0.1 + 0.03) /
+    # 0.03 = 4.3 and the candidate loses; the same with a third of the trials blank.
+    tenth = _loss_case(200, enc_off=1.5, err_off=0.5, blank=20)
+    third = _loss_case(200, enc_off=0.0, err_off=0.0, blank=67)
+    assert bv.relative_loss(tenth, start) > 1.0
+    assert bv.relative_loss(third, start) > 1.0
+    # The rate scales with the corpus: the same 20 trials in 2000 are a cheap 1 %.
+    assert (
+        bv.relative_loss(
+            _loss_case(2000, enc_off=1.5, err_off=0.5, blank=20),
+            _loss_case(2000, enc_off=3.0, err_off=1.0, blank=0),
+        )
+        < 1.0
+    )
 
 
 class StrictRunner(FakeRunner):
@@ -4471,10 +4589,10 @@ def test_a_rule_that_leaves_trials_unmeasured_never_wins_for_it():
     head = next(
         t for t in outcome.groups["head_point"]["top"] if t["params"]["visit_rule"] == "head_point"
     )
-    # On the trials head_point measured it is exact, but it left two encounters and two error
-    # counts of the calibration animals blank: (4 + 0.5) / (0 + 0.5) = 9 for that term.
+    # On the trials head_point measured it is exact, but it found no real visit in two of the
+    # four calibration trials: (0.5 + 0.03) / (0 + 0.03) = 17.7 for that term.
     assert head["metrics"]["mad_encounter"] == 0.0
-    assert head["metrics"]["unmeasured_trials"] == 4.0
+    assert head["metrics"]["unmeasured_trials"] == 0.5
     assert head["relative_loss"] > 1.0
     assert outcome.chosen["visit_rule"] == "bbox_cover"
 
@@ -4490,7 +4608,7 @@ def test_the_verdicts_show_the_n_of_every_metric(tmp_path):
         "mad_encounter": held,
         "encounter_censoring_mismatch": held,
         "mad_primary_errors": held,
-        "unmeasured_trials": 2 * held,  # the encounter and the primary errors of each video
+        "unmeasured_trials": held,  # trials, not cells (encounter + errors of one video = 1)
     }
     assert verdict["calibrated_n"] == verdict["default_n"]
     result = bv.ValidationResult(summary=outcome.held_out_calibrated, pair_tables={})
@@ -4518,6 +4636,7 @@ def test_group_counts_read_the_n_of_each_loss_metric():
         },
         "probe": {"first_error_latency": {"agreement": {"n": 2, "mad": 1.0}, "missing": {}}},
         "strategy": {"strategy": {"kappa": {"n": 9, "observed_agreement": 0.5}}},
+        "visit_trials": {"checked": 4, "unmeasured": 1, "rate": 0.25},
     }
 
     assert bv.group_counts("visits", summary) == {
@@ -4653,7 +4772,7 @@ def test_the_fallback_share_is_an_app_column_and_a_note():
 
     assert bv.fallback_notes(app) == [
         "head_point centre fallback over 3 row(s): median 20%, max 30%; 1 row(s) above 20% "
-        "(those frames can only miss nose pokes; see app_head_point_fallback_fraction in the "
+        "(those frames may miss or add nose pokes; see app_head_point_fallback_fraction in the "
         "pairs)."
     ]
     assert bv.fallback_notes(app, [3]) == []

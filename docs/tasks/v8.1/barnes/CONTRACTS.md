@@ -423,8 +423,9 @@ registration of `BARNES_SPEC` in `registry._builtin_specs()`.
   new anchor. A bbox that changes shape during a pause moves its centre by half the change: below
   the threshold the heading holds; above it the heading turns towards the side that grew (a
   forward stretch keeps it, a large sideways tail swing points it at the tail — the rule's known
-  blind spot). Without a heading the head point is the bbox centre, which can only MISS pokes:
-  the share of the span's detections judged that way is `head_point_fallback_fraction`
+  blind spot). Without a heading the head point is the bbox centre, which may miss or add
+  pokes (a still rat whose body centre sits over a rim hole its head is not in counts a visit,
+  from the trial start or after a gap longer than the window): the share of the span's detections judged that way is `head_point_fallback_fraction`
   (`protocol_metrics`, tidy `barnes_head_point_fallback_fraction`; `null` under `bbox_cover`),
   and a share above 20 % (`head_point.FALLBACK_WARN_FRACTION`) adds a translated warning.
   Debounce, slowdown filter (same `visit_max_speed_cm_s`),

@@ -2018,7 +2018,7 @@ def visit_rule_notes(app: pd.DataFrame, indexes: Iterable[int] | None = None) ->
 def fallback_notes(app: pd.DataFrame, indexes: Iterable[int] | None = None) -> list[str]:
     """How much of the ``head_point`` rows was judged by the body centre (S8 review).
 
-    Those frames can only miss pokes, so a calibration that rewards ``head_point`` on rows
+    Those frames may miss or add pokes, so a calibration that rewards ``head_point`` on rows
     with a large share has to be read with it. Nothing when no row has the share.
     """
     from zebtrack.analysis.protocols.barnes.head_point import FALLBACK_WARN_FRACTION
@@ -2033,7 +2033,8 @@ def fallback_notes(app: pd.DataFrame, indexes: Iterable[int] | None = None) -> l
     return [
         f"head_point centre fallback over {len(shares)} row(s): median {shares.median():.0%}, "
         f"max {shares.max():.0%}; {above} row(s) above {FALLBACK_WARN_FRACTION:.0%} (those "
-        "frames can only miss nose pokes; see app_head_point_fallback_fraction in the pairs)."
+        "frames may miss or add nose pokes; see app_head_point_fallback_fraction in the "
+        "pairs)."
     ]
 
 
@@ -2466,6 +2467,9 @@ def evaluate(
             statuses = pair_table["app_status"].fillna("missing").value_counts()
             block["app_status"] = {str(k): int(v) for k, v in statuses.items()}
         summary[name] = block
+    trials = visit_trial_counts(pair_tables)
+    if trials is not None:
+        summary["visit_trials"] = trials
     return ValidationResult(summary=summary, pair_tables=pair_tables)
 
 
@@ -3100,7 +3104,13 @@ _LOSS_EPS: Final[dict[str, float]] = {
     "mad_attempts": 0.05,
     "mad_first_error": 0.5,
     "strategy_disagreement": 0.02,
-    "unmeasured_trials": 0.5,
+    # A RATE (unmeasured trials / trials checked), not a count: one lost trial among hundreds
+    # must not veto a candidate. 0.03 is about one trial of the decided 39-video calibration
+    # set (1/39 = 0.026), the noise level of the term: from a start with nothing unmeasured,
+    # one lost trial of 39 multiplies the term by (1/39 + 0.03) / 0.03 = 1.85, one of 200 by
+    # 1.17, which a clearly better rest of the group outweighs; a rule that loses 20 % of the
+    # trials multiplies it by 7.7 and loses.
+    "unmeasured_trials": 0.03,
 }
 
 
@@ -3128,45 +3138,85 @@ _LOSS_PATHS: Final[dict[str, tuple[str, ...]]] = {
 }
 
 
+#: The visit-driven metrics of each sheet, as ``(lab column, app column)`` of its pair table.
+#: The encounter is special-cased: the lab "measured" it when the cell holds a latency OR the
+#: row is flagged censored (see :func:`latency_comparison`).
+_VISIT_METRIC_COLUMNS: Final[dict[str, tuple[tuple[str, str], ...]]] = {
+    "latencies": (
+        ("lab_encounter_latency_s", "app_encounter_latency_s"),
+        ("lab_primary_errors", "app_primary_errors"),
+        ("lab_total_errors", "app_total_errors"),
+    ),
+    "probe": (
+        ("lab_first_hole_score", "app_first_hole_score"),
+        ("lab_attempts", "app_attempts_to_target"),
+        ("lab_first_error_latency_s", "app_first_error_latency_s"),
+    ),
+}
+
+
+def visit_trial_counts(pair_tables: Mapping[str, pd.DataFrame]) -> dict[str, Any] | None:
+    """How many DISTINCT trials the lab measured a visit-driven metric of, and in how many of
+    them the app left at least one of those metrics blank; ``None`` when no sheet has any.
+
+    A trial with no real visit blanks its first hole, score, attempts and first-error latency
+    at once: counted per CELL it would weigh three or four times. A trial is its app row
+    (``app_index``), so the same trial matched by the latency and the probe sheets is one.
+    """
+    checked: set[int] = set()
+    unmeasured: set[int] = set()
+    found = False
+    for name, columns in _VISIT_METRIC_COLUMNS.items():
+        table = pair_tables.get(name)
+        if table is None or table.empty or "app_index" not in table.columns:
+            continue
+        rows = table["app_index"].to_numpy()
+        lab_any = np.zeros(len(table), dtype=bool)
+        blank_any = np.zeros(len(table), dtype=bool)
+        for lab_column, app_column in columns:
+            if lab_column not in table.columns:
+                continue
+            found = True
+            lab_known = pd.to_numeric(table[lab_column], errors="coerce").notna().to_numpy()
+            if lab_column == "lab_encounter_latency_s" and "lab_encounter_censored" in table:
+                lab_known = lab_known | _as_flags(table["lab_encounter_censored"])
+            app_values = (
+                pd.to_numeric(table[app_column], errors="coerce")
+                if app_column in table.columns
+                else pd.Series(np.nan, index=table.index)
+            )
+            app_known = app_values.notna().to_numpy()
+            lab_any |= lab_known
+            blank_any |= lab_known & ~app_known
+        checked.update(int(r) for r in rows[lab_any])
+        unmeasured.update(int(r) for r in rows[blank_any])
+    if not found:
+        return None
+    return {
+        "checked": len(checked),
+        "unmeasured": len(unmeasured),
+        "rate": len(unmeasured) / len(checked) if checked else _NAN,
+    }
+
+
 def _unmeasured(summary: Mapping[str, Any]) -> tuple[int, int] | None:
-    """``(unmeasured, lab values)`` over the visit-driven metrics; ``None`` without any.
+    """``(unmeasured trials, trials checked)`` from :func:`visit_trial_counts`; ``None``
+    without a visit-driven metric.
 
     A trial the lab measured and the app left blank (no real visit found, so no first hole,
     score, attempts or first-error latency) is out of every MAD. Counted here, a candidate
     can no longer score better by leaving the hard trials unmeasured.
     """
-    lat = summary.get("latencies", {})
-    probe = summary.get("probe", {})
-    unmeasured = 0
-    checked = 0
-    found = False
-    for block in (
-        lat.get("primary_errors"),
-        lat.get("total_errors"),
-        probe.get("score"),
-        probe.get("attempts"),
-    ):
-        if isinstance(block, Mapping) and "app_missing" in block:
-            found = True
-            unmeasured += int(block["app_missing"])
-            checked += int(block.get("n", 0)) + int(block["app_missing"])
-    counts = lat.get("encounter", {}).get("counts")
-    if isinstance(counts, Mapping) and "app_missing" in counts:
-        found = True
-        unmeasured += int(counts["app_missing"])
-        checked += int(counts.get("compared", 0)) + int(counts["app_missing"])
-    missing = probe.get("first_error_latency", {}).get("missing")
-    if isinstance(missing, Mapping) and "lab_only" in missing:
-        found = True
-        unmeasured += int(missing["lab_only"])
-        checked += int(missing.get("both_present", 0)) + int(missing["lab_only"])
-    return (unmeasured, checked) if found else None
+    block = summary.get("visit_trials")
+    if not isinstance(block, Mapping) or "checked" not in block:
+        return None
+    return int(block.get("unmeasured", 0)), int(block["checked"])
 
 
 def group_counts(group: str, summary: Mapping[str, Any]) -> dict[str, int]:
     """How many pairs each of :func:`group_losses`'s metrics was computed on (its ``n``).
 
-    ``unmeasured_trials`` counts the lab values it was checked against.
+    ``unmeasured_trials`` counts the trials it was checked against.
     """
     counts: dict[str, int] = {}
     for name in group_losses(group, summary):
@@ -3188,7 +3238,8 @@ def group_losses(group: str, summary: Mapping[str, Any]) -> dict[str, float]:
     * ``visits`` and ``head_point``: MAD of encounter latency (both observed) and the number
       of pairs the two sides disagree on being censored, primary and total error MAD, and the
       probe score / attempts / first-error latency, whichever the lab sheets provide, plus
-      ``unmeasured_trials``: the lab values the app left blank (:func:`_unmeasured`);
+      ``unmeasured_trials``: the SHARE of the trials the lab measured in which the app left
+      a visit-driven metric blank (:func:`visit_trial_counts`);
     * ``entry``: MAD of entry latency (both observed) and the number of pairs the two sides
       disagree on being censored;
     * ``strategy``: share of pairs whose automatic strategy differs from the lab's.
@@ -3213,8 +3264,9 @@ def group_losses(group: str, summary: Mapping[str, Any]) -> dict[str, float]:
         unmeasured = _unmeasured(summary)
         if unmeasured is not None and unmeasured[1]:
             # The twin of the censoring term: a stricter rule that finds no real visit in a
-            # trial blanks its first hole, score and attempts, and the MAD would shrink.
-            values["unmeasured_trials"] = float(unmeasured[0])
+            # trial blanks its first hole, score and attempts, and the MAD would shrink. A
+            # rate, so the term scales with the data set (eps in _LOSS_EPS).
+            values["unmeasured_trials"] = unmeasured[0] / unmeasured[1]
     elif group == "entry":
         values["mad_entry"] = _get(lat, "entry", "observed", "mad")
         cens = lat.get("entry", {}).get("censoring", {})

@@ -774,7 +774,7 @@ METRICS_KEYS: Final[tuple[str, ...]] = (
     "visit_rule",  # VisitRule token
     # TASK-089 S8 review: share of the trial span's samples the head_point rule judged
     # by the bbox centre (no heading yet, or after a long tracking gap). Those frames
-    # can only miss pokes. None under bbox_cover or with no sample in the span.
+    # may miss or add pokes. None under bbox_cover or with no sample in the span.
     "head_point_fallback_fraction",  # float | None, 0-1
 )
 

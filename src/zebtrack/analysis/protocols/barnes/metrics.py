@@ -514,7 +514,7 @@ def compute_barnes_metrics(context: ProtocolContext) -> dict[str, Any]:
             _(
                 "The head_point visit rule had no heading on {pct:.0f} % of this Barnes "
                 "trial's frames (the rat had not moved yet, or reappeared after a tracking "
-                "gap) and judged them by the body centre, which can only miss nose pokes."
+                "gap) and judged them by the body centre, which may miss or add nose pokes."
             ).format(pct=100.0 * fallback)
         )
 
