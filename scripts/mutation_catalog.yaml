@@ -12369,28 +12369,44 @@ _load_registry()"
         replace: '        "app_missing": 0,'
       - id: unmeasured-term-dropped
         description: "a perda volta a premiar a regra que deixa tentativas sem medida"
-        find: '            values["unmeasured_trials"] = float(unmeasured[0])'
+        find: '            values["unmeasured_trials"] = unmeasured[0] / unmeasured[1]'
         replace: "            pass"
+      - id: unmeasured-term-is-a-count
+        description: "o termo volta a ser uma contagem: uma tentativa perdida entre centenas veta o candidato"
+        find: '            values["unmeasured_trials"] = unmeasured[0] / unmeasured[1]'
+        replace: '            values["unmeasured_trials"] = float(unmeasured[0])'
+      - id: unmeasured-eps-too-wide
+        description: "um eps largo demais deixa vencer quem perde uma tentativa em dez"
+        find: '    "unmeasured_trials": 0.03,'
+        replace: '    "unmeasured_trials": 0.5,'
       - id: unmeasured-term-on-nothing-checked
         description: "uma planilha sem nada conferido vira um termo zerado (uma nota perfeita)"
         find: "        if unmeasured is not None and unmeasured[1]:"
         replace: "        if unmeasured is not None:"
-      - id: unmeasured-skips-the-encounter
-        description: "o encontro em branco do app nao conta como tentativa sem medida"
-        find: '        unmeasured += int(counts["app_missing"])'
+      - id: censored-encounter-not-checked
+        description: "o encontro censurado pelo laboratorio (celula vazia) deixa de contar como medido"
+        find: "                lab_known = lab_known | _as_flags(table[\"lab_encounter_censored\"])"
+        replace: "                pass"
+      - id: lab-blank-counts-as-unmeasured
+        description: "um valor que o laboratorio tambem deixou vazio conta como tentativa sem medida"
+        find: "            blank_any |= lab_known & ~app_known"
+        replace: "            blank_any |= ~app_known"
+      - id: checked-only-the-blank-trials
+        description: "o n do termo conta so as tentativas em branco"
+        find: "        checked.update(int(r) for r in rows[lab_any])"
+        replace: "        checked.update(int(r) for r in rows[blank_any])"
+      - id: probe-sheet-ignored
+        description: "a planilha de probe deixa de entrar na contagem das tentativas"
+        find: "        for lab_column, app_column in columns:\n            if lab_column not in table.columns:\n                continue"
+        replace: "        for lab_column, app_column in columns:\n            if lab_column not in table.columns or name == \"probe\":\n                continue"
+      - id: visit-trials-not-recorded
+        description: "o resumo deixa de registrar as tentativas sem medida (o termo some da perda)"
+        find: '        summary["visit_trials"] = trials'
         replace: "        pass"
-      - id: unmeasured-skips-the-first-error
-        description: "a latencia do primeiro erro em branco do app nao conta"
-        find: '        unmeasured += int(missing["lab_only"])'
-        replace: "        pass"
-      - id: unmeasured-skips-the-attempts
-        description: "as tentativas ate o alvo em branco do app nao contam"
-        find: "        probe.get(\"attempts\"),\n    ):"
-        replace: "    ):"
-      - id: unmeasured-checked-without-the-measured
-        description: "o n do termo conta so os valores em branco"
-        find: '            checked += int(block.get("n", 0)) + int(block["app_missing"])'
-        replace: '            checked += int(block["app_missing"])'
+      - id: unmeasured-read-swapped
+        description: "o termo le a contagem e o n trocados"
+        find: '    return int(block.get("unmeasured", 0)), int(block["checked"])'
+        replace: '    return int(block["checked"]), int(block.get("unmeasured", 0))'
       - id: unmeasured-n-is-the-count
         description: "o n do termo de tentativas sem medida mostra a contagem, nao o conferido"
         find: "            counts[name] = 0 if unmeasured is None else unmeasured[1]"
