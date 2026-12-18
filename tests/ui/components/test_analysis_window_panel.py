@@ -1517,8 +1517,8 @@ class TestEntryLines:
 
     def test_describe_entry_nodes(self) -> None:
         assert describe_trigger(BurrowEntry(roi="toca")) == (
-            "the subject enters ROI 'toca' (not just a touch): 50% of it over the ROI and at "
-            "most 35% of its usual size for 0.5 s, or not visible for 3 s after it was last "
+            "the subject enters ROI 'toca' (not just a touch): 30% of it over the ROI and at "
+            "most 50% of its usual size for 0.3 s, or not visible for 3 s after it was last "
             "seen there"
         )
         assert "for 4 frame(s)" in describe_trigger(BurrowEntry(roi="toca", hold=Hold(frames=4)))

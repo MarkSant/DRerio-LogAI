@@ -399,12 +399,16 @@ class BarnesParams(BaseModel):
     poke_min_area_fraction: float = Field(default=0.6, gt=0.0, le=1.0, allow_inf_nan=False)
 
     # -- burrow entry (four paws in): BurrowEntry trigger of preset v2 -------
+    # Defaults calibrated against the lab's manual scoring (TASK-089 S8b,
+    # VALIDATION.md §7.6): 0.5 / 0.35 / 0.5 s missed the entry in 21 of 29 trials.
+    # They only reach a window when it is BUILT (new project, template, the
+    # editor's "Barnes maze preset"); a stored window keeps its own values.
     #: Fraction of the subject BBOX inside the target ROI.
-    entry_min_cover: float = Field(default=0.5, gt=0.0, le=1.0)
+    entry_min_cover: float = Field(default=0.3, gt=0.0, le=1.0)
     #: Visible size: subject bbox area / running median of its area since START.
-    entry_max_visible_fraction: float = Field(default=0.35, gt=0.0, lt=1.0)
+    entry_max_visible_fraction: float = Field(default=0.5, gt=0.0, lt=1.0)
     #: How long "over the target and small" must hold.
-    entry_hold_s: float = Field(default=0.5, gt=0.0)
+    entry_hold_s: float = Field(default=0.3, gt=0.0)
     #: How long the subject must be absent, last seen in the target, to count.
     entry_absent_s: float = Field(default=3.0, gt=0.0)
     #: Detected frames since START before the running median is trusted.

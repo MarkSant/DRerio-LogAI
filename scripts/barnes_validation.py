@@ -2520,9 +2520,10 @@ DEFAULT_GRID: Final[dict[str, list[Any]]] = {
     "heading_min_displacement_fraction": [0.15, 0.25, 0.4],
     "poke_min_area_fraction": [0.5, 0.6, 0.7],
     "visit_max_speed_cm_s": [None, 5.0],
-    "entry_min_cover": [0.4, 0.5, 0.65],
-    "entry_max_visible_fraction": [0.25, 0.35, 0.5],
-    "entry_hold_s": [0.3, 0.5, 1.0],
+    # Centred on the S8b-calibrated entry defaults (0.3 / 0.5 / 0.3 s; VALIDATION.md §7.6).
+    "entry_min_cover": [0.25, 0.3, 0.4],
+    "entry_max_visible_fraction": [0.35, 0.5, 0.65],
+    "entry_hold_s": [0.2, 0.3, 0.5],
     "entry_absent_s": [2.0, 3.0, 5.0],
     "center_radius_ratio": [0.4, 0.5, 0.6],
     "strategy_direct_max_errors": [2, 3, 4],

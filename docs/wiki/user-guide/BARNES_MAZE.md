@@ -100,18 +100,27 @@ The metrics follow the lab's manual scoring sheet (metrics v2):
 
 ## 5. Calibrate against manual scoring
 
-The visit and entry thresholds are provisional until they are compared with the lab's manual
-scoring. The step-by-step guide, including what to export from the spreadsheets and a recommended
-split of the videos, is [`VALIDATION.md`](../../tasks/v8.1/barnes/VALIDATION.md). Start with:
+The thresholds were calibrated against one lab's manual scoring of 45 trials (15 rats, 3 trials
+each; results in [`VALIDATION.md`](../../tasks/v8.1/barnes/VALIDATION.md) §7.6). With your own
+sheets you can repeat the comparison on your videos. The step-by-step guide, including what to
+export from the spreadsheets and a recommended split of the videos, is in the same file. Start
+with:
 
 ```bash
 python scripts/barnes_validation.py init-mapping --out mapping.yaml
 ```
 
-Besides today's rule (`bbox_cover`), the calibration can try the `head_point` visit rule. It looks
-at where the HEAD is (the front of the detection box along the direction of movement), so the tail
-no longer counts as a poke. It is not the default and has no option in the app yet: it becomes the
-default only if the calibration shows it agrees better with the manual scoring.
+What that calibration changed:
+
+- **Burrow entry:** the old thresholds missed most entries, because the escape hole is smaller
+  than a rat going in. The new defaults (30 % of the box over the hole, at most half its usual
+  size, for 0.3 s) find them. A project created before keeps the window it saved: open the
+  analysis-window editor, press **Barnes maze preset**, save, and regenerate the reports.
+- **Visit rule:** `bbox_cover` stays. The `head_point` rule (the front of the box along the
+  direction of movement) missed real pokes, because a rat walks along the rim and turns its head
+  into the hole sideways.
+- **Path length:** the app's distance is about half of what a threshold-based tracker measures
+  on the same videos, with the same ranking of the animals. Compare distances within one tool.
 
 ## 6. Known limits
 

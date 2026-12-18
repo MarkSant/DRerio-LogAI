@@ -101,19 +101,28 @@ As métricas seguem a planilha de pontuação manual do laboratório (métricas 
 
 ## 5. Calibrar contra a pontuação manual
 
-Os limiares de visita e de entrada são provisórios até serem comparados com a pontuação manual
-do laboratório. O passo a passo, incluindo o que exportar das planilhas e uma divisão recomendada
-dos vídeos, está em [`VALIDATION.md`](../../tasks/v8.1/barnes/VALIDATION.md). O comando de
-partida é:
+Os limiares foram calibrados contra a pontuação manual de um laboratório em 45 tentativas
+(15 ratos, 3 tentativas cada; resultados em [`VALIDATION.md`](../../tasks/v8.1/barnes/VALIDATION.md)
+§7.6). Com as suas planilhas, dá para repetir a comparação nos seus vídeos. O passo a passo,
+incluindo o que exportar das planilhas e uma divisão recomendada dos vídeos, está no mesmo
+arquivo. O comando de partida é:
 
 ```bash
 python scripts/barnes_validation.py init-mapping --out mapeamento.yaml
 ```
 
-Além da regra atual (`bbox_cover`), a calibração pode testar a regra de visita `head_point`. Ela
-olha onde está a CABEÇA (a frente da caixa de detecção, no sentido do movimento), então o rabo
-deixa de contar como investigação. Ela não é o padrão e ainda não tem opção no app: só vira o
-padrão se a calibração mostrar que concorda melhor com a pontuação manual.
+O que essa calibração mudou:
+
+- **Entrada na toca:** os limiares antigos perdiam a maioria das entradas, porque o buraco de
+  fuga é menor que um rato entrando. Os novos padrões (30 % da caixa sobre o buraco, no máximo
+  metade do tamanho habitual, por 0,3 s) as encontram. Um projeto criado antes guarda a janela
+  que salvou: abra o editor da janela de análise, clique em **Predefinição: labirinto de Barnes**, salve e gere
+  os relatórios de novo.
+- **Regra de visita:** `bbox_cover` continua. A regra `head_point` (a frente da caixa no sentido
+  do movimento) perdia cutucadas reais, porque o rato anda pela borda e enfia a cabeça no buraco
+  de lado.
+- **Distância percorrida:** a do app é cerca de metade da que um rastreador por limiar mede nos
+  mesmos vídeos, com a mesma ordem dos animais. Compare distâncias dentro de uma mesma ferramenta.
 
 ## 6. Limites conhecidos
 

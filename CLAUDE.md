@@ -408,6 +408,10 @@ timestamp, frame, track_id, x1, y1, x2, y2, confidence,
 - **Entrada na toca ≠ encontro.** O preset Barnes v2 fecha a janela no `burrow_entry` (rato sobre
   a toca e pequeno, ou sumido nela), não no `RoiEdge` do primeiro toque. A geometria do sujeito
   (`subject_geometry.py`) é UMA para ao vivo e offline, e só é calculada quando a janela a lê.
+  Limiares calibrados na S8b contra a planilha (cobertura 0,3, até 50 % do tamanho, 0,3 s;
+  `VALIDATION.md` §7.6), iguais no nó `BurrowEntry`, no preset v2 e em `BarnesParams`. **Janela
+  salva guarda os seus**: um padrão novo só chega a um projeto existente quando a janela é
+  reconstruída (botão "Barnes maze preset" do editor), nunca sozinho.
 - **Métricas Barnes v2 (TASK-089 S6, `METRICS_VERSION = 2`), fiéis à planilha do laboratório:**
   - **Primeiro buraco em toda tentativa:** score do 1º buraco ("Score Erro"), latência do 1º
     erro e buracos até o alvo saem em toda tentativa, não só no probe (chaves sem `probe_`).
@@ -431,12 +435,15 @@ timestamp, frame, track_id, x1, y1, x2, y2, confidence,
   investigação de buraco.
   - **`bbox_cover`** (padrão): a caixa do sujeito cobre o disco do buraco, então o rabo também
     conta. Fica byte a byte igual.
-  - **`head_point`** (ainda não calibrada): o ponto da cabeça é a borda da frente da caixa,
-    tomada na direção medida desde a última âncora.
+  - **`head_point`** (rejeitada pela calibração S8b): o ponto da cabeça é a borda da frente da
+    caixa, tomada na direção medida desde a última âncora. O rato cutuca de lado, andando pela
+    borda, e a borda da frente cai ao lado do buraco: perde cutucadas reais. Uma cabeça que
+    sobreviva a isso precisa de pose ou máscara, não da direção do movimento.
   - **Registro:** a regra usada sai em `barnes_visit_rule`. Agregados que misturam regras avisam
     (`visit_rule_note`).
   - **Só offline:** o ao vivo nunca avalia visitas.
-  - **Novo padrão:** só pela calibração da S8b, num PR próprio.
+  - **Padrão:** `bbox_cover`, confirmado pela S8b. O filtro de 5 cm/s (`visit_max_speed_cm_s`)
+    ganhou pouco e de forma mista; mudar o que é uma visita exige nova versão das métricas.
 - **Vocabulário por animal só na EXIBIÇÃO** (`ui/terminology.term`): frase inteira por animal,
   nunca substantivo traduzido interpolado (gênero em português). Chaves `aquarium_*`, pastas,
   colunas e cabeçalhos exportados do `.xlsx` nunca mudam (ADR-012).

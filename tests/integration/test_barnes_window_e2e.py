@@ -272,7 +272,8 @@ def test_multi_subject_mode_reports_one_rat(barnes_multi):
 #
 #     frames 15-44  the rat walks to toca; first touch (encounter) at frame 40
 #     frames 45-61  burrow_entry: it climbs in, its visible box shrinking over
-#                   toca to <= 35 % of its usual size from frame 49
+#                   toca to <= 50 % of its usual size from frame 48 (the
+#                   S8b-calibrated threshold) and <= 35 % from frame 49
 #     frames 62-89  burrow_entry: gone (four paws in)
 #     frames 45-89  touch_only: it walks away and stays in view
 # ---------------------------------------------------------------------------
@@ -318,12 +319,17 @@ def test_entry_trial_records_the_shrinking_rat(barnes_entry):
     by_frame = dict(zip(trajectory["frame"], areas, strict=True))
 
     assert by_frame[30] == 3600
+    assert by_frame[BARNES_SHRINK_FROM + 2] > 0.5 * 3600
+    assert by_frame[BARNES_SHRINK_FROM + 3] <= 0.5 * 3600
     assert by_frame[BARNES_SHRINK_FROM + 4] <= 0.35 * 3600
     assert int(trajectory["frame"].max()) == BARNES_ENTRY_GONE_FROM - 1
 
 
 def test_v2_stops_on_the_entry_not_on_the_touch(barnes_entry):
-    """(a) over the hole and small, held 0.5 s, back-dated to its first frame (49)."""
+    """(a) over the hole and at most half its size, held 0.3 s, back-dated to frame 48.
+
+    Eight frames after the first touch (40): the window still stops on the entry.
+    """
     run, trajectory = barnes_entry
 
     window = _resolve_v2(run, trajectory)
@@ -331,8 +337,8 @@ def test_v2_stops_on_the_entry_not_on_the_touch(barnes_entry):
     assert window.status == "complete"
     assert window.start is not None and window.stop is not None
     assert (window.start.frame, window.start.reason) == (25, "persist")
-    assert (window.stop.frame, window.stop.reason) == (BARNES_SHRINK_FROM + 4, "burrow_entry")
-    assert window.stop.t_s == pytest.approx(4.9)
+    assert (window.stop.frame, window.stop.reason) == (BARNES_SHRINK_FROM + 3, "burrow_entry")
+    assert window.stop.t_s == pytest.approx(4.8)
     assert window.censored is False
     artifact = read_artifact(analysis_window_artifact_path(run.trajectory_path))
     assert artifact is not None and artifact.offline is not None
@@ -355,11 +361,12 @@ def test_v2_keeps_the_encounter_to_entry_interval_in_the_metrics(barnes_entry):
 
     report = _analyse(trajectory, window)
 
-    assert report["analysis_window"]["stop"]["frame"] == 49
+    assert report["analysis_window"]["stop"]["frame"] == 48
     # The encounter (the ROI rule's first entry) is 1.5 s after START, inside the window.
     assert report["analise_roi"]["latencia_primeira_entrada"]["toca"] == pytest.approx(1.5)
     assert report["latency_censored"]["toca"] is False
-    assert report["comportamento_geral"]["total_frames_analisados"] == 25
+    # START 25 to the entry 48, both included.
+    assert report["comportamento_geral"]["total_frames_analisados"] == 24
 
 
 def test_v2_entry_by_vanishing_into_the_hole(barnes):
