@@ -191,13 +191,13 @@ its default with a warning; unknown keys are ignored.
 | `visit_enter_frames` | 2 | processed frames | metrics |
 | `visit_exit_frames` | 3 | processed frames | metrics |
 | `visit_max_speed_cm_s` | `None` | cm/s; `None` = filter off | metrics (both visit rules) |
-| `visit_rule` | `bbox_cover` | `bbox_cover` / `head_point` (TASK-089 S8; not calibrated, no UI) | metrics |
+| `visit_rule` | `bbox_cover` | `bbox_cover` / `head_point` (TASK-089 S8; no UI). The S8b calibration rejected `head_point` (VALIDATION §7.6) | metrics |
 | `heading_window_s` | 0.5 | s, > 0 and finite: the longest tracking gap the heading survives | metrics (`head_point` only) |
 | `heading_min_displacement_fraction` | 0.25 | (0, 1], finite, of the bbox's shorter side | metrics (`head_point` only) |
 | `poke_min_area_fraction` | 0.6 | (0, 1], finite, of the trial's median bbox area | metrics (`head_point` only) |
-| `entry_min_cover` | 0.5 | (0, 1], fraction of the subject BBOX | entry |
-| `entry_max_visible_fraction` | 0.35 | (0, 1) | entry |
-| `entry_hold_s` | 0.5 | s | entry |
+| `entry_min_cover` | 0.3 (0.5 before S8b) | (0, 1], fraction of the subject BBOX | entry |
+| `entry_max_visible_fraction` | 0.5 (0.35 before S8b) | (0, 1) | entry |
+| `entry_hold_s` | 0.3 (0.5 before S8b) | s | entry |
 | `entry_absent_s` | 3.0 | s | entry |
 | `entry_min_reference_frames` | 10 | detected frames since START | entry |
 | `strategy_direct_max_errors` | 2 (3 in metrics v1) | | metrics |
@@ -340,21 +340,25 @@ All in `core/conditions/` plus the two observation builders; one evaluator (ADR-
   | `SubjectVisibleFraction` (`subject_visible_fraction`) | `max_fraction: float` (0, 1), `min_reference_frames: int = 10` | START has fired, `subject_area_px` is not `None`, at least `min_reference_frames` detected frames since START precede this one, and `subject_area_px <= max_fraction * median(areas of those frames)` (running median, `_RunningMedian`; the current frame joins the reference AFTER the test) |
   | `LastSeenIn` (`last_seen_in`) | `roi: str`, `min_cover: float = 0.5` | `subject_area_px is None` on this frame AND the last frame with a detection had `subject_cover.get(roi, 0) >= min_cover` |
 
-- **Trigger node `BurrowEntry`** (`kind="burrow_entry"`): `roi="toca"`, `min_cover=0.5`,
-  `max_visible_fraction=0.35`, `hold=Hold(seconds=0.5)`, `absent_s=3.0`,
+- **Trigger node `BurrowEntry`** (`kind="burrow_entry"`): `roi="toca"`, `min_cover=0.3`,
+  `max_visible_fraction=0.5`, `hold=Hold(seconds=0.3)`, `absent_s=3.0`,
   `min_reference_frames=10`, `max_gap_s=None`. Fires on the first of
   `Persist(AllOfLevel(SubjectOverRoi(roi, min_cover), SubjectVisibleFraction(max_visible_fraction,
   min_reference_frames)), hold)` and `Persist(LastSeenIn(roi, min_cover), Hold(seconds=absent_s))`,
   back-dated to the first frame of that run, with reason **`burrow_entry`**
   (`contract.STOP_REASON_BURROW_ENTRY`, added to `WindowReason`). It is refused inside START.
+  The defaults of (a) were 0.5 / 0.35 / 0.5 s until the S8b calibration against the lab's
+  sheet (VALIDATION §7.6), which missed the entry in 21 of 29 trials with them. A stored
+  window keeps the values it was saved with: the defaults reach a window only when it is
+  built (new project, template, the editor's "Barnes maze preset" button).
 - **Preset v2** in `core/conditions/presets.py` (keyword arguments, NOT `BarnesParams`:
   `contract.py` imports `presets.py`, so the reverse import would be circular):
 
   ```python
   def barnes_maze_preset_v2(
       *, k_frames: int = 5, max_s: float = 240.0, burrow_roi: str = BARNES_BURROW_ROI,
-      entry_min_cover: float = 0.5, entry_max_visible_fraction: float = 0.35,
-      entry_hold_s: float = 0.5, entry_absent_s: float = 3.0,
+      entry_min_cover: float = 0.3, entry_max_visible_fraction: float = 0.5,
+      entry_hold_s: float = 0.3, entry_absent_s: float = 3.0,
       entry_min_reference_frames: int = 10,
   ) -> WindowSpec
   ```

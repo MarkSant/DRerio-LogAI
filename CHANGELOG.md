@@ -119,6 +119,17 @@ zebrafish-em-aquário. Plano e contratos em `docs/tasks/v8.1/barnes/`; decisão 
 
 ### Changed
 
+- **Barnes: entrada na toca calibrada contra a planilha do laboratório** (TASK-089, S8b, #743).
+  Os limiares da entrada passam de cobertura 0,5 / até 35 % do tamanho / 0,5 s para
+  0,3 / 50 % / 0,3 s, no nó `BurrowEntry`, no preset v2 e em `BarnesParams`. Com os antigos o
+  app perdia a entrada em 21 das 29 tentativas em que o laboratório a viu: a ROI da toca é
+  menor que um rato entrando, e o vídeo é cortado logo após a entrada. Com os novos, perde 4,
+  sem nenhuma entrada falsa nas 12 tentativas censuradas, e o animal de validação (aberto uma
+  vez) confirma. Uma janela já salva guarda os seus limiares: num projeto existente, o botão
+  "Predefinição: labirinto de Barnes" ("Barnes maze preset" em inglês) do editor da janela reconstrói a janela e os relatórios regerados
+  passam a usá-los. A regra de visita `head_point` foi rejeitada pela mesma calibração
+  (perde cutucadas reais; o rato cutuca de lado) e `bbox_cover` continua o padrão. Resultados
+  agregados em `docs/tasks/v8.1/barnes/VALIDATION.md` §7.6.
 - **O relatório unificado começa pela identidade**: `Group, Subject, Day, Experiment ID,
   Aquarium` vêm primeiro (o grupo caía no meio das métricas, em ordem alfabética). Mesmo
   conjunto de colunas e mesmos valores; scripts que leem a coluna pela POSIÇÃO precisam de

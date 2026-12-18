@@ -314,13 +314,19 @@ class BurrowEntry(_Node):
     ``max_gap_s`` resets either run on a gap between observations, as in
     :class:`Persist`. The window's STOP reason is ``burrow_entry``. STOP only:
     the size reference starts with START.
+
+    The defaults of (a) were calibrated against the lab's manual scoring of 45
+    Barnes trials (TASK-089 S8b, ``docs/tasks/v8.1/barnes/VALIDATION.md`` §7.6):
+    the escape hole's ROI is smaller than a rat going in, so a box mostly over it
+    is rare, and the "small" phase is short in a recording cut right after the
+    entry. A stored window keeps the values it was saved with.
     """
 
     kind: Literal["burrow_entry"] = "burrow_entry"
     roi: str = Field(min_length=1)
-    min_cover: float = Field(default=0.5, gt=0.0, le=1.0)
-    max_visible_fraction: float = Field(default=0.35, gt=0.0, lt=1.0)
-    hold: Hold = Field(default_factory=lambda: Hold(seconds=0.5))
+    min_cover: float = Field(default=0.3, gt=0.0, le=1.0)
+    max_visible_fraction: float = Field(default=0.5, gt=0.0, lt=1.0)
+    hold: Hold = Field(default_factory=lambda: Hold(seconds=0.3))
     absent_s: float = Field(default=3.0, gt=0.0)
     min_reference_frames: int = Field(default=10, ge=1)
     max_gap_s: float | None = Field(default=None, gt=0.0)

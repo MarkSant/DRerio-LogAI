@@ -604,9 +604,12 @@ def barnes_project(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
         "protocol": "barnes",
         "protocol_params": {"barnes": {"n_holes": N_HOLES}},
     }
-    pm.project_data["analysis_window"] = barnes_maze_preset_v2(k_frames=3).model_dump(
-        mode="json", by_alias=True
-    )
+    # A project saved before the S8b calibration: its stored window keeps the
+    # entry thresholds it was built with (0.5 / 0.35 / 0.5 s), and its outputs
+    # must not move when the defaults do. Pinned, not taken from the defaults.
+    pm.project_data["analysis_window"] = barnes_maze_preset_v2(
+        k_frames=3, entry_min_cover=0.5, entry_max_visible_fraction=0.35, entry_hold_s=0.5
+    ).model_dump(mode="json", by_alias=True)
     stored: list[str] = []
     for video, run, (stem, _g, _s, _sc, trial_type) in zip(
         videos, runs, BARNES_VIDEOS, strict=True

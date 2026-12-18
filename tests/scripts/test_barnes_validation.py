@@ -1612,8 +1612,8 @@ def test_preset_kwargs_follow_the_effective_params():
     assert kwargs == {
         "k_frames": 7,
         "max_s": 200.0,
-        "entry_min_cover": 0.5,
-        "entry_max_visible_fraction": 0.35,
+        "entry_min_cover": 0.3,
+        "entry_max_visible_fraction": 0.5,
         "entry_hold_s": 0.8,
         "entry_absent_s": 4.5,
         "entry_min_reference_frames": 10,

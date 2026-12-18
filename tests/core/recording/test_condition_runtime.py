@@ -637,7 +637,8 @@ class TestBarnesEntryParity:
         assert (live_stop.frame, live_stop.reason) == (25, "burrow_entry")
         assert (offline.stop.frame, offline.stop.reason) == (25, "burrow_entry")
         assert live_stop.t_s == pytest.approx(offline.stop.t_s)
-        assert live_stop.confirmed_frame == offline.stop.confirmed_frame == 30
+        # Held 0.3 s (the S8b-calibrated default) from frame 25.
+        assert live_stop.confirmed_frame == offline.stop.confirmed_frame == 28
 
 
 class TestPipelineGeometryInputs:

@@ -438,9 +438,10 @@ class TestBurrowEntryNodes:
         assert dumped == {
             "kind": "burrow_entry",
             "roi": "toca",
-            "min_cover": 0.5,
-            "max_visible_fraction": 0.35,
-            "hold": {"seconds": 0.5, "frames": None},
+            # Calibrated against the lab sheet (TASK-089 S8b, VALIDATION.md §7.6).
+            "min_cover": 0.3,
+            "max_visible_fraction": 0.5,
+            "hold": {"seconds": 0.3, "frames": None},
             "absent_s": 3.0,
             "min_reference_frames": 10,
             "max_gap_s": None,

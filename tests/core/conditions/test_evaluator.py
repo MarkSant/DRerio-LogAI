@@ -1147,20 +1147,20 @@ def _trial(script: Iterable[tuple[float | None, float]], dt: float = 0.1) -> lis
 
 class TestBurrowEntry:
     def test_over_the_hole_and_small_is_back_dated(self) -> None:
-        """(a): small over toca from frame 6; 0.5 s held at frame 11; STOP at 6."""
+        """(a): small over toca from frame 6; 0.3 s held at frame 9; STOP at 6."""
         script: list[Any] = [(FULL, 0.0)] * 4 + [(FULL, 0.6)] * 2
         script += [(30.0, 0.9)] * 6
         events, result = _run(_stop_when(_entry()), _trial(script))
 
         assert result.stop is not None
         assert (result.stop.frame, result.stop.reason) == (6, "burrow_entry")
-        assert result.stop.confirmed_frame == 11
+        assert result.stop.confirmed_frame == 9
         assert result.censored is False
         assert [e.kind for e in events] == ["start", "stop"]
 
     def test_a_nose_poke_is_not_an_entry(self) -> None:
-        """Small box (head down) but mostly off the hole: (a) stays false."""
-        script: list[Any] = [(FULL, 0.0)] * 4 + [(30.0, 0.3)] * 10
+        """Small box (head down) but mostly off the hole (20 % < 30 %): (a) stays false."""
+        script: list[Any] = [(FULL, 0.0)] * 4 + [(30.0, 0.2)] * 10
 
         assert _stop_frame(_stop_when(_entry()), _trial(script)) is None
 
@@ -1180,7 +1180,7 @@ class TestBurrowEntry:
         """Documented risk: every frame after START joins the median, small ones too.
 
         With only 4 full-size frames before a long small phase, the median sinks
-        to the small size after a few frames and (a) never holds 0.5 s. Real
+        to the small size after a few frames and (a) never holds 0.3 s. Real
         trials have many full-size frames before the entry; ``min_reference_frames``
         (10 by default) bounds the risk, it does not remove it.
         """
@@ -1242,12 +1242,12 @@ class TestBurrowEntry:
     def test_tail_inflated_box_delays_the_entry_to_the_vanishing(self) -> None:
         """Documented limitation (#651): a visible tail inflates the box.
 
-        The rat is in the hole from frame 6, but the tail keeps a box of 50 % of
-        its usual size (> 35 %) — still 60 % over toca — so (a) never holds. The
+        The rat is in the hole from frame 6, but the tail keeps a box of 65 % of
+        its usual size (> 50 %) — still 60 % over toca — so (a) never holds. The
         entry is found only when the tail disappears too: (b), back-dated to
         that frame (16), a full second after the real entry.
         """
-        script: list[Any] = [(FULL, 0.0)] * 6 + [(50.0, 0.6)] * 10
+        script: list[Any] = [(FULL, 0.0)] * 6 + [(65.0, 0.6)] * 10
         script += [(None, 0.0)] * 31
         _, result = _run(_stop_when(_entry()), _trial(script))
 
@@ -1260,7 +1260,7 @@ class TestBurrowEntry:
         No entry is recognised: the trial ends censored (end of stream here, the
         ceiling in the preset). A pose weight is the planned fix.
         """
-        script: list[Any] = [(FULL, 0.0)] * 6 + [(50.0, 0.4)] * 10
+        script: list[Any] = [(FULL, 0.0)] * 6 + [(65.0, 0.25)] * 10
         script += [(None, 0.0)] * 31
         _, result = _run(_stop_when(_entry()), _trial(script))
 

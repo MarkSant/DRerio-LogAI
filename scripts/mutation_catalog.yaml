@@ -7336,13 +7336,17 @@ _load_registry()"
         find: "if isinstance(node, BurrowEntry | SubjectVisibleFraction):"
         replace: "if isinstance(node, BurrowEntry):"
       - id: entry-default-fraction
-        description: "#633: fracao visivel padrao da entrada deixa de ser 0,35"
-        find: "max_visible_fraction: float = Field(default=0.35, gt=0.0, lt=1.0)"
-        replace: "max_visible_fraction: float = Field(default=0.5, gt=0.0, lt=1.0)"
+        description: "S8b: fracao visivel padrao da entrada volta ao 0,35 nao calibrado"
+        find: "max_visible_fraction: float = Field(default=0.5, gt=0.0, lt=1.0)"
+        replace: "max_visible_fraction: float = Field(default=0.35, gt=0.0, lt=1.0)"
       - id: entry-default-hold
-        description: "#633: hold padrao da entrada deixa de ser 0,5 s"
-        find: "hold: Hold = Field(default_factory=lambda: Hold(seconds=0.5))"
-        replace: "hold: Hold = Field(default_factory=lambda: Hold(seconds=1.0))"
+        description: "S8b: hold padrao da entrada volta ao 0,5 s nao calibrado"
+        find: "hold: Hold = Field(default_factory=lambda: Hold(seconds=0.3))"
+        replace: "hold: Hold = Field(default_factory=lambda: Hold(seconds=0.5))"
+      - id: entry-default-cover
+        description: "S8b: cobertura padrao da entrada volta ao 0,5 nao calibrado"
+        find: "min_cover: float = Field(default=0.3, gt=0.0, le=1.0)"
+        replace: "min_cover: float = Field(default=0.5, gt=0.0, le=1.0)"
       - id: fraction-one-accepted
         description: "#633: fracao visivel 1 (qualquer tamanho) passa a ser aceita"
         find: "max_fraction: float = Field(gt=0.0, lt=1.0)"
@@ -12329,6 +12333,40 @@ _load_registry()"
         description: "um limiar maior que o lado menor da bbox passa (a direcao nunca muda)"
         find: "        default=0.25, gt=0.0, le=1.0, allow_inf_nan=False"
         replace: "        default=0.25, gt=0.0, allow_inf_nan=False"
+  barnes_entry_calibrated_defaults:
+    source: src/zebtrack/analysis/protocols/barnes/contract.py
+    tests:
+      - tests/analysis/protocols/barnes/test_barnes_contract.py
+    mutations:
+      - id: params-entry-cover-uncalibrated
+        description: "S8b: entry_min_cover padrao volta ao 0,5 nao calibrado"
+        find: "    entry_min_cover: float = Field(default=0.3, gt=0.0, le=1.0)"
+        replace: "    entry_min_cover: float = Field(default=0.5, gt=0.0, le=1.0)"
+      - id: params-entry-fraction-uncalibrated
+        description: "S8b: entry_max_visible_fraction padrao volta ao 0,35 nao calibrado"
+        find: "    entry_max_visible_fraction: float = Field(default=0.5, gt=0.0, lt=1.0)"
+        replace: "    entry_max_visible_fraction: float = Field(default=0.35, gt=0.0, lt=1.0)"
+      - id: params-entry-hold-uncalibrated
+        description: "S8b: entry_hold_s padrao volta ao 0,5 s nao calibrado"
+        find: "    entry_hold_s: float = Field(default=0.3, gt=0.0)"
+        replace: "    entry_hold_s: float = Field(default=0.5, gt=0.0)"
+  barnes_entry_calibrated_preset_defaults:
+    source: src/zebtrack/core/conditions/presets.py
+    tests:
+      - tests/core/conditions/test_presets.py
+    mutations:
+      - id: preset-entry-cover-uncalibrated
+        description: "S8b: o preset v2 volta ao 0,5 de cobertura enquanto o no usa 0,3"
+        find: "    entry_min_cover: float = 0.3,"
+        replace: "    entry_min_cover: float = 0.5,"
+      - id: preset-entry-fraction-uncalibrated
+        description: "S8b: o preset v2 volta a 0,35 de fracao visivel enquanto o no usa 0,5"
+        find: "    entry_max_visible_fraction: float = 0.5,"
+        replace: "    entry_max_visible_fraction: float = 0.35,"
+      - id: preset-entry-hold-uncalibrated
+        description: "S8b: o preset v2 volta a 0,5 s de permanencia enquanto o no usa 0,3 s"
+        find: "    entry_hold_s: float = 0.3,"
+        replace: "    entry_hold_s: float = 0.5,"
   barnes_visit_rule_note:
     source: src/zebtrack/analysis/reporters/barnes_aggregates.py
     tests:

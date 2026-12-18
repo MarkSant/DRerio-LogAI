@@ -236,9 +236,10 @@ def test_params_defaults_are_the_protocol_values():
     assert params.heading_window_s == 0.5
     assert params.heading_min_displacement_fraction == 0.25
     assert params.poke_min_area_fraction == 0.6
-    assert params.entry_min_cover == 0.5
-    assert params.entry_max_visible_fraction == 0.35
-    assert params.entry_hold_s == 0.5
+    # TASK-089 S8b: calibrated against the lab sheet (0.5 / 0.35 / 0.5 s before).
+    assert params.entry_min_cover == 0.3
+    assert params.entry_max_visible_fraction == 0.5
+    assert params.entry_hold_s == 0.3
     assert params.entry_absent_s == 3.0
     assert params.entry_min_reference_frames == 10
     # 2 errors = at most 3 holes counting the target (TASK-089, user decision).

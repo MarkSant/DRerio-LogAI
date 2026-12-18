@@ -457,8 +457,9 @@ def _entry_rat_box(frame_index: int) -> tuple[int, int, int, int] | None:
     Frames 15-44 as the escape trial (the encounter: a 13 % touch at frame 40,
     two thirds of the box over ``toca`` at frame 44). From frame 45 the rat
     climbs in: its visible box moves 6 px/frame into the hole and loses 7 px of
-    side per frame down to 30 px, so it is at most 35 % of its 60 x 60 size
-    (``(60 - 7k)**2 / 3600``) from k = 4 — frame 49 — and fully over ``toca``.
+    side per frame down to 30 px, so it is at most 50 % of its 60 x 60 size
+    (``(60 - 7k)**2 / 3600``) from k = 3 — frame 48, the S8b-calibrated entry —
+    and at most 35 % from k = 4 — frame 49 —, fully over ``toca``.
     It stays small until frame 61 and is gone from frame 62.
     """
     if frame_index < BARNES_SHRINK_FROM:

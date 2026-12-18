@@ -396,8 +396,8 @@ python scripts/barnes_validation.py calibrate `
    |---|---|---|
    | `visits` | `visit_min_cover` (0.3 → 0.2, 0.3, 0.4, 0.5); `visit_enter_frames` (2 → 1, 2, 3); `visit_exit_frames` (3 → 2, 3, 5) — 36 candidates | encounter-latency MAD **and the number of pairs the two sides disagree on being censored**, primary/total-error MAD, first-hole score / attempts / first-error MAD, **and the share of the trials the lab measured in which the app left a visit metric blank** (`unmeasured_trials`, item 3) |
    | `head_point` (TASK-089 S8) | `visit_rule` (`bbox_cover` → `bbox_cover`, `head_point`); `heading_min_displacement_fraction` (0.25 → 0.15, 0.25, 0.4); `poke_min_area_fraction` (0.6 → 0.5, 0.6, 0.7); `visit_max_speed_cm_s` (`None` → `None`, 5.0) — 20 candidates: the 18 `head_point` combinations and 2 `bbox_cover` ones, with the slowdown filter off and on. The filter applies to both rules, so `bbox_cover` is tried with it too and a gain that comes from the filter alone goes to `bbox_cover` + filter, never to the rule; the `head_point`-only values of a `bbox_cover` candidate stay at their current values (not repeated per meaningless combination). `heading_window_s` (0.5) belongs to the group but is not in the default grid: it only bounds the tracking gaps a heading survives; give it values with `--set` or a `--grid` file | the same as `visits` |
-   | `entry` | `entry_min_cover` (0.5 → 0.4, 0.5, 0.65); `entry_max_visible_fraction` (0.35 → 0.25, 0.35, 0.5); `entry_hold_s` (0.5 → 0.3, 0.5, 1.0); `entry_absent_s` (3.0 → 2, 3, 5) — 81 candidates | entry-latency MAD and the number of pairs the two sides disagree on being censored |
-   | `strategy` | `center_radius_ratio` (0.5 → 0.4, 0.5, 0.6); `strategy_direct_max_errors` (3 → 2, 3, 4); `strategy_serial_min_adjacent_fraction` (⅔ → 0.5, ⅔, 0.8); `strategy_serial_max_center_crossings` (1 → 0, 1, 2) — 81 candidates | share of strategies that differ from the lab's |
+   | `entry` | `entry_min_cover` (0.3 → 0.25, 0.3, 0.4); `entry_max_visible_fraction` (0.5 → 0.35, 0.5, 0.65); `entry_hold_s` (0.3 → 0.2, 0.3, 0.5); `entry_absent_s` (3.0 → 2, 3, 5) — 81 candidates | entry-latency MAD and the number of pairs the two sides disagree on being censored |
+   | `strategy` | `center_radius_ratio` (0.5 → 0.4, 0.5, 0.6); `strategy_direct_max_errors` (2 → 2, 3, 4); `strategy_serial_min_adjacent_fraction` (⅔ → 0.5, ⅔, 0.8); `strategy_serial_max_center_crossings` (1 → 0, 1, 2) — 81 candidates | share of strategies that differ from the lab's |
 
    The "current default" is the project's **effective** `BarnesParams` (its own block over the
    defaults), so a project without overrides starts from the defaults above. A group whose lab data is
@@ -650,14 +650,15 @@ These are not statistics the tool can settle; the `pairs_*` tabs tell you which 
   fitted on.
 * No real lab data is in the repository: every number in the tests is synthetic.
 
-## 7. The baseline on the lab's 45 videos (TASK-089 S7)
+## 7. The baseline on the lab's 45 videos (TASK-089 S7, S8b)
 
-**Status: not produced.** The app has **no outputs** for these videos yet — no
-`3_CoordMovimento_*`, `3c_Objetos_*`, unified report or project exist for them on the machine that
-holds the lab data — and the tool only reads the app's results, so there is nothing to compare with
-the lab's sheet. Producing them means running detection with the rat weight over all 45 videos,
-which takes hours and was **not started**: the lab's videos are processed by the user themself, with the recipe of §7.2 (time estimate in §7.3). No lab value is
-quoted anywhere in this repository; the numbers below describe the *corpus*, not any animal.
+**Status: produced 2026-12-18** (TASK-089 S8b). The user processed the 45 videos in a pre-recorded
+project with trials (`Grupo_GC/Dia_01/Sujeito_Sxx/Tentativa_N`), the rat weight, the Barnes
+assistant's 18-hole layout and the shipped defaults (`visit_rule: bbox_cover`), and generated the
+unified report. The sheet was read with `import-wide` (45 rows, 15 animals, every video found, no
+unreadable cell; *Toca + Fora* = entry latency in 44 of 44 trials). The results are in §7.6. No
+lab value is quoted anywhere in this repository; the numbers describe the *corpus* and the
+*agreement*, never an animal.
 
 ### 7.1 The corpus (aggregate facts)
 
@@ -877,3 +878,141 @@ only if the user chooses it.
    The default switches to `head_point` (a small PR: `BarnesParams.visit_rule`, CONTRACTS §3.2) only
    if the cross-validation improves AND the validation animals do not contradict it. Otherwise
    `bbox_cover` stays, and that is a result too. Only aggregate figures leave the lab (§7.2 step 7).
+
+### 7.6 Results (TASK-089 S8b, 2026-12-18)
+
+Split on record (§7.1): `--split-by subject --test-subjects 1 --validation-subjects 1 --seed 1`,
+13 / 1 / 1 animals = 39 / 3 / 3 videos, written once to `split.json` and reused by every run below.
+Ceiling 180 s on both sides (`--censor-at 180`, the sheet's). Aggregates only.
+
+#### Baseline: the shipped defaults against the sheet
+
+`validate` on the user's unified report, the validation animal left out (42 videos):
+
+| Metric | Agreement with the lab |
+|---|---|
+| Encounter latency (36 trials observed on both sides) | bias −1.8 s, mean \|diff\| 2.8 s, median \|diff\| 0.9 s, ICC(2,1) 0.99; censoring agrees in 42 of 42 (κ 1.00) |
+| First-hole score (every trial) | 90.5 % exact, 100 % within ±1 |
+| Search strategy | 85.7 % agreement, κ 0.76 (direct 11/12, serial 20/22, random 5/8) |
+| Entry latency | **the app missed the entry in 21 of the 29 trials the lab saw it in**; where both saw it (8), bias +0.8 s, mean \|diff\| 1.1 s |
+| Time in the target quadrant / outside | bias +5.3 s / −4.0 s (ICC 0.97 / 0.99) |
+| Path length | the app's is **0.48×** the lab's (median ratio; IQR 0.41–0.55; Spearman 0.90) |
+
+#### Why the entries are missed: geometry, not the end of the recording
+
+The lab cuts each video right after the entry (a median 1.8 s later), which first suggested that
+the "vanished for `entry_absent_s`" run (b) never had time to confirm. Wrong: in 20 of the 21
+missed trials the rat is **still detected on the last frame**: it never vanishes, so (b) cannot
+fire however short the absence threshold. The entry has to come from run (a), "mostly over the hole
+and small", and that run fails on two counts:
+
+* in 10 of the 21, at most 27–46 % of the rat's box is ever over the `toca` ROI (≈ 27 × 27 px,
+  smaller than a rat going in), below `entry_min_cover` = 0.5;
+* in the others the "over and small" phase lasts 0.1–0.4 s, below `entry_hold_s` = 0.5 s,
+  interrupted by a missed detection or a stray box.
+
+Both are thresholds of the `entry` group, which the calibration below searched with a grid
+extended downwards.
+
+#### Calibration: the entry thresholds change, the visit rule does not
+
+`calibrate --split-file split.json --censor-at 180 --cv loso`, the visits and strategy groups pinned
+at the defaults (nothing in the baseline asked for them), the `head_point` group at its default grid
+(20 candidates) and the `entry` group over cover 0.25–0.65 × visible fraction 0.25–0.5 × hold
+0.2–1.0 s × absence 2–5 s (180 candidates). The chosen visible fraction sat on the edge of that
+grid, so a second search (with leave-one-out) went past it, to 0.95, and over cover 0.2–0.4: same
+choice, and above 0.5 the visible fraction only ties (relative loss 0.591 against 0.592). Once
+the box is ≥ 25–30 % over a hole that small, the rat is small anyway.
+
+| | Calibration animals (39) | Test animal (3) | LOSO, pooled (39 held-out rows) | Validation animal (3), revealed once |
+|---|---|---|---|---|
+| Entry: `entry_min_cover` 0.3, `entry_max_visible_fraction` 0.5, `entry_hold_s` 0.3 s (`entry_absent_s` stays 3.0) | relative loss 0.591 | 0.429, improves | 0.610 (0.653 over the extended grid), improves; censoring mismatches 19 → 4 | 0.781, improves; mismatches 1 → 0 |
+| `head_point` (any of 18) | 1.93–6.43, never chosen | — | never chosen in 13 folds | — |
+| `bbox_cover` + slowdown filter 5 cm/s | 0.963 | 1.000, no change | 0.963 | not shipped (below) |
+
+Stability: 12 of 13 folds chose exactly the entry values above; over the extended grid the folds
+split between them (5) and the tied ridge 0.25 / 0.65 / 0.5 s (8).
+
+On the 42 non-validation videos (recompute, preset v2 at 180 s), the new entry thresholds:
+
+| Entry latency | Defaults 0.5 / 0.35 / 0.5 s | Calibrated 0.3 / 0.5 / 0.3 s |
+|---|---|---|
+| Observed on both sides | 8 | 25 |
+| Missed by the app (lab saw it) | 21 | 4 |
+| Seen by the app, censored by the lab | 1 | 1 (the same trial, at 157 s) |
+| Both censored | 12 | 12 (no new false entry) |
+| Censoring agreement, κ | 0.476, 0.14 | 0.881, 0.74 |
+| Bias, mean \|diff\| (both observed) | +0.84 s, 1.15 s | +0.03 s, 1.08 s (one trial off by 9.4 s, the rest within 3 s) |
+
+Encounter, first-hole score, strategy, outside-quadrant time and path length are unchanged; the
+target-quadrant bias moves from +4.5 to +3.3 s (the trial span now ends at the entry it missed).
+
+**Shipped:** the three entry values became the defaults of `BarnesParams`, `barnes_maze_preset_v2`
+and the `BurrowEntry` node (one rule; the editor's new burrow line uses the node's). A **stored**
+window keeps the thresholds it was saved with, so an existing project's results do not move until
+its window is rebuilt: in the analysis-window editor, **Barnes maze preset** rebuilds it from the
+project's parameters, then regenerate the reports.
+
+**Not shipped:** the 5 cm/s slowdown filter (`visit_max_speed_cm_s`). It was chosen in 13 of 13
+folds, but its gain is mixed: on the 42 videos the encounter's mean \|diff\| drops from 6.6 to
+5.6 s while its bias grows from +3.4 to +4.5 s, the score and the strategy do not move, and the
+held-out test animal saw no change. Making it a default would change what a visit is for every
+Barnes project and need a new metrics version. A project can still set it in
+`protocol_params.barnes`.
+
+#### `head_point` is rejected: the rat pokes sideways
+
+The calibration searched the 20 candidates of the `head_point` group on the 39 calibration videos
+(both visit rules, with and without the 5 cm/s slowdown filter; for `head_point` the heading
+displacement 0.15/0.25/0.4 and the poke area 0.5/0.6/0.7). **All 18 `head_point` candidates lost to
+`bbox_cover`**: relative loss 1.93 to 6.43 against 1.00 for the shipped rule. The best candidate was
+`bbox_cover` with the slowdown filter, 3.7 % better, inside the noise of 39 trials.
+
+At its defaults on the 42 non-validation videos, `head_point` **misses real pokes**:
+
+| | `bbox_cover` | `head_point` |
+|---|---|---|
+| Encounter observed on both sides | 36 | 31 (5 more trials censored by the app only) |
+| Encounter censoring agreement (κ) | 1.00 | 0.64 |
+| First-hole score, exact / within ±1 | 92.9 % / 100 % | 82.5 % / 95.0 % |
+| Trials with no visit at all | 0 | 2 |
+
+The reason is structural, not a threshold: `head_point` takes the head to be the box's leading edge
+in the direction of motion, and a rat does not walk into a hole. It walks along the rim and turns
+its head into it. At the start of the 512 visits `bbox_cover` detected with a measurable heading
+(≥ 3 px in the preceding 0.5 s), the motion pointed within 45° of the centre→hole direction in only
+39 %; it was tangential (45–135°) in 48 % and inward in 14 %. The leading edge then lands beside the
+hole, not on it. **`bbox_cover` stays the default** (the rule of §7.4: no improvement to confirm on held-out animals). A head
+estimate that survives a sideways poke needs a pose keypoint or a segmentation mask (#651 options 1–2),
+not a motion heading.
+
+#### Why the path length is half the lab's: the trackers, not the scale
+
+The scale is not it: the arena is 479 px wide in all 45 videos (2.6 px/cm for the 184 cm table),
+and a scale error could not halve a distance. Nor is the smoothing: the RAW centre of the box,
+frame by frame (≈ 9.9 fps), gives 0.45× the lab's distance over the same interval. The lab's
+tracker (a threshold-based blob, "threshold between 2 and 4", the tail flickering in and out of
+the blob) measures about twice the path of the detector's box centre. The ranking of the trials
+agrees (Spearman 0.90); the absolute level does not, and no threshold of the app changes it.
+Compare distances between groups within one tool, never across tools.
+
+#### Parity: the individual report and the unified report differ
+
+`recompute --window project` (the individual report's pipeline) against the unified report, all 45
+videos: window START and entry identical in 45 of 45; encounter identical in 15, within one frame
+(≈ 0.1 s) in 27, and **far apart in 3** (one trial by 161 s); first-hole score different in 3.
+The cause: the per-video summary that feeds the unified report warps the arena to the tank
+rectangle with a four-corner homography (`ReportGenerationCoordinator._prepare_summary_geometry`)
+even without a perspective calibration, and a round table cut by the top and bottom of the frame
+(479 × 422 px) has no four corners: `Calibration` takes them from `cv2.minAreaRect`, which came
+out rotated by −7°, and the rat's box, re-boxed after the rotation, grew. Against the sheet the two
+pipelines tie (encounter median \|diff\| 0.94 s unified vs 0.88 s individual; score exact 90.5 % vs
+92.9 %), so the calibration — which runs the individual report's pipeline — stands. The defect
+itself is fixed in PR #755 (`fix(reports): compute a round arena's summary in the individual
+report's space`): a non-quadrilateral arena's summary is computed as the individual report is, a
+quadrilateral arena keeps the homography byte for byte, and a summary written before the fix is
+regenerated by the unified report. On this project that makes every Barnes column of the unified
+report equal to `recompute --window project` in 45 of 45 videos.
+
+Measured cost on the real data: one analysis ≈ 0.25 s per video (the pinned 42-video baseline ran
+in 13 s including the load).

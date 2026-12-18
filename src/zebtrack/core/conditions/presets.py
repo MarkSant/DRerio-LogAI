@@ -157,9 +157,9 @@ def barnes_maze_preset_v2(
     k_frames: int = 5,
     max_s: float = 240.0,
     burrow_roi: str = BARNES_BURROW_ROI,
-    entry_min_cover: float = 0.5,
-    entry_max_visible_fraction: float = 0.35,
-    entry_hold_s: float = 0.5,
+    entry_min_cover: float = 0.3,
+    entry_max_visible_fraction: float = 0.5,
+    entry_hold_s: float = 0.3,
     entry_absent_s: float = 3.0,
     entry_min_reference_frames: int = 10,
 ) -> WindowSpec:
@@ -185,9 +185,10 @@ def barnes_maze_preset_v2(
       over the hole.
 
     Both are back-dated to the first frame of their run. A rat that never enters
-    is censored at the ceiling. The keyword names mirror ``BarnesParams``
-    (``analysis/protocols/barnes/contract.py``), which imports this module, so it
-    cannot be passed here directly.
+    is censored at the ceiling. The defaults are ``BurrowEntry``'s, calibrated
+    against the lab's manual scoring (TASK-089 S8b). The keyword names mirror
+    ``BarnesParams`` (``analysis/protocols/barnes/contract.py``), which imports
+    this module, so it cannot be passed here directly.
 
     Raises:
         ValueError: ``max_s`` is not positive, or ``burrow_roi`` is blank.
