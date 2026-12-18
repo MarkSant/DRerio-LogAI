@@ -140,6 +140,14 @@ def _lead_with_identity(columns: list[str]) -> list[str]:
     return lead + [c for c in columns if c not in lead]
 
 
+def _aquarium_sort_key(aq_id: object) -> tuple[int, int, str]:
+    """Order of a ``multi_aquarium_outputs`` key: numeric ids by value, anything else after."""
+    try:
+        return (0, int(str(aq_id)), "")
+    except ValueError:
+        return (1, 0, str(aq_id))
+
+
 # The key of a multi-aquarium summary's own trial cell, read only by the selection.
 _CELL_KEY = "_trial_cell"
 
@@ -433,7 +441,12 @@ class UnifiedReportMixin:
         if multi_outputs:
             exp_id = entry.get("experiment_id") or os.path.splitext(os.path.basename(path))[0]
             fresh_meta = self.project_manager.get_metadata_for_experiment(exp_id, video_path=path)
-            for aq_id, out_info in multi_outputs.items():
+            # By aquarium number, never by insertion: aquariums processed in
+            # parallel register in the order they FINISH, which made the unified
+            # table's rows change order from one run to the next.
+            for aq_id, out_info in sorted(
+                multi_outputs.items(), key=lambda item: _aquarium_sort_key(item[0])
+            ):
                 aquarium_label = f"{os.path.splitext(os.path.basename(path))[0]}_aq{int(aq_id) + 1}"
                 # The video's metadata is the FIRST aquarium's design (the zone
                 # assignment copies it there), so only aquarium 1 may fall back

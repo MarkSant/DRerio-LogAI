@@ -17,6 +17,7 @@ from unittest.mock import MagicMock, Mock, patch
 import pandas as pd
 import pytest
 
+from zebtrack.coordinators._unified_report_mixin import _aquarium_sort_key
 from zebtrack.coordinators.report_generation_coordinator import ReportGenerationCoordinator
 from zebtrack.ui.event_bus_v2 import UIEvents
 
@@ -2240,6 +2241,35 @@ def test_each_aquarium_is_its_own_cell(coordinator, tmp_path) -> None:
     s2 = _two_aquarium_session(tmp_path, "S2-1", (("A", 1), ("A", 3)), 1_800_000_000)
     marks = _run_sessions(coordinator, tmp_path, [s1, s2])
     assert marks == {111.0: "S2-1.mp4", 112.0: "", 211.0: "", 212.0: ""}
+
+
+def test_aquarium_rows_follow_the_aquarium_number_not_the_finish_order(
+    coordinator, tmp_path
+) -> None:
+    """Aquariums processed in parallel register in the order they FINISH; the
+    unified table must not inherit it (Linux CI swapped the two rows of the
+    multi-aquarium characterisation golden from one run to the next)."""
+    video, entry = _two_aquarium_session(tmp_path, "S1-1", (("A", 1), ("B", 2)), 1_700_000_000)
+    outputs = entry["multi_aquarium_outputs"]
+    entry["multi_aquarium_outputs"] = {"1": outputs["1"], "0": outputs["0"]}
+    pm = coordinator.project_manager
+    pm.project_data = {}
+    pm.find_video_entry = Mock(return_value=entry)
+    pm.get_metadata_for_experiment = Mock(return_value=dict(entry["metadata"]))
+    pm.get_multi_aquarium_zone_data = Mock(return_value=None)
+    pm.get_zone_data = Mock(return_value=None)
+    with patch.object(pm, "project_path", tmp_path):
+        coordinator.generate_unified_report([video])
+    final = pd.read_parquet(next((tmp_path / "unified_reports").rglob("*_summary_*.parquet")))
+    assert final["aquarium_id"].tolist() == [1, 2]
+    assert final["total_distance_cm"].tolist() == [111.0, 112.0]
+
+
+def test_aquarium_ids_sort_by_number_with_odd_keys_last() -> None:
+    """Aquarium 10 after aquarium 2 (never text order); a key that is not a number
+    still sorts, after the numbered ones, instead of raising."""
+    keys = ["10", "x", 2, "0"]
+    assert sorted(keys, key=_aquarium_sort_key) == ["0", 2, "10", "x"]
 
 
 def test_a_retake_of_aquarium_two_alone_replaces_only_aquarium_two(coordinator, tmp_path) -> None:

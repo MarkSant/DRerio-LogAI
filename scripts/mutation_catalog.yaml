@@ -4351,6 +4351,20 @@ _load_registry()"
         find: '                    roi_colors_map.setdefault(roi_name, color)'
         replace: '                    roi_colors_map[roi_name] = color'
 
+  unified_report_aquarium_order:
+    source: src/zebtrack/coordinators/_unified_report_mixin.py
+    tests:
+      - tests/coordinators/test_unified_report.py
+    mutations:
+      - id: aquarium-rows-in-finish-order
+        description: "unified table rows follow the order aquariums finished processing (CI swapped them run to run)"
+        find: '                multi_outputs.items(), key=lambda item: _aquarium_sort_key(item[0])'
+        replace: '                multi_outputs.items(), key=lambda item: 0'
+      - id: aquarium-ids-sorted-as-text
+        description: "aquarium ids sort as text, so aquarium 10 comes before aquarium 2"
+        find: '        return (0, int(str(aq_id)), "")'
+        replace: '        return (0, 0, str(aq_id))'
+
   unified_report_roi_names:
     source: src/zebtrack/coordinators/report_generation_coordinator.py
     tests:
