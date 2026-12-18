@@ -195,6 +195,16 @@ zebrafish-em-aquário. Plano e contratos em `docs/tasks/v8.1/barnes/`; decisão 
   agendada rodou de 05/12 a 18/12 e nenhuma issue foi aberta; o único rastro era uma execução sem
   jobs ("workflow file issue") a cada push. O PyYAML fica com o último valor e não acusava nada.
   Um teste novo carrega todos os workflows com um leitor que recusa chave repetida.
+- **Barnes: o relatório unificado e o individual dão a mesma resposta para a mesma tentativa.**
+  O sumário que alimenta o unificado e o parcial retificava a arena com a homografia de quatro
+  cantos sempre que havia tamanho de tanque. Os cantos vêm do `cv2.minAreaRect`, e uma mesa
+  redonda cortada pelo topo e pela base do quadro não tem cantos: o retângulo saía girado (−7°
+  nos vídeos do laboratório), a caixa do rato crescia ao ser re-encaixotada e cobria buracos que
+  o relatório individual via o rato só passar. Em 45 vídeos, o primeiro buraco divergia em 3 e um
+  encontro ficava 161 s distante. Agora só uma arena quadrilátera mantém a homografia, byte a
+  byte. Qualquer outra (mesa redonda, disco cortado, octógono) é calculada no espaço do relatório
+  individual (`analysis/summary_space.py`). O unificado refaz sozinho os sumários gravados antes
+  da regra: nos 45 vídeos, todas as métricas Barnes passam a coincidir com o individual.
 - **Projeto sem tamanho de tanque volta a ter sumários e relatório unificado.** O sumário
   montava `Calibration(poly, 0, 0)` e dividia por zero; cada vídeo só deixava um aviso no log e
   a pasta do unificado saía vazia. Agora o sumário usa a mesma ordem do relatório individual

@@ -389,6 +389,7 @@ class UnifiedReportMixin:
     # Host-provided method (implemented by ReportGenerationCoordinator)
     generate_parquet_summaries: Any  # (entries: list[dict]) -> None
     _tank_size_cm: Any  # (calib: dict | None, metadata: dict | None) -> tuple | None
+    _summary_space_outdated: Any  # (entry: dict, path: Path | str) -> bool
 
     def _video_zone_sets(self, path: Path | str) -> list[Any]:
         """Every zone set of a video: one per aquarium, or the single one.
@@ -766,6 +767,11 @@ class UnifiedReportMixin:
         the user to set the tank size and generate the report again, and reusing
         the summary on disk would bring the warning back.
 
+        So is a summary computed in another space than ``summary_space`` picks now
+        (``_summary_space_outdated``): one written with the four-corner homography
+        for a round arena, before that rule existed, disagrees with the individual
+        report on the same trial (VALIDATION.md §7.6).
+
         Returns:
             Lista de ``experiment_id`` que permanecem sem dados (sem sumário e
             sem trajetória) após a tentativa de regeneração.
@@ -773,6 +779,7 @@ class UnifiedReportMixin:
         to_regen: list[dict] = []
         regen_paths: list[str] = []
         stale_pixel: list[dict] = []
+        stale_space: list[dict] = []
         for path in video_paths:
             entry = self.project_manager.find_video_entry(path=path)
             if not entry:
@@ -780,17 +787,20 @@ class UnifiedReportMixin:
             if self._entry_summary_resolved(entry, path):
                 if self._pixel_summary_now_calibrated(entry):
                     stale_pixel.append(entry)
+                elif self._summary_space_outdated(entry, path):
+                    stale_space.append(entry)
                 continue
             to_regen.append(entry)
             regen_paths.append(path)
 
-        if to_regen or stale_pixel:
+        if to_regen or stale_pixel or stale_space:
             log.info(
                 "workflow.unified_report.summary_regenerating",
                 count=len(to_regen),
                 pixel_summaries_now_calibrated=len(stale_pixel),
+                summaries_in_another_space=len(stale_space),
             )
-            self.generate_parquet_summaries(to_regen + stale_pixel)
+            self.generate_parquet_summaries(to_regen + stale_pixel + stale_space)
 
         missing: list[str] = []
         for path, entry in zip(regen_paths, to_regen, strict=True):

@@ -1591,6 +1591,352 @@ def test_a_pixel_unit_summary_is_marked_on_its_entry_and_a_calibrated_one_clears
     assert entry == {}
 
 
+# --- summary space: a non-quadrilateral arena mirrors the individual report (§7.6) --
+
+#: A round table cut by the top and bottom of the frame (64 points), at an offset.
+_ROUND_ARENA = [
+    (
+        round(320 + 240 * np.cos(2 * np.pi * i / 64)),
+        round(min(max(214 + 240 * np.sin(2 * np.pi * i / 64), 0), 427)),
+    )
+    for i in range(64)
+]
+_HOLE = [(540, 200), (560, 200), (560, 220), (540, 220)]
+
+
+def _round_trajectory() -> pd.DataFrame:
+    """Boxes partly outside the arena's bounding box, so the clip shows."""
+    return pd.DataFrame(
+        {
+            "timestamp": [0.0, 0.1, 0.2],
+            "frame": [0, 1, 2],
+            "track_id": 1,
+            "x1": [70.0, 300.0, 545.0],
+            "y1": [-5.0, 200.0, 205.0],
+            "x2": [110.0, 340.0, 575.0],
+            "y2": [20.0, 230.0, 440.0],
+            "x_center_px": [90.0, 320.0, 560.0],
+            "y_center_px": [7.5, 215.0, 322.5],
+        }
+    )
+
+
+def test_the_local_space_is_the_individual_reports_space(coordinator):
+    """Every number is the one ``_generate_standard_report`` computes from the same
+    arena: offset, shifted ROIs, the clipped trajectory and px/cm."""
+    calib = {"aquarium_width_cm": 184.0, "aquarium_height_cm": 184.0}
+    df = _round_trajectory()
+
+    local = coordinator._prepare_summary_local_space(
+        df, _ROUND_ARENA, [_HOLE, _HOLE], ["toca"], [(1, 2, 3), (4, 5, 6)], calib
+    )
+
+    off_x, off_y, loc_w, loc_h = coordinator._compute_local_space_geometry(_ROUND_ARENA, 1, 1)
+    assert (off_x, off_y, loc_w, loc_h) == (80, 0, 480, 427)
+    assert local.offset == (80.0, 0.0)
+    assert local.arena == [(x - 80.0, float(y)) for x, y in _ROUND_ARENA]
+    assert local.video_height_px == 427
+    assert (local.pixelcm_x, local.pixelcm_y) == pytest.approx((480 / 184.0, 427 / 184.0))
+    assert local.tank == (184.0, 184.0)
+    pd.testing.assert_frame_equal(
+        local.trajectory,
+        coordinator._normalize_df_to_local_space(df, off_x, off_y, loc_w, loc_h),
+    )
+    # The clip to the arena's box: x shifted by 80, y never above the box.
+    assert local.trajectory["x1"].tolist() == [0.0, 220.0, 465.0]
+    assert local.trajectory["y2"].tolist() == [20.0, 230.0, 427.0]
+    # The summary's own name fallback, the one the unified report's columns use.
+    assert [r.name for r in local.rois] == ["toca", "ROI 2"]
+    assert local.rois[0].geometry.bounds == (460.0, 200.0, 480.0, 220.0)
+    assert local.colors == {"toca": (1, 2, 3), "ROI 2": (4, 5, 6)}
+    # The raw trajectory is left alone.
+    assert df["x1"].tolist() == [70.0, 300.0, 545.0]
+
+
+def test_the_local_space_takes_the_videos_tank_first(coordinator):
+    local = coordinator._prepare_summary_local_space(
+        _round_trajectory(),
+        _ROUND_ARENA,
+        [],
+        [],
+        [],
+        {"aquarium_width_cm": 184.0, "aquarium_height_cm": 184.0},
+        metadata={"aquarium_width_cm": 120.0, "aquarium_height_cm": 100.0},
+    )
+
+    assert (local.pixelcm_x, local.pixelcm_y) == pytest.approx((480 / 120.0, 427 / 100.0))
+    assert local.tank == (120.0, 100.0)
+
+
+def test_the_local_space_without_a_tank_stays_in_pixels(coordinator):
+    local = coordinator._prepare_summary_local_space(
+        _round_trajectory(), _ROUND_ARENA, [_HOLE], ["toca"], [], {}
+    )
+
+    assert (local.pixelcm_x, local.pixelcm_y) == (1.0, 1.0)
+    assert local.tank is None
+    assert local.colors == {}
+
+
+def test_the_local_space_honours_the_pixel_per_cm_override(coordinator):
+    """The standard individual report reads ``pixel_per_cm_*`` first; so does its mirror."""
+    local = coordinator._prepare_summary_local_space(
+        _round_trajectory(),
+        _ROUND_ARENA,
+        [],
+        [],
+        [],
+        {"aquarium_width_cm": 184.0, "aquarium_height_cm": 184.0},
+        pixelcm_override=(3.5, 4.5),
+    )
+
+    assert (local.pixelcm_x, local.pixelcm_y) == (3.5, 4.5)
+
+
+def _summary_stage(coordinator, tmp_path, polygon, calib, video=None):
+    """A standard summary whose analysis is faked: only its geometry is observed.
+
+    The window's kwargs come back with ``mask_offset``: the offset the ``3b`` masks
+    were moved by (``_masks_in_report_space``).
+    """
+    traj_p = tmp_path / "3_CoordMovimento_exp1.parquet"
+    traj_p.write_text("data")
+    pm = coordinator.project_manager
+    pm.project_data = {"calibration": calib}
+    pm.resolve_results_directory.return_value = str(tmp_path)
+    pm.get_metadata_for_experiment.return_value = {"experiment_id": "exp1"}
+    coordinator._read_trajectory = MagicMock(return_value=_round_trajectory())
+    coordinator._resolve_report_time_base = MagicMock(
+        side_effect=lambda df, *_a, **_k: (df, MagicMock(source="pts", fps_video=10.0))
+    )
+    coordinator._resolve_summary_zone_data = MagicMock(
+        return_value=SimpleNamespace(
+            polygon=polygon, roi_polygons=[_HOLE], roi_names=["toca"], roi_colors=[]
+        )
+    )
+    if video is None:
+        video = {"parquet_files": {"trajectory": str(traj_p)}}
+    with (
+        patch("zebtrack.analysis.reporters.ReporterContext") as context,
+        patch("zebtrack.analysis.reporters.ParquetSummaryReporter"),
+        patch(_RESOLVE, return_value=None) as window,
+        patch.object(coordinator, "_masks_in_report_space", return_value=None) as masks,
+    ):
+        status, *_ = coordinator._process_standard_summary_video(
+            video, "exp1", "v.mp4", coordinator.settings, []
+        )
+    assert status == "completed"
+    return (
+        video,
+        context.call_args.kwargs,
+        {**window.call_args.kwargs, "mask_offset": masks.call_args.args[1]},
+    )
+
+
+def test_a_round_arena_summary_is_computed_in_the_local_space(coordinator, tmp_path):
+    calib = {"aquarium_width_cm": 184.0, "aquarium_height_cm": 184.0}
+    video, ctx, window = _summary_stage(coordinator, tmp_path, _ROUND_ARENA, calib)
+
+    assert ctx["calibration"] is None  # no homography: nothing warps the trajectory
+    assert ctx["trajectory_df"]["x1"].tolist() == [0.0, 220.0, 465.0]
+    assert ctx["arena_polygon_px"][0] == (480.0, 214.0)
+    assert ctx["video_height_px"] == 427
+    assert (ctx["pixelcm_x"], ctx["pixelcm_y"]) == pytest.approx((480 / 184.0, 427 / 184.0))
+    assert ctx["rois"][0].geometry.bounds == (460.0, 200.0, 480.0, 220.0)
+    # The window sees the same pair, and moves the 3b masks by the same offset.
+    assert window["trajectory_df"] is ctx["trajectory_df"]
+    assert window["rois"] is ctx["rois"]
+    assert window["mask_offset"] == (80.0, 0.0)
+    assert video["summary_space"] == "arena_local"
+    assert "summary_distance_units" not in video
+
+
+def test_a_round_arena_summary_without_a_tank_is_marked_in_pixels(coordinator, tmp_path):
+    video, ctx, _window = _summary_stage(coordinator, tmp_path, _ROUND_ARENA, {})
+
+    assert (ctx["pixelcm_x"], ctx["pixelcm_y"]) == (1.0, 1.0)
+    assert video["summary_distance_units"] == "px"
+    assert video["summary_space"] == "arena_local"
+
+
+def test_a_rectangular_arena_summary_keeps_the_homography(coordinator, tmp_path):
+    """Byte for byte as before: warped arena and ROIs, raw window inputs, no mark."""
+    calib = {"aquarium_width_cm": 20.0, "aquarium_height_cm": 15.0}
+    video, ctx, window = _summary_stage(coordinator, tmp_path, _ARENA, calib)
+
+    assert ctx["calibration"] is not None and ctx["calibration"].homography_matrix is not None
+    assert ctx["video_height_px"] == 450
+    assert ctx["trajectory_df"]["x1"].tolist() == [70.0, 300.0, 545.0]  # warped later
+    assert window["rois"][0].geometry.bounds == (540.0, 200.0, 560.0, 220.0)  # raw
+    assert window["mask_offset"] == (0.0, 0.0)
+    assert "summary_space" not in video
+
+
+def test_a_marked_entry_loses_the_mark_when_its_arena_becomes_a_rectangle(coordinator, tmp_path):
+    """The arena was redrawn as a rectangle: the regenerated summary is a homography
+    one again, and its entry must stop claiming otherwise."""
+    calib = {"aquarium_width_cm": 20.0, "aquarium_height_cm": 15.0}
+    traj_p = tmp_path / "3_CoordMovimento_exp1.parquet"
+    marked: dict[str, Any] = {
+        "parquet_files": {"trajectory": str(traj_p)},
+        "summary_space": "arena_local",
+    }
+
+    video, ctx, _window = _summary_stage(coordinator, tmp_path, _ARENA, calib, video=marked)
+
+    assert video is marked
+    assert ctx["calibration"] is not None
+    assert "summary_space" not in marked
+
+
+def _aquarium_stage(coordinator, tmp_path, polygon, calib):
+    traj_p = tmp_path / "traj.parquet"
+    traj_p.write_text("data")
+    coordinator.project_manager.project_data = {"calibration": calib}
+    coordinator._read_trajectory = MagicMock(return_value=_round_trajectory())
+    coordinator._resolve_report_time_base = MagicMock(
+        side_effect=lambda df, *_a, **_k: (df, MagicMock(source="pts", fps_video=10.0))
+    )
+    aquarium = SimpleNamespace(
+        id=0, polygon=polygon, roi_polygons=[_HOLE], roi_names=["toca"], roi_colors=[]
+    )
+    out_info = {"results_dir": str(tmp_path), "parquet_files": {"trajectory": str(traj_p)}}
+    entry: dict[str, Any] = {"multi_aquarium_outputs": {"0": {"parquet_files": {}}}}
+    with (
+        patch("zebtrack.analysis.reporters.ReporterContext") as context,
+        patch("zebtrack.analysis.reporters.ParquetSummaryReporter"),
+        patch(_RESOLVE, return_value=None) as window,
+        patch.object(coordinator, "_masks_in_report_space", return_value=None) as masks,
+    ):
+        coordinator._process_one_aquarium_summary(
+            entry,
+            "exp1",
+            "v.mp4",
+            0,
+            out_info,
+            SimpleNamespace(aquariums=[aquarium]),
+            coordinator.settings,
+            [],
+        )
+    return (
+        entry["multi_aquarium_outputs"]["0"],
+        context.call_args.kwargs,
+        {**window.call_args.kwargs, "mask_offset": masks.call_args.args[1]},
+    )
+
+
+def test_a_round_aquarium_summary_is_computed_in_the_local_space(coordinator, tmp_path):
+    calib = {"aquarium_width_cm": 184.0, "aquarium_height_cm": 184.0}
+    out, ctx, window = _aquarium_stage(coordinator, tmp_path, _ROUND_ARENA, calib)
+
+    assert ctx["calibration"] is None
+    assert ctx["trajectory_df"]["x1"].tolist() == [0.0, 220.0, 465.0]
+    assert (ctx["pixelcm_x"], ctx["pixelcm_y"]) == pytest.approx((480 / 184.0, 427 / 184.0))
+    assert window["rois"] is ctx["rois"]
+    assert window["mask_offset"] == (80.0, 0.0)
+    assert out["summary_space"] == "arena_local"
+    assert "summary_distance_units" not in out
+
+
+def test_a_round_aquarium_ignores_the_standard_reports_px_override(coordinator, tmp_path):
+    """The multi-aquarium individual report never reads ``pixel_per_cm_*``; nor does
+    its mirror."""
+    calib = {
+        "aquarium_width_cm": 184.0,
+        "aquarium_height_cm": 184.0,
+        "pixel_per_cm_x": 9.0,
+        "pixel_per_cm_y": 9.0,
+    }
+    _out, ctx, _window = _aquarium_stage(coordinator, tmp_path, _ROUND_ARENA, calib)
+
+    assert (ctx["pixelcm_x"], ctx["pixelcm_y"]) == pytest.approx((480 / 184.0, 427 / 184.0))
+
+
+def test_a_rectangular_aquarium_summary_keeps_the_homography(coordinator, tmp_path):
+    calib = {"aquarium_width_cm": 20.0, "aquarium_height_cm": 15.0}
+    out, ctx, window = _aquarium_stage(coordinator, tmp_path, _ARENA, calib)
+
+    assert ctx["calibration"] is not None
+    assert window["rois"][0].geometry.bounds == (540.0, 200.0, 560.0, 220.0)
+    assert window["mask_offset"] == (0.0, 0.0)
+    assert "summary_space" not in out
+
+
+def test_a_round_standard_summary_honours_the_pixel_override(coordinator, tmp_path):
+    calib = {
+        "aquarium_width_cm": 184.0,
+        "aquarium_height_cm": 184.0,
+        "pixel_per_cm_x": 9.0,
+        "pixel_per_cm_y": 8.0,
+    }
+    _video, ctx, _window = _summary_stage(coordinator, tmp_path, _ROUND_ARENA, calib)
+
+    assert (ctx["pixelcm_x"], ctx["pixelcm_y"]) == (9.0, 8.0)
+
+
+class TestSummarySpaceProbe:
+    """``_summary_space_outdated``: may the unified report reuse a summary on disk?"""
+
+    def test_an_unmarked_summary_of_a_round_arena_is_outdated(self, coordinator, tmp_path):
+        coordinator.project_manager.resolve_results_directory.return_value = str(tmp_path)
+        coordinator._resolve_summary_zone_data = MagicMock(
+            return_value=SimpleNamespace(polygon=_ROUND_ARENA)
+        )
+
+        assert coordinator._summary_space_outdated({"path": "v.mp4"}, "v.mp4") is True
+        assert (
+            coordinator._summary_space_outdated(
+                {"path": "v.mp4", "summary_space": "arena_local"}, "v.mp4"
+            )
+            is False
+        )
+        assert coordinator._resolve_summary_zone_data.call_args.args[0] == "v.mp4"
+
+    def test_a_rectangular_arena_is_never_outdated(self, coordinator, tmp_path):
+        coordinator.project_manager.resolve_results_directory.return_value = str(tmp_path)
+        coordinator._resolve_summary_zone_data = MagicMock(
+            return_value=SimpleNamespace(polygon=_ARENA)
+        )
+
+        assert coordinator._summary_space_outdated({"path": "v.mp4"}, "v.mp4") is False
+
+    def test_no_zone_data_keeps_the_summary(self, coordinator, tmp_path):
+        coordinator.project_manager.resolve_results_directory.return_value = str(tmp_path)
+        coordinator._resolve_summary_zone_data = MagicMock(return_value=None)
+
+        assert coordinator._summary_space_outdated({"path": "v.mp4"}, "v.mp4") is False
+
+    def test_each_aquarium_is_asked_with_its_own_arena(self, coordinator):
+        multi = SimpleNamespace(
+            aquariums=[
+                SimpleNamespace(id=0, polygon=_ARENA),
+                SimpleNamespace(id=1, polygon=_ROUND_ARENA),
+            ]
+        )
+        coordinator.project_manager.get_multi_aquarium_zone_data.return_value = multi
+        stale: dict[str, Any] = {"multi_aquarium_outputs": {"0": {}, "1": {}}}
+        fresh = {"multi_aquarium_outputs": {"0": {}, "1": {"summary_space": "arena_local"}}}
+        unknown: dict[str, Any] = {"multi_aquarium_outputs": {"5": {}}}
+
+        assert coordinator._summary_space_outdated(stale, "v.mp4") is True
+        assert coordinator._summary_space_outdated(fresh, "v.mp4") is False
+        assert coordinator._summary_space_outdated(unknown, "v.mp4") is False
+        coordinator.project_manager.get_multi_aquarium_zone_data.assert_called_with("v.mp4")
+
+    def test_a_failing_lookup_keeps_the_summary_and_says_so(self, coordinator):
+        from structlog.testing import capture_logs
+
+        coordinator.project_manager.get_multi_aquarium_zone_data.side_effect = OSError("disk")
+
+        with capture_logs() as logs:
+            outdated = coordinator._summary_space_outdated(
+                {"multi_aquarium_outputs": {"0": {}}}, "v.mp4"
+            )
+
+        assert outdated is False
+        assert [e["event"] for e in logs] == ["report_generation.summary_space.probe_failed"]
+
+
 class TestMultiAquariumWithTrials:
     """TASK-089 I3: in a trials project, each aquarium's summary carries the video's
     trial and its report is named ``<stem>_aq<N>_..._Tentativa<t>``.
