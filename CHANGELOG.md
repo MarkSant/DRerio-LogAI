@@ -333,6 +333,13 @@ zebrafish-em-aquário. Plano e contratos em `docs/tasks/v8.1/barnes/`; decisão 
   exercitavam. A janela de prévia de dois aquários, que nunca chegava a ser construída, saiu;
   a sessão ao vivo com dois aquários continua mostrando o quadro inteiro numa janela.
 
+### Security
+
+- `filelock` 4.2.9 → 4.6.2 no `poetry.lock`. Foram publicados cerca de 30 alertas contra a
+  4.2.9, todos corrigidos a partir da 4.3.0 (por exemplo GHSA-gqj6-5294-r46r e
+  GHSA-386w-3w6q-9c53), e o pip-audit do CI falhava por causa deles. O pacote só entra como
+  dependência de terceiros (torch, cachecontrol, virtualenv): o código do app não o importa.
+
 ## [8.0.0] - 2026-11-14
 
 A 8.0.0 tira duas suposições herdadas do zebrafish: que todo peso tem exatamente
