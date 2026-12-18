@@ -4498,7 +4498,12 @@ def test_the_verdicts_show_the_n_of_every_metric(tmp_path):
         encoding="utf-8"
     )
     assert "| n (defaults) |" in text and "| n (calibrated) |" in text
-    assert json.dumps(verdict["default_n"]) in text
+    # Each n sits right after its own side's metrics, in both columns.
+    row = (
+        f"| visits | {json.dumps(verdict['default_metrics'])} | {json.dumps(verdict['default_n'])} "
+        f"| {json.dumps(verdict['calibrated_metrics'])} | {json.dumps(verdict['calibrated_n'])} |"
+    )
+    assert row in text
 
 
 def test_group_counts_read_the_n_of_each_loss_metric():

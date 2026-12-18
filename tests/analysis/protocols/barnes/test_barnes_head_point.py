@@ -306,6 +306,24 @@ def test_a_tracking_gap_longer_than_the_window_drops_the_held_heading():
     assert np.isnan(ux[11:]).all()  # 2 s unseen: it may have turned
 
 
+def test_a_short_tracking_gap_keeps_the_heading():
+    # 2 processed frames lost (0.3 s between the samples), below the 0.5 s window: the rat
+    # cannot have turned unseen, so the heading carries over the gap.
+    before = trajectory(walk(TABLE.center, (400.0, 214.0), 1.0, RIGHT_EXTENTS))
+    after = trajectory(stay((400.0, 214.0), 0.3, RIGHT_EXTENTS), first_frame=13)
+    samples = subject_samples(
+        pd.concat([before, after], ignore_index=True),
+        pixelcm_x=1.0,
+        pixelcm_y=1.0,
+        gap_threshold_s=math.inf,
+    )
+
+    ux, _uy = headings(samples, 0.5, 0.25)
+
+    assert samples.missing_before.tolist()[11] == 2
+    assert ux[11:] == pytest.approx([1.0] * (len(samples) - 11))
+
+
 def test_sparse_samples_take_the_previous_consecutive_frame():
     # One detection per second (analysis interval of 10 frames): no sample falls
     # within a 0.5 s window, so each heading comes from the previous processed frame.
