@@ -1098,3 +1098,684 @@ def test_delete_file_if_exists_reports_false_when_the_os_refuses(tmp_path):
 
     assert manager.delete_file_if_exists(target) is False
     assert target.is_dir()
+
+
+class TestSharedAquariumFolderRemoval:
+    """TASK-089 S1b: two videos can share an aquarium's ``Grupo/Dia/Sujeito`` folder.
+
+    The folder follows the aquarium's DESIGN, not the video (INVENTORY B7), so
+    removing a video or an aquarium's data may only delete what is the video's own.
+    """
+
+    LEGACY_REPORT = "4_Relatorio_Grupo_X_S1_Dia1.docx"
+
+    @staticmethod
+    def _results(folder: Path, stem: str, aquarium: int = 1) -> list[Path]:
+        names = [
+            f"1_ProcessingArea_{stem}_aq{aquarium}.parquet",
+            f"3_CoordMovimento_{stem}_aq{aquarium}.parquet",
+            f"3b_Mascaras_{stem}_aq{aquarium}.parquet",
+            f"3c_Objetos_{stem}_aq{aquarium}.parquet",
+            f"7_AnalysisWindow_{stem}_aq{aquarium}.json",
+            f"4_Relatorio_{stem}_aq{aquarium}.docx",
+        ]
+        paths = [folder / name for name in names]
+        for path in paths:
+            path.write_bytes(stem.encode())
+        return paths
+
+    @staticmethod
+    def _entry(video: Path, folder: Path, aquarium_id: int = 0) -> dict[str, Any]:
+        return {
+            "path": str(video),
+            "multi_aquarium_outputs": {str(aquarium_id): {"results_dir": str(folder)}},
+        }
+
+    @staticmethod
+    def _shared(tmp_path: Path) -> Path:
+        folder = tmp_path / "Grupo_X" / "Dia_01" / "Sujeito_1"
+        folder.mkdir(parents=True)
+        return folder
+
+    @staticmethod
+    def _remove_video(video: Path, entry: dict[str, Any], entries: list[dict[str, Any]]):
+        manager = AssetManager.__new__(AssetManager)
+        project_data = {"batches": [{"videos": entries}]}
+        changed = manager.remove_video_entry(
+            str(video),
+            entry,
+            True,
+            project_data=project_data,
+            clear_zone_data_fn=lambda p: None,
+            refresh_last_zone_source_fn=lambda removed_path: None,
+        )
+        return manager, changed
+
+    def test_removing_one_video_keeps_the_other_ones_results(self, tmp_path):
+        folder = self._shared(tmp_path)
+        video_a, video_b = tmp_path / "A.mp4", tmp_path / "B.mp4"
+        mine = self._results(folder, "A")
+        theirs = self._results(folder, "B")
+        entry_a, entry_b = self._entry(video_a, folder), self._entry(video_b, folder)
+
+        _, changed = self._remove_video(video_a, entry_a, [entry_a, entry_b])
+
+        assert changed is True
+        assert [p.name for p in mine if p.exists()] == []
+        assert all(p.read_bytes() == b"B" for p in theirs)
+
+    def test_a_file_that_cannot_be_attributed_is_kept_and_the_user_is_told(self, tmp_path):
+        folder = self._shared(tmp_path)
+        video_a, video_b = tmp_path / "A.mp4", tmp_path / "B.mp4"
+        self._results(folder, "A")
+        self._results(folder, "B")
+        legacy = folder / self.LEGACY_REPORT
+        legacy.write_bytes(b"whose?")
+        entry_a, entry_b = self._entry(video_a, folder), self._entry(video_b, folder)
+
+        manager, _ = self._remove_video(video_a, entry_a, [entry_a, entry_b])
+
+        assert legacy.read_bytes() == b"whose?"
+        assert len(manager.removal_notices) == 1
+        notice = manager.removal_notices[0]
+        assert str(folder) in notice and self.LEGACY_REPORT in notice
+
+    def test_the_only_video_takes_the_folder_with_it(self, tmp_path):
+        folder = self._shared(tmp_path)
+        video = tmp_path / "A.mp4"
+        self._results(folder, "A")
+        (folder / self.LEGACY_REPORT).write_bytes(b"mine")
+        entry = self._entry(video, folder)
+
+        manager, changed = self._remove_video(video, entry, [entry])
+
+        assert changed is True
+        assert not folder.exists()
+        assert manager.removal_notices == []
+
+    def test_a_folder_emptied_by_the_removal_is_deleted_even_when_shared(self, tmp_path):
+        folder = self._shared(tmp_path)
+        video_a, video_b = tmp_path / "A.mp4", tmp_path / "B.mp4"
+        self._results(folder, "A")
+        self._results(folder, "B")
+        entry_a, entry_b = self._entry(video_a, folder), self._entry(video_b, folder)
+        self._remove_video(video_a, entry_a, [entry_a, entry_b])
+        assert folder.exists()
+
+        manager, _ = self._remove_video(video_b, entry_b, [entry_b])
+
+        assert not folder.exists()
+        assert manager.removal_notices == []
+
+    def test_a_shared_folder_the_removal_empties_is_deleted(self, tmp_path):
+        folder = self._shared(tmp_path)
+        video_a, video_b = tmp_path / "A.mp4", tmp_path / "B.mp4"
+        self._results(folder, "A")
+        entry_a, entry_b = self._entry(video_a, folder), self._entry(video_b, folder)
+
+        manager, _ = self._remove_video(video_a, entry_a, [entry_a, entry_b])
+
+        assert not folder.exists()
+        assert manager.removal_notices == []
+
+    def test_a_video_registered_in_the_folder_without_files_still_protects_the_report(
+        self, tmp_path
+    ):
+        folder = self._shared(tmp_path)
+        video_a, video_b = tmp_path / "A.mp4", tmp_path / "B.mp4"
+        self._results(folder, "A")
+        legacy = folder / self.LEGACY_REPORT
+        legacy.write_bytes(b"maybe B's")
+        entry_a, entry_b = self._entry(video_a, folder), self._entry(video_b, folder)
+
+        manager, _ = self._remove_video(video_a, entry_a, [entry_a, entry_b])
+
+        assert legacy.exists()
+        assert [p.name for p in folder.iterdir()] == [self.LEGACY_REPORT]
+        assert len(manager.removal_notices) == 1
+
+    def test_a_folder_that_is_entirely_the_videos_own_goes_as_before(self, tmp_path):
+        # The parallel layout: <project>/<stem>/Grupo/Dia/Sujeito. The report is named
+        # by the design (no stem), and nothing else lives here, so it goes with the rest.
+        folder = tmp_path / "A" / "Grupo_X" / "Dia_01" / "Sujeito_1"
+        folder.mkdir(parents=True)
+        video = tmp_path / "A.mp4"
+        self._results(folder, "A")
+        (folder / self.LEGACY_REPORT).write_bytes(b"mine")
+        (folder / "figures").mkdir()
+        entry = self._entry(video, folder)
+
+        manager, _ = self._remove_video(video, entry, [entry])
+
+        assert not folder.exists()
+        assert manager.removal_notices == []
+
+    def test_removing_an_aquarium_keeps_the_other_video_in_its_folder(self, tmp_path):
+        folder = self._shared(tmp_path)
+        video_a = tmp_path / "A.mp4"
+        mine = self._results(folder, "A")
+        theirs = self._results(folder, "B")
+        legacy = folder / self.LEGACY_REPORT
+        legacy.write_bytes(b"whose?")
+        entry_a = self._entry(video_a, folder)
+        manager = AssetManager.__new__(AssetManager)
+
+        assert manager.remove_aquarium_subject_data(entry_a, 0, True) is True
+
+        assert [p.name for p in mine if p.exists()] == []
+        assert all(p.exists() for p in theirs) and legacy.exists()
+        assert "multi_aquarium_outputs" not in entry_a
+        assert self.LEGACY_REPORT in manager.removal_notices[0]
+
+    def test_other_entries_tell_the_aquarium_removal_who_else_is_registered(self, tmp_path):
+        folder = self._shared(tmp_path)
+        video_a, video_b = tmp_path / "A.mp4", tmp_path / "B.mp4"
+        self._results(folder, "A")
+        legacy = folder / self.LEGACY_REPORT
+        legacy.write_bytes(b"maybe B's")
+        entry_a, entry_b = self._entry(video_a, folder), self._entry(video_b, folder)
+
+        AssetManager.__new__(AssetManager).remove_aquarium_subject_data(
+            entry_a, 0, True, other_entries=[entry_b]
+        )
+
+        assert legacy.exists()
+
+    def test_removing_one_aquarium_keeps_the_same_videos_other_aquarium(self, tmp_path):
+        folder = self._shared(tmp_path)
+        video = tmp_path / "A.mp4"
+        first = self._results(folder, "A", aquarium=1)
+        second = self._results(folder, "A", aquarium=2)
+        tenth = self._results(folder, "A", aquarium=10)
+        entry = {
+            "path": str(video),
+            "multi_aquarium_outputs": {
+                "0": {"results_dir": str(folder)},
+                "1": {"results_dir": str(folder)},
+                "9": {"results_dir": str(folder)},
+            },
+        }
+
+        AssetManager.__new__(AssetManager).remove_aquarium_subject_data(entry, 0, True)
+
+        assert [p.name for p in first if p.exists()] == []
+        assert all(p.exists() for p in second + tenth)
+        assert sorted(entry["multi_aquarium_outputs"]) == ["1", "9"]
+
+    def test_an_aquarium_folder_that_is_the_videos_own_goes_as_before(self, tmp_path):
+        folder = self._shared(tmp_path)
+        video = tmp_path / "A.mp4"
+        self._results(folder, "A")
+        (folder / self.LEGACY_REPORT).write_bytes(b"mine")
+        (folder / "3_CoordMovimento_A.parquet").write_bytes(b"older layout")
+        entry = self._entry(video, folder)
+        manager = AssetManager.__new__(AssetManager)
+
+        manager.remove_aquarium_subject_data(entry, 0, True)
+
+        assert not folder.exists()
+        assert manager.removal_notices == []
+
+    def test_an_unreadable_folder_is_kept_not_guessed(self, tmp_path, monkeypatch):
+        folder = self._shared(tmp_path)
+        video = tmp_path / "A.mp4"
+        mine = self._results(folder, "A")
+        entry = self._entry(video, folder)
+        real_iterdir = Path.iterdir
+
+        def _refuse(self: Path):
+            if self == folder:
+                raise PermissionError("denied")
+            return real_iterdir(self)
+
+        monkeypatch.setattr(Path, "iterdir", _refuse)
+        manager = AssetManager.__new__(AssetManager)
+
+        manager.remove_aquarium_subject_data(entry, 0, True)
+
+        assert all(p.exists() for p in mine)
+        assert str(folder) in manager.removal_notices[0]
+
+    def test_the_removal_without_delete_files_touches_nothing(self, tmp_path):
+        folder = self._shared(tmp_path)
+        video = tmp_path / "A.mp4"
+        mine = self._results(folder, "A")
+        entry = self._entry(video, folder)
+        manager = AssetManager.__new__(AssetManager)
+
+        manager.remove_aquarium_subject_data(entry, 0, False)
+
+        assert all(p.exists() for p in mine)
+        assert manager.removal_notices == []
+
+
+class TestEntryResultsDirAndCustomExperimentId:
+    """TASK-089 S1b: the entry's own ``results_dir`` is guarded like an aquarium folder, and a
+    trajectory named by a custom ``experiment_id`` is the video's own."""
+
+    LEGACY_REPORT = "4_Relatorio_Grupo_X_S1_Dia1.docx"
+
+    @staticmethod
+    def _remove(video: Path, entry: dict[str, Any], entries: list[dict[str, Any]]):
+        manager = AssetManager.__new__(AssetManager)
+        changed = manager.remove_video_entry(
+            str(video),
+            entry,
+            True,
+            project_data={"batches": [{"videos": entries}]},
+            clear_zone_data_fn=lambda p: None,
+            refresh_last_zone_source_fn=lambda removed_path: None,
+        )
+        return manager, changed
+
+    def test_a_shared_results_dir_keeps_the_other_videos_files(self, tmp_path):
+        folder = tmp_path / "Grupo_X" / "Dia_01" / "Sujeito_1"
+        folder.mkdir(parents=True)
+        mine = [folder / "3_CoordMovimento_A.parquet", folder / "1_ProcessingArea_A.parquet"]
+        theirs = [folder / "3_CoordMovimento_B.parquet", folder / "3c_Objetos_B.parquet"]
+        legacy = folder / self.LEGACY_REPORT
+        for path in mine + theirs + [legacy]:
+            path.write_bytes(b"x")
+        entry = {"path": str(tmp_path / "A.mp4"), "results_dir": str(folder)}
+
+        manager, changed = self._remove(tmp_path / "A.mp4", entry, [entry])
+
+        assert changed is True
+        assert [p.name for p in mine if p.exists()] == []
+        assert all(p.exists() for p in theirs) and legacy.exists()
+        assert (
+            len(manager.removal_notices) == 1 and self.LEGACY_REPORT in manager.removal_notices[0]
+        )
+
+    def test_a_results_dir_another_registered_video_records_in_is_shared(self, tmp_path):
+        folder = tmp_path / "results"
+        folder.mkdir()
+        (folder / "3_CoordMovimento_A.parquet").write_bytes(b"x")
+        legacy = folder / self.LEGACY_REPORT
+        legacy.write_bytes(b"maybe B's")
+        entry = {"path": str(tmp_path / "A.mp4"), "results_dir": str(folder)}
+        other = {"path": str(tmp_path / "B.mp4"), "results_dir": str(folder)}
+
+        self._remove(tmp_path / "A.mp4", entry, [entry, other])
+
+        assert [p.name for p in folder.iterdir()] == [self.LEGACY_REPORT]
+
+    def test_a_results_dir_that_is_entirely_the_videos_own_goes_whole(self, tmp_path):
+        folder = tmp_path / "results"
+        (folder / "figures").mkdir(parents=True)
+        (folder / "3_CoordMovimento_A.parquet").write_bytes(b"x")
+        (folder / self.LEGACY_REPORT).write_bytes(b"x")
+        (folder / "notes.txt").write_text("x")
+        entry = {"path": str(tmp_path / "A.mp4"), "results_dir": str(folder)}
+
+        manager, _ = self._remove(tmp_path / "A.mp4", entry, [entry])
+
+        assert not folder.exists()
+        assert manager.removal_notices == []
+
+    def test_a_trajectory_named_by_a_custom_experiment_id_is_the_videos_own(self, tmp_path):
+        folder = tmp_path / "results"
+        folder.mkdir()
+        mine = [folder / "3_CoordMovimento_EXP7.parquet", folder / "1_ProcessingArea_EXP7.parquet"]
+        theirs = folder / "3_CoordMovimento_B.parquet"
+        for path in [*mine, theirs]:
+            path.write_bytes(b"x")
+        entry = {
+            "path": str(tmp_path / "A.mp4"),
+            "experiment_id": "EXP7",
+            "results_dir": str(folder),
+        }
+
+        self._remove(tmp_path / "A.mp4", entry, [entry])
+
+        assert [p.name for p in folder.iterdir()] == [theirs.name]
+
+    def test_a_folder_with_only_a_custom_experiment_id_trajectory_goes_whole(self, tmp_path):
+        folder = tmp_path / "results"
+        folder.mkdir()
+        (folder / "3_CoordMovimento_EXP7.parquet").write_bytes(b"x")
+        (folder / self.LEGACY_REPORT).write_bytes(b"x")
+        entry = {
+            "path": str(tmp_path / "A.mp4"),
+            "experiment_id": "EXP7",
+            "results_dir": str(folder),
+        }
+
+        manager, _ = self._remove(tmp_path / "A.mp4", entry, [entry])
+
+        assert not folder.exists()
+        assert manager.removal_notices == []
+
+    def test_the_experiment_id_also_names_an_aquarium_folders_own_files(self, tmp_path):
+        folder = tmp_path / "Grupo_X" / "Dia_01" / "Sujeito_1"
+        folder.mkdir(parents=True)
+        mine = folder / "3_CoordMovimento_EXP7_aq1.parquet"
+        theirs = folder / "3_CoordMovimento_B_aq1.parquet"
+        mine.write_bytes(b"x")
+        theirs.write_bytes(b"x")
+        entry = {
+            "path": str(tmp_path / "A.mp4"),
+            "experiment_id": "EXP7",
+            "multi_aquarium_outputs": {"0": {"results_dir": str(folder)}},
+        }
+
+        AssetManager.__new__(AssetManager).remove_aquarium_subject_data(entry, 0, True)
+
+        assert not mine.exists() and theirs.exists()
+
+
+class TestPrefixCollisionBetweenStems:
+    """TASK-089 S1b review: video ``VID`` never deletes what video ``VID_aq1`` wrote."""
+
+    @staticmethod
+    def _entry(path, folder, **extra):
+        return {
+            "path": str(path),
+            "multi_aquarium_outputs": {"0": {"results_dir": str(folder), "parquet_files": {}}},
+            **extra,
+        }
+
+    def test_removing_vid_keeps_the_files_of_vid_aq1_and_says_so(self, tmp_path):
+        shared = tmp_path / "Grupo_A" / "Dia_01" / "Sujeito_1"
+        shared.mkdir(parents=True)
+        theirs = [
+            shared / "3_CoordMovimento_VID_aq1_aq1.parquet",
+            shared / "1_ProcessingArea_VID_aq1_aq1.parquet",
+        ]
+        mine = shared / "3_CoordMovimento_VID_aq1.parquet"
+        for path in [*theirs, mine]:
+            path.write_bytes(b"x")
+        entry_a = self._entry(tmp_path / "VID.mp4", shared)
+        entry_b = self._entry(tmp_path / "VID_aq1.mp4", shared)
+        manager = AssetManager()
+
+        manager.remove_video_entry(
+            str(tmp_path / "VID.mp4"),
+            entry_a,
+            True,
+            project_data={"batches": [{"videos": [entry_a, entry_b]}]},
+            clear_zone_data_fn=lambda p: None,
+            refresh_last_zone_source_fn=lambda removed_path: None,
+        )
+
+        assert all(path.exists() for path in theirs)
+        assert manager.removal_notices and "VID_aq1_aq1" in manager.removal_notices[0]
+
+    def test_removing_vid_aq1_leaves_vid_alone(self, tmp_path):
+        shared = tmp_path / "Grupo_A" / "Dia_01" / "Sujeito_1"
+        shared.mkdir(parents=True)
+        vid = shared / "3_CoordMovimento_VID_aq1.parquet"
+        theirs = shared / "3_CoordMovimento_VID_aq1_aq1.parquet"
+        vid.write_bytes(b"x")
+        theirs.write_bytes(b"x")
+        entry_a = self._entry(tmp_path / "VID.mp4", shared)
+        entry_b = self._entry(tmp_path / "VID_aq1.mp4", shared)
+
+        AssetManager().remove_aquarium_subject_data(
+            entry_b, 0, True, other_entries=[entry_a, entry_b]
+        )
+
+        assert not theirs.exists()
+
+    def test_a_custom_experiment_id_kept_only_in_the_metadata_is_the_videos_own(self, tmp_path):
+        folder = tmp_path / "results"
+        folder.mkdir()
+        mine = folder / "3_CoordMovimento_EXP7_aq1.parquet"
+        theirs = folder / "3_CoordMovimento_B_aq1.parquet"
+        mine.write_bytes(b"x")
+        theirs.write_bytes(b"x")
+        entry = self._entry(tmp_path / "A.mp4", folder, metadata={"experiment_id": "EXP7"})
+
+        AssetManager().remove_aquarium_subject_data(entry, 0, True)
+
+        assert not mine.exists() and theirs.exists()
+
+
+class TestHomonymsInOneFolder:
+    """TASK-089 S1b review: the same stem on two days is never told apart by name."""
+
+    @staticmethod
+    def _entry(path, folder, **extra):
+        return {
+            "path": str(path),
+            "multi_aquarium_outputs": {"0": {"results_dir": str(folder), "parquet_files": {}}},
+            **extra,
+        }
+
+    @classmethod
+    def _homonyms(cls, tmp_path):
+        shared = tmp_path / "Grupo_A" / "Dia_01" / "Sujeito_1"
+        shared.mkdir(parents=True)
+        trajectory = shared / "3_CoordMovimento_CECT_4_aq1.parquet"
+        trajectory.write_bytes(b"x")
+        a = cls._entry(tmp_path / "Dia_1" / "CECT_4.mp4", shared)
+        b = cls._entry(tmp_path / "Dia_2" / "CECT_4.mp4", shared)
+        return shared, trajectory, a, b
+
+    @staticmethod
+    def _remove_video(manager, entry, entries):
+        return manager.remove_video_entry(
+            entry["path"],
+            entry,
+            True,
+            project_data={"batches": [{"videos": entries}]},
+            clear_zone_data_fn=lambda p: None,
+            refresh_last_zone_source_fn=lambda removed_path: None,
+        )
+
+    def test_removing_one_homonym_keeps_the_same_named_files_and_says_so(self, tmp_path):
+        shared, trajectory, a, b = self._homonyms(tmp_path)
+        manager = AssetManager()
+
+        self._remove_video(manager, a, [a, b])
+
+        assert trajectory.exists()
+        (notice,) = manager.removal_notices
+        assert trajectory.name in notice and str(shared) in notice
+
+    def test_a_trajectory_both_homonyms_register_is_not_deleted_by_path(self, tmp_path):
+        shared, trajectory, a, b = self._homonyms(tmp_path)
+        a["parquet_files"] = {"trajectory": str(trajectory)}
+        b["parquet_files"] = {"trajectory": str(trajectory)}
+        a["multi_aquarium_outputs"]["0"]["parquet_files"] = {"trajectory": str(trajectory)}
+
+        self._remove_video(AssetManager(), a, [a, b])
+
+        assert trajectory.exists()
+
+    def test_removing_one_aquarium_of_a_homonym_keeps_the_same_named_files(self, tmp_path):
+        shared, trajectory, a, b = self._homonyms(tmp_path)
+        a["multi_aquarium_outputs"]["0"]["parquet_files"] = {"trajectory": str(trajectory)}
+        manager = AssetManager()
+
+        manager.remove_aquarium_subject_data(a, 0, True, other_entries=[a, b])
+
+        assert trajectory.exists()
+        assert trajectory.name in manager.removal_notices[0]
+
+    def test_homonyms_in_separate_folders_still_remove_their_own_folder_whole(self, tmp_path):
+        folder_a = tmp_path / "Grupo_A" / "Dia_01" / "Sujeito_1"
+        folder_b = tmp_path / "Grupo_A" / "Dia_02" / "Sujeito_1"
+        for folder in (folder_a, folder_b):
+            folder.mkdir(parents=True)
+            (folder / "3_CoordMovimento_CECT_4_aq1.parquet").write_bytes(b"x")
+        a = self._entry(tmp_path / "Dia_1" / "CECT_4.mp4", folder_a)
+        b = self._entry(tmp_path / "Dia_2" / "CECT_4.mp4", folder_b)
+        a["parquet_files"] = {"trajectory": str(folder_a / "3_CoordMovimento_CECT_4_aq1.parquet")}
+        manager = AssetManager()
+
+        self._remove_video(manager, a, [a, b])
+
+        assert not folder_a.exists() and folder_b.exists()
+        assert manager.removal_notices == []
+
+    def test_a_registered_file_outside_any_shared_folder_is_deleted_as_always(self, tmp_path):
+        solo = tmp_path / "solo"
+        solo.mkdir()
+        report = solo / "custom_name.docx"
+        report.write_bytes(b"x")
+        entry = {"path": str(tmp_path / "A.mp4"), "parquet_files": {"report": str(report)}}
+
+        self._remove_video(AssetManager(), entry, [entry])
+
+        assert not report.exists()
+
+    def test_a_registered_file_another_video_claims_is_kept_in_a_shared_folder(self, tmp_path):
+        shared = tmp_path / "Grupo_A" / "Dia_01" / "Sujeito_1"
+        shared.mkdir(parents=True)
+        theirs = shared / "3_CoordMovimento_B_aq1.parquet"
+        theirs.write_bytes(b"x")
+        a = self._entry(tmp_path / "A.mp4", shared, parquet_files={"trajectory": str(theirs)})
+        b = self._entry(tmp_path / "B.mp4", shared)
+        manager = AssetManager()
+
+        self._remove_video(manager, a, [a, b])
+
+        assert theirs.exists()
+        assert theirs.name in manager.removal_notices[0]
+
+    def test_the_videos_own_registered_files_go_even_when_the_name_rule_does_not_know_them(
+        self, tmp_path
+    ):
+        shared = tmp_path / "Grupo_A" / "Dia_01" / "Sujeito_1"
+        shared.mkdir(parents=True)
+        registered = {
+            "summary": shared / "A_summary.parquet",
+            "backup": shared / "A_aq1_BACKUP.json",
+            "tmp": shared / "3_CoordMovimento_A.parquet.tmp",
+            "custom": shared / "custom_name.docx",
+        }
+        for path in registered.values():
+            path.write_bytes(b"x")
+        a = {
+            "path": str(tmp_path / "A.mp4"),
+            "results_dir": str(shared),
+            "parquet_files": {key: str(path) for key, path in registered.items()},
+        }
+        b = {"path": str(tmp_path / "B.mp4"), "results_dir": str(shared)}
+
+        self._remove_video(AssetManager(), a, [a, b])
+
+        assert not any(path.exists() for path in registered.values())
+
+    def test_a_folder_that_cannot_be_read_protects_the_registered_files(
+        self, tmp_path, monkeypatch
+    ):
+        from zebtrack.core.project import asset_manager
+
+        folder = tmp_path / "results"
+        folder.mkdir()
+        report = folder / "custom_name.docx"
+        report.write_bytes(b"x")
+
+        def unreadable(*args, **kwargs):
+            raise PermissionError("denied")
+
+        monkeypatch.setattr(asset_manager, "foreign_results", unreadable)
+        entry = {"path": str(tmp_path / "A.mp4"), "parquet_files": {"report": str(report)}}
+
+        self._remove_video(AssetManager(), entry, [entry])
+
+        assert report.exists()
+
+    def test_an_aquarium_removal_sees_the_other_videos_that_share_its_folder(self, tmp_path):
+        shared = tmp_path / "Grupo_A" / "Dia_01" / "Sujeito_1"
+        shared.mkdir(parents=True)
+        custom = shared / "3_CoordMovimento_B_aq1.parquet"
+        custom.write_bytes(b"x")
+        a = self._entry(tmp_path / "A.mp4", shared)
+        a["multi_aquarium_outputs"]["0"]["parquet_files"] = {"report": str(custom)}
+        b = self._entry(tmp_path / "B.mp4", shared)
+
+        AssetManager().remove_aquarium_subject_data(a, 0, True, other_entries=[a, b])
+
+        assert custom.exists()
+
+    def test_registered_files_of_a_custom_experiment_id_are_the_videos_own(self, tmp_path):
+        results = tmp_path / "results"
+        results.mkdir()
+        elsewhere = tmp_path / "elsewhere"
+        elsewhere.mkdir()
+        trajectory = elsewhere / "3_CoordMovimento_EXP7_aq1.parquet"
+        trajectory.write_bytes(b"x")
+        entry = self._entry(tmp_path / "A.mp4", results, metadata={"experiment_id": "EXP7"})
+        entry["multi_aquarium_outputs"]["0"]["parquet_files"] = {"trajectory": str(trajectory)}
+
+        AssetManager().remove_aquarium_subject_data(entry, 0, True)
+
+        assert not trajectory.exists()
+
+    def test_a_registered_file_kept_outside_the_results_folders_is_still_announced(self, tmp_path):
+        shared = tmp_path / "elsewhere"
+        shared.mkdir()
+        custom = shared / "3_CoordMovimento_B_aq1.parquet"
+        custom.write_bytes(b"x")
+        a = {"path": str(tmp_path / "A.mp4"), "parquet_files": {"report": str(custom)}}
+        b = self._entry(tmp_path / "B.mp4", shared)
+        manager = AssetManager()
+
+        self._remove_video(manager, a, [a, b])
+
+        assert custom.exists()
+        assert manager.removal_notices == [
+            manager._kept_notice(shared, [custom.name]),
+        ]
+
+
+class TestNoticesAreReadFromDisk:
+    def test_a_kept_file_deleted_afterwards_leaves_nothing_to_report(self, tmp_path):
+        shared = tmp_path / "elsewhere"
+        shared.mkdir()
+        custom = shared / "3_CoordMovimento_B_aq1.parquet"
+        custom.write_bytes(b"x")
+        a = {"path": str(tmp_path / "A.mp4"), "parquet_files": {"report": str(custom)}}
+        b = {
+            "path": str(tmp_path / "B.mp4"),
+            "multi_aquarium_outputs": {"0": {"results_dir": str(shared)}},
+        }
+        manager = AssetManager()
+        manager.remove_video_entry(
+            str(a["path"]),
+            a,
+            True,
+            project_data={"batches": [{"videos": [a, b]}]},
+            clear_zone_data_fn=lambda p: None,
+            refresh_last_zone_source_fn=lambda removed_path: None,
+        )
+        assert len(manager.removal_notices) == 1
+
+        custom.unlink()
+
+        assert manager.removal_notices == []
+
+
+class TestSingleAquariumNamesake:
+    """TASK-089 S1b re-review: a standard homonym keeps its bare-named files."""
+
+    def test_removing_the_multi_aquarium_homonym_leaves_the_standard_ones_files(self, tmp_path):
+        shared = tmp_path / "Grupo_A" / "Dia_01" / "Sujeito_1"
+        shared.mkdir(parents=True)
+        standard = [
+            shared / "3_CoordMovimento_CECT_4.parquet",
+            shared / "1_ProcessingArea_CECT_4.parquet",
+        ]
+        for path in standard:
+            path.write_bytes(b"x")
+        multi = {
+            "path": str(tmp_path / "Dia_1" / "CECT_4.mp4"),
+            "multi_aquarium_outputs": {"0": {"results_dir": str(shared), "parquet_files": {}}},
+        }
+        single = {"path": str(tmp_path / "Dia_2" / "CECT_4.mp4"), "results_dir": str(shared)}
+        manager = AssetManager()
+
+        manager.remove_video_entry(
+            str(multi["path"]),
+            multi,
+            True,
+            project_data={"batches": [{"videos": [multi, single]}]},
+            clear_zone_data_fn=lambda p: None,
+            refresh_last_zone_source_fn=lambda removed_path: None,
+        )
+
+        assert all(path.exists() for path in standard)
+        assert manager.removal_notices

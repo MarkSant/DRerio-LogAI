@@ -19,8 +19,10 @@ from typing import TYPE_CHECKING, Any
 
 import structlog
 
+from zebtrack.core.services import trial_policy
+
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable
+    from collections.abc import Callable, Iterable, Mapping
 
 log = structlog.get_logger()
 
@@ -92,6 +94,9 @@ def resolve_entry_results_dir(
     (``single_video``/1/1, ``Unknown``) looked in a folder the worker never wrote
     to, and the individual report was skipped with only a warning in the log.
 
+    Only the last branch learns the trial: the resolver appends ``Tentativa_N``
+    itself, from the entry it finds by ``video_path`` (CONTRACTS §3.2).
+
     Args:
         video_path: The video whose results are wanted.
         entry: Its project entry, or None when it is not registered.
@@ -146,6 +151,8 @@ class OutputRegistrationManager:
         derive_processing_metadata_fn: Callable[..., dict] | None = None,
         per_video_fallback: bool = False,
         sibling_video_paths_fn: Callable[[], Iterable[str]] | None = None,
+        project_data: Mapping[str, Any] | None = None,
+        find_video_entry_fn: Callable[..., dict | None] | None = None,
     ) -> Path:
         """Compute the destination directory for analysis artifacts.
 
@@ -153,6 +160,10 @@ class OutputRegistrationManager:
         All files for a given subject are stored together in the subject folder.
         When ``per_video_fallback`` is set and no group, day or subject can be
         resolved, returns ``project/<video stem>/`` instead.
+
+        In a project that declares trials (``trial_policy.trials_enabled``) the
+        design folder gains ``Tentativa_N/``, the trial ``_resolve_trial`` finds;
+        a project without trials gets exactly the folder it always got.
 
         Args:
             experiment_id: Experiment identifier (usually video stem).
@@ -165,6 +176,9 @@ class OutputRegistrationManager:
                 design for this video (``should_use_per_video_results_dir``).
             sibling_video_paths_fn: Callback returning every video path of the
                 project; used to keep two homonymous videos in distinct folders.
+            project_data: The project, to know whether it declares trials.
+            find_video_entry_fn: ``ProjectManager.find_video_entry``, to read the
+                trial stored on the video's entry (looked up by PATH only).
 
         Returns:
             Path to the resolved results directory.
@@ -225,7 +239,19 @@ class OutputRegistrationManager:
             subject_component = self._format_subject_component(meta_lookup)
 
             # Simplified structure: group/day/subject (no per-video subfolder)
-            return Path(project_path) / group_component / day_component / subject_component
+            subject_dir = Path(project_path) / group_component / day_component / subject_component
+            if not self.has_design_metadata(meta_lookup):
+                # No design, no trial (CONTRACTS §3.2): the trial level only ever
+                # sits under a real Grupo/Dia/Sujeito.
+                return subject_dir
+            trial = self._resolve_trial(
+                project_data,
+                video_path=video_path,
+                caller_metadata=metadata,
+                resolved_metadata=meta_lookup,
+                find_video_entry_fn=find_video_entry_fn,
+            )
+            return subject_dir if trial is None else subject_dir / trial_policy.trial_dirname(trial)
 
         base_dir = Path(video_path).parent if video_path else Path.cwd()
 
@@ -249,6 +275,38 @@ class OutputRegistrationManager:
 
         safe_component = raw_component if raw_component else experiment_component
         return base_dir / f"{safe_component}_results"
+
+    @staticmethod
+    def _resolve_trial(
+        project_data: Mapping[str, Any] | None,
+        *,
+        video_path: str | None,
+        caller_metadata: dict | None,
+        resolved_metadata: dict,
+        find_video_entry_fn: Callable[..., dict | None] | None,
+    ) -> int | None:
+        """The trial whose folder a result goes to, or ``None`` without trials.
+
+        A trial the CALLER put in ``metadata`` is explicit (a live start, a
+        sequential aquarium of a known video). Otherwise the video's own entry,
+        found by PATH (a stem is shared by every trial of a live subject and by
+        homonyms across days), gives the stored trial or the pattern applied to
+        its path; a video the project does not know is read from the metadata
+        resolved here and its own path. ``trial_policy.resolve_entry_trial`` then
+        applies the precedence and the default ``1``.
+        """
+        if not trial_policy.trials_enabled(project_data):
+            return None
+        entry = find_video_entry_fn(path=video_path) if find_video_entry_fn and video_path else None
+        explicit = None
+        # The entry's OWN metadata handed back by the caller is the stored trial, not
+        # an explicit one: reading it twice would warn twice about one bad value.
+        if not (entry and caller_metadata is entry.get("metadata")):
+            explicit = trial_policy.trial_of_entry(
+                {"path": video_path, "metadata": caller_metadata or {}}
+            )
+        source = entry if entry else {"path": video_path or "", "metadata": resolved_metadata}
+        return trial_policy.resolve_entry_trial(source, project_data, explicit=explicit)
 
     @staticmethod
     def _sanitize_path_component(value: Any, *, fallback: str) -> str:
@@ -485,6 +543,8 @@ class OutputRegistrationManager:
                 except (re.error, ValueError, KeyError) as e:
                     log.debug("project.metadata.regex_derivation_failed", error=str(e))
 
+        self._add_resolved_trial(metadata, video_entry, video_path, project_data)
+
         metadata.setdefault("experiment_id", experiment_id)
         metadata.setdefault("video_name", experiment_id)
 
@@ -494,6 +554,26 @@ class OutputRegistrationManager:
             metadata["group_label"] = metadata["group_display_name"]
 
         return metadata
+
+    @staticmethod
+    def _add_resolved_trial(
+        metadata: dict,
+        video_entry: Mapping[str, Any] | None,
+        video_path: Path | str | None,
+        project_data: Mapping[str, Any],
+    ) -> None:
+        """Put the trial to use into derived ``metadata``, only in a trials project.
+
+        A re-derived entry must not lose its trial (INVENTORY 1.4). The value is
+        resolved in memory (stored > pattern > 1) and written to this fresh dict
+        only, never to the entry (read-only migration).
+        """
+        # ``metadata`` was just built from the entry, so its trial IS the stored one:
+        # the entry alone is read (once, and its warnings name the video).
+        source = video_entry or {"path": str(video_path or ""), "metadata": metadata}
+        trial = trial_policy.resolve_entry_trial(source, project_data)
+        if trial is not None:
+            trial_policy.set_trial({"metadata": metadata}, trial)
 
     @staticmethod
     def resolve_group_name(regex_value: str, available_groups: list[str]) -> str:
@@ -544,6 +624,7 @@ class OutputRegistrationManager:
         day: str | None = None,
         subject_id: str | None = None,
         polygon_source: str | None = None,
+        trial: int | None = None,
     ) -> bool:
         """Update project metadata with freshly generated analysis artifacts.
 
@@ -563,6 +644,8 @@ class OutputRegistrationManager:
             group: Experimental group.
             day: Experiment day.
             subject_id: Subject identifier.
+            trial: The live session's trial (TASK-089), stored on the entry through
+                ``trial_policy.set_trial``; ``None`` (no trials) stores nothing.
 
         Returns:
             True if registration successful, False otherwise.
@@ -601,6 +684,10 @@ class OutputRegistrationManager:
         if polygon_source:
             # Always overwrite — the source reflects the most recent recording.
             metadata["polygon_source"] = polygon_source
+        trial_changed = False
+        if trial is not None and trial_policy.trial_of_entry(video_entry) != trial:
+            trial_policy.set_trial(video_entry, trial)
+            trial_changed = True
 
         # Update flags, parquet mapping and persist as needed using helpers.
         # Pass results_dir so the disk-fallback can pick up the arena/ROI
@@ -640,6 +727,8 @@ class OutputRegistrationManager:
             )
             if project_path:
                 save_project_fn()
+        elif trial_changed and project_path:
+            save_project_fn()
 
         return True
 
@@ -769,16 +858,20 @@ class OutputRegistrationManager:
         aquarium_configs: list[dict],
         *,
         project_path: Path | str | None,
+        trial: int | None = None,
     ) -> dict[int, Path]:
         """Resolve results directories for multiple aquariums.
 
         Creates hierarchical structure:
-            {project_root}/Grupo_{group}/Dia_{day}/Sujeito_{subject_id}/
+            {project_root}/Grupo_{group}/Dia_{day}/Sujeito_{subject_id}/[Tentativa_{trial}/]
 
         Args:
             experiment_id: Experiment/video identifier.
             aquarium_configs: List of aquarium config dicts with aquarium_id, group, etc.
             project_path: Path to the project root directory.
+            trial: The video's resolved trial (TASK-089), appended under each
+                aquarium's subject folder; ``None`` (a project without trials)
+                leaves the folders as they always were.
 
         Returns:
             Dict mapping aquarium_id to Path for each aquarium's results directory.
@@ -800,6 +893,8 @@ class OutputRegistrationManager:
             subject_component = self._format_subject_component({"subject_id": subject_id})
 
             results_dir = Path(project_path) / group_component / day_component / subject_component
+            if trial is not None:
+                results_dir = results_dir / trial_policy.trial_dirname(trial)
 
             # Não cria a pasta ANSIOSAMENTE quando o grupo está ausente/vazio.
             # Antes, um grupo vazio caía no fallback ``Grupo_Sem_Grupo`` e o

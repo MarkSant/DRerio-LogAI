@@ -24,13 +24,21 @@ from tkinter import (
 from tkinter import (
     font as tkfont,
 )
+from typing import Any
 
 import structlog
 
+from zebtrack.analysis.aggregation_policy import AGGREGATION_KEY
+from zebtrack.core.services import trial_policy
 from zebtrack.i18n import _
 from zebtrack.ui.components.analysis_window_panel import describe_window_spec, load_window_spec
 from zebtrack.ui.terminology import term
 from zebtrack.ui.window_utils import create_scrollbar
+from zebtrack.ui.wizard.aggregation_choices import (
+    AggregationChoicesFrame,
+    choices_from_wizard_data,
+    describe_aggregation,
+)
 from zebtrack.ui.wizard.base import WizardStep
 from zebtrack.ui.wizard.enums import ImportAction, ProjectType, WizardStepID
 from zebtrack.ui.wizard.templates import (
@@ -39,8 +47,21 @@ from zebtrack.ui.wizard.templates import (
     format_template_banner_details,
     template_migration_note_text,
 )
+from zebtrack.ui.wizard.trial_overview import (
+    build_trial_overview,
+    format_duplicate_lines,
+    format_missed_lines,
+    format_trials_summary,
+    format_unanchored_lines,
+    format_undetected_lines,
+    trial_pattern_of,
+    trials_declared,
+)
 
 log = structlog.get_logger()
+
+#: Nothing was loaded into the aggregation frame yet (``None`` is a real value: "no choices").
+_NOT_LOADED: Any = object()
 
 
 class ConfirmationStep(WizardStep):
@@ -75,6 +96,15 @@ class ConfirmationStep(WizardStep):
         self.template_info_var = StringVar(value="")
         self.template_info_label: Label | None = None
         self._responsive_labels: list[Label] = []
+        # Report aggregation choices (TASK-089): built once, packed only while the project
+        # declares trials. A project without trials never shows or stores them.
+        self.aggregation_frame: AggregationChoicesFrame | None = None
+        self._template_btn_frame: Frame | None = None
+        self._loading_aggregation = False
+        # What the wizard's data held the last time the frame was loaded from it. Steps are
+        # reused, so a template loaded after this step was first shown changes the data
+        # under the frame: the frame follows the data whenever the two differ.
+        self._loaded_aggregation: Any = _NOT_LOADED
 
     def build_ui(self):
         """Build confirmation step UI with scrollable summary text."""
@@ -186,6 +216,8 @@ class ConfirmationStep(WizardStep):
         # Template button
         template_btn_frame = Frame(self.content_container, bg=background_color)
         template_btn_frame.pack(fill="x", pady=(10, 0))
+        self._template_btn_frame = template_btn_frame
+        self._build_aggregation_frame()
 
         Button(
             template_btn_frame,
@@ -214,8 +246,64 @@ class ConfirmationStep(WizardStep):
     def on_show(self):
         """Execute actions when step becomes visible - generate summary."""
         self._generate_default_project_name()
+        self._sync_aggregation_frame()
         self._generate_summary()
         self._update_template_banner()
+
+    # ------------------------------------------------------------------
+    # Report aggregation choices (shown only for a project with trials)
+    # ------------------------------------------------------------------
+    def _build_aggregation_frame(self) -> None:
+        """Create the choices widget (not packed yet) and keep the summary in step with it."""
+        frame = AggregationChoicesFrame(self.content_container)
+        self.aggregation_frame = frame
+        variables = (
+            *frame.level_vars.values(),
+            *frame.group_statistic_vars.values(),
+            frame.animal_statistic_var,
+            frame.delta_var,
+            frame.ci_var,
+        )
+        for variable in variables:
+            variable.trace_add("write", self._on_aggregation_changed)
+
+    def _on_aggregation_changed(self, *args: object) -> None:
+        """A control moved: the summary lines about the aggregation follow it."""
+        if self._loading_aggregation:
+            return
+        self._generate_summary()
+
+    def _aggregation_visible(self) -> bool:
+        frame = self.aggregation_frame
+        return frame is not None and bool(frame.winfo_manager())
+
+    def _sync_aggregation_frame(self) -> None:
+        """Show the choices when the project declares trials, hide them when it does not.
+
+        They start from what the wizard holds (a loaded template, or an earlier visit to this
+        step) and are loaded again whenever that value changes: a template loaded after this
+        step was first shown (or a v5 template, which has none) must not be overwritten by
+        the choices of the previous visit. While the value stays the same the user's edits stay.
+        """
+        frame = self.aggregation_frame
+        if frame is None:
+            return
+        declared = trials_declared(self.wizard_data)
+        held = self.wizard_data.get(AGGREGATION_KEY)
+        if declared and (not self._aggregation_visible() or held != self._loaded_aggregation):
+            self._loading_aggregation = True
+            try:
+                frame.set_aggregation(choices_from_wizard_data(self.wizard_data))
+            finally:
+                self._loading_aggregation = False
+            self._loaded_aggregation = copy.deepcopy(held)
+            if self._template_btn_frame is not None:
+                frame.pack(fill="x", pady=(10, 0), before=self._template_btn_frame)
+            else:
+                frame.pack(fill="x", pady=(10, 0))
+        elif not declared and self._aggregation_visible():
+            frame.pack_forget()
+            self._loaded_aggregation = _NOT_LOADED
 
     def _initial_wrap_refresh(self) -> None:
         """Refresh wraplengths based on current widget width."""
@@ -285,8 +373,12 @@ class ConfirmationStep(WizardStep):
             # Pre-recorded specifics
             self._append_detected_design(lines)
             self._append_custom_regex_info(lines)
+            self._append_trial_overview(lines)
             self._append_detection_settings(lines)
             self._append_folder_preview(lines)
+
+        # Report aggregation (only when the project declares trials)
+        self._append_aggregation(lines)
 
         # Calibration
         self._append_calibration(lines)
@@ -365,11 +457,15 @@ class ConfirmationStep(WizardStep):
         subjects_per_group = self.wizard_data.get("subjects_per_group")
         group_names = self.wizard_data.get("group_names", [])
 
+        # Trials per day (TASK-089): ``None`` = no trials, and then nothing below
+        # changes.
+        trials = trial_policy.trials_per_day(self.wizard_data)
+
         if experiment_days or num_groups or subjects_per_group:
             lines.append("")
             lines.append(_("🔬 Experimental Design:"))
             if num_groups and subjects_per_group and experiment_days:
-                total_sessions = num_groups * subjects_per_group * experiment_days
+                total_sessions = num_groups * subjects_per_group * experiment_days * (trials or 1)
                 total_animals = num_groups * subjects_per_group
                 lines.append(
                     _("  • {groups} groups x {days} days x {subjects} animals/group").format(
@@ -381,6 +477,12 @@ class ConfirmationStep(WizardStep):
                 lines.append(
                     _("  • Total: {sessions} recordings ({animals} animals)").format(
                         sessions=total_sessions, animals=total_animals
+                    )
+                )
+            if trials is not None:
+                lines.append(
+                    _("  • Trials per day: {trials} (one Tentativa_N folder each)").format(
+                        trials=trials
                     )
                 )
             if group_names:
@@ -511,6 +613,42 @@ class ConfirmationStep(WizardStep):
                 lines.append(f"  • {label}: {value}")
             else:
                 lines.append(f"  • {label}: —")
+        trial_pattern = trial_pattern_of(patterns)
+        if trial_pattern:
+            lines.append(f"  • {_('Trials')}: {trial_pattern}")
+
+    def _append_trial_overview(self, lines: list[str]) -> None:
+        """Trials per subject and day, and the warnings (missed videos, duplicate cells).
+
+        Nothing is added for a project without a trial pattern.
+        """
+        overview = build_trial_overview(
+            self.wizard_data.get("scanned_videos"),
+            self.wizard_data.get("detected_design"),
+            self.wizard_data.get("custom_regex_patterns"),
+        )
+        if overview is None:
+            return
+        lines.append("")
+        lines.append(_("🔁 Trials:"))
+        lines.extend(format_trials_summary(overview))
+        warnings = (
+            format_unanchored_lines(overview)
+            + format_missed_lines(overview)
+            + format_duplicate_lines(overview)
+            + format_undetected_lines(overview)
+        )
+        if warnings:
+            lines.append("")
+            lines.extend(warnings)
+
+    def _append_aggregation(self, lines: list[str]) -> None:
+        """The reports' aggregation choices, as the controls show them right now."""
+        if not self._aggregation_visible() or self.aggregation_frame is None:
+            return
+        lines.append("")
+        lines.append(_("📊 Report aggregation:"))
+        lines.extend(describe_aggregation(self.aggregation_frame.get_aggregation()))
 
     def _append_detection_settings(self, lines: list[str]) -> None:
         model_selection = self.wizard_data.get("model_selection") or {}
@@ -778,6 +916,13 @@ class ConfirmationStep(WizardStep):
 
         return lines
 
+    def _template_data(self) -> dict:
+        """The wizard's data plus the aggregation choices as they are now."""
+        data = dict(self.wizard_data)
+        if self._aggregation_visible() and self.aggregation_frame is not None:
+            data[AGGREGATION_KEY] = self.aggregation_frame.to_wizard_value()
+        return data
+
     def _save_as_template(self):
         """Save current wizard configuration as a template."""
         # Ask for template name
@@ -808,7 +953,7 @@ class ConfirmationStep(WizardStep):
         # Save template
         success = self.template_manager.save_template(
             template_name,
-            self.wizard_data,
+            self._template_data(),
             destination_path=file_path,
         )
 
@@ -903,6 +1048,12 @@ class ConfirmationStep(WizardStep):
                     ),
                 )
 
+        # Report aggregation: a report with no level has nothing to show
+        if self._aggregation_visible() and self.aggregation_frame is not None:
+            valid, message = self.aggregation_frame.validate()
+            if not valid:
+                return (False, message)
+
         # Validate sources: prerecorded projects require selected videos;
         # live projects require camera config
         project_type = self.wizard_data.get("project_type", ProjectType.EXPERIMENTAL.value)
@@ -944,6 +1095,13 @@ class ConfirmationStep(WizardStep):
                 "project_location": location,
             }
         )
+
+        # The aggregation choices travel only with a project that declares trials; a stale
+        # value from an earlier visit never survives the pattern being removed.
+        if self._aggregation_visible() and self.aggregation_frame is not None:
+            base_data[AGGREGATION_KEY] = self.aggregation_frame.to_wizard_value()
+        else:
+            base_data.pop(AGGREGATION_KEY, None)
 
         return base_data
 

@@ -11,9 +11,18 @@ from zebtrack.analysis.protocols.barnes.contract import (
     barnes_tidy_columns,
 )
 from zebtrack.analysis.protocols.barnes.metrics import compute_barnes_metrics
-from zebtrack.analysis.protocols.barnes.spec import BARNES_SPEC, barnes_window_preset
+from zebtrack.analysis.protocols.barnes.spec import (
+    BARNES_SPEC,
+    barnes_window_preset,
+    barnes_window_with_ceiling,
+)
 from zebtrack.analysis.protocols.base import GenericReportSection
-from zebtrack.core.conditions.presets import barnes_maze_preset_v2
+from zebtrack.core.conditions.model import WindowSpec
+from zebtrack.core.conditions.presets import (
+    barnes_maze_preset,
+    barnes_maze_preset_v2,
+    external_trigger_preset,
+)
 from zebtrack.core.services.experiment_profile import ProtocolId
 
 
@@ -81,6 +90,57 @@ def test_barnes_window_preset_keeps_the_overrides_of_a_v1_update():
     assert _dump(barnes_window_preset(params)) == _dump(
         barnes_maze_preset_v2(max_s=200.0, entry_hold_s=0.8)
     )
+
+
+def _stored(spec: WindowSpec) -> dict:
+    return spec.model_dump(mode="json", by_alias=True)
+
+
+def test_a_v2_window_follows_the_trial_ceiling_and_keeps_the_rest():
+    v2 = barnes_maze_preset_v2(
+        k_frames=7, burrow_roi="Toca", entry_min_cover=0.6, entry_hold_s=0.75
+    )
+
+    rebuilt = barnes_window_with_ceiling(_stored(v2), 180.0)
+
+    assert rebuilt == _stored(
+        barnes_maze_preset_v2(
+            k_frames=7, max_s=180.0, burrow_roi="Toca", entry_min_cover=0.6, entry_hold_s=0.75
+        )
+    )
+
+
+def test_a_v1_window_follows_the_trial_ceiling_and_stays_v1():
+    v1 = barnes_maze_preset(k_frames=3, absent_s=2.0, burrow_roi=None)
+
+    rebuilt = barnes_window_with_ceiling(_stored(v1), 180.0)
+
+    assert rebuilt == _stored(
+        barnes_maze_preset(k_frames=3, absent_s=2.0, max_s=180.0, burrow_roi=None)
+    )
+
+
+def test_the_same_ceiling_gives_back_the_same_window():
+    stored = _stored(barnes_maze_preset_v2(max_s=180.0))
+
+    assert barnes_window_with_ceiling(stored, 180.0) == stored
+
+
+def test_windows_that_are_not_a_barnes_preset_are_left_alone():
+    edited = barnes_maze_preset_v2().model_copy(update={"on_stop": "end_session"})
+
+    assert barnes_window_with_ceiling(None, 180.0) is None
+    assert barnes_window_with_ceiling({}, 180.0) is None
+    assert barnes_window_with_ceiling(_stored(external_trigger_preset()), 180.0) is None
+    assert barnes_window_with_ceiling(_stored(edited), 180.0) is None
+    assert barnes_window_with_ceiling({"start": "garbage"}, 180.0) is None
+
+
+def test_a_ceiling_that_is_not_positive_leaves_the_window_alone():
+    stored = _stored(barnes_maze_preset_v2())
+
+    assert barnes_window_with_ceiling(stored, 0.0) is None
+    assert barnes_window_with_ceiling(stored, -5.0) is None
 
 
 def test_tidy_columns_follow_the_project_hole_count():

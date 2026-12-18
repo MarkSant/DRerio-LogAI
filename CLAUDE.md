@@ -298,9 +298,14 @@ timestamp, frame, track_id, x1, y1, x2, y2, confidence,
   ignorava o sinal em silêncio.
 - Gatilho ligado **sem** `use_arduino` ⇒ sessão **recusada**, nunca iniciada às cegas: uma
   gravação começada na hora errada é dado inútil que só se descobre na análise.
-- `start_live_project_session` retorna `False` em três situações — falha real, aguardando zonas,
-  e armado aguardando o gatilho. Quem mostra erro nesse `False` **precisa** sondar
-  `pending_zone_confirmation` e `has_pending_external_trigger()` antes.
+- `start_live_project_session` (e o legado `start_recording`) retorna `False` por motivos
+  diferentes — falha, aguardando zonas, armado para o gatilho, tentativa recusada. Cada chamada
+  grava `last_start_outcome` (`core/services/live_start_outcome.LiveStartOutcome`) em TODO
+  caminho de retorno, zerado no início da chamada. Quem mostra erro nesse `False` pergunta
+  `live_start_outcome.caller_must_report(coordinator)` (True só em `FAILED_SILENT`), **nunca** o
+  estado atual do coordenador (`pending_zone_confirmation`, gatilho armado): um adiamento que
+  sobrou de um início anterior escondia uma falha real, e um erro que a própria chamada publicou
+  ganhava um segundo popup.
 
 ### 🌐 Idioma da interface (i18n)
 
@@ -403,9 +408,67 @@ timestamp, frame, track_id, x1, y1, x2, y2, confidence,
 - **Entrada na toca ≠ encontro.** O preset Barnes v2 fecha a janela no `burrow_entry` (rato sobre
   a toca e pequeno, ou sumido nela), não no `RoiEdge` do primeiro toque. A geometria do sujeito
   (`subject_geometry.py`) é UMA para ao vivo e offline, e só é calculada quando a janela a lê.
+- **Métricas Barnes v2 (TASK-089 S6, `METRICS_VERSION = 2`), fiéis à planilha do laboratório:**
+  - **Primeiro buraco em toda tentativa:** score do 1º buraco ("Score Erro"), latência do 1º
+    erro e buracos até o alvo saem em toda tentativa, não só no probe (chaves sem `probe_`).
+  - **Direta:** até 2 erros.
+  - **Encontro:** nunca depois da entrada. Sem cutucada detectada, o encontro é a entrada, com
+    aviso.
+  - **Intervalo da tentativa:** vai do início à entrada; sem entrada, até o teto, limitado ao fim
+    da gravação, e nunca passa do STOP da janela (com aviso). Distância e tempo no quadrante
+    (toca/fora) são medidos nele.
+  - **Teto efetivo:** `min(max_trial_s, teto da janela)`. Uma janela que parou antes não deixa
+    reportar censura num tempo que ninguém observou.
+  - **Visita aberta no START:** guarda o buraco, mas a latência fica `None`, nunca 0.
+  - **Nenhuma visita real detectada:** score, buracos até o alvo e estratégia automática ficam
+    `None`; nunca se inventa uma corrida perfeita.
+  - **Agregados:** n = animais distintos.
+  - **Versões misturadas:** relatório que mistura v1 e v2 avisa quais métricas mudaram, e regerar
+    os relatórios individuais atualiza.
+  - **Falhas:** uma falha só do Barnes vira a linha "Barnes section unavailable" e nunca derruba as
+    exportações genéricas.
+- **Regra de visita (TASK-089 S8a, #651):** `BarnesParams.visit_rule` decide o que é uma
+  investigação de buraco.
+  - **`bbox_cover`** (padrão): a caixa do sujeito cobre o disco do buraco, então o rabo também
+    conta. Fica byte a byte igual.
+  - **`head_point`** (ainda não calibrada): o ponto da cabeça é a borda da frente da caixa,
+    tomada na direção medida desde a última âncora.
+  - **Registro:** a regra usada sai em `barnes_visit_rule`. Agregados que misturam regras avisam
+    (`visit_rule_note`).
+  - **Só offline:** o ao vivo nunca avalia visitas.
+  - **Novo padrão:** só pela calibração da S8b, num PR próprio.
 - **Vocabulário por animal só na EXIBIÇÃO** (`ui/terminology.term`): frase inteira por animal,
   nunca substantivo traduzido interpolado (gênero em português). Chaves `aquarium_*`, pastas,
   colunas e cabeçalhos exportados do `.xlsx` nunca mudam (ADR-012).
+
+### 🔁 Tentativa: a 4ª dimensão do projeto (v8.2, TASK-089, ADR-015)
+
+- **`core/services/trial_policy.py` é a regra única** de `metadata["trial"]`,
+  `trials_per_day` (limite 10) e `trial_pattern`: `trials_enabled`, `resolve_entry_trial`,
+  `set_trial`, `next_trial`, `trial_dirname`, `latest_per_cell`, `set_trials_per_day`.
+  `tests/quality/test_single_source_rules.py` reprova leitura direta.
+- **Desligada por padrão, byte a byte.** Projeto sem `trials_per_day > 1` e sem `trial_pattern`
+  sai igual à 8.1. Quem garante é a rede de caracterização
+  (`tests/integration/test_characterization_outputs.py`, com os goldens em
+  `tests/fixtures/characterization/`). Um golden só se regenera com
+  `ZEBTRACK_UPDATE_CHARACTERIZATION=1`, e diferença num projeto sem tentativas é regressão.
+- **Pastas:** `Grupo_X/Dia_YY/Sujeito_ZZ/Tentativa_N/` e, ao vivo, `…/Tentativa_N/live_<ts>/`
+  (`experiment_id` com `_t<N>`). `Tentativa_` é contrato de persistência, nunca traduzido.
+- **n = animais distintos, nunca tentativas.** `analysis/aggregation_policy.resolve_report_aggregation()`
+  é a leitura única de `project_data["report_aggregation"]`. Os níveis (bruto, animal × dia,
+  grupo × dia × tentativa, grupo × dia, curva, tabela larga) ficam em
+  `analysis/reporters/trial_aggregates.py`. Agregue por animal primeiro, nunca linha a linha.
+- **Tentativa refeita: o vídeo mais recente substitui, com aviso**, nunca uma média das duas
+  (`latest_per_cell`). "Recente" é definido só em `core/services/video_recency.py`, nesta
+  ordem: âncora do ledger, pasta `live_<ts>`, mtime do arquivo.
+- **Ao vivo:** `core/services/live_trial.resolve_live_trial()` serve os dois caminhos de início.
+  A tentativa explícita vence. Sem ela, vale a próxima que falta no disco mais as começadas
+  nesta execução. O app recusa com mensagem (`REFUSED_SHOWN`) uma célula completa, uma célula
+  que uma pasta ilegível esconde e uma tentativa inválida. Uma sessão de tentativa nunca cai
+  numa pasta sem tentativa.
+- **Duração e notas:** a tentativa herda as do sujeito. As chaves de
+  `session_duration_overrides` e `experiment_notes` não ganham tentativa.
+- Contratos: `docs/tasks/v8.2/trials/CONTRACTS.md`.
 
 ### 🧵 Threading & UI
 

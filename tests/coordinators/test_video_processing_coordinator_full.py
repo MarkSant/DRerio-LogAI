@@ -522,6 +522,42 @@ class TestSingleSubjectReachesTheWorker:
         assert context.settings.tracking.use_single_subject_tracker is False
 
 
+class TestIntervalWithoutTheMultiAquariumCoordinator:
+    """Without that coordinator the context used a fixed 10 and ignored the
+    project's interval (INVENTORY B3); the shared resolver answers instead."""
+
+    def _snapshot(self, coord):
+        snapshot = SimpleNamespace(
+            tracking=SimpleNamespace(use_single_subject_tracker=False),
+            video_processing=SimpleNamespace(batch_retry_strategy="continue"),
+        )
+        coord._create_project_settings_snapshot = lambda: snapshot  # type: ignore[method-assign]
+        coord._resolve_worker_model_spec = lambda _s: None  # type: ignore[method-assign]
+
+    @pytest.mark.parametrize(
+        ("project_data", "config", "expected"),
+        [
+            ({"analysis_interval_frames": 1}, None, 1),
+            ({"analysis_interval_frames": 3}, {"analysis_interval_frames": 7}, 7),
+            ({}, None, 4),
+        ],
+    )
+    def test_the_project_interval_reaches_the_context(
+        self, mock_deps, project_data, config, expected
+    ):
+        coord, deps = mock_deps
+        coord._multi_aquarium_coordinator = None
+        deps["project_manager"].project_data = project_data
+        coord.settings.video_processing.processing_interval = 4
+        coord.settings.video_processing.processing_offset = 0
+        self._snapshot(coord)
+
+        context = coord.create_processing_context([], "out", single_video_config=config)
+
+        assert context.analysis_interval_frames == expected
+        assert context.display_interval_frames == expected
+
+
 class TestProjectWeightReachesTheWorker:
     """The context ships the weight the PROJECT chose, resolved here (ADR-009)."""
 

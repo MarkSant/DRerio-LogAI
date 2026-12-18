@@ -184,19 +184,23 @@ its default with a warning; unknown keys are ignored.
 | `quadrant_half_holes` | 2 | ≥ 0, `2k+1 ≤ n_holes` | arena, metrics |
 | `hole_roi_dilation` | 1.25 | 1–3 | arena |
 | `center_radius_ratio` | 0.5 | (0, 1), of the hole-ring radius | metrics (strategy) |
-| `max_trial_s` | 240.0 | s | entry preset, metrics (censoring) |
+| `max_trial_s` | 240.0 | s, > 0 and finite (`inf`/`nan` fall back with a warning); the UI accepts ≤ 3600 | entry preset (window ceiling), metrics (censoring, trial span) |
 | `default_trial_type` | `training` | `training` / `probe` | metrics |
-| `probe_score_cap` | 10 | ≥ 1 | metrics |
-| `visit_min_cover` | 0.3 | (0, 1], fraction of the hole DISK | metrics |
+| `probe_score_cap` | 10 | ≥ 1 | metrics (`error_score`, every trial since metrics v2) |
+| `visit_min_cover` | 0.3 | (0, 1], fraction of the hole DISK | metrics (`bbox_cover` only) |
 | `visit_enter_frames` | 2 | processed frames | metrics |
 | `visit_exit_frames` | 3 | processed frames | metrics |
-| `visit_max_speed_cm_s` | `None` | cm/s; `None` = filter off | metrics |
+| `visit_max_speed_cm_s` | `None` | cm/s; `None` = filter off | metrics (both visit rules) |
+| `visit_rule` | `bbox_cover` | `bbox_cover` / `head_point` (TASK-089 S8; not calibrated, no UI) | metrics |
+| `heading_window_s` | 0.5 | s, > 0 and finite: the longest tracking gap the heading survives | metrics (`head_point` only) |
+| `heading_min_displacement_fraction` | 0.25 | (0, 1], finite, of the bbox's shorter side | metrics (`head_point` only) |
+| `poke_min_area_fraction` | 0.6 | (0, 1], finite, of the trial's median bbox area | metrics (`head_point` only) |
 | `entry_min_cover` | 0.5 | (0, 1], fraction of the subject BBOX | entry |
 | `entry_max_visible_fraction` | 0.35 | (0, 1) | entry |
 | `entry_hold_s` | 0.5 | s | entry |
 | `entry_absent_s` | 3.0 | s | entry |
 | `entry_min_reference_frames` | 10 | detected frames since START | entry |
-| `strategy_direct_max_errors` | 3 | | metrics |
+| `strategy_direct_max_errors` | 2 (3 in metrics v1) | | metrics |
 | `strategy_serial_min_adjacent_fraction` | 2/3 | (0, 1] | metrics |
 | `strategy_serial_max_center_crossings` | 1 | | metrics |
 | `strategy_adjacent_max_step` | 2 | holes (circular) | metrics |
@@ -217,7 +221,37 @@ has **18** holes; the 2020 protocol photos show a 20-hole table. With 18, the pr
   `layout_unresolved`. When it differs from `params.n_holes`, the layout uses the effective count
   and a translated warning is added; the tidy columns stay on `params.n_holes` (a distance with no
   column is reported only in `protocol_metrics`).
-- `probe_score_cap` stays 10.
+- `probe_score_cap` stays 10. It caps `error_score()` (formerly `probe_score()`), which metrics
+  v2 applies in EVERY trial; the key keeps its name because it is persisted.
+
+**Trial ceiling (`max_trial_s`, TASK-089 S6).** Editable in the behavioural configuration widget
+("Trial ceiling (s)", shown only while the protocol is Barnes). The widget writes the key only
+when the field differs from what the carried parameters already give, so an untouched field adds
+nothing to the project, and also when the carried value is not a valid ceiling (the field shows
+the default in its place and a notice under it says so; saving writes what the field shows). The
+field refuses `inf` and `nan`. That parse notice is kept apart from any other notice (the wizard's
+window notice is added after it, never put in its place) until the next `set_values()`.
+
+The window's own ceiling is `contract.window_ceiling_s(spec)`: a `delay` after `start` that is the
+STOP or a direct child of a top-level `first_of`, earliest wins; `None` without one. It is the one
+reader for the metrics, the wizard and the live dialog.
+
+- **Wizard.** The Calibration step re-applies the analysis window with
+  `spec.barnes_window_with_ceiling(window, max_s)` only when the window is still a Barnes preset
+  exactly as applied (v1 stays v1, v2 stays v2; hold, burrow ROI and entry thresholds are kept; an
+  edited or foreign window is left alone) AND its ceiling is the one the field was shown with (the
+  window was following the field). A window with a ceiling of its own (a template, an update to
+  preset v2) is the researcher's choice too and is never replaced silently: when the project stores
+  no `max_trial_s`, the field is seeded from the window; when both were chosen, both are kept and a
+  notice under the field names the two values and the one the metrics will use.
+- **Live dialog.** Before Start, a Barnes session whose window ceiling differs from the field asks
+  (`askyesno`, "Barnes Trial Ceiling"): a live session the window stops early cannot be recorded
+  again. The single-video dialog has no analysis window, so nothing can disagree there.
+- **Metrics: the effective ceiling.** Wherever the two still differ, the metrics use
+  `min(max_trial_s, window ceiling)` — for the censoring of the encounter and the entry, the trial
+  end and the trial span — and warn (`barnes.window_ceiling_mismatch`, translated) naming both
+  values and the one used. A window that stops sooner stopped watching the rat there; a window that
+  runs longer is cut at `max_trial_s`. In §6, `max_trial_s` means this effective ceiling.
 
 ### 3.3 `BarnesVideoInputs` — `video_entry["protocol_inputs"]["barnes"]`
 
@@ -225,6 +259,11 @@ has **18** holes; the 2020 protocol photos show a 20-hole table. With 18, the pr
 None}`, read with `parse_barnes_video_inputs(raw)`. `None`/absent = undeclared: the trial type
 falls back to `BarnesParams.default_trial_type`, the strategy is the automatic one. Written by the
 arena assistant (trial type) and the report UI (strategy override) through `set_protocol_input`.
+
+Since metrics v2 the trial type no longer gates the first-hole metrics (they are computed in every
+trial, §6). It still decides whether the entry applies (`not_applicable` in a probe) and which
+aggregate a trial feeds: training trials make the learning curves and the strategy distribution,
+probes the probe comparison.
 
 ### 3.4 Layout cache — `ZoneData.metadata["barnes_layout"]`
 
@@ -352,18 +391,68 @@ registration of `BARNES_SPEC` in `registry._builtin_specs()`.
 - **t0** (`t_start_s`, absolute on the `timestamp` clock): `window.start.t_s` when the window
   started (`start_source="window"`); else the first trajectory timestamp
   (`start_source="recording"`) plus a warning. **Trial end** = `min(window stop t_s or last
-  timestamp, t0 + max_trial_s)`.
+  timestamp, t0 + max_trial_s)`: the interval visits, errors and the strategy are counted in.
+- **Trial span** (metrics v2, the lab sheet's trial): the lab's end is the ENTRY when it was
+  measured; otherwise the ceiling, capped by the end of the recording —
+  `max(min(t0 + max_trial_s, last detection), trial end)`, so it is never shorter than the trial
+  and never empty. **The span never runs past the window STOP** (ADR-011: the report's ROI analyser
+  is cut there by `restrict_to_window`): span end = `min(lab's end, window.stop.t_s)`. A STOP before
+  the lab's end (a v1 window stopping on the first touch, a window shorter than the ceiling) is
+  warned (`barnes.span_cut_by_window`, translated): target + outside quadrant time is then not the
+  lab's measure. `trial_span_s` = span end − t0. The trial distance, the target-quadrant time, the
+  outside time and the undetected time are measured over it.
 - **Visits:** per hole, from the subject bbox per processed frame: cover = `area(bbox ∩ hole ROI)
   / area(hole ROI)`. A visit opens after `visit_enter_frames` consecutive frames with cover ≥
   `visit_min_cover` and closes after `visit_exit_frames` consecutive frames below it, both
   back-dated; a frame without a detection counts as below. With `visit_max_speed_cm_s` set, a
-  visit also needs one covered frame below that speed. A visit already open at t0 starts at t0.
+  visit also needs one covered frame below that speed.
+  **Visit rule (`visit_rule`, TASK-089 S8, #651).** The above is `bbox_cover`, the default. With
+  `head_point` (`head_point.py`), a frame "covers" a hole when BOTH hold: the HEAD POINT is inside
+  the hole ROI (border included), and the bbox area is ≥ `poke_min_area_fraction` × the median
+  bbox area over `[t0, trial end]` (the whole recording when that span has no detection; a smaller
+  subject is going DOWN a hole, an entry, not a poke). The head point is the bbox border point
+  along the HEADING with the bbox normalised to a square: `(bx + half_w·ux/m, by + half_h·uy/m)`,
+  `m = max(|ux|, |uy|)` — the front edge, which stays on the far short side of an elongated box
+  for an oblique heading (a ray exit would slide back along the flank); the tail trails behind
+  and never becomes the head. The heading is measured from an ANCHOR, the centre where it was
+  last set: once the subject centre is ≥ `heading_min_displacement_fraction` × the bbox's shorter
+  side away from the anchor, the heading becomes `centre − anchor` and the anchor moves there;
+  closer than that it is HELD, so a rat paused at a hole keeps pointing at it and a slow creep
+  still turns it once it has covered the distance. A tracking gap (missed processed frames)
+  longer than `heading_window_s` drops the heading and the anchor; the reappearance point is the
+  new anchor. A bbox that changes shape during a pause moves its centre by half the change: below
+  the threshold the heading holds; above it the heading turns towards the side that grew (a
+  forward stretch keeps it, a large sideways tail swing points it at the tail — the rule's known
+  blind spot). Without a heading the head point is the bbox centre, which may miss or add
+  pokes (a still rat whose body centre sits over a rim hole its head is not in counts a visit,
+  from the trial start or after a gap longer than the window): the share of the span's detections judged that way is `head_point_fallback_fraction`
+  (`protocol_metrics`, tidy `barnes_head_point_fallback_fraction`; `null` under `bbox_cover`),
+  and a share above 20 % (`head_point.FALLBACK_WARN_FRACTION`) adds a translated warning.
+  Debounce, slowdown filter (same `visit_max_speed_cm_s`),
+  unmeasured candidates and `HoleVisit` are shared: metrics, strategy and reports never depend on
+  the rule; `visit_rule` is recorded in `protocol_metrics` and the tidy `barnes_visit_rule`. Both
+  rules are OFFLINE only: the live analysis window never evaluates visits. The default switches
+  only if the calibration against the lab's sheet shows `head_point` is better
+  (`VALIDATION.md` §7).
+  A visit already open at t0 starts at t0
+  (`visits_in_trial`); the metrics recognise it (the same ROI has a detected visit that began
+  before t0 and had not ended by t0) and never take a latency from it (see Encounter and First
+  hole).
   Only visits that start in `[t0, trial end)` count. A frame gap counts
   `round(Δframe / median Δframe) − 1` processed frames without detection. With
   `visit_max_speed_cm_s` set, a candidate with no measurable speed on any covered frame is dropped
   and counted in a warning.
-- **Encounter:** first visit to `toca`. `encounter_latency_s` = its start − t0; none →
-  `max_trial_s` with `encounter_censored=True`.
+- **Encounter:** first visit to `toca` (`encounter_source="visit"`). `encounter_latency_s` = its
+  start − t0. **Never after the entry (B11, metrics v2):** without a detected visit, a measured
+  entry IS the encounter (`encounter_source="entry"`, same latency, not censored, warning
+  `barnes.encounter_from_entry`, translated): the window closed on the entry while the nose poke
+  went undetected, and the rat cannot enter without finding the hole. Neither → `max_trial_s`,
+  `encounter_censored=True`, `encounter_source="censored"`. An encounter taken from the entry
+  counts as a visit to the target for the first-hole metrics and the strategy search, but is
+  never added to `visit_sequence` or `visits_by_distance` (no visit was detected).
+  **Target already under way at t0:** the encounter happened but was not measured —
+  `encounter_latency_s` and `primary_path_length_cm` are `None` (never 0), `encounter_censored`
+  is `False`, with the warning `barnes.first_visit_open_at_start` (translated).
 - **Entry** (training only; never re-detected in the metrics, ADR-011):
   - `window.stop.reason == "burrow_entry"` → `entry_latency_s = stop.t_s - t0`,
     `entry_censored=False`, `entry_source="window"`, unless `stop.t_s − t0` exceeds
@@ -377,18 +466,29 @@ registration of `BARNES_SPEC` in `registry._builtin_specs()`.
   the trial when there is no encounter); `total_errors` = decoy visits that start before the entry
   (training with an entry) or before the trial end; `perseverative_errors` = decoy visits to a hole
   already visited earlier in the trial (subset of `total_errors`).
-- **Paths:** `primary_path_length_cm` (t0 → encounter) and `entry_path_length_cm` (t0 → entry),
+- **Paths:** `primary_path_length_cm` (t0 → encounter), `entry_path_length_cm` (t0 → entry,
+  unchanged) and `trial_path_length_cm` (t0 → span end, metrics v2; `None` without a pixel scale),
   from the subject centre (`x_center_px`/`y_center_px`, else bbox centre) with `pixelcm_x/y`, not
   counting jumps across gaps longer than `behavioral_analyzer.gap_threshold_s` (same rule as
   `distancia_total_cm`); `None` when the event did not happen.
 - **Quadrant:** `target_quadrant_time_s` =
-  `roi_analyzer.get_time_spent_in_rois(t0, trial_end)["quadrante_alvo"]["seconds"]` (the report's
-  rule, measured over the TRIAL); `target_quadrant_time_pct` = that / (trial end − t0) × 100. It
-  equals the generic ROI table only when window and trial coincide.
+  `roi_analyzer.get_time_spent_in_rois(t0, span_end)["quadrante_alvo"]["seconds"]` (the report's
+  rule, measured over the trial SPAN); an answer longer than the span (the analyser counts a
+  row's whole dt once it ends after t0, so a long gap right before START can overshoot) is capped
+  at the span with a warning (`barnes.quadrant_time_exceeds_span`), never silently;
+  `target_quadrant_time_pct` = that / span × 100; `outside_quadrant_time_s` = span − target
+  (metrics v2), so target + outside = span as in the lab's sheet. It equals the generic ROI table
+  only when window and span coincide.
+- **Undetected time** (`trial_span_undetected_s`, round 1 of the S6 review): the seconds of the
+  span with no detection of the rat — the steps between consecutive detections, and from t0 to
+  the first and from the last to the span end, that are longer than
+  `behavioral_analyzer.gap_threshold_s` (the rule that keeps a step out of the path). They are
+  INCLUDED in `outside_quadrant_time_s`; this column says how much of "outside" is "not seen".
 - **Sequence and histogram:** `visit_sequence` lists every counted visit in time order with
   `VISIT_FIELDS` (times relative to t0; `t_exit_s`/`dwell_s` `None` when still open at the trial
   end); `visits_by_distance` = `{d: count}` for every `d` in `0..n/2` (all keys present, ints).
-- **Strategy** (visits up to and including the first target visit; all of the trial's visits
+- **Strategy** (the holes up to and including the first target hole — with an encounter taken
+  from the entry, the visits before it and then the target at the entry; all of the trial's visits
   without an encounter):
   - `errors_before_target` = `primary_errors`;
   - `n_transitions` = visits − 1; `adjacent_transition_fraction` = share of transitions whose
@@ -396,32 +496,57 @@ registration of `BARNES_SPEC` in `registry._builtin_specs()`.
     transition);
   - `center_crossings` = outside → inside entries of the subject centre into the centre disk
     after t0 (leaving the start box at the centre is not a crossing);
-  - **direct** if there is an encounter, `errors_before_target ≤ strategy_direct_max_errors` and
-    no crossing; else **serial** if `n_transitions ≥ 1`, the adjacent fraction ≥
+  - **direct** if there is an encounter (from a visit or from the entry),
+    `errors_before_target ≤ strategy_direct_max_errors` (2 since metrics v2) and no crossing; else **serial** if `n_transitions ≥ 1`, the adjacent fraction ≥
     `strategy_serial_min_adjacent_fraction` and crossings ≤ `strategy_serial_max_center_crossings`;
-    else **random**; `None` when the trial has no visit;
+    else **random**; `None` when the trial has no visit, and `None` when the only "visit" is the
+    target taken from the entry (see First hole);
   - `strategy_auto` is always the automatic result; with `inputs.strategy_override`, `strategy` is
     the override and `strategy_source="manual"`, otherwise `strategy = strategy_auto`,
     `strategy_source="auto"` (`None` when `strategy` is `None`).
-- **Probe** (`trial_type == "probe"`): first counted visit → `probe_first_hole_offset`,
-  `probe_first_hole_score = probe_score(offset, probe_score_cap)`;
-  `probe_first_error_latency_s` = first visit's start − t0 when it is a decoy, `None` when it is
-  the target; `probe_attempts_to_target` = visits up to and including the first target visit,
-  `None` when never. All four are `None` in training.
+- **First hole** (EVERY trial since metrics v2; 8.1 computed them in probes only, under a
+  `probe_` prefix): first hole of the search → `first_hole_offset`,
+  `first_hole_score = error_score(offset, probe_score_cap)` (the lab's "Score Erro (1-10)");
+  `first_error_latency_s` = its start − t0 when it is a decoy, `None` when it is the target;
+  `attempts_to_target` = holes up to and including the first target hole, `None` when never. All
+  four are `None` when no hole was visited.
+  - **First visit already under way at t0:** the hole and its score are kept (that is where the
+    rat was), but `first_error_latency_s` is `None`, never 0, warned
+    (`barnes.first_visit_open_at_start`). When that hole is the target, the encounter latency is
+    `None` too (see Encounter).
+  - **Only the entry, no hole visit detected** (`encounter_source="entry"` and the search is that
+    synthetic target alone): `first_hole_offset`, `first_hole_score`, `first_error_latency_s`,
+    `attempts_to_target` and `strategy_auto` are `None`, warned
+    (`barnes.no_hole_visit_detected`, translated): a "perfect run" there would be a detection
+    failure. The encounter := entry still holds; a manual `strategy_override` still applies.
+    The individual report says the strategy was "Not measured (no hole visit was detected, only
+    the burrow entry)", never "no hole was visited", and a manual correction's automatic result
+    reads "not measured".
+- **Version:** `version = METRICS_VERSION = 2`. Readers of older summaries map the 8.1 tidy names
+  with `contract.LEGACY_TIDY_COLUMNS` (a v1 value only fills a cell the v2 column leaves empty)
+  and say so: `barnes_aggregates.metrics_version_note()` feeds the Word paragraph, the
+  `barnes_notes` sheet and the unified-report popup, and asks to regenerate the individual
+  reports.
 
 ## 7. `report["protocol_metrics"]` for Barnes (status `ok`)
 
-Keys in order: `contract.METRICS_KEYS` (30 keys); visit entries: `contract.VISIT_FIELDS`.
+Keys in order: `contract.METRICS_KEYS` (37 keys, metrics v2; `visit_rule` and
+`head_point_fallback_fraction` appended last by TASK-089 S8, no version bump: they change no
+value); visit entries:
+`contract.VISIT_FIELDS`.
 
 ```json
 {
-  "status": "ok", "protocol": "barnes", "version": 1, "reason": null,
+  "status": "ok", "protocol": "barnes", "version": 2, "reason": null,
   "trial_type": "training", "n_holes": 18, "t_start_s": 12.4, "start_source": "window",
-  "encounter_latency_s": 38.1, "encounter_censored": false,
+  "encounter_latency_s": 38.1, "encounter_censored": false, "encounter_source": "visit",
   "entry_latency_s": 41.7, "entry_censored": false, "entry_source": "window",
+  "trial_span_s": 41.7,
   "primary_errors": 2, "total_errors": 3, "perseverative_errors": 1,
   "primary_path_length_cm": 412.0, "entry_path_length_cm": 430.5,
+  "trial_path_length_cm": 430.5,
   "target_quadrant_time_s": 11.2, "target_quadrant_time_pct": 26.9,
+  "outside_quadrant_time_s": 30.5, "trial_span_undetected_s": 0.8,
   "visits_by_distance": {"0": 1, "1": 1, "2": 1, "3": 1, "4": 0, "5": 0, "6": 0,
                          "7": 0, "8": 0, "9": 0, "10": 0},
   "visit_sequence": [
@@ -432,8 +557,9 @@ Keys in order: `contract.METRICS_KEYS` (30 keys); visit entries: `contract.VISIT
   "strategy": "serial", "strategy_source": "auto", "strategy_auto": "serial",
   "strategy_features": {"errors_before_target": 2, "center_crossings": 0,
                         "adjacent_transition_fraction": 1.0, "n_transitions": 2},
-  "probe_first_hole_offset": null, "probe_first_hole_score": null,
-  "probe_first_error_latency_s": null, "probe_attempts_to_target": null
+  "first_hole_offset": 3, "first_hole_score": 4,
+  "first_error_latency_s": 20.0, "attempts_to_target": 3,
+  "visit_rule": "bbox_cover", "head_point_fallback_fraction": null
 }
 ```
 
@@ -450,14 +576,39 @@ int-keyed.
 - **Tidy:** when `profile.protocol is BARNES`, append `spec.tidy_columns(profile.protocol_params)`
   AFTER the `window_*` columns. Values: `tidy_column_source(column)` gives the dotted path into
   `report["protocol_metrics"]` (`strategy_features.center_crossings`, `visits_by_distance.7`).
-  When `status != "ok"`, only `barnes_status` (and `barnes_trial_type` when known) are filled.
+  When `status != "ok"`, only `barnes_status` (and `barnes_trial_type` / `barnes_metrics_version`
+  when the metrics carry them) are filled.
   Generic projects get no `barnes_*` column.
 - **Excel:** sheet `barnes_visits` (`EXCEL_VISITS_SHEET`) with `EXCEL_VISIT_COLUMNS`, one row per
   `visit_sequence` entry; written only for Barnes, even when empty (header only).
 - **Word:** a Barnes section after "Metrics Summary"; sections in
   `spec.suppressed_report_sections` are omitted.
 - **Partial / unified:** learning curves (group × day, mean ± SEM of latencies and errors),
-  strategy distribution, probe comparison; censored latencies stated as such.
+  strategy distribution, probe comparison; censored latencies stated as such. What `n` counts
+  (`analysis/reporters/barnes_aggregates.py`):
+  - **Learning curves** (`barnes_learning_curves`, `barnes_trial_curves`): `n` = ANIMALS (the mean
+    and SEM are over per-animal means), `n_trials` = trials with a value, `n_censored` = those
+    censored at the ceiling, `n_from_entry` = those whose encounter was taken from the entry (the
+    Word cell says "[encounter from the entry: k/n]"). A row without group or subject is its own
+    animal (noted). `barnes_trial_curves` cells are keyed by the NORMALISED day
+    (`trial_policy.day_key`), so two spellings of one day are one session; a row without a trial
+    number is left out of it and kept in the curves by day (noted).
+  - **Strategy** (`barnes_strategy`): a strategy belongs to a TRIAL, so this is the one table of
+    trials. Columns `group, day, strategy, n_strategy_trials, n_trials, n_animals, fraction`:
+    `n_strategy_trials` = trials of that strategy (8.1 called it `n`), `n_trials` = trials with a
+    strategy in the block, the denominator of `fraction` (its 8.1 meaning, which 8.1 scripts
+    divide by), `n_animals` = animals the block's trials come from. The figure labels both
+    ("trials: k / animals: m").
+  - **Probe** (`barnes_probe`): `n` = animals.
+  - **Notes** (`aggregate_notes`): `identity`, `untrialed` and `metrics_version`, in the
+    `barnes_notes` sheet and the Word section. The version-1 note names every metric whose v1
+    value differs or is missing (the distance to the encounter included: v1 left it empty when the
+    poke was not detected) and names the videos by group / day / subject / trial (the
+    experiment id only without an identity). `barnes_metrics_version` is a label, never a trial
+    level of the block report.
+  - **Failure degrades:** the Barnes note, sheets and Word section are guarded; a failure leaves a
+    translated "Barnes section unavailable" line (a `barnes_notes` row with topic `unavailable`, a
+    paragraph, the popup) and the generic exports are still written.
 - **Strategy correction UI:** writes `strategy_override` through `set_protocol_input`, saves the
   project, and the next report regenerates with `strategy_source="manual"`.
 

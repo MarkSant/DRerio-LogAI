@@ -4,13 +4,15 @@ Reusable widget for configuring thigmotaxis and geotaxis behavioral analysis par
 Used in Wizard CalibrationStep, SingleVideoConfigDialog, and LiveAnalysisDialog.
 """
 
+import math
 from collections.abc import Callable
-from tkinter import BooleanVar, DoubleVar, IntVar, StringVar, ttk
+from tkinter import BooleanVar, DoubleVar, IntVar, StringVar, TclError, ttk
 from typing import Any
 
 import structlog
 
 from zebtrack.analysis.behavioral_policy import animal_behavior_defaults
+from zebtrack.analysis.protocols.barnes.contract import BarnesParams, parse_barnes_params
 from zebtrack.core.services.experiment_profile import (
     ANIMAL_MODEL_KEY,
     PROTOCOL_KEY,
@@ -38,6 +40,11 @@ log = structlog.get_logger()
 #: (``BarnesParams.default_trial_type``). Persisted token: never translated.
 DEFAULT_TRIAL_TYPE_KEY = "default_trial_type"
 _TRIAL_TYPES = ("training", "probe")
+#: ``protocol_params["barnes"]`` key of the trial ceiling (``BarnesParams.max_trial_s``).
+#: Persisted token: never translated.
+MAX_TRIAL_KEY = "max_trial_s"
+#: Upper bound the field accepts (s): an hour is far past any Barnes trial.
+MAX_TRIAL_CEILING_LIMIT_S = 3600.0
 
 
 def animal_model_choices() -> list[tuple[str, str]]:
@@ -151,6 +158,8 @@ class BehavioralConfigWidget(BaseWidget):
         self.animal_model_var = StringVar(value=AnimalModel.ZEBRAFISH.value)
         self.protocol_var = StringVar(value=ProtocolId.GENERIC.value)
         self.trial_type_var = StringVar(value=_TRIAL_TYPES[0])
+        #: Barnes trial ceiling (s), shown only for a Barnes profile (TASK-089 S6).
+        self.trial_ceiling_var = DoubleVar(value=BarnesParams().max_trial_s)
         #: ``protocol_params[<protocol>]`` carried through untouched (a template or
         #: project may hold thresholds this widget has no field for).
         self._protocol_params: dict[str, Any] = {}
@@ -184,6 +193,15 @@ class BehavioralConfigWidget(BaseWidget):
         self.protocol_combo: ttk.Combobox | None = None
         self.trial_type_combo: ttk.Combobox | None = None
         self._trial_type_row: ttk.Frame | None = None
+        self.trial_ceiling_spinbox: ttk.Spinbox | None = None
+        self._trial_ceiling_frame: ttk.LabelFrame | None = None
+        # A notice under the ceiling (an invalid stored value, a window that
+        # disagrees): empty and hidden when there is nothing to say.
+        self.trial_ceiling_notice_var = StringVar(value="")
+        self._trial_ceiling_notice_label: ttk.Label | None = None
+        # The parse warning of a bad stored ceiling: shown before any caller's notice
+        # (the wizard's window notice) until the next set_values(), never replaced.
+        self._trial_ceiling_parse_warning = ""
         # Labels whose wording follows the animal model (ui/terminology).
         self._perspective_frame: ttk.LabelFrame | None = None
         self._perspective_help_label: ttk.Label | None = None
@@ -220,6 +238,9 @@ class BehavioralConfigWidget(BaseWidget):
 
         # Plausible speed ceiling (trajectory validation)
         self._build_speed_ceiling_section()
+
+        # Barnes trial ceiling (packed only while the protocol is Barnes)
+        self._build_trial_ceiling_section()
 
         # Initial state update
         self._on_perspective_changed()
@@ -500,6 +521,88 @@ class BehavioralConfigWidget(BaseWidget):
         )
         self.max_speed_spinbox.pack(side="left")
 
+    def _build_trial_ceiling_section(self) -> None:
+        """Build the Barnes trial-ceiling section (``protocol_params["barnes"]["max_trial_s"]``)."""
+        frame = ttk.LabelFrame(self, text=_("Barnes Maze Trial"), padding=5)
+        self._trial_ceiling_frame = frame
+
+        ttk.Label(
+            frame,
+            text=_(
+                "A trial ends when the rat enters the escape hole or at this ceiling, "
+                "whichever comes first; a rat that never enters is censored at it. The "
+                "project wizard re-applies an unedited Barnes analysis window with this "
+                "value. Where a window's own ceiling differs, the Barnes metrics use the "
+                "shorter of the two and the report says so."
+            ),
+            wraplength=500,
+        ).pack(fill="x", pady=(0, 5))
+
+        input_frame = ttk.Frame(frame)
+        input_frame.pack(fill="x")
+        ttk.Label(input_frame, text=_("Trial ceiling (s):")).pack(side="left", padx=(0, 5))
+        self.trial_ceiling_spinbox = ttk.Spinbox(
+            input_frame,
+            from_=1.0,
+            to=MAX_TRIAL_CEILING_LIMIT_S,
+            increment=10.0,
+            textvariable=self.trial_ceiling_var,
+            width=8,
+            format="%.0f",
+        )
+        self.trial_ceiling_spinbox.pack(side="left")
+        self._trial_ceiling_notice_label = ttk.Label(
+            frame,
+            textvariable=self.trial_ceiling_notice_var,
+            wraplength=500,
+            foreground="#b35900",
+        )
+
+    def set_trial_ceiling_notice(self, text: str) -> None:
+        """Show ``text`` under the trial ceiling; an empty text hides the notice.
+
+        A bad stored ceiling's parse warning (:meth:`set_values`) always comes first:
+        a caller's notice is added to it, never put in its place, so the researcher
+        still sees that the field shows the default instead of the stored value.
+        """
+        text = " ".join(part for part in (self._trial_ceiling_parse_warning, text) if part)
+        self.trial_ceiling_notice_var.set(text)
+        label = self._trial_ceiling_notice_label
+        if label is None:
+            return
+        if text and not label.winfo_manager():
+            label.pack(fill="x", pady=(5, 0))
+        elif not text and label.winfo_manager():
+            label.pack_forget()
+
+    def _sync_trial_ceiling_section(self) -> None:
+        """Show the trial ceiling only while the protocol is Barnes."""
+        frame = self._trial_ceiling_frame
+        if frame is None:
+            return
+        if self.protocol_var.get() == ProtocolId.BARNES.value:
+            if not frame.winfo_manager():
+                frame.pack(fill="x", pady=(0, 10))
+        else:
+            frame.pack_forget()
+
+    def has_stored_trial_ceiling(self) -> bool:
+        """Whether the carried Barnes parameters set the trial ceiling themselves."""
+        return MAX_TRIAL_KEY in self._protocol_params
+
+    def stored_trial_ceiling_s(self) -> float:
+        """The trial ceiling the carried parameters give (their default when unset)."""
+        return parse_barnes_params(self._protocol_params)[0].max_trial_s
+
+    def trial_ceiling_s(self) -> float | None:
+        """The trial ceiling typed in the field (s); ``None`` when unreadable, not
+        finite (``inf``, ``nan``) or not positive."""
+        try:
+            value = float(self.trial_ceiling_var.get())
+        except (TclError, TypeError, ValueError):
+            return None
+        return value if math.isfinite(value) and value > 0 else None
+
     # Event handlers
 
     def _on_perspective_combo_changed(self, event=None) -> None:
@@ -572,6 +675,7 @@ class BehavioralConfigWidget(BaseWidget):
         )
         if token != self.protocol_var.get():
             self._protocol_params = {}
+            self.trial_ceiling_var.set(BarnesParams().max_trial_s)
         self._apply_profile(self.animal_model_var.get(), token)
 
     def _on_trial_type_selected(self, event=None) -> None:
@@ -671,16 +775,30 @@ class BehavioralConfigWidget(BaseWidget):
         if self.perspective_combo:
             self.perspective_combo.configure(state="disabled" if forced is not None else "readonly")
         self._on_perspective_changed()
+        self._sync_trial_ceiling_section()
 
     def set_protocol_param(self, name: str, value: Any) -> None:
         """Set one parameter of the effective protocol (``protocol_params[<protocol>]``)."""
         self._protocol_params[name] = value
 
     def get_protocol_params(self) -> dict[str, Any]:
-        """A copy of the effective protocol's parameters (``{}`` for generic)."""
+        """A copy of the effective protocol's parameters (``{}`` for generic).
+
+        Barnes: the trial ceiling is written when the field differs from what the
+        carried parameters already give, so an untouched field adds no key, and when
+        the carried value is not a valid ceiling: the field shows the default in its
+        place, and saving writes what the field shows instead of keeping the bad value.
+        """
         if self.protocol_var.get() == ProtocolId.GENERIC.value:
             return {}
-        return dict(self._protocol_params)
+        params = dict(self._protocol_params)
+        if self.protocol_var.get() == ProtocolId.BARNES.value:
+            ceiling = self.trial_ceiling_s()
+            parsed = parse_barnes_params(params)[0].max_trial_s
+            stored_is_bad = MAX_TRIAL_KEY in params and params[MAX_TRIAL_KEY] != parsed
+            if ceiling is not None and (ceiling != parsed or stored_is_bad):
+                params[MAX_TRIAL_KEY] = ceiling
+        return params
 
     def _on_geotaxis_toggled(self, event=None) -> None:
         """Handle geotaxis enable/disable toggle."""
@@ -820,6 +938,19 @@ class BehavioralConfigWidget(BaseWidget):
         self.animal_model_var.set(profile.animal_model.value)
         self.protocol_var.set(profile.protocol.value)
         self._protocol_params = dict(profile.protocol_params)
+        self._trial_ceiling_parse_warning = ""
+        if profile.protocol is ProtocolId.BARNES:
+            params, warnings = parse_barnes_params(self._protocol_params)
+            self.trial_ceiling_var.set(params.max_trial_s)
+            # A bad stored value shows as the default; say so instead of hiding it.
+            bad = [w for w in warnings if MAX_TRIAL_KEY in w]
+            if bad:
+                log.warning(
+                    "behavioral_config_widget.trial_ceiling.invalid",
+                    value=repr(self._protocol_params.get(MAX_TRIAL_KEY)),
+                )
+            self._trial_ceiling_parse_warning = " ".join(bad)
+        self.set_trial_ceiling_notice("")
         trial_type = self._protocol_params.get(DEFAULT_TRIAL_TYPE_KEY)
         if trial_type in _TRIAL_TYPES:
             self.trial_type_var.set(trial_type)
@@ -871,6 +1002,15 @@ class BehavioralConfigWidget(BaseWidget):
                     "The maximum plausible speed must be greater than 0 and at most {maximum} cm/s"
                 ).format(maximum=MAX_PLAUSIBLE_SPEED_LIMIT_CM_S)
             )
+
+        if self.protocol_var.get() == ProtocolId.BARNES.value:
+            ceiling = self.trial_ceiling_s()
+            if ceiling is None or ceiling > MAX_TRIAL_CEILING_LIMIT_S:
+                errors.append(
+                    _(
+                        "The Barnes trial ceiling must be greater than 0 and at most {maximum} s"
+                    ).format(maximum=format(MAX_TRIAL_CEILING_LIMIT_S, "g"))
+                )
 
         # Validate geotaxis if enabled
         if self.geotaxis_enabled_var.get():

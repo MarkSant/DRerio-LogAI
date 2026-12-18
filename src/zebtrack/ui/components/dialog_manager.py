@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import structlog
 
+from zebtrack.core.services import live_trial
 from zebtrack.i18n import _
 from zebtrack.ui.components.roi_name_validation import RoiNameError, validate_roi_name
 from zebtrack.ui.terminology import animal_model_of_gui
@@ -720,10 +721,23 @@ class DialogManager:
             self._open_recording_details_picker()
             return
 
-        success = self.gui.controller.hardware_vm.start_live_project_session(
-            day=day_number, group=str(group), subject=str(subject)
+        hardware_vm = self.gui.controller.hardware_vm
+        # A trial row of the overview (TASK-089) records THAT trial; any other row
+        # lets the coordinator suggest the next one, and sends no ``trial=`` at all.
+        trial = live_trial.session_trial(scope)
+        # A recorded trial (a trial row, or a video under it, which only DEFAULTS to
+        # its trial) is never recorded again silently: "No" starts nothing (S5).
+        question = live_trial.replace_confirmation(
+            pm, pm.project_data, day=day_number, group=group, subject=subject, trial=trial
         )
-        if not success:
+        if question is not None and not self.ask_yes_no(_("Redo trial"), question):
+            return
+        trial_kwargs: dict[str, Any] = {} if trial is None else {"trial": trial}
+        success = hardware_vm.start_live_project_session(
+            day=day_number, group=str(group), subject=str(subject), **trial_kwargs
+        )
+        # Only a start that told the user nothing gets the generic error.
+        if not success and hardware_vm.live_start_was_explained() is not True:
             self.show_error(
                 _("Recording Error"),
                 _("Failed to start the recording session for {group}/{subject}.").format(
@@ -960,7 +974,8 @@ class DialogManager:
                         subject=str(subject_id),
                     )
 
-                    if not success:
+                    explained = self.gui.controller.hardware_vm.live_start_was_explained()
+                    if not success and explained is not True:
                         self.show_error(
                             _("Recording Error"),
                             _(

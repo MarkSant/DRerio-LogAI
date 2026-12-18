@@ -8,6 +8,7 @@ This dialog allows users to:
 - Start immediate analysis from camera feed
 """
 
+import math
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from tkinter import (
@@ -1076,8 +1077,49 @@ class LiveAnalysisDialog(Dialog):
             log.warning("live_analysis_dialog.analysis_window.rejected", reason=decision.value)
             messagebox.showerror(_("Analysis Window Not Allowed"), reason, parent=self)
             return False
+        if not self._confirm_barnes_ceiling(spec.model_dump(mode="json", by_alias=True)):
+            return False
         self._analysis_window_spec = spec
         return True
+
+    def _confirm_barnes_ceiling(self, window_json: Mapping[str, Any]) -> bool:
+        """Barnes: ask BEFORE Start when the window's ceiling is not the trial ceiling.
+
+        A live session the window stops early is data lost for good: nothing can
+        record that rat's trial again. ``True`` (start) when they agree, when either
+        is unknown, or when the user confirms.
+        """
+        from zebtrack.analysis.protocols.barnes.contract import window_ceiling_s
+
+        widget = self.behavioral_config_widget
+        if widget is None or widget.current_profile().protocol is not ProtocolId.BARNES:
+            return True
+        field = widget.trial_ceiling_s()
+        window = window_ceiling_s(window_json)
+        if field is None or window is None or math.isclose(window, field, abs_tol=1e-6):
+            return True
+        log.warning("live_analysis_dialog.barnes_ceiling_mismatch", window_s=window, field_s=field)
+        if window < field:
+            message = _(
+                "The analysis window stops the session at most {window} s after the start, "
+                "before the Barnes trial ceiling of {field} s. A live session that stops "
+                "early cannot be recorded again: the time after {window} s is lost, and the "
+                "Barnes metrics will use {window} s.\n\nStart anyway?"
+            )
+        else:
+            message = _(
+                "The analysis window runs until {window} s after the start, past the Barnes "
+                "trial ceiling of {field} s: the Barnes metrics will stop at {field} s."
+                "\n\nStart anyway?"
+            )
+        return bool(
+            messagebox.askyesno(
+                _("Barnes Trial Ceiling"),
+                message.format(window=f"{window:g}", field=f"{field:g}"),
+                icon="warning",
+                parent=self,
+            )
+        )
 
     def _sync_preserve_real_shape_state(self) -> None:
         """Enable the mask checkbox only while the aquarium model is 'seg'.

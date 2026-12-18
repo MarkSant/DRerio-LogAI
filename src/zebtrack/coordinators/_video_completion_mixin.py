@@ -195,6 +195,7 @@ class VideoCompletionMixin:
             )
 
         if outputs_by_aquarium:
+            self._fill_aquarium_design(video_path, outputs_by_aquarium)
             self.project_manager.register_multi_aquarium_outputs(
                 video_path=video_path,
                 outputs_by_aquarium=cast(dict[int, dict], outputs_by_aquarium),
@@ -218,6 +219,75 @@ class VideoCompletionMixin:
             self._publish_event(
                 UIEvents.UI_REFRESH_PROJECT_VIEWS,
                 payloads.ProjectViewsRefreshRequestedPayload(),
+            )
+
+    def _fill_aquarium_design(self, video_path: Path | str, outputs_by_aquarium: dict) -> None:
+        """Group, subject and day of each aquarium output, from the aquarium zones.
+
+        The worker named each aquarium's folder from the project's
+        ``MultiAquariumZoneData``; the folder scan found the files but kept no
+        design, so every aquarium was registered with group and subject ``""`` and
+        day 1, and the unified report showed them as ``N/A`` (INVENTORY B1). A
+        value the zones do not declare leaves what the output already carries:
+        an empty group or subject, and day ``0``, ``AquariumData``'s default.
+
+        Nothing here is skipped in silence: each reason an aquarium keeps no
+        design is logged, and the unified report warns about the rows left
+        without a group.
+        """
+        try:
+            multi = self.project_manager.get_multi_aquarium_zone_data(str(video_path))
+        except (OSError, KeyError, ValueError):
+            log.warning(
+                "controller.video_completed.aquarium_design_skipped",
+                reason="zones_unreadable",
+                video=str(video_path),
+                exc_info=True,
+            )
+            return
+        if multi is None:
+            log.warning(
+                "controller.video_completed.aquarium_design_skipped",
+                reason="no_multi_aquarium_data",
+                video=str(video_path),
+            )
+            return
+        aquariums = getattr(multi, "aquariums", None)
+        if not isinstance(aquariums, list):
+            log.warning(
+                "controller.video_completed.aquarium_design_skipped",
+                reason="no_aquarium_list",
+                video=str(video_path),
+            )
+            return
+        zones = {getattr(aq, "id", None): aq for aq in aquariums}
+        for aq_id, output in outputs_by_aquarium.items():
+            aq = zones.get(aq_id)
+            if aq is None:
+                log.warning(
+                    "controller.video_completed.aquarium_design_skipped",
+                    reason="no_matching_zone",
+                    video=str(video_path),
+                    aquarium_id=aq_id,
+                )
+                continue
+            for key, value in (
+                ("group", getattr(aq, "group", None)),
+                ("subject_id", getattr(aq, "subject_id", None)),
+                ("day", getattr(aq, "day", None)),
+            ):
+                # Day 0 is AquariumData's "not declared", never a real day.
+                if value in (None, "") or (key == "day" and str(value).strip() in ("0", "")):
+                    continue
+                output[key] = value
+        ungrouped = sorted(
+            aq_id for aq_id, output in outputs_by_aquarium.items() if not output.get("group")
+        )
+        if ungrouped:
+            log.warning(
+                "controller.video_completed.aquarium_without_group",
+                video=str(video_path),
+                aquarium_ids=ungrouped,
             )
 
     @staticmethod

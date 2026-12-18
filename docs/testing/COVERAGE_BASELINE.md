@@ -22,20 +22,27 @@ Two things made the drift invisible:
 
 ## Current baseline
 
-Measured by CI on 2026-11-27 at `b94d95c5`, the tree that `main` holds after PR #737 (Barnes
-v8.1, #633) and PR #738 (3c time base): CI run 45920172087. Before them, 2026-11-18 at `e2fbff4c`
+Measured by CI on 2026-12-18 at `0b7eebab`, PR #754 (TASK-089: trials as the 4th project
+dimension, Barnes metrics v2, the `head_point` visit rule): CI run 50276766363. That run's Linux
+core job failed three characterisation tests (a platform-dependent video hash in the goldens,
+fixed in the next commit), which does not change what the suite covers. Before it, 2026-11-27 at
+`b94d95c5`, after PR #737 (Barnes v8.1, #633) and PR #738 (3c time base), CI run 45920172087
+measured 71.18 / 39.27 / 61.76 %. Before them, 2026-11-18 at `e2fbff4c`
 (PR #717, the TASK-087 coverage campaign) measured 70.50 / 37.42 / 61.03 %; earlier in that
 campaign `008f3271` measured 68.87 / 37.23 / 59.91 % and `ec86f146` 66.32 / 36.12 / 58.24 %; the
 baseline before the campaign, 2026-08-19 at `e313a5ed`, was 58.19 / 33.18 / 51.92 %.
 
 | Suite            | CI command                                             | Measured | Gate    |
 | ---------------- | ------------------------------------------------------ | -------- | ------- |
-| core (Linux)     | `pytest -m "not gui"`                                  | 71.18 %  | 70.0 %  |
-| GUI (Linux)      | `pytest -m gui -n0`                                    | 39.27 %  | 38.5 %  |
-| core (Windows)   | `pytest -m "not gui" --ignore=tests/ui`                | 61.76 %  | 60.5 %  |
+| core (Linux)     | `pytest -m "not gui"`                                  | 73.23 %  | 72.2 %  |
+| GUI (Linux)      | `pytest -m gui -n0`                                    | 40.83 %  | 40.1 %  |
+| core (Windows)   | `pytest -m "not gui" --ignore=tests/ui`                | 63.22 %  | 62.2 %  |
 
-The Barnes work added about 35 000 lines with their own tests, which is what moved all three
-numbers; the GUI suite gained the most (Barnes assistant, profile combos, re-worded surfaces).
+TASK-089 moved all three numbers by about 1.5–2 points. Every stage shipped with its own tests:
+trial policy, aggregation levels, live trials, the block dialog, Barnes metrics v2, `head_point`.
+The tests were judged by mutation score: the PR's own diff killed 1 269 of 1 269 mutants. Before
+that, the Barnes v8.1 work added about 35 000 lines with their own tests; there the GUI suite
+gained the most (Barnes assistant, profile combos, re-worded surfaces).
 
 The gate sits roughly one point below the measurement (0.7 pp for GUI, whose absolute headroom is
 smallest). That margin absorbs the platform differences between this measurement (Windows) and the

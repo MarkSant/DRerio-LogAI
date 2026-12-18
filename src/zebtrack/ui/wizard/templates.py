@@ -14,10 +14,18 @@ from typing import Any
 import structlog
 from pydantic import ValidationError
 
+from zebtrack.analysis.aggregation_policy import (
+    AGGREGATION_KEY,
+    AGGREGATION_LEVELS,
+    AGGREGATION_VERSION,
+    resolve_report_aggregation,
+    set_report_aggregation,
+)
 from zebtrack.analysis.protocols.registry import get_protocol
 from zebtrack.core.conditions import WindowSpec
 from zebtrack.core.conditions.presets import external_trigger_preset
 from zebtrack.core.detection.class_roles import parse_class_roles
+from zebtrack.core.services import trial_policy
 from zebtrack.core.services.experiment_profile import (
     ANIMAL_MODEL_KEY,
     PROTOCOL_KEY,
@@ -28,6 +36,7 @@ from zebtrack.core.services.experiment_profile import (
 )
 from zebtrack.i18n import _
 from zebtrack.paths import repo_root
+from zebtrack.ui.wizard.trial_overview import trial_pattern_of, trials_declared
 
 log = structlog.get_logger()
 
@@ -36,7 +45,16 @@ log = structlog.get_logger()
 #: analysis (ADR-011), stored as ``WindowSpec.model_dump(mode="json")`` or None.
 #: v5 adds ``model_overrides`` — the class roles of the animal weight (ADR-009,
 #: #646), see :data:`TEMPLATE_OVERRIDES_KEY`.
-TEMPLATE_SCHEMA_VERSION = 5
+#: v6 adds the trial dimension (TASK-089): ``custom_regex_patterns`` may carry a
+#: ``trial_pattern`` and ``report_aggregation`` holds the report aggregation choices.
+#: Both are written only for a project that declares trials; a v5 template (which has
+#: neither) loads as it always did.
+TEMPLATE_SCHEMA_VERSION = 6
+
+#: What a template WITHOUT trials is saved as. The file is byte-for-byte what 8.x wrote, so
+#: an older install on another lab machine can still read it; only a template that carries
+#: a trial key is v6 (an older reader would silently ignore those keys otherwise).
+NO_TRIALS_TEMPLATE_SCHEMA_VERSION = 5
 
 #: Tokens a migration leaves for the confirmation step. Never translated: the
 #: text is built at display time by :func:`template_migration_note_text`.
@@ -44,6 +62,9 @@ NOTE_EXTERNAL_TRIGGER_CONVERTED = "external_trigger_converted"
 NOTE_ANALYSIS_WINDOW_DROPPED = "analysis_window_dropped"
 NOTE_CLASS_ROLES_DROPPED = "class_roles_dropped"
 NOTE_EXPERIMENT_PROFILE_NORMALISED = "experiment_profile_normalised"
+NOTE_TRIAL_PATTERN_DROPPED = "trial_pattern_dropped"
+NOTE_REPORT_AGGREGATION_DROPPED = "report_aggregation_dropped"
+NOTE_REPORT_AGGREGATION_REPAIRED = "report_aggregation_repaired"
 
 #: Template block that mirrors ``project_data["model_overrides"]`` (persistence
 #: contract — the same keys a project stores, so a template can be written by
@@ -187,6 +208,11 @@ def migrate_template(template: Mapping[str, Any]) -> tuple[dict[str, Any], tuple
       (the roles resolve automatically, as they did for those templates).
     - **v5 and later** keep ``model_overrides`` normalised (names lowercased, the
       sha checked). Roles that cannot be read are dropped with a note.
+    - **v6** may carry a trial pattern and the report aggregation choices. No key is
+      ever ADDED for an older template (no trials declared stays no trials declared); a
+      trial pattern that is not a valid regex, or an aggregation block that is not a
+      mapping, is dropped with a note, and a readable aggregation block is re-serialised
+      through the policy so a value from a newer version cannot reach the wizard.
 
     ``schema_version`` is left as found, so the confirmation step still shows
     which version the file was.
@@ -196,6 +222,8 @@ def migrate_template(template: Mapping[str, Any]) -> tuple[dict[str, Any], tuple
     notes = _migrate_analysis_window(migrated, version)
     notes.extend(_migrate_model_overrides(migrated, version))
     notes.extend(_migrate_experiment_profile(migrated))
+    notes.extend(_migrate_trial_pattern(migrated))
+    notes.extend(_migrate_report_aggregation(migrated))
     return migrated, tuple(notes)
 
 
@@ -237,6 +265,84 @@ def _migrate_model_overrides(migrated: dict[str, Any], version: int) -> list[str
         migrated[TEMPLATE_OVERRIDES_KEY] = None
         return [NOTE_CLASS_ROLES_DROPPED]
     return []
+
+
+def _migrate_trial_pattern(migrated: dict[str, Any]) -> list[str]:
+    """Drop a trial pattern that cannot be compiled, so it never reaches the wizard.
+
+    Read through ``trial_policy`` (the one rule): a pattern it does not accept is gone.
+    A blank one is simply removed, since blank means "no trials" and needs no note.
+    """
+    patterns = migrated.get("custom_regex_patterns")
+    if not isinstance(patterns, dict) or trial_policy.TRIAL_PATTERN_KEY not in patterns:
+        return []
+    if trial_pattern_of(patterns) is not None:
+        return []
+    stored = patterns.pop(trial_policy.TRIAL_PATTERN_KEY)
+    if isinstance(stored, str) and not stored.strip():
+        return []
+    log.warning("template_manager.trial_pattern.invalid", pattern=stored)
+    return [NOTE_TRIAL_PATTERN_DROPPED]
+
+
+def _migrate_report_aggregation(migrated: dict[str, Any]) -> list[str]:
+    """Normalise the template's aggregation block through the policy (or drop it)."""
+    if AGGREGATION_KEY not in migrated:
+        return []
+    raw = migrated[AGGREGATION_KEY]
+    if raw is None:
+        del migrated[AGGREGATION_KEY]
+        return []
+    if not isinstance(raw, Mapping):
+        log.warning("template_manager.report_aggregation.invalid", value=repr(raw))
+        del migrated[AGGREGATION_KEY]
+        return [NOTE_REPORT_AGGREGATION_DROPPED]
+    scratch: dict[str, Any] = {}
+    set_report_aggregation(scratch, resolve_report_aggregation({AGGREGATION_KEY: raw}))
+    migrated[AGGREGATION_KEY] = scratch[AGGREGATION_KEY]
+    if _aggregation_fields_replaced(raw, scratch[AGGREGATION_KEY]):
+        log.warning("template_manager.report_aggregation.repaired", value=repr(dict(raw)))
+        return [NOTE_REPORT_AGGREGATION_REPAIRED]
+    return []
+
+
+def _aggregation_fields_replaced(raw: Mapping[str, Any], normalised: Mapping[str, Any]) -> bool:
+    """True when the policy replaced a field the template DID write by a default.
+
+    The policy never raises on project data: an unknown level, a ``ci_level`` outside (0, 1)
+    or a ``version`` it does not know take the defaults and leave a log line. A template is
+    the user's own choice, so that is told on screen, not only in the log. A field the
+    template simply left out is completed by the policy without a word (it is not corrupt).
+    """
+    if raw.get("version", AGGREGATION_VERSION) != AGGREGATION_VERSION or isinstance(
+        raw.get("version"), bool
+    ):
+        return True
+    levels = raw.get("levels")
+    if levels is not None and (
+        not isinstance(levels, Mapping)
+        or any(
+            name not in AGGREGATION_LEVELS or not isinstance(v, bool) for name, v in levels.items()
+        )
+    ):
+        return True
+    statistic = raw.get("per_animal_statistic")
+    if statistic is not None and statistic != normalised["per_animal_statistic"]:
+        return True
+    delta = raw.get("delta_last_first")
+    if delta is not None and not isinstance(delta, bool):
+        return True
+    group_statistics = raw.get("group_statistics")
+    if group_statistics is not None and (
+        isinstance(group_statistics, str)
+        or not isinstance(group_statistics, list | tuple)
+        or any(item not in normalised["group_statistics"] for item in group_statistics)
+    ):
+        return True
+    ci_level = raw.get("ci_level")
+    return ci_level is not None and (
+        isinstance(ci_level, bool) or ci_level != normalised["ci_level"]
+    )
 
 
 def _migrate_experiment_profile(migrated: dict[str, Any]) -> list[str]:
@@ -290,6 +396,19 @@ def template_migration_note_text(note: str) -> str:
             "The template's experiment profile held a value this version does not "
             "recognise; it was replaced by the closest valid one. Check the animal "
             "model and the protocol in the first step."
+        ),
+        NOTE_TRIAL_PATTERN_DROPPED: _(
+            "The template's trial pattern is not a valid regular expression and was "
+            "dropped: the project will have no trials until you set one in the "
+            "detection step."
+        ),
+        NOTE_REPORT_AGGREGATION_DROPPED: _(
+            "The template's report aggregation choices could not be read and were "
+            "dropped: every aggregation level will be on."
+        ),
+        NOTE_REPORT_AGGREGATION_REPAIRED: _(
+            "Some of the template's report aggregation choices were not valid and were "
+            "replaced by the defaults. Check them in the confirmation step."
         ),
     }
     return texts.get(note, note)
@@ -441,7 +560,7 @@ class TemplateManager:
 
             # Extract relevant fields for template
             template = {
-                "schema_version": TEMPLATE_SCHEMA_VERSION,
+                "schema_version": NO_TRIALS_TEMPLATE_SCHEMA_VERSION,
                 "wizard_schema_version": wizard_data.get("wizard_schema_version"),
                 "name": name,
                 "created_at": datetime.now().isoformat(),
@@ -488,6 +607,23 @@ class TemplateManager:
                 "has_folder_structure": wizard_data.get("has_folder_structure"),
                 "folder_meaning": wizard_data.get("folder_meaning"),
             }
+            # Trials per day (v6, live): only above one, through the one writer, so a
+            # template without trials keeps exactly its schema-5 bytes.
+            trial_policy.set_trials_per_day(template, trial_policy.trials_per_day(wizard_data))
+            # Report aggregation (v6): only a project that declares trials has choices to
+            # keep; written through the policy so the file holds its contract JSON.
+            if trials_declared(wizard_data):
+                aggregation: dict[str, Any] = {}
+                set_report_aggregation(
+                    aggregation,
+                    resolve_report_aggregation({AGGREGATION_KEY: wizard_data.get(AGGREGATION_KEY)}),
+                )
+                template[AGGREGATION_KEY] = aggregation[AGGREGATION_KEY]
+                template["schema_version"] = TEMPLATE_SCHEMA_VERSION
+            elif trial_policy.TRIAL_PATTERN_KEY in (template["custom_regex_patterns"] or {}):
+                # A pattern that is present but unusable still makes the file a v6 one: the
+                # key is v6 vocabulary, and the reader that drops it must be a v6 reader.
+                template["schema_version"] = TEMPLATE_SCHEMA_VERSION
 
             # Write template to file
             with open(template_path, "w", encoding="utf-8") as f:

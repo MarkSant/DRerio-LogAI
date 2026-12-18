@@ -1,3 +1,4 @@
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -6,6 +7,9 @@ from zebtrack.coordinators.recording_session_coordinator import (
     CoordinatorValidationError,
     RecordingSessionCoordinator,
 )
+from zebtrack.core.services import live_trial
+from zebtrack.core.services.live_start_outcome import LiveStartOutcome
+from zebtrack.ui.event_bus_v2 import UIEvents
 
 
 @pytest.fixture
@@ -130,6 +134,7 @@ def test_start_recording_zones_not_validated(coordinator):
 
     assert result is False
     coordinator.recording_service.schedule_recording.assert_not_called()
+    assert coordinator.last_start_outcome is LiveStartOutcome.FAILED_SILENT
 
 
 def test_start_recording_zones_pending_confirmation(coordinator):
@@ -140,6 +145,17 @@ def test_start_recording_zones_pending_confirmation(coordinator):
 
     assert result is False
     assert coordinator._pending_recording_context is not None
+    # S5 review round 2, item 5: the pending-zones banner is this call's own message.
+    assert coordinator.last_start_outcome is LiveStartOutcome.DEFERRED_ZONES
+
+
+def test_start_recording_zones_pending_without_a_bus_is_silent(coordinator):
+    coordinator.event_bus = None
+    coordinator.live_calibration_coordinator.ensure_zones_before_recording.return_value = False
+    coordinator.live_calibration_coordinator.pending_zone_confirmation = True
+
+    assert coordinator.start_recording(output_path="test/out", experiment_id="e") is False
+    assert coordinator.last_start_outcome is LiveStartOutcome.FAILED_SILENT
 
 
 def test_an_asynchronous_gate_that_ends_without_zones_drops_the_saved_context(coordinator):
@@ -193,16 +209,37 @@ def test_is_recording(coordinator):
     assert coordinator.is_recording() is True
 
 
+@pytest.mark.parametrize(
+    "decision", ["REJECT_NO_ARDUINO", "REJECT_ARDUINO_OFFLINE", "REJECT_CONFLICTING_TRIGGERS"]
+)
 @patch("zebtrack.core.services.external_trigger_gate.decide_external_trigger")
-def test_handle_external_trigger_reject(mock_decide, coordinator):
+def test_handle_external_trigger_reject(mock_decide, coordinator, decision):
     from zebtrack.core.services.external_trigger_gate import ExternalTriggerDecision
 
-    mock_decide.return_value = ExternalTriggerDecision.REJECT_NO_ARDUINO
+    mock_decide.return_value = ExternalTriggerDecision[decision]
 
     result = coordinator._handle_external_trigger({}, False)
 
     assert result is True
     assert coordinator._pending_external_trigger is None
+    # Round 2, item 5: the refusal is this call's own error.
+    assert coordinator.last_start_outcome is LiveStartOutcome.FAILED_SHOWN
+    published = coordinator.event_bus.publish.call_args.args[0]
+    assert published.type == UIEvents.UI_SHOW_ERROR
+
+
+@patch("zebtrack.core.services.external_trigger_gate.decide_external_trigger")
+def test_handle_external_trigger_outcomes_without_a_bus_are_silent(mock_decide, coordinator):
+    from zebtrack.core.services.external_trigger_gate import ExternalTriggerDecision
+
+    coordinator.event_bus = None
+    for decision in (
+        ExternalTriggerDecision.REJECT_NO_ARDUINO,
+        ExternalTriggerDecision.ARM_AND_WAIT,
+    ):
+        mock_decide.return_value = decision
+        assert coordinator._handle_external_trigger({"folder_name": "f"}, True) is True
+        assert coordinator.last_start_outcome is LiveStartOutcome.FAILED_SILENT
 
 
 def test_handle_external_trigger_refuses_conflicting_triggers(coordinator):
@@ -239,6 +276,7 @@ def test_handle_external_trigger_arm(mock_decide, coordinator):
 
     assert result is True
     assert coordinator._pending_external_trigger is context
+    assert coordinator.last_start_outcome is LiveStartOutcome.ARMED_TRIGGER
 
 
 def test_trigger_recording(coordinator):
@@ -393,3 +431,278 @@ def test_the_recording_service_reports_through_the_coordinator(
             payloads.UpdateButtonStatePayload(button_name="record", state="disabled"),
         ),
     ]
+
+
+class TestLegacyStartPathTrials:
+    """TASK-089 S5: ``details["trial"]`` on the legacy start path (CONTRACTS §4.1)."""
+
+    @pytest.fixture
+    def trials(self, coordinator, tmp_path):
+        pm = coordinator.project_manager
+        pm.project_path = str(tmp_path)
+        pm.project_data = {"trials_per_day": 3}
+        pm.get_completed_trials.return_value = {(1, "G1", "1", 1)}
+        trial_dir = tmp_path / "Grupo_G1" / "Dia_01" / "Sujeito_01"
+
+        def _resolve(_experiment_id, *, metadata):
+            return str(trial_dir / f"Tentativa_{metadata['trial']}")
+
+        pm.resolve_results_directory.side_effect = _resolve
+        coordinator.view = MagicMock()
+        coordinator._handle_external_trigger = MagicMock(return_value=False)
+        coordinator._schedule_recording = MagicMock()
+        return coordinator
+
+    @staticmethod
+    def _context(coordinator) -> dict:
+        return coordinator._schedule_recording.call_args.args[0]
+
+    def test_an_explicit_trial_lands_in_its_trial_folder(self, trials, tmp_path):
+        trials.view.ask_recording_details_unified.return_value = {
+            "day": 1,
+            "group": "G1",
+            "cobaia": "1",
+            "trial": 1,
+        }
+
+        assert trials.start_recording() is True
+
+        context = self._context(trials)
+        assert context["trial"] == 1
+        assert context["experiment_id"] == "day1_G1_1_t1"
+        folder = Path(context["output_folder"])
+        assert folder.parent == tmp_path / "Grupo_G1" / "Dia_01" / "Sujeito_01" / "Tentativa_1"
+        assert folder.name == context["session_folder_name"]
+        assert folder.name.startswith("live_") and folder.is_dir()
+        resolve = trials.project_manager.resolve_results_directory
+        assert resolve.call_args.kwargs["metadata"]["trial"] == 1
+
+    def test_without_a_chosen_trial_the_next_missing_one_is_recorded(self, trials):
+        trials.view.ask_recording_details_unified.return_value = {
+            "day": 1,
+            "group": "G1",
+            "cobaia": "1",
+        }
+
+        assert trials.start_recording() is True
+        assert self._context(trials)["trial"] == 2
+
+    def test_a_complete_cell_without_a_trial_is_refused(self, trials):
+        trials.project_manager.get_completed_trials.return_value = {
+            (1, "G1", "1", trial) for trial in (1, 2, 3)
+        }
+        trials.view.ask_recording_details_unified.return_value = {
+            "day": 1,
+            "group": "G1",
+            "cobaia": "1",
+        }
+
+        assert trials.start_recording() is False
+        trials._schedule_recording.assert_not_called()
+        published = trials.event_bus.publish.call_args.args[0]
+        assert published.data.title == "Every trial is recorded"
+        assert trials.last_start_outcome is LiveStartOutcome.REFUSED_SHOWN
+
+    def _ask(self, trials, **details) -> None:
+        trials.view.ask_recording_details_unified.return_value = {
+            "day": 1,
+            "group": "G1",
+            "cobaia": "1",
+            **details,
+        }
+
+    def test_a_started_session_is_started_and_named_in_the_status(self, trials):
+        self._ask(trials)
+        assert trials.start_recording() is True
+        assert trials.last_start_outcome is LiveStartOutcome.STARTED
+        statuses = [
+            c.args[0].data.message
+            for c in trials.event_bus.publish.call_args_list
+            if c.args[0].type == UIEvents.UI_SET_STATUS
+        ]
+        assert live_trial.recording_trial_status(2) in statuses
+
+    def test_a_second_automatic_start_gets_the_next_trial(self, trials):
+        """Round 1, item 10: the first session's folder exists before its flush."""
+        self._ask(trials)
+        assert trials.start_recording() is True
+        assert self._context(trials)["trial"] == 2
+        assert trials.start_recording() is True
+        assert self._context(trials)["trial"] == 3
+
+    def test_an_unreadable_folder_refuses_an_automatic_start(self, trials):
+        trials.project_manager.scan_completed_trials.return_value = live_trial.TrialScan(
+            frozenset(), readable=False
+        )
+        self._ask(trials)
+
+        assert trials.start_recording() is False
+        trials._schedule_recording.assert_not_called()
+        published = trials.event_bus.publish.call_args.args[0]
+        assert published.data.title == live_trial.refusal_title(live_trial.TrialRefusal.UNREADABLE)
+        assert trials.last_start_outcome is LiveStartOutcome.REFUSED_SHOWN
+
+    def test_an_explicit_trial_never_scans(self, trials):
+        self._ask(trials, trial=2)
+        assert trials.start_recording() is True
+        trials.project_manager.scan_completed_trials.assert_not_called()
+        trials.project_manager.get_completed_trials.assert_not_called()
+
+    def test_a_trial_above_the_declared_count_is_refused(self, trials):
+        self._ask(trials, trial=5)
+        assert trials.start_recording() is False
+        trials._schedule_recording.assert_not_called()
+        published = trials.event_bus.publish.call_args.args[0]
+        assert published.data.title == live_trial.refusal_title(
+            live_trial.TrialRefusal.INVALID_TRIAL
+        )
+
+    def test_a_trial_folder_failure_never_falls_back(self, trials, tmp_path):
+        """Round 1, item 3: no ``D1_GG1_S1`` folder for a trial session."""
+        trials.project_manager.resolve_results_directory.side_effect = RuntimeError("bad")
+        self._ask(trials)
+
+        assert trials.start_recording() is False
+        trials._schedule_recording.assert_not_called()
+        assert not (tmp_path / "D1_GG1_S1").exists()
+        published = trials.event_bus.publish.call_args.args[0]
+        assert published.type == UIEvents.UI_SHOW_ERROR
+        assert "bad" in published.data.message
+        assert trials.last_start_outcome is LiveStartOutcome.FAILED_SHOWN
+
+    def test_a_refusal_without_a_bus_is_silent(self, trials):
+        trials.event_bus = None
+        self._ask(trials, trial=9)
+        assert trials.start_recording() is False
+        assert trials.last_start_outcome is LiveStartOutcome.FAILED_SILENT
+
+    def test_a_cancelled_dialog_is_cancelled(self, trials):
+        trials.view.ask_recording_details_unified.return_value = None
+        assert trials.start_recording() is False
+        assert trials.last_start_outcome is LiveStartOutcome.CANCELLED
+
+    def test_a_corrupt_trials_per_day_with_trial_folders_warns(self, coordinator, tmp_path):
+        """Round 1, item 11, on the legacy path."""
+        pm = coordinator.project_manager
+        pm.project_path = str(tmp_path)
+        pm.project_data = {"trials_per_day": "abc"}
+        pm.scan_completed_trials.return_value = live_trial.TrialScan(frozenset({(1, "G1", "1", 1)}))
+        coordinator.view = MagicMock()
+        coordinator.view.ask_recording_details_unified.return_value = {
+            "day": 1,
+            "group": "G1",
+            "cobaia": "1",
+        }
+        coordinator._handle_external_trigger = MagicMock(return_value=False)
+        coordinator._schedule_recording = MagicMock()
+
+        assert coordinator.start_recording() is True
+        warnings = [
+            c.args[0].data.message
+            for c in coordinator.event_bus.publish.call_args_list
+            if c.args[0].type == UIEvents.SHOW_WARNING
+        ]
+        assert warnings == [live_trial.trials_declaration_corrupt_message()]
+        assert (
+            Path(coordinator._schedule_recording.call_args.args[0]["output_folder"])
+            == tmp_path / "D1_GG1_S1"
+        )
+
+    def test_a_project_without_trials_keeps_the_legacy_folder(self, coordinator, tmp_path):
+        coordinator.project_manager.project_path = str(tmp_path)
+        coordinator.view = MagicMock()
+        coordinator.view.ask_recording_details_unified.return_value = {
+            "day": 1,
+            "group": "G1",
+            "cobaia": "1",
+            "trial": 2,
+        }
+        coordinator._handle_external_trigger = MagicMock(return_value=False)
+        coordinator._schedule_recording = MagicMock()
+
+        assert coordinator.start_recording() is True
+
+        context = coordinator._schedule_recording.call_args.args[0]
+        assert Path(context["output_folder"]) == tmp_path / "D1_GG1_S1"
+        assert "trial" not in context and "experiment_id" not in context
+        coordinator.project_manager.get_completed_trials.assert_not_called()
+        coordinator.project_manager.resolve_results_directory.assert_not_called()
+
+    def test_the_armed_trigger_keeps_the_trial(self, trials):
+        trials.view.ask_recording_details_unified.return_value = {
+            "day": 1,
+            "group": "G1",
+            "cobaia": "1",
+            "trial": 3,
+        }
+        armed: dict = {}
+
+        def _arm(context, _enabled):
+            armed.update(context)
+            trials._pending_external_trigger = context
+            return True
+
+        trials._handle_external_trigger = MagicMock(side_effect=_arm)
+
+        assert trials.start_recording() is False
+        assert armed["trial"] == 3
+
+        trials.trigger_recording(1)
+        assert self._context(trials)["trial"] == 3
+        # S5 review round 2, item 3: the Arduino-started session is named in the
+        # status and counted as in progress, like a direct start.
+        statuses = [
+            c.args[0].data.message
+            for c in trials.event_bus.publish.call_args_list
+            if c.args[0].type == UIEvents.UI_SET_STATUS
+        ]
+        assert live_trial.recording_trial_status(3) in statuses
+        scan = live_trial.completed_trials_for(trials.project_manager, {"trials_per_day": 3})
+        assert (1, "G1", "1", 3) in scan.done
+
+    def test_stopping_the_recording_frees_the_in_progress_trial(self, trials):
+        """Round 2, item 6: only the trajectory keeps a stopped session's trial."""
+        self._ask(trials)
+        assert trials.start_recording() is True
+        assert self._context(trials)["trial"] == 2
+        trials.state_manager.get_recording_state.return_value = MagicMock(is_recording=True)
+
+        assert trials.stop_recording() is True
+
+        assert trials.start_recording() is True
+        assert self._context(trials)["trial"] == 2
+
+
+def test_schedule_live_analysis_names_the_trial_session_folder(coordinator, tmp_path):
+    folder = tmp_path / "Tentativa_2" / "live_20261216_101010"
+    context = {
+        "is_live_analysis": True,
+        "output_folder": str(folder),
+        "session_folder_name": folder.name,
+        "experiment_id": "day1_G1_1_t2",
+        "group": "G1",
+        "day": 1,
+        "cobaia": "1",
+        "trial": 2,
+    }
+    coordinator.live_camera_service.start_session.return_value = True
+
+    coordinator._schedule_recording(context, {}, trigger_source="manual")
+
+    kwargs = coordinator.live_camera_service.start_session.call_args.kwargs
+    assert Path(kwargs["output_base_dir"]) == folder.parent
+    assert kwargs["session_folder_name"] == folder.name
+    assert kwargs["experiment_id"] == "day1_G1_1_t2"
+    assert kwargs["analysis_config"]["trial"] == 2
+
+
+def test_schedule_live_analysis_without_a_trial_is_the_call_it_always_was(coordinator):
+    context = {"is_live_analysis": True, "output_folder": "out", "group": "G1", "cobaia": "1"}
+    coordinator.live_camera_service.start_session.return_value = True
+
+    coordinator._schedule_recording(context, {}, trigger_source="manual")
+
+    kwargs = coordinator.live_camera_service.start_session.call_args.kwargs
+    assert kwargs["output_base_dir"] == "out"
+    assert "session_folder_name" not in kwargs
+    assert "trial" not in kwargs["analysis_config"]

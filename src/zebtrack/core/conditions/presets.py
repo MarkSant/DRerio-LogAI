@@ -39,6 +39,7 @@ __all__ = [
     "barnes_maze_preset",
     "barnes_maze_preset_v1_arguments",
     "barnes_maze_preset_v2",
+    "barnes_maze_preset_v2_arguments",
     "external_trigger_preset",
 ]
 
@@ -238,6 +239,41 @@ def barnes_maze_preset_v1_arguments(spec: WindowSpec | None) -> dict[str, Any] |
         return None
     try:
         rebuilt = barnes_maze_preset(**arguments)
+    except (ValueError, ValidationError):
+        return None
+    return arguments if rebuilt == spec else None
+
+
+def barnes_maze_preset_v2_arguments(spec: WindowSpec | None) -> dict[str, Any] | None:
+    """The arguments that make :func:`barnes_maze_preset_v2` return ``spec`` exactly.
+
+    ``None`` when ``spec`` is not a v2 Barnes preset (or was edited after it was
+    applied). A change of the trial ceiling rebuilds the window from these, so only
+    a window that is still the preset follows it: an edited one is the researcher's.
+    """
+    if spec is None or not isinstance(spec.start, Persist) or not isinstance(spec.stop, FirstOf):
+        return None
+    children = spec.stop.children
+    if len(children) != 3:
+        return None
+    entry, ceiling = children[1], children[2]
+    if not isinstance(entry, BurrowEntry) or not isinstance(ceiling, Delay):
+        return None
+    arguments: dict[str, Any] = {
+        "k_frames": spec.start.hold.frames,
+        "max_s": ceiling.seconds,
+        "burrow_roi": entry.roi,
+        "entry_min_cover": entry.min_cover,
+        "entry_max_visible_fraction": entry.max_visible_fraction,
+        "entry_hold_s": entry.hold.seconds,
+        "entry_absent_s": entry.absent_s,
+        "entry_min_reference_frames": entry.min_reference_frames,
+    }
+    if arguments["k_frames"] is None:
+        return None
+    try:
+        # An entry held in frames has no entry_hold_s: the rebuild refuses it.
+        rebuilt = barnes_maze_preset_v2(**arguments)
     except (ValueError, ValidationError):
         return None
     return arguments if rebuilt == spec else None

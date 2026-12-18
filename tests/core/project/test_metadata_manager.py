@@ -8,6 +8,7 @@ normalização de thresholds e varredura de sessões concluídas.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import ClassVar
 from unittest.mock import MagicMock
 
 import pandas as pd
@@ -463,8 +464,302 @@ class TestCompletedSessionsOnDisk:
             (3, "Ctrl", "5"),
         }
 
+    def test_a_text_subject_counts_as_completed(self, tmp_path):
+        """The folder rule keeps a text subject as written (``Sujeito_S05``), but
+        the scan accepted only digits, so that session never showed as done in
+        the Progress grid (INVENTORY B8). A number still loses its padding."""
+        root = tmp_path / "proj"
+        root.mkdir()
+        self._session(root, "Grupo_Ctrl", "Dia_01", "Sujeito_S05", "live_1")
+        self._session(root, "Grupo_Ctrl", "Dia_01", "Sujeito_007", "live_1")
+        self._session(root, "Grupo_Ctrl", "Dia_01", "Sujeito_A_b", "live_1", trajectory=False)
+        (root / "Grupo_Ctrl" / "Dia_01" / "Sujeito_").mkdir()
+
+        assert MetadataManager.get_completed_sessions(root) == {
+            (1, "Ctrl", "S05"),
+            (1, "Ctrl", "7"),
+        }
+
     def test_without_a_project_there_are_no_sessions(self):
         assert MetadataManager.get_completed_sessions(None) == set()
+
+    def test_the_undefined_subject_folder_is_not_a_subject(self, tmp_path):
+        """TASK-089 S5 (B8 side effect): ``Sujeito_Indefinido`` is where a result with
+        no subject lands, never one of the block's animals. Counting it let the
+        Progress grid read more recorded animals than the block has."""
+        root = tmp_path / "proj"
+        root.mkdir()
+        self._session(root, "Grupo_Ctrl", "Dia_01", "Sujeito_Indefinido", "live_1")
+        self._session(root, "Grupo_Ctrl", "Dia_01", "Sujeito_Indefinido", "Tentativa_1", "l")
+        self._session(root, "Grupo_Ctrl", "Dia_01", "Sujeito_01", "live_1")
+
+        assert MetadataManager.get_completed_sessions(root) == {(1, "Ctrl", "1")}
+        assert MetadataManager.get_completed_trials(root) == set()
+
+
+class TestCompletedTrials:
+    """Completed sessions and trials of a trials project (TASK-089, CONTRACTS §3.6)."""
+
+    _session = staticmethod(TestCompletedSessionsOnDisk._session)
+    LIVE: ClassVar[dict[str, int]] = {"trials_per_day": 3}
+
+    def _cell(self, root: Path, subject: str, *trials: int, **kwargs) -> None:
+        for trial in trials:
+            self._session(
+                root, "Grupo_Ctrl", "Dia_01", subject, f"Tentativa_{trial}", "live_1", **kwargs
+            )
+
+    def test_a_cell_is_completed_only_when_every_trial_has_a_session(self, tmp_path):
+        self._cell(tmp_path, "Sujeito_01", 1, 2, 3)
+        self._cell(tmp_path, "Sujeito_02", 1, 2)
+        self._cell(tmp_path, "Sujeito_03", 1, 3)
+        self._cell(tmp_path, "Sujeito_03", 2, trajectory=False)
+        self._cell(tmp_path, "Sujeito_04", 1, 2)
+        self._cell(tmp_path, "Sujeito_04", 3, cancelled=True)
+
+        assert MetadataManager.get_completed_sessions(tmp_path, project_data=self.LIVE) == {
+            (1, "Ctrl", "1")
+        }
+
+    @pytest.mark.parametrize("level", ["Grupo_Ctrl", "Dia_01", "Sujeito_01"])
+    def test_an_unreadable_folder_is_a_warning_at_every_level(self, tmp_path, monkeypatch, level):
+        """Hub review #10: a folder that cannot be listed hides its sessions, so it is
+        reported wherever it is, not only at the project root."""
+        import os
+
+        import structlog.testing
+
+        self._cell(tmp_path, "Sujeito_01", 1, 2, 3)
+        blocked = {
+            "Grupo_Ctrl": tmp_path / "Grupo_Ctrl",
+            "Dia_01": tmp_path / "Grupo_Ctrl" / "Dia_01",
+            "Sujeito_01": tmp_path / "Grupo_Ctrl" / "Dia_01" / "Sujeito_01",
+        }[level]
+        real_scandir = os.scandir
+
+        def scandir(path):
+            if Path(path) == blocked:
+                raise PermissionError("denied")
+            return real_scandir(path)
+
+        monkeypatch.setattr(os, "scandir", scandir)
+        with structlog.testing.capture_logs() as logs:
+            assert MetadataManager.get_completed_sessions(tmp_path, project_data=self.LIVE) == set()
+
+        warnings = [e for e in logs if e["event"] == "project.scan.folder_unreadable"]
+        assert [(e["log_level"], e["folder"]) for e in warnings] == [("warning", str(blocked))]
+
+    def test_a_missing_project_root_is_not_a_warning(self, tmp_path):
+        import structlog.testing
+
+        with structlog.testing.capture_logs() as logs:
+            assert MetadataManager.get_completed_trials(tmp_path / "nowhere") == set()
+        assert [e for e in logs if e["log_level"] == "warning"] == []
+
+    def test_a_session_outside_any_trial_does_not_count_with_trials(self, tmp_path):
+        self._session(tmp_path, "Grupo_Ctrl", "Dia_01", "Sujeito_01", "live_1")
+
+        assert MetadataManager.get_completed_sessions(tmp_path, project_data=self.LIVE) == set()
+        assert MetadataManager.get_completed_sessions(tmp_path) == {(1, "Ctrl", "1")}
+
+    def test_more_trials_than_declared_still_complete_the_cell(self, tmp_path):
+        self._cell(tmp_path, "Sujeito_01", 1, 2, 3, 4)
+
+        assert MetadataManager.get_completed_sessions(tmp_path, project_data=self.LIVE) == {
+            (1, "Ctrl", "1")
+        }
+
+    @pytest.mark.parametrize("project", [None, {}, {"trials_per_day": 1}, {"trials_per_day": "x"}])
+    def test_without_trials_per_day_the_rule_is_unchanged(self, tmp_path, project):
+        self._session(tmp_path, "Grupo_Ctrl", "Dia_01", "Sujeito_02", "live_1")
+        self._cell(tmp_path, "Sujeito_03", 1, 2, 3)  # two levels down: never seen before
+
+        assert MetadataManager.get_completed_sessions(tmp_path, project_data=project) == {
+            (1, "Ctrl", "2")
+        }
+
+    def test_completed_trials_lists_each_trial_with_a_session(self, tmp_path):
+        self._cell(tmp_path, "Sujeito_01", 1, 3)
+        self._cell(tmp_path, "Sujeito_01", 2, trajectory=False)
+        self._cell(tmp_path, "Sujeito_S05", 2)
+        self._cell(tmp_path, "Sujeito_02", 1, cancelled=True)
+        prerecorded = tmp_path / "Grupo_GC" / "Dia_02" / "Sujeito_07" / "Tentativa_03"
+        prerecorded.mkdir(parents=True)
+        (prerecorded / "3_CoordMovimento_GC7-3.parquet").write_bytes(b"t")
+        marked = tmp_path / "Grupo_GC" / "Dia_02" / "Sujeito_07" / "Tentativa_4"
+        marked.mkdir()
+        (marked / "3_CoordMovimento_GC7-4.parquet").write_bytes(b"t")
+        (marked / ".cancelled").write_text("")
+        (tmp_path / "Grupo_GC" / "Dia_02" / "Sujeito_07" / "Tentativa_x").mkdir()
+        (tmp_path / "Grupo_GC" / "Dia_02" / "Sujeito_07" / "Tentativa_5.txt").write_text("")
+        self._session(tmp_path, "Grupo_GC", "Dia_02", "Sujeito_08", "live_1")
+
+        assert MetadataManager.get_completed_trials(tmp_path) == {
+            (1, "Ctrl", "1", 1),
+            (1, "Ctrl", "1", 3),
+            (1, "Ctrl", "S05", 2),
+            (2, "GC", "7", 3),
+        }
+
+    def test_completed_trials_without_a_project_or_trials_is_empty(self, tmp_path):
+        self._session(tmp_path, "Grupo_Ctrl", "Dia_01", "Sujeito_01", "live_1")
+
+        assert MetadataManager.get_completed_trials(None) == set()
+        assert MetadataManager.get_completed_trials(tmp_path) == set()
+        assert MetadataManager.get_completed_trials(tmp_path / "missing") == set()
+
+    @staticmethod
+    def _multi_aquarium_session(folder: Path) -> None:
+        """``live_<ts>/aquarium_N/3_CoordMovimento_*``: the live multi-aquarium layout."""
+        for aquarium in (1, 2):
+            sub = folder / f"aquarium_{aquarium}"
+            sub.mkdir(parents=True)
+            (sub / f"3_CoordMovimento_x_aquarium_{aquarium}.parquet").write_bytes(b"t")
+
+    def test_a_multi_aquarium_trial_session_counts(self, tmp_path):
+        """Round 1, item 1: the trajectories are one level down, in ``aquarium_N/``."""
+        base = tmp_path / "Grupo_Ctrl" / "Dia_01" / "Sujeito_01"
+        self._multi_aquarium_session(base / "Tentativa_2" / "live_1")
+
+        assert MetadataManager.get_completed_trials(tmp_path) == {(1, "Ctrl", "1", 2)}
+
+    def test_a_multi_aquarium_session_without_trials_completes_its_cell(self, tmp_path):
+        """The same blind spot predated S5: a 2-aquarium live cell never completed."""
+        self._multi_aquarium_session(tmp_path / "Grupo_Ctrl" / "Dia_01" / "Sujeito_01" / "live_1")
+        cancelled = tmp_path / "Grupo_Ctrl" / "Dia_01" / "Sujeito_02" / "live_1"
+        self._multi_aquarium_session(cancelled)
+        (cancelled / ".cancelled").write_text("")
+        empty = tmp_path / "Grupo_Ctrl" / "Dia_01" / "Sujeito_03" / "live_1" / "aquarium_1"
+        empty.mkdir(parents=True)
+
+        assert MetadataManager.get_completed_sessions(tmp_path) == {(1, "Ctrl", "1")}
+
+    @pytest.mark.parametrize("level", ["Grupo_Ctrl", "Dia_01", "Sujeito_01", "Tentativa_1"])
+    def test_an_unreadable_folder_makes_the_scan_unreadable(self, tmp_path, monkeypatch, level):
+        """Round 1, item 1: "unreadable" is reported, never folded into "nothing"."""
+        import os
+
+        import structlog.testing
+
+        self._cell(tmp_path, "Sujeito_01", 1)
+        self._cell(tmp_path, "Sujeito_02", 1)
+        subject = tmp_path / "Grupo_Ctrl" / "Dia_01" / "Sujeito_01"
+        blocked = {
+            "Grupo_Ctrl": tmp_path / "Grupo_Ctrl",
+            "Dia_01": tmp_path / "Grupo_Ctrl" / "Dia_01",
+            "Sujeito_01": subject,
+            "Tentativa_1": subject / "Tentativa_1",
+        }[level]
+        real_scandir = os.scandir
+
+        def scandir(path):
+            if Path(path) == blocked:
+                raise PermissionError("denied")
+            return real_scandir(path)
+
+        monkeypatch.setattr(os, "scandir", scandir)
+        with structlog.testing.capture_logs() as logs:
+            scan = MetadataManager.scan_completed_trials(tmp_path)
+
+        assert scan.readable is False
+        assert (1, "Ctrl", "1", 1) not in scan.done
+        assert any(e["event"] == "project.scan.completed_trials_incomplete" for e in logs)
+        assert all(e["log_level"] == "warning" for e in logs if "scan" in e["event"])
+
+    @pytest.mark.parametrize(
+        ("blocked_parts", "prefix"),
+        [
+            ((), ()),
+            (("Grupo_B",), ("B",)),
+            (("Grupo_B", "Dia_01"), ("B", 1)),
+            (("Grupo_B", "Dia_01", "Sujeito_01"), ("B", 1, "1")),
+            (("Grupo_B", "Dia_01", "Sujeito_01", "Tentativa_1"), ("B", 1, "1")),
+        ],
+    )
+    def test_the_scan_says_which_cells_are_unknown(
+        self, tmp_path, monkeypatch, blocked_parts, prefix
+    ):
+        """S5 review round 2, item 1: one lock hides only the cells under it."""
+        import os
+
+        for group in ("Grupo_Ctrl", "Grupo_B"):
+            self._session(tmp_path, group, "Dia_01", "Sujeito_01", "Tentativa_1", "live_1")
+        blocked = tmp_path.joinpath(*blocked_parts)
+        real_scandir = os.scandir
+
+        def scandir(path):
+            if Path(path) == blocked:
+                raise PermissionError("denied")
+            return real_scandir(path)
+
+        monkeypatch.setattr(os, "scandir", scandir)
+        scan = MetadataManager.scan_completed_trials(tmp_path)
+
+        assert scan.readable is False
+        assert scan.unknown_cells == frozenset({prefix})
+        assert scan.knows_cell(day=1, group="Ctrl", subject="1") is (prefix != ())
+        assert scan.knows_cell(day=1, group="B", subject="1") is False
+        if prefix:
+            assert (1, "Ctrl", "1", 1) in scan.done
+
+    def test_a_readable_project_scan_is_readable(self, tmp_path):
+        self._cell(tmp_path, "Sujeito_01", 1)
+        scan = MetadataManager.scan_completed_trials(tmp_path)
+        assert scan.readable is True
+        assert scan.done == frozenset({(1, "Ctrl", "1", 1)})
+        assert MetadataManager.scan_completed_trials(None).readable is True
+        assert MetadataManager.scan_completed_trials(tmp_path / "missing").readable is True
+
+    def test_project_manager_keeps_the_unreadable_flag(self, tmp_path, monkeypatch):
+        import os
+
+        from zebtrack.core.project.project_manager import ProjectManager
+
+        pm = ProjectManager(settings_obj=None)
+        pm.project_path = tmp_path
+        pm.project_data = {"groups": ["Tratamento 1"], "trials_per_day": 2}
+        self._session(tmp_path, "Grupo_Tratamento_1", "Dia_01", "Sujeito_01", "Tentativa_1", "l")
+        self._session(tmp_path, "Grupo_Tratamento_1", "Dia_01", "Sujeito_02", "Tentativa_1", "l")
+        blocked = tmp_path / "Grupo_Tratamento_1" / "Dia_01" / "Sujeito_02"
+        real_scandir = os.scandir
+        monkeypatch.setattr(
+            os,
+            "scandir",
+            lambda path: (_ for _ in ()).throw(PermissionError("x"))
+            if Path(path) == blocked
+            else real_scandir(path),
+        )
+
+        scan = pm.scan_completed_trials()
+        assert scan.readable is False
+        assert scan.done == frozenset({(1, "Tratamento 1", "1", 1)})
+        # The unknown cell is named with the project's group, as ``done`` is.
+        assert scan.unknown_cells == frozenset({("Tratamento 1", 1, "2")})
+        assert scan.knows_cell(day=1, group="Tratamento 1", subject="1") is True
+        assert scan.knows_cell(day=1, group="Tratamento 1", subject="2") is False
+
+    def test_project_manager_canonicalises_the_group_of_trials_and_sessions(self, tmp_path):
+        from zebtrack.core.project.project_manager import ProjectManager
+
+        pm = ProjectManager(settings_obj=None)
+        pm.project_path = tmp_path
+        pm.project_data = {"groups": ["Tratamento 1"], "trials_per_day": 2}
+        for trial in (1, 2):
+            self._session(
+                tmp_path, "Grupo_Tratamento_1", "Dia_01", "Sujeito_01", f"Tentativa_{trial}", "l"
+            )
+
+        assert pm.get_completed_trials() == {
+            (1, "Tratamento 1", "1", 1),
+            (1, "Tratamento 1", "1", 2),
+        }
+        assert pm.get_completed_sessions() == {(1, "Tratamento 1", "1")}
+        pm.project_data = {"trials_per_day": 3}
+        assert pm.get_completed_trials() == {
+            (1, "Tratamento_1", "1", 1),
+            (1, "Tratamento_1", "1", 2),
+        }
+        assert pm.get_completed_sessions() == set()
 
 
 class TestSessionDetailsAndGroups:

@@ -1,0 +1,138 @@
+[
+ {
+  "entry": {
+   "has_arena": true,
+   "has_complete_data": true,
+   "has_data": false,
+   "has_rois": true,
+   "has_summary": true,
+   "has_trajectory": true,
+   "metadata": {
+    "day": 1,
+    "group": "CTRL",
+    "subject": 1
+   },
+   "parquet_files": {
+    "arena": null,
+    "report_docx": "<ROOT>/project/Grupo_CTRL/Dia_01/Sujeito_01/4_Relatorio_CTRL_1.docx",
+    "rois": null,
+    "summary": "<ROOT>/project/Grupo_CTRL/Dia_01/Sujeito_01/CTRL_1_summary.parquet",
+    "summary_excel": "<ROOT>/project/Grupo_CTRL/Dia_01/Sujeito_01/4_Relatorio_CTRL_1.xlsx",
+    "trajectory": "<ROOT>/project/Grupo_CTRL/Dia_01/Sujeito_01/3_CoordMovimento_CTRL_1.parquet"
+   },
+   "path": "<ROOT>/videos/Dia_1/CTRL_1.mp4",
+   "results_dir": "<ROOT>/project/Grupo_CTRL/Dia_01/Sujeito_01",
+   "sha256": "<sha256 of path>",
+   "status": "processed",
+   "zones_finalized": false
+  },
+  "metadata_for_experiment": {
+   "day": 1,
+   "group": "CTRL",
+   "subject": 1
+  },
+  "resolved": "<ROOT>/project/Grupo_CTRL/Dia_01/Sujeito_01"
+ },
+ {
+  "entry": {
+   "has_arena": true,
+   "has_complete_data": true,
+   "has_data": false,
+   "has_rois": true,
+   "has_summary": true,
+   "has_trajectory": true,
+   "metadata": {
+    "day": 1,
+    "group": "CTRL",
+    "subject": 2
+   },
+   "parquet_files": {
+    "arena": null,
+    "report_docx": "<ROOT>/project/Grupo_CTRL/Dia_01/Sujeito_02/4_Relatorio_CTRL_2.docx",
+    "rois": null,
+    "summary": "<ROOT>/project/Grupo_CTRL/Dia_01/Sujeito_02/CTRL_2_summary.parquet",
+    "summary_excel": "<ROOT>/project/Grupo_CTRL/Dia_01/Sujeito_02/4_Relatorio_CTRL_2.xlsx",
+    "trajectory": "<ROOT>/project/Grupo_CTRL/Dia_01/Sujeito_02/3_CoordMovimento_CTRL_2.parquet"
+   },
+   "path": "<ROOT>/videos/Dia_1/CTRL_2.mp4",
+   "results_dir": "<ROOT>/project/Grupo_CTRL/Dia_01/Sujeito_02",
+   "sha256": "<sha256 of path>",
+   "status": "processed",
+   "zones_finalized": false
+  },
+  "metadata_for_experiment": {
+   "day": 1,
+   "group": "CTRL",
+   "subject": 2
+  },
+  "resolved": "<ROOT>/project/Grupo_CTRL/Dia_01/Sujeito_02"
+ },
+ {
+  "entry": {
+   "has_arena": true,
+   "has_complete_data": true,
+   "has_data": false,
+   "has_rois": true,
+   "has_summary": true,
+   "has_trajectory": true,
+   "metadata": {
+    "day": 1,
+    "group": "CBD",
+    "subject": 1
+   },
+   "parquet_files": {
+    "arena": null,
+    "report_docx": "<ROOT>/project/Grupo_CBD/Dia_01/Sujeito_01/4_Relatorio_CBD_1.docx",
+    "rois": null,
+    "summary": "<ROOT>/project/Grupo_CBD/Dia_01/Sujeito_01/CBD_1_summary.parquet",
+    "summary_excel": "<ROOT>/project/Grupo_CBD/Dia_01/Sujeito_01/4_Relatorio_CBD_1.xlsx",
+    "trajectory": "<ROOT>/project/Grupo_CBD/Dia_01/Sujeito_01/3_CoordMovimento_CBD_1.parquet"
+   },
+   "path": "<ROOT>/videos/Dia_1/CBD_1/CBD_1.mp4",
+   "results_dir": "<ROOT>/project/Grupo_CBD/Dia_01/Sujeito_01",
+   "sha256": "<sha256 of path>",
+   "status": "processed",
+   "zones_finalized": false
+  },
+  "metadata_for_experiment": {
+   "day": 1,
+   "group": "CBD",
+   "subject": 1
+  },
+  "resolved": "<ROOT>/project/Grupo_CBD/Dia_01/Sujeito_01"
+ },
+ {
+  "entry": {
+   "has_arena": true,
+   "has_complete_data": true,
+   "has_data": false,
+   "has_rois": true,
+   "has_summary": true,
+   "has_trajectory": true,
+   "metadata": {
+    "day": 2,
+    "group": "CBD",
+    "subject": 1
+   },
+   "parquet_files": {
+    "arena": null,
+    "report_docx": "<ROOT>/project/Grupo_CBD/Dia_02/Sujeito_01/4_Relatorio_CBD_1.docx",
+    "rois": null,
+    "summary": "<ROOT>/project/Grupo_CBD/Dia_02/Sujeito_01/CBD_1_summary.parquet",
+    "summary_excel": "<ROOT>/project/Grupo_CBD/Dia_02/Sujeito_01/4_Relatorio_CBD_1.xlsx",
+    "trajectory": "<ROOT>/project/Grupo_CBD/Dia_02/Sujeito_01/3_CoordMovimento_CBD_1.parquet"
+   },
+   "path": "<ROOT>/videos/Dia_2/CBD_1/CBD_1.mp4",
+   "results_dir": "<ROOT>/project/Grupo_CBD/Dia_02/Sujeito_01",
+   "sha256": "<sha256 of path>",
+   "status": "processed",
+   "zones_finalized": false
+  },
+  "metadata_for_experiment": {
+   "day": 2,
+   "group": "CBD",
+   "subject": 1
+  },
+  "resolved": "<ROOT>/project/Grupo_CBD/Dia_02/Sujeito_01"
+ }
+]

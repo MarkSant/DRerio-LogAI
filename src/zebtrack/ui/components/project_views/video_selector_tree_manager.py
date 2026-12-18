@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 import structlog
 
+from zebtrack.core.services import trial_view
 from zebtrack.i18n import _
 from zebtrack.ui import payloads as payloads
 from zebtrack.ui.components.project_views.project_view_helpers import (
@@ -24,6 +25,7 @@ from zebtrack.ui.components.project_views.project_view_helpers import (
     video_sort_key,
 )
 from zebtrack.ui.terminology import animal_model_of_gui, term
+from zebtrack.ui.video_tree_tags import TRIAL_TAG
 
 if TYPE_CHECKING:
     from zebtrack.ui.components.dialog_manager import DialogManager
@@ -454,8 +456,6 @@ class VideoSelectorTreeManager:
             log.warning("video_selector_tree_manager.populate_tree.missing_validation_manager")
             return
 
-        from zebtrack.ui.gui import STATUS_SYMBOLS
-
         for _group_id, group_data in sorted(
             hierarchy.items(), key=lambda item: str(item[1]["display"]).lower()
         ):
@@ -501,38 +501,73 @@ class VideoSelectorTreeManager:
                         tags=("subject", _group_id, day_id, subject_id),
                     )
 
+                    # Without trials no video carries one and the videos hang from the
+                    # subject, as always; with them each trial is a node of its own.
+                    by_trial: dict[int, list[dict]] = {}
+                    untried: list[dict] = []
                     for video_entry in sorted(
                         videos,
                         key=lambda entry: entry.get("filename", ""),
                     ):
-                        filename = video_entry.get("filename", "")
-                        path = video_entry.get("path", "")
+                        trial = video_entry.get("resolved_trial")
+                        if trial is None:
+                            untried.append(video_entry)
+                        else:
+                            by_trial.setdefault(trial, []).append(video_entry)
 
-                        badges = []
-                        if video_entry.get("has_arena"):
-                            badges.append(STATUS_SYMBOLS["arena"])
-                        if video_entry.get("has_rois"):
-                            badges.append(STATUS_SYMBOLS["rois"])
-                        if video_entry.get("has_trajectory"):
-                            badges.append(STATUS_SYMBOLS["trajectory"])
+                    for video_entry in untried:
+                        self._insert_selector_video(tree, subject_node, video_entry)
 
-                        status_display = " ".join(badges) if badges else "—"
-
-                        display_text = f"🎬 {filename}" if filename else _("🎬 (video)")
-
-                        tree.insert(
+                    for trial in sorted(by_trial):
+                        trial_node = tree.insert(
                             subject_node,
                             "end",
-                            text=display_text,
-                            values=(status_display, filename),
-                            tags=(path,),
+                            text=f"🔁 {trial_view.trial_title(trial)}",
+                            values=(self._video_badges(by_trial[trial]), ""),
+                            open=True,
+                            tags=(TRIAL_TAG, _group_id, day_id, subject_id, str(trial)),
                         )
+                        for video_entry in by_trial[trial]:
+                            self._insert_selector_video(tree, trial_node, video_entry)
 
         if hasattr(zone_controls, "apply_video_tree_expand_state"):
             zone_controls.apply_video_tree_expand_state()
 
         if selected_tag:
             self._reselect_video_tree_item(tree, selected_tag)
+
+    @staticmethod
+    def _video_badges(videos: list[dict]) -> str:
+        """Status badges lit only when EVERY video of ``videos`` has them ("—" when none).
+
+        One video gives its own badges; a trial with two videos, one processed, never
+        reads as processed.
+        """
+        from zebtrack.ui.gui import STATUS_SYMBOLS
+
+        badges = []
+        for flag, symbol in (
+            ("has_arena", "arena"),
+            ("has_rois", "rois"),
+            ("has_trajectory", "trajectory"),
+        ):
+            if videos and all(video.get(flag) for video in videos):
+                badges.append(STATUS_SYMBOLS[symbol])
+        return " ".join(badges) if badges else "—"
+
+    def _insert_selector_video(self, tree: Any, parent: str, video_entry: dict) -> None:
+        """Insert one video row (status badges, file name, path as its tag)."""
+        filename = video_entry.get("filename", "")
+        path = video_entry.get("path", "")
+        display_text = f"🎬 {filename}" if filename else _("🎬 (video)")
+
+        tree.insert(
+            parent,
+            "end",
+            text=display_text,
+            values=(self._video_badges([video_entry]), filename),
+            tags=(path,),
+        )
 
     def _reselect_video_tree_item(self, tree: Any, target_tag: str) -> None:
         """Reselect an item in the tree by tag."""

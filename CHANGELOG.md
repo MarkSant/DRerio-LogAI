@@ -53,9 +53,196 @@ zebrafish-em-aquário. Plano e contratos em `docs/tasks/v8.1/barnes/`; decisão 
   do laboratório (Bland–Altman, ICC(2,1), kappa, latências com censura, desvio do início; modo
   só-reanálise e calibração com conjunto separado por animal). Guia:
   `docs/tasks/v8.1/barnes/VALIDATION.md`.
+- **Rede de caracterização** (TASK-089, estágio S0): `tests/integration/test_characterization_outputs.py`
+  fixa a saída de hoje (árvore de pastas, nomes, colunas e valores dos sumários e do unificado,
+  abas do `.xlsx`, seções do `.docx`) de nove cenários — pré-gravado, vídeo único, projeto ao
+  vivo, ao vivo avulso, multi-aquário, Barnes, o projeto legado 7.2 e as regras de pasta e
+  padrão. Regravar só de propósito, com `ZEBTRACK_UPDATE_CHARACTERIZATION=1`. Contratos da
+  dimensão Tentativa em `docs/tasks/v8.2/trials/`; decisão no ADR-015.
+- **Fundação da dimensão Tentativa** (TASK-089, S1; ainda sem tela que a ligue):
+  `core/services/trial_policy.py` é a única leitura/escrita da tentativa (gravada > padrão no
+  caminho > 1, só com tentativas ligadas) e `analysis/aggregation_policy.py` guarda a escolha de
+  níveis estatísticos do relatório. Com tentativas, os resultados vão para
+  `Grupo_X/Dia_YY/Sujeito_ZZ/Tentativa_N/` (pré-gravado e multi-aquário, paralelo, sequencial e
+  lote) e uma célula só conta como concluída com todas as tentativas. Projeto sem tentativas:
+  nada muda.
+- **Tentativa no assistente** (TASK-089, S2): padrão "Tentativa" ao lado de grupo/dia/sujeito
+  (ex.: `-(\d+)\.\w+$` para `GC1-2.mp4`, procurado no caminho completo), com prévia por arquivo
+  calculada pelo mesmo enriquecimento que o projeto grava, aviso dos vídeos que o padrão não
+  reconheceu (caem na tentativa 1), das células com mais de um vídeo e de um padrão sem âncora
+  que parece ler os dígitos do dia/sujeito, e dos vídeos sem grupo, dia ou sujeito detectado (suas
+  tentativas não se ligam a um animal). Na confirmação, com tentativas, a escolha dos níveis
+  estatísticos do relatório (tudo ligado por padrão). Templates schema 6 guardam o padrão e a
+  escolha; um template sem tentativas continua salvo como hoje (schema 5).
+- **Relatórios por tentativa** (TASK-089, S3): com tentativas, o relatório unificado ganha a
+  coluna `trial` e as abas (e seções no Word) `animal_day` (resumo das tentativas por animal e
+  dia: média/mediana/melhor/1ª/última, Δ última−1ª, latências no teto), `group_day_trial` (média,
+  DP, EPM, mediana, IQR, mín, máx, IC, n), `group_day` (a partir das médias por animal),
+  `learning_curve` (D1-T1, D1-T2…, com figura) e `wide_by_animal` (o layout da planilha do lab).
+  n é sempre o número de animais distintos (`01`, `1` e `1.0` são um animal); `Descriptive
+  Stats` e as tabelas por grupo do Word também contam animais. Dois vídeos na mesma tentativa:
+  vale o mais recente (horário da sessão ao vivo, senão data do arquivo), por aquário e só entre
+  vídeos com dados; o anterior fica na aba `Data` marcado em `superseded_by`, citado nas notas e
+  num aviso.
+- **Tentativa nas telas do projeto** (TASK-089, S4): com tentativas, a árvore de relatórios, o
+  seletor de vídeos da aba Zonas e a visão geral ganham o nível Grupo › Dia › Sujeito ›
+  Tentativa, em ordem numérica; uma tentativa só aparece concluída quando todos os seus vídeos
+  têm resultado, e vídeos que caíram na tentativa 1 por padrão ou células com mais de um vídeo
+  aparecem como aviso. Clicar com o botão direito numa linha de tentativa oferece "Refazer
+  análises" (num vídeo multi-aquário, só do aquário daquela tentativa). O relatório parcial
+  (bloco) traz os níveis do S3, aplica a regra do vídeo mais recente com aviso — também ao
+  marcar o lote como concluído — e lista os animais que ainda não têm todas as tentativas.
+  Projeto sem tentativas: telas iguais às de hoje.
+- **Tentativas no fluxo ao vivo** (TASK-089, S5).
+  - **Assistente:** pede "Tentativas por dia". O padrão 1 deixa as tentativas desligadas. Um
+    template leva o valor, e um valor inválido ou acima de 10 vem com aviso.
+  - **Gravação:** os dois caminhos que iniciam gravação (a grade de Progresso e o botão do painel)
+    recebem a tentativa. A sessão vai para `Grupo_X/Dia_YY/Sujeito_ZZ/Tentativa_N/live_<ts>/`, e o
+    `experiment_id` ganha `_t<N>`.
+  - **Próxima tentativa:** sem tentativa escolhida, vale a primeira que falta, inclusive as que
+    começaram nesta execução. A barra de status mostra "Gravando Tentativa N…".
+  - **Recusas:** o app recusa, com mensagem, um sujeito com todas as tentativas gravadas, uma
+    célula que uma pasta ilegível esconde (só ela, não o projeto todo) e uma tentativa inválida.
+  - **Regravar:** regravar uma tentativa já gravada pede confirmação. O bloco ganha "Iniciar
+    Tentativa N" e "Refazer tentativa…", e o diálogo de gravação mostra quais tentativas já
+    foram gravadas.
+  - **Relatórios:** o relatório de cada sessão ao vivo traz a tentativa. O gatilho externo
+    guarda a tentativa até o sinal.
+  - **Sem tentativas:** nada muda.
+- `scripts/barnes_validation.py` (TASK-089, S7): `import-wide` lê a planilha larga do
+  laboratório (um animal por linha, blocos Dia × Treino) para o formato longo; `--censor-at`
+  aplica o mesmo teto às latências e à janela da análise; `calibrate --split-by subject
+  --test-subjects 1 --validation-subjects 1 --seed N` divide por animal e mantém o conjunto de
+  validação fora de todos os modos até `--reveal-validation`; o pareamento é por
+  (grupo, animal, dia, tentativa), nunca pela ordem das linhas; lê os nomes de métricas Barnes
+  v2 e 8.1. Passo a passo para processar e validar em `VALIDATION.md` §7.
+
+### Changed
+
+- **O relatório unificado começa pela identidade**: `Group, Subject, Day, Experiment ID,
+  Aquarium` vêm primeiro (o grupo caía no meio das métricas, em ordem alfabética). Mesmo
+  conjunto de colunas e mesmos valores; scripts que leem a coluna pela POSIÇÃO precisam de
+  ajuste, os que leem pelo nome não.
+- **Um dia, um valor no unificado**: `Dia_1` (ao vivo), `1` (pré-gravado), `Day01` e `D1` viram
+  o número do dia; um rótulo que não é número fica como foi escrito. Um dia ausente sai como
+  célula vazia no `.xlsx`/`.csv` (antes, "N/A").
+- pt_BR: a métrica Barnes "Attempts to target" passa a se chamar "Buracos até o alvo" (era
+  "Tentativas até o alvo", que colidiria com a dimensão Tentativa), e o app diz "tentativa" (não
+  mais "ensaio") em toda a interface e nos relatórios Barnes.
+- **O relatório de cada aquário leva o vídeo e o aquário no nome**:
+  `4_Relatorio_<vídeo>_aq<N>_<grupo>_<sujeito>_Dia<d>[_Tentativa<t>]` (antes
+  `4_Relatorio_<grupo>_<sujeito>_Dia<N>`, que dois vídeos — ou dois aquários do mesmo vídeo com o
+  mesmo desenho — sobrescreviam). Projetos já processados mantêm os arquivos antigos; a árvore
+  de relatórios e as ações reconhecem os dois nomes.
+- Um vídeo registrado sem sumário nem trajetória agora é nomeado num aviso ao gerar o relatório
+  unificado (antes, só no log). Vale também para um sumário que existe mas não pode ser lido,
+  no unificado e no parcial.
+- **Métricas Barnes v2, fiéis à planilha do laboratório** (TASK-089, S6; `barnes_metrics_version`
+  = 2).
+  - **Primeiro buraco em toda tentativa:** score do 1º buraco ("Score Erro"), latência do 1º erro
+    e buracos até o alvo saem em toda tentativa, não só no probe. As colunas `barnes_probe_*`
+    viram `barnes_first_hole_offset`, `barnes_first_hole_score`, `barnes_first_error_latency_s`
+    e `barnes_attempts_to_target`.
+  - **Estratégia direta:** até 2 erros (eram 3).
+  - **Encontro:** nunca depois da entrada. Sem cutucada detectada antes da entrada medida, o
+    encontro é a entrada, com aviso.
+  - **Distância e tempos de quadrante:** medidos no intervalo da tentativa, do início à entrada
+    ou, sem entrada, ao teto, como a planilha. São as colunas `barnes_trial_path_length_cm`,
+    `barnes_target_quadrant_time_s`, a nova `barnes_outside_quadrant_time_s` (toca + fora =
+    intervalo) e `barnes_trial_span_undetected_s`, o tempo sem detecção dentro do intervalo.
+  - **Janela que para antes:** quando a janela de análise para antes da entrada ou do teto, o
+    intervalo termina nela, com aviso.
+  - **Teto efetivo:** é o menor entre o da tentativa e o da janela, e o aviso diz qual valeu.
+  - **Teto editável:** "Teto da tentativa" aparece nas configurações de comportamento (Barnes).
+    O assistente reaplica a janela só quando ela seguia o teto, e o ao vivo pergunta antes de
+    começar se os dois discordam.
+  - **Visita já aberta no início:** guarda o buraco, mas a latência fica "não medida", em vez de 0.
+  - **Sem visita real detectada:** score, buracos até o alvo e estratégia ficam "não medidos",
+    em vez de uma corrida perfeita. Os agregados contam os encontros tirados da entrada.
+  - **Agregados:** contam animais distintos (n = animais) e têm curva por sessão (D1-T1, D1-T2…).
+  - **Aba `barnes_strategy`:** a contagem por estratégia passa de `n` para `n_strategy_trials`,
+    `n_trials` continua o total do bloco e `n_animals` é nova.
+  - **Relatórios com métricas da versão anterior:** avisam quais métricas mudaram de definição.
+    Regerar os relatórios individuais os atualiza.
+- **Barnes: regra de visita `head_point`, ainda não calibrada** (TASK-089, S8a, #651). O padrão
+  continua `bbox_cover`, e a saída dele não muda.
+  - **A regra:** em vez de perguntar quanto a caixa do rato cobre o buraco, ela olha onde está a
+    cabeça. A cabeça é a borda da frente da caixa no sentido do movimento, então o rabo passando ao
+    lado não conta como investigação.
+  - **Configuração:** a regra se escolhe em `BarnesParams.visit_rule`. Ela tem três parâmetros:
+    `heading_min_displacement_fraction`, `heading_window_s` e `poke_min_area_fraction`.
+  - **Novas colunas:** `barnes_visit_rule` diz qual regra mediu a tentativa;
+    `barnes_head_point_fallback_fraction` é a fração do intervalo sem direção de movimento, com
+    aviso acima de 20 %.
+  - **Aviso nos agregados:** os relatórios parcial e unificado avisam quando misturam tentativas
+    medidas por regras diferentes.
+  - **Quando vira padrão:** só se a calibração contra a planilha do laboratório mostrar que
+    concorda melhor.
+- `scripts/barnes_validation.py` (TASK-089, S8a) para a calibração da regra de visita:
+  - `--set` também vale no `calibrate`;
+  - o grupo de grade `head_point` testa as duas regras com e sem o filtro de velocidade;
+  - `calibrate --cv loso` faz validação cruzada deixando um animal de fora;
+  - a perda penaliza um candidato que deixa tentativas sem medida, e as tabelas mostram o n de
+    cada métrica.
+
+  O `VALIDATION.md` mantém a divisão registrada (39/3/3 por animal) e uma alternativa
+  (10 animais em LOSO, 5 separados).
 
 ### Fixed
 
+- **Projeto sem tamanho de tanque volta a ter sumários e relatório unificado.** O sumário
+  montava `Calibration(poly, 0, 0)` e dividia por zero; cada vídeo só deixava um aviso no log e
+  a pasta do unificado saía vazia. Agora o sumário usa a mesma ordem do relatório individual
+  (metadados do vídeo, depois calibração do projeto) e, sem nenhum dos dois, fica em pixels com
+  aviso traduzido ("Distâncias em pixels") e ressalva no `.docx`, inclusive quando pixels e cm se
+  misturam. Informado o tamanho, o próximo relatório refaz o sumário em cm.
+- **Multi-aquário: o unificado deixa de mostrar grupo e sujeito como N/A.** O caminho paralelo
+  registrava cada aquário sem o desenho experimental, e `Descriptive Stats` juntava todos os
+  grupos. Um aquário que continua sem grupo sai N/A com aviso ("Aquários sem grupo"), em vez de
+  herdar o grupo do aquário 1.
+- **O intervalo de análise do projeto vale em todos os caminhos.** Um `analysis_interval_frames`
+  de 1 era recusado em silêncio pelo snapshot de settings (offset global ≥ intervalo) e o
+  processamento seguia com 10.
+- **Sumários com o `experiment_id` certo e sem colunas duplicadas.** O sumário gravava
+  `experiment_id = "unknown"` (o unificado ao vivo mostrava `live_<ts>` em vez de
+  `day1_CTRL_1`) e carregava, ao lado de cada coluna de ROI em inglês, uma cópia vazia em
+  português (`tempo_no_X_s`…), uma delas exibida como "Latency to latencia_para_X (s)".
+- **`Descriptive Stats` não calcula média de rótulos** (`subject_mean`, `day_mean`,
+  `aquarium_id_mean` saem), e um vídeo sem dia não derruba mais o relatório unificado (a coluna
+  `day` misturava número e texto e a exportação `.parquet`/`.docx` falhava).
+- **Sujeito com nome em texto conta como sessão concluída** na grade de Progresso
+  (`Sujeito_S05` não casava com o padrão só numérico).
+- **Multi-aquário sequencial não grava mais por cima de outro vídeo.** A pasta de cada aquário
+  vem do desenho das zonas (grupo/dia/sujeito), não do vídeo; dois vídeos com o mesmo desenho
+  caíam na mesma pasta e o segundo registrava a trajetória do primeiro. Agora a trajetória é
+  casada pelo nome exato, e um aquário cuja pasta guarda resultados de outro vídeo é recusado
+  antes de gravar, com a explicação no resumo do processamento. Reprocessar o próprio vídeo (mesmo
+  trocando os sujeitos entre aquários) continua permitido.
+- **Excluir um vídeo ou reatribuir sujeitos não apaga nem move arquivos de outro vídeo**
+  (TASK-089, S1b). Numa pasta de aquário compartilhada, a exclusão apaga só os arquivos do vídeo
+  (regra única em `core/services/aquarium_folder_ownership.py`), e a pasta só some se ficar
+  vazia; a reatribuição recusa mover para uma pasta com resultados de outro vídeo ou por cima de
+  um arquivo de mesmo nome, e desfaz uma cópia que falhou no meio (arquivo aberto no Word ou no
+  OneDrive) em vez de deixar os arquivos divididos. Um arquivo que não dá para atribuir com
+  certeza (vídeos de mesmo nome, relatórios antigos sem o nome do vídeo) nunca é apagado: fica e
+  é listado num aviso. Pastas de um vídeo só continuam sendo apagadas inteiras.
+- **O relatório parcial (bloco) lê todas as sessões de cada sujeito** (TASK-089, S4). Pegava só o
+  primeiro vídeo do sujeito no bloco; dois vídeos com os mesmos metadados perdiam o segundo em
+  silêncio. A contagem de sessões no relatório conta só as que entraram nele.
+- **Cada aquário da árvore de relatórios lista só os próprios documentos** (TASK-089, S4), em vez
+  dos de todos os vídeos que dividem a pasta; relatórios antigos, sem o nome do vídeo, continuam
+  visíveis. Dois cliques numa linha de tentativa do seletor não apagam mais o vídeo ativo.
+- **Um início de gravação ao vivo recusado ou adiado mostra uma mensagem, não duas** (TASK-089,
+  S5). Isso vale para aguardar zonas, gatilho armado, gatilho indisponível e câmera não
+  encontrada. Antes, o aviso próprio vinha seguido de um "Falha ao iniciar" genérico. Um
+  adiamento que sobrou de um início anterior também não esconde mais uma falha real. Cada
+  chamada grava o próprio resultado (`last_start_outcome`).
+- **Uma falha nas seções Barnes não derruba mais o relatório unificado nem o parcial**
+  (TASK-089, S6). Ela vira a linha "Seção Barnes indisponível", e as exportações genéricas saem
+  normalmente.
+- **Uma sessão ao vivo com dois aquários passa a contar como concluída na grade de Progresso**
+  (TASK-089, S5). As trajetórias dela ficam em `live_<ts>/aquarium_N/`, e a busca só olhava um
+  nível.
 - **Iniciar com o Python errado diz qual é o problema, em vez de "A fatal error occurred".**
   A configuração "ZebTrack: Run App" do VS Code usava o interpretador selecionado — o Python
   3.14 do sistema, fora do `>=3.12,<3.14` do `pyproject.toml` e sem `shapely`/`punq` — e a
@@ -145,6 +332,13 @@ zebrafish-em-aquário. Plano e contratos em `docs/tasks/v8.1/barnes/`; decisão 
   76 eventos sem publicador ou sem ouvinte, registros de DI não usados) e os testes que só os
   exercitavam. A janela de prévia de dois aquários, que nunca chegava a ser construída, saiu;
   a sessão ao vivo com dois aquários continua mostrando o quadro inteiro numa janela.
+
+### Security
+
+- `filelock` 4.2.9 → 4.6.2 no `poetry.lock`. Foram publicados cerca de 30 alertas contra a
+  4.2.9, todos corrigidos a partir da 4.3.0 (por exemplo GHSA-gqj6-5294-r46r e
+  GHSA-386w-3w6q-9c53), e o pip-audit do CI falhava por causa deles. O pacote só entra como
+  dependência de terceiros (torch, cachecontrol, virtualenv): o código do app não o importa.
 
 ## [8.0.0] - 2026-11-14
 

@@ -5,6 +5,7 @@ Allows user to configure physical dimensions of the arena for pixel-to-cm conver
 Provides input fields for aquarium dimensions and number of animals.
 """
 
+import math
 from tkinter import (
     DoubleVar,
     Entry,
@@ -20,11 +21,16 @@ from tkinter import (
 )
 from typing import TYPE_CHECKING, Any
 
-from zebtrack.analysis.protocols.barnes.contract import parse_barnes_params
+import structlog
+
+from zebtrack.analysis.protocols.barnes.contract import parse_barnes_params, window_ceiling_s
 from zebtrack.core.services.experiment_profile import AnimalModel, ExperimentProfile, ProtocolId
 from zebtrack.core.services.wizard_service import WizardService
 from zebtrack.i18n import _
-from zebtrack.ui.components.behavioral_config_widget import BehavioralConfigWidget
+from zebtrack.ui.components.behavioral_config_widget import (
+    MAX_TRIAL_CEILING_LIMIT_S,
+    BehavioralConfigWidget,
+)
 from zebtrack.ui.terminology import term
 from zebtrack.ui.wizard.base import WizardStep
 from zebtrack.ui.wizard.enums import ProjectType, WizardStepID
@@ -35,6 +41,11 @@ from zebtrack.ui.wizard.tooltip import ToolTip
 if TYPE_CHECKING:
     from zebtrack.settings import Settings
     from zebtrack.ui.event_bus_v2 import EventBusV2
+
+log = structlog.get_logger()
+
+#: Two ceilings closer than this are the same ceiling (a spinbox float, not a choice).
+_CEILING_TOL_S = 1e-6
 
 
 class CalibrationStep(WizardStep):
@@ -99,6 +110,10 @@ class CalibrationStep(WizardStep):
         self._animals_label: Label | None = None
         self._count_tip: ToolTip | None = None
         self._animals_tip: ToolTip | None = None
+        #: The trial ceiling the wizard's Barnes window follows: the field's value
+        #: when the step was shown (seeded from the window when only the window
+        #: carried a choice). Only a window still at it is re-applied.
+        self._followed_ceiling: float | None = None
 
     def build_ui(self):
         """Build calibration UI - horizontal 2-column layout for better space usage."""
@@ -341,6 +356,9 @@ class CalibrationStep(WizardStep):
             on_profile_changed=self._sync_profile_ui,
         )
         self.behavioral_config_widget.pack(fill="x", expand=True)
+        self.behavioral_config_widget.trial_ceiling_var.trace_add(
+            "write", lambda *_args: self._refresh_ceiling_notice()
+        )
 
         # Help text
         help_frame = LabelFrame(self, text=_("About Calibration"), padx=15, pady=10)
@@ -436,6 +454,16 @@ class CalibrationStep(WizardStep):
             data = self.get_data()
             if self._is_barnes() and not 0 < float(data["aquarium_width_cm"]):
                 return (False, _("The table diameter must be greater than zero."))
+            if self._is_barnes() and self.behavioral_config_widget is not None:
+                ceiling = self.behavioral_config_widget.trial_ceiling_s()
+                if ceiling is None or ceiling > MAX_TRIAL_CEILING_LIMIT_S:
+                    return (
+                        False,
+                        _(
+                            "The Barnes trial ceiling must be greater than 0 and at most "
+                            "{maximum} s"
+                        ).format(maximum=format(MAX_TRIAL_CEILING_LIMIT_S, "g")),
+                    )
             is_valid, error_msg = WizardService.validate_basic_calibration(data)
 
             return (is_valid, error_msg)
@@ -477,8 +505,109 @@ class CalibrationStep(WizardStep):
         # Add behavioral analysis configuration
         if self.behavioral_config_widget:
             data["behavioral_analysis"] = self.behavioral_config_widget.get_values()
+            if self._is_barnes():
+                window = self._window_with_trial_ceiling()
+                if window is not None:
+                    data["analysis_window"] = window
 
         return data
+
+    def _window_with_trial_ceiling(self) -> dict[str, Any] | None:
+        """The wizard's Barnes window re-applied with the trial ceiling of the field.
+
+        ``None`` (leave the window alone) when the ceiling is unreadable, the window
+        already has it, the window is not a Barnes preset exactly as applied (one the
+        researcher edited stays theirs), or the window's ceiling is not the one the
+        field was shown with: then the window was not following the field (a template,
+        an update to preset v2) and its ceiling is the researcher's choice too, which
+        is never replaced silently (:meth:`_refresh_ceiling_notice` names both).
+        """
+        # The spec pulls in the metrics (numpy/pandas): only a Barnes project pays it.
+        from zebtrack.analysis.protocols.barnes.spec import barnes_window_with_ceiling
+
+        widget = self.behavioral_config_widget
+        ceiling = widget.trial_ceiling_s() if widget is not None else None
+        if widget is None or ceiling is None:
+            return None
+        current = self.wizard_data.get("analysis_window")
+        if not self._window_follows_field(window_ceiling_s(current)):
+            log.info(
+                "calibration_step.trial_ceiling.window_kept",
+                window_s=window_ceiling_s(current),
+                field_s=ceiling,
+            )
+            return None
+        window = barnes_window_with_ceiling(current, ceiling)
+        return None if window is None or window == current else window
+
+    def _followed(self) -> float | None:
+        """The ceiling the window follows (before :meth:`on_show`: the stored one)."""
+        if self._followed_ceiling is not None:
+            return self._followed_ceiling
+        widget = self.behavioral_config_widget
+        return None if widget is None else widget.stored_trial_ceiling_s()
+
+    def _window_follows_field(self, window_s: float | None) -> bool:
+        followed = self._followed()
+        return (
+            window_s is None
+            or followed is None
+            or math.isclose(window_s, followed, abs_tol=_CEILING_TOL_S)
+        )
+
+    def _align_trial_ceiling_with_window(self) -> None:
+        """On show: make the field and the Barnes window agree, or say why not.
+
+        A window whose ceiling differs from the field while the project stores no
+        ceiling of its own (the field shows the default) carries the only choice: the
+        field takes the window's value. When both were chosen, both are kept and the
+        notice names them. Either way the field's value is what the window follows.
+        """
+        widget = self.behavioral_config_widget
+        self._followed_ceiling = None
+        if widget is None or not self._is_barnes():
+            return
+        field = widget.trial_ceiling_s()
+        window = window_ceiling_s(self.wizard_data.get("analysis_window"))
+        if (
+            window is not None
+            and field is not None
+            and not math.isclose(window, field, abs_tol=_CEILING_TOL_S)
+            and not widget.has_stored_trial_ceiling()
+        ):
+            log.info("calibration_step.trial_ceiling.seeded", window_s=window, default_s=field)
+            widget.trial_ceiling_var.set(window)
+            field = window
+        self._followed_ceiling = field
+        self._refresh_ceiling_notice()
+
+    def _refresh_ceiling_notice(self) -> None:
+        """Say, under the field, what the trial ceiling will do to the Barnes window."""
+        widget = self.behavioral_config_widget
+        if widget is None:
+            return
+        field = widget.trial_ceiling_s()
+        window = window_ceiling_s(self.wizard_data.get("analysis_window"))
+        if (
+            not self._is_barnes()
+            or field is None
+            or window is None
+            or math.isclose(window, field, abs_tol=_CEILING_TOL_S)
+        ):
+            widget.set_trial_ceiling_notice("")
+            return
+        if self._window_follows_field(window):
+            text = _(
+                "The Barnes analysis window will be re-applied with this ceiling ({field} s)."
+            ).format(field=f"{field:g}")
+        else:
+            text = _(
+                "The analysis window of this project stops at most {window} s after the "
+                "start, but the trial ceiling is {field} s. The window is kept as it is; "
+                "the Barnes metrics will use the shorter, {used} s, and the report will "
+                "say so. Edit the analysis window in the last step of the wizard to change it."
+            ).format(window=f"{window:g}", field=f"{field:g}", used=f"{min(window, field):g}")
+        widget.set_trial_ceiling_notice(text)
 
     def set_data(self, data: dict[str, Any]) -> None:
         """
@@ -548,6 +677,7 @@ class CalibrationStep(WizardStep):
         # Restore behavioral analysis configuration
         if "behavioral_analysis" in self.wizard_data and self.behavioral_config_widget:
             self.behavioral_config_widget.set_values(self.wizard_data["behavioral_analysis"])
+        self._align_trial_ceiling_with_window()
 
     def _update_template_banner(self):
         banner_text = format_template_banner(self.wizard_data.get("template_metadata"))

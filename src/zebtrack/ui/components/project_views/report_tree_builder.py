@@ -8,11 +8,14 @@ videos, aquariums, and status counts.
 from __future__ import annotations
 
 import os
+import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 import structlog
 
+from zebtrack.core.services import aquarium_folder_ownership, trial_view
 from zebtrack.core.services.experiment_profile import AnimalModel
 from zebtrack.i18n import _
 from zebtrack.ui.terminology import animal_model_of, term
@@ -63,6 +66,9 @@ class ReportTreeBuilder:
         self._widget_factory = widget_factory
         self._processing_reports_widget = processing_reports_widget
         self._tree_metadata: dict = tree_metadata if tree_metadata is not None else {}
+        # The trial warnings of the tree being built (empty without trials); set by
+        # ``refresh_tab`` / ``update_tree`` before the nodes are drawn.
+        self._trial_warnings = trial_view.TrialWarnings()
 
     @property
     def project_manager(self) -> ProjectManager:
@@ -99,6 +105,7 @@ class ReportTreeBuilder:
 
         assert self._validation_manager is not None
         hierarchy = self._validation_manager._build_video_hierarchy_data(all_videos, "")
+        self._load_trial_warnings(all_videos)
 
         self._tree_metadata.clear()
 
@@ -110,6 +117,7 @@ class ReportTreeBuilder:
             tree.delete(item)
 
         self.populate_from_hierarchy(tree, hierarchy, "", self._tree_metadata)
+        self._insert_trial_warnings_node(tree, self._tree_metadata)
 
         status_counts = self.get_project_status_counts()
         if hasattr(widget, "update_status_counts"):
@@ -135,16 +143,84 @@ class ReportTreeBuilder:
 
         assert self._validation_manager is not None
         hierarchy = self._validation_manager._build_video_hierarchy_data(all_videos, "")
+        self._load_trial_warnings(all_videos)
 
         status_counts = self.get_project_status_counts()
 
         self._tree_metadata.clear()
 
         self.populate_from_hierarchy(widget.tree, hierarchy, "", self._tree_metadata)
+        self._insert_trial_warnings_node(widget.tree, self._tree_metadata)
 
         widget.update_status_counts(status_counts)
 
         log.debug("report_tree_builder.reports_tree_updated")
+
+    # ------------------------------------------------------------------
+    # Trials (TASK-089): warnings of the project, drawn with the tree
+    # ------------------------------------------------------------------
+
+    def _load_trial_warnings(self, all_videos: list[dict]) -> None:
+        """Read the trial warnings of ``all_videos`` (empty in a project without trials)."""
+        project_data = getattr(self.project_manager, "project_data", None)
+        self._trial_warnings = trial_view.collect_trial_warnings(all_videos, project_data)
+
+    def _insert_trial_warnings_node(self, tree: Any, metadata_store: dict) -> None:
+        """List the defaulted videos and the multi-video cells under one root node.
+
+        They are warnings and nothing more: no video is renumbered. A project without
+        trials (or with nothing to warn about) gets no node, so its tree is unchanged.
+        """
+        warnings = self._trial_warnings
+        if not warnings:
+            return
+        from zebtrack.ui.components.validation_manager import ValidationManager
+
+        root_id = "trial_warnings"
+        tree.insert(
+            "",
+            "end",
+            iid=root_id,
+            text=_("⚠️ Trial warnings"),
+            values=("", "", "", "", "", ""),
+            open=True,
+        )
+        metadata_store[root_id] = {"type": "trial_warnings"}
+
+        for index, path in enumerate(warnings.defaulted):
+            item_id = f"{root_id}_defaulted_{index}"
+            tree.insert(
+                root_id,
+                "end",
+                iid=item_id,
+                text=_("{name}: trial 1 assumed (no trial was recorded or found)").format(
+                    name=os.path.basename(path) or path
+                ),
+                values=("", "", "", "", "", path),
+            )
+            metadata_store[item_id] = {"type": "trial_warning", "video_path": path}
+
+        for index, cell in enumerate(warnings.duplicates):
+            item_id = f"{root_id}_duplicate_{index}"
+            tree.insert(
+                root_id,
+                "end",
+                iid=item_id,
+                text=_(
+                    "{group}, {day}, subject {subject}, {trial}: {count} videos ({names})"
+                ).format(
+                    group=cell.group,
+                    day=_("Day {number}").format(
+                        number=ValidationManager.format_day_display(cell.day)
+                    ),
+                    subject=ValidationManager.format_subject_label(cell.subject),
+                    trial=trial_view.trial_title(cell.trial),
+                    count=len(cell.paths),
+                    names=", ".join(os.path.basename(path) or path for path in cell.paths),
+                ),
+                values=("", "", "", "", "", ""),
+            )
+            metadata_store[item_id] = {"type": "trial_warning"}
 
     # ------------------------------------------------------------------
     # Tree population helpers
@@ -341,10 +417,12 @@ class ReportTreeBuilder:
         # When a subject has exactly one multi-subject video entry the subject
         # grouping node would just duplicate the video node label.  Skip the
         # intermediate node and insert the video directly under the day parent.
+        # With trials the subject node stays: it is what the Trial level hangs from.
         if (
             len(videos) == 1
             and isinstance(videos[0], dict)
             and videos[0].get("is_multi_subject_entry")
+            and videos[0].get("resolved_trial") is None
         ):
             self._insert_video_node(tree, parent, videos[0], metadata_store)
             return
@@ -372,8 +450,89 @@ class ReportTreeBuilder:
             "subject_id": subject_id,
         }
 
+        # Without trials (no video carries one) the videos hang from the subject, as always.
+        by_trial: dict[int, list] = {}
+        untried: list = []
         for video in videos:
+            trial = video.get("resolved_trial") if isinstance(video, dict) else None
+            if trial is None:
+                untried.append(video)
+            else:
+                by_trial.setdefault(trial, []).append(video)
+
+        for video in untried:
             self._insert_video_node(tree, subject_node_id, video, metadata_store)
+
+        for trial in sorted(by_trial):
+            self._insert_trial_node(
+                tree,
+                subject_node_id,
+                trial,
+                by_trial[trial],
+                group_id,
+                day_id,
+                subject_id,
+                metadata_store,
+            )
+
+    def _insert_trial_node(
+        self,
+        tree: Any,
+        parent: str,
+        trial: int,
+        videos: list,
+        group_id: str | int,
+        day_id: str | int,
+        subject_id: str | int,
+        metadata_store: dict,
+    ) -> None:
+        """Insert a Trial node (Group > Day > Subject > Trial) and its videos.
+
+        The node carries the trial's own status: an indicator is lit only when EVERY
+        video of the trial has it, so "2 videos, one processed" never reads as done.
+        """
+        from zebtrack.ui.gui import STATUS_SYMBOLS
+
+        trial_node_id = f"{parent}_trial_{trial}"
+        every_arena = all(video.get("has_arena") for video in videos)
+        every_trajectory = all(video.get("has_trajectory") for video in videos)
+        status_label = _("Processed") if every_trajectory else _("Not processed")
+        if not every_arena:
+            status_label = _("No Arena")
+
+        duplicates = self._trial_warnings.duplicate_paths
+        repeated = sum(1 for video in videos if video.get("path") in duplicates)
+        title = f"🔁 {trial_view.trial_title(trial)}"
+        if repeated:
+            title += " ⚠️ " + _("{count} videos in this trial").format(count=repeated)
+
+        tree.insert(
+            parent,
+            "end",
+            iid=trial_node_id,
+            text=title,
+            values=(
+                STATUS_SYMBOLS["arena"] if every_arena else "",
+                STATUS_SYMBOLS["rois"] if all(video.get("has_rois") for video in videos) else "",
+                STATUS_SYMBOLS["trajectory"] if every_trajectory else "",
+                STATUS_SYMBOLS["summary"]
+                if all(video.get("has_summary") for video in videos)
+                else "",
+                status_label,
+                "",
+            ),
+            open=True,
+        )
+        metadata_store[trial_node_id] = {
+            "type": "trial",
+            "group_id": group_id,
+            "day_id": day_id,
+            "subject_id": subject_id,
+            "trial_number": trial,
+        }
+
+        for video in videos:
+            self._insert_video_node(tree, trial_node_id, video, metadata_store)
 
     def _insert_video_node(self, tree: Any, parent: str, video: dict, metadata_store: dict) -> None:
         """Insert a video node into the tree."""
@@ -437,7 +596,8 @@ class ReportTreeBuilder:
                 "subject.video_node",
                 self._animal_model(),
                 label=subject_label,
-            ),
+            )
+            + self._video_trial_warning(video_path),
             values=(
                 col_arena,
                 col_rois,
@@ -508,6 +668,12 @@ class ReportTreeBuilder:
                 tree, video_node_id, video, video_path, metadata_store
             )
 
+    def _video_trial_warning(self, video_path: object) -> str:
+        """`` ⚠️ ...`` after a video the trial warnings name (nothing in a project without)."""
+        from zebtrack.ui.components.validation_manager import ValidationManager
+
+        return ValidationManager.trial_warning_suffix(video_path, self._trial_warnings)
+
     def _attach_multi_subject_artifacts(
         self,
         tree: Any,
@@ -548,7 +714,13 @@ class ReportTreeBuilder:
             metadata_store[parent]["results_dir"] = aq_results_dir
 
             if aq_results_dir and os.path.exists(aq_results_dir):
-                self.append_artifacts(tree, parent, aq_results_dir, metadata_store)
+                self.append_artifacts(
+                    tree,
+                    parent,
+                    aq_results_dir,
+                    metadata_store,
+                    keep=self._aquarium_document_filter(video, aq_id, aq_results_dir),
+                )
             break
 
     def _resolve_per_aquarium_status(
@@ -681,7 +853,13 @@ class ReportTreeBuilder:
             }
 
             if aq_results_dir and os.path.exists(aq_results_dir):
-                self.append_artifacts(tree, aq_node_id, aq_results_dir, metadata_store)
+                self.append_artifacts(
+                    tree,
+                    aq_node_id,
+                    aq_results_dir,
+                    metadata_store,
+                    keep=self._aquarium_document_filter(video, aq_id, aq_results_dir),
+                )
 
     def _insert_single_aquarium_node(
         self,
@@ -711,19 +889,73 @@ class ReportTreeBuilder:
     # Artifact helpers (used by tree building)
     # ------------------------------------------------------------------
 
+    def _aquarium_document_filter(
+        self, video: dict, aquarium_id: int, folder: Path | str
+    ) -> Callable[[str], bool]:
+        """Which documents of ``folder`` belong under aquarium ``aquarium_id`` of ``video``.
+
+        Two aquariums of one video that share a design share the folder, and since the
+        per-aquarium report carries ``_aq<N>`` in its name
+        (``4_Relatorio_<stem>_aq<N>_<group>_<subject>_Dia<d>[_Tentativa<t>]``) each
+        node can show only its own. The rule is S1b's (``aquarium_folder_ownership``):
+        this aquarium's name is shown, another aquarium's of the same video is not,
+        and neither is what ANOTHER registered video of the folder could have written.
+        A name that carries no stem, like the legacy ``4_Relatorio_<group>_<subject>_Dia<N>``,
+        cannot be attributed to anyone and stays visible: a project processed before
+        loses nothing.
+        """
+        video_path = video.get("path")
+        if not video_path:
+            return lambda _name: True
+
+        stems = aquarium_folder_ownership.entry_stems(video)
+        own = aquarium_folder_ownership.own_video_output(
+            video_path, aquarium_id=aquarium_id, extra_stems=stems, bare_name=False
+        )
+        any_aquarium = aquarium_folder_ownership.own_video_output(
+            video_path, extra_stems=stems, bare_name=False
+        )
+        rivals = self._rival_documents(video_path, folder)
+
+        def keep(name: str) -> bool:
+            if own.fullmatch(name):
+                return True
+            if any_aquarium.fullmatch(name):
+                return False
+            return not (rivals is not None and rivals.fullmatch(name))
+
+        return keep
+
+    def _rival_documents(self, video_path: object, folder: Path | str) -> re.Pattern[str] | None:
+        """What another registered video of ``folder`` could have written (``None``: nobody)."""
+        pm = self.project_manager
+        try:
+            entries = pm.get_all_videos() if pm else []
+            sharers = aquarium_folder_ownership.videos_in_folder(folder, str(video_path), entries)
+        except (AttributeError, TypeError, OSError):
+            log.debug("report_tree_builder.rival_documents.suppressed", exc_info=True)
+            return None
+        return aquarium_folder_ownership.claimed_by_others(str(video_path), sharers)
+
     def append_artifacts(
         self,
         tree: Any,
         parent_id: str,
         results_dir: Path | str,
         metadata_store: dict,
+        *,
+        keep: Callable[[str], bool] | None = None,
     ) -> None:
-        """Append report artifacts (docx, xlsx) to tree node."""
+        """Append report artifacts (docx, xlsx) to tree node.
+
+        ``keep`` (optional) decides, by file name, which documents of the folder
+        belong under this node; without it every document is listed, as always.
+        """
         if not os.path.exists(results_dir):
             return
 
         for file in os.listdir(results_dir):
-            if file.endswith((".docx", ".xlsx")):
+            if file.endswith((".docx", ".xlsx")) and (keep is None or keep(file)):
                 file_path = os.path.join(results_dir, file)
                 assert self._widget_factory is not None
                 item_id = self._widget_factory.build_processing_report_artifact_id(

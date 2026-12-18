@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 import structlog
 
+from zebtrack.core.services import live_trial, trial_policy, trial_view
 from zebtrack.core.services.experiment_notes import (
     NOTE_COLUMNS,
     NOTES_KEY,
@@ -27,6 +28,7 @@ from zebtrack.core.services.experiment_notes import (
     note_rows,
     set_note,
 )
+from zebtrack.core.services.live_start_outcome import live_start_was_explained
 from zebtrack.core.services.session_duration_resolver import (
     SUBJECT_WILDCARD,
     collect_block_durations,
@@ -43,6 +45,14 @@ if TYPE_CHECKING:
     from zebtrack.coordinators.live_camera_session_coordinator import LiveCameraSessionCoordinator
 
 log = structlog.get_logger(__name__)
+
+#: ``DataFrame.attrs`` keys of the partial report's frame: the videos a more recent one
+#: replaced, and (per replaced summary file) the video kept in their place.
+SUPERSEDED_VIDEOS_ATTR = "superseded_videos"
+REPLACED_SUMMARIES_ATTR = "replaced_summaries"
+#: The sessions whose summary exists but could not be read: left out of the report,
+#: so the report and a popup must say so (TASK-089 S6, Part C).
+UNREADABLE_SUMMARIES_ATTR = "unreadable_summaries"
 
 
 def _block_label(day_num, group_name) -> str:
@@ -119,6 +129,13 @@ class BlockDetailDialog(Toplevel):
             if hasattr(project_manager, "get_completed_sessions")
             else set()
         )
+        # (day, group, subject, trial) with a recorded session, plus the trials started
+        # in this run whose trajectory is not on disk yet: only in a project that
+        # declares trials. ``completed_sessions`` already requires EVERY trial of a cell.
+        # The SAME scan the coordinator suggests from (``live_trial``): an unreadable
+        # folder makes ``trial_scan.readable`` False and the dialog guesses no trial.
+        self.trial_scan = live_trial.completed_trials_for(project_manager, project_data)
+        self.completed_trials = set(self.trial_scan.done)
 
         # Cache project polygon status for the header indicator + per-subject
         # "reused" badge. Read once at dialog init so per-row rendering doesn't
@@ -442,13 +459,39 @@ class BlockDetailDialog(Toplevel):
         return None
 
     def _results_dir_for_subject(self, subject: str) -> Path | None:
-        """Return the registered ``results_dir`` for the (day, group, subject) entry."""
-        project_data = (
-            self.project_manager.project_data
-            if hasattr(self.project_manager, "project_data")
-            else {}
-        )
+        """Return the first registered ``results_dir`` of the (day, group, subject).
+
+        For the folder to OPEN. The partial report must not use it: a subject can have
+        several entries (one per trial, or a recording made twice), and only
+        :meth:`_session_folders_for_subject` lists them all.
+        """
+        folders = self._session_folders_for_subject(subject)
+        return folders[0][1] if folders else None
+
+    def _session_folders_for_subject(self, subject: str) -> list[tuple[int | None, Path]]:
+        """EVERY registered session folder of the (day, group, subject), with its trial.
+
+        The folders of :meth:`_session_videos_for_subject`, without their video entry.
+        """
+        return [
+            (trial, folder) for trial, folder, _video in self._session_videos_for_subject(subject)
+        ]
+
+    def _session_videos_for_subject(self, subject: str) -> list[tuple[int | None, Path, dict]]:
+        """EVERY registered session of the (day, group, subject): trial, folder, video entry.
+
+        This used to return only the first entry of a subject, so a second video in a
+        block (a second trial, above all) was silently left out of the partial report
+        (bug B9). One folder is listed once even when two entries point at it. In a
+        project with trials the list is ordered by trial and each folder carries its
+        trial number; without trials every trial is ``None`` and the order is the
+        batches', as it always was.
+        """
+        project_data = self._project_data()
+        trials_on = trial_policy.trials_enabled(project_data)
         target_day = f"Dia_{self.day_num}"
+        found: list[tuple[int | None, Path, dict]] = []
+        seen: set[Path] = set()
         for batch in project_data.get("batches", []):
             for video in batch.get("videos", []):
                 metadata = video.get("metadata") or {}
@@ -460,11 +503,99 @@ class BlockDetailDialog(Toplevel):
                 if str(metadata.get("subject", "")).strip() != str(subject).strip():
                     continue
                 results_dir = video.get("results_dir")
-                if results_dir:
-                    candidate = Path(results_dir)
-                    if candidate.exists() and candidate.is_dir():
-                        return candidate
+                if not results_dir:
+                    continue
+                candidate = Path(results_dir)
+                if not (candidate.exists() and candidate.is_dir()) or candidate in seen:
+                    continue
+                seen.add(candidate)
+                trial = (
+                    self._trial_of_session(video, candidate, project_data) if trials_on else None
+                )
+                found.append((trial, candidate, video))
+        if trials_on:
+            found.sort(key=lambda item: item[0] or 0)
+        return found
+
+    def _session_candidate(
+        self, subject: str, summary_path: Path, trial: int | None
+    ) -> dict[str, Any] | None:
+        """The video whose session owns ``summary_path``, shaped as ``latest_per_cell`` reads it.
+
+        A COPY (``path`` plus the block's group, day, subject and the session's trial):
+        the project's own entry is never written. ``None`` without trials, or when no
+        registered session owns that summary (it then has no cell and is always kept).
+        """
+        if trial is None:
+            return None
+        for session_trial, folder, video in self._session_videos_for_subject(subject):
+            if session_trial != trial:
+                continue
+            if summary_path.parent == folder or folder in summary_path.parents:
+                candidate: dict[str, Any] = {
+                    "path": str(video.get("path") or ""),
+                    "metadata": {
+                        "group": self.group_name,
+                        "day": self.day_num,
+                        "subject": subject,
+                    },
+                }
+                trial_policy.set_trial(candidate, trial)
+                return candidate
         return None
+
+    @staticmethod
+    def _trial_of_session(video: dict, folder: Path, project_data: dict) -> int | None:
+        """The trial of a recorded session: its entry's, else its ``Tentativa_N`` folder's.
+
+        A session recorded before the trial was stored on the entry still sits in its
+        trial's folder, which says more than the default 1 would.
+        """
+        stored = trial_policy.trial_of_entry(video)
+        if stored is not None:
+            return stored
+        for part in reversed(folder.parts):
+            from_folder = trial_policy.parse_trial_dirname(part)
+            if from_folder is not None:
+                return from_folder
+        return trial_policy.resolve_entry_trial(video, project_data)
+
+    # -- trials ---------------------------------------------------------------
+
+    def _trials_per_day(self) -> int | None:
+        """The declared number of trials per subject per day, or ``None`` (no trials)."""
+        return trial_policy.trials_per_day(self._project_data())
+
+    def _subject_trials_done(self, subject: str) -> set[int]:
+        """The trials of ``subject`` that have a recorded session in this block."""
+        return live_trial.done_trials_of_cell(
+            getattr(self, "completed_trials", ()),
+            day=self.day_num,
+            group=self.group_name,
+            subject=subject,
+        )
+
+    def _subject_cell_known(self, subject: str) -> bool:
+        """Whether the scan could read every folder of ``subject``'s cell (S5 round 2).
+
+        Only the cell's own folder, an ancestor or something inside it makes the
+        cell unknown: an unreadable folder of another group says nothing here.
+        """
+        scan = getattr(self, "trial_scan", None)
+        if not isinstance(scan, live_trial.TrialScan):
+            return True
+        return scan.knows_cell(day=self.day_num, group=self.group_name, subject=subject)
+
+    def _next_trial_for(self, subject: str) -> int | None:
+        """The trial to record next for ``subject``; ``None`` without trials or all done.
+
+        Also ``None`` when the project folder could not be read: the start then sends
+        no trial, and the coordinator refuses with its own message instead of this
+        dialog guessing "Trial 1" over a recording it could not see (TASK-089 S5).
+        """
+        if not self._subject_cell_known(subject):
+            return None
+        return trial_policy.next_trial(self._subject_trials_done(subject), self._trials_per_day())
 
     def _get_polygon_source_for_subject(self, subject: str) -> str | None:
         """Return the polygon source ("auto" / "manual" / None) recorded for a subject.
@@ -541,6 +672,11 @@ class BlockDetailDialog(Toplevel):
         """
         # v2.3.1: Use day_num (int) for session lookup
         is_completed = (self.day_num, self.group_name, subject) in self.completed_sessions
+        # Trials (TASK-089): done when EVERY trial is, which ``completed_sessions``
+        # already says; ``trials_done`` lets the row show the ones in between.
+        trials_planned = self._trials_per_day()
+        trials_done = self._subject_trials_done(subject) if trials_planned else set()
+        is_partial = bool(trials_done) and not is_completed
 
         # v2.3.1: Get session folder and file status
         session_folder = self._find_session_folder(subject)
@@ -553,6 +689,9 @@ class BlockDetailDialog(Toplevel):
         if is_completed:
             status_label = Label(row, text="✅", font=("Segoe UI", 14), bg="white")
             status_text = _("Recorded")
+        elif is_partial:
+            status_label = Label(row, text="🔶", font=("Segoe UI", 14), bg="white")
+            status_text = _("Partially recorded")
         else:
             status_label = Label(row, text="⏸️", font=("Segoe UI", 14), bg="white")
             # NOT _("Pending"): that msgid is the status-legend label shared by
@@ -573,6 +712,9 @@ class BlockDetailDialog(Toplevel):
             font=("Segoe UI", 11, "bold"),
             bg="white",
         ).pack(anchor="w")
+
+        if trials_planned:
+            self._add_trial_status_line(info_frame, trials_done, trials_planned)
 
         # v2.3.1: Show file status icons for completed sessions
         if is_completed and files_status:
@@ -679,17 +821,32 @@ class BlockDetailDialog(Toplevel):
             ).pack(anchor="w")
 
         # Action buttons
-        if is_completed:
+        if is_completed or is_partial:
             Button(
                 row,
                 text=_("📊 View Results"),
                 command=lambda: self.view_results(subject),
             ).pack(side="right", padx=5, pady=10)
-        else:
+        if trials_planned and (trials_done or not self._subject_cell_known(subject)):
+            # Recording a trial again is allowed (CONTRACTS §4.2): the new session
+            # replaces that trial's earlier one in the reports. A cell whose folder
+            # could not be read gets it too: an automatic start is refused there,
+            # and this is the way to choose the trial (S5 review round 2).
             Button(
                 row,
-                text=_("▶️ Start"),
-                command=lambda: self.start_session(subject),
+                text=_("🔁 Redo trial…"),
+                command=lambda: self._redo_trial(subject),
+            ).pack(side="right", padx=5, pady=10)
+        if not is_completed:
+            next_trial = self._next_trial_for(subject) if trials_planned else None
+            Button(
+                row,
+                text=(
+                    _("▶️ Start")
+                    if next_trial is None
+                    else _("▶️ Start Trial {trial}").format(trial=next_trial)
+                ),
+                command=lambda: self.start_session(subject, trial=next_trial),
             ).pack(side="right", padx=5, pady=10)
             Button(
                 row,
@@ -704,6 +861,22 @@ class BlockDetailDialog(Toplevel):
             text=_("📝 Note"),
             command=lambda: self._edit_subject_note(subject),
         ).pack(side="right", padx=5, pady=10)
+
+    def _add_trial_status_line(
+        self, info_frame: Frame, trials_done: set[int], trials_planned: int
+    ) -> None:
+        """One line per subject: ``Trials: 2/3`` and a chip per trial (done or not)."""
+        chips = "  ".join(
+            f"T{trial} {'✅' if trial in trials_done else '⏸️'}"
+            for trial in range(1, max(trials_planned, max(trials_done, default=0)) + 1)
+        )
+        Label(
+            info_frame,
+            text=f"{trial_view.trials_recorded_label(len(trials_done), trials_planned)}   {chips}",
+            font=("Segoe UI", 9),
+            fg="#666",
+            bg="white",
+        ).pack(anchor="w")
 
     def _format_current_camera(self) -> str:
         """Render the camera label: override (if set) or project default."""
@@ -1155,11 +1328,51 @@ class BlockDetailDialog(Toplevel):
         """Subject IDs of this block, as strings ("1", "2", ...)."""
         return [str(i + 1) for i in range(self.subjects_per_group)]
 
-    def start_session(self, subject: str):
+    def _redo_trial(self, subject: str) -> None:
+        """Ask which trial of ``subject`` to record again, then start it."""
+        planned = self._trials_per_day()
+        if not planned:
+            return
+        done = sorted(self._subject_trials_done(subject))
+        if self._subject_cell_known(subject):
+            prompt = _(
+                "Which trial of Animal {subject} do you want to record again (1-{last})?\n"
+                "Recorded: {done}.\n\n"
+                "The new recording replaces that trial's earlier one in the reports; "
+                "the earlier one stays on disk."
+            ).format(
+                subject=subject,
+                last=planned,
+                done=", ".join(str(t) for t in done) or "—",
+            )
+        else:
+            prompt = _(
+                "Could not read which trials of Animal {subject} are already recorded: "
+                "part of its folder is unavailable.\n\n"
+                "Which trial do you want to record (1-{last})? If it is already "
+                "recorded, the new recording replaces that trial's earlier one in the "
+                "reports; the earlier one stays on disk."
+            ).format(subject=subject, last=planned)
+        trial = simpledialog.askinteger(
+            _("Redo trial"),
+            prompt,
+            parent=self,
+            minvalue=1,
+            maxvalue=planned,
+            initialvalue=done[-1] if done else 1,
+        )
+        if trial is None:
+            return
+        self.start_session(subject, trial=trial)
+
+    def start_session(self, subject: str, trial: int | None = None):
         """Start live session for subject.
 
         Args:
             subject: Subject ID to start session for
+            trial: The trial to record (TASK-089). ``None`` records the next trial
+                the subject lacks (the coordinator's suggestion); a project without
+                trials never passes one.
         """
         # Resolver ANTES do destroy: depois de fechar o diálogo ainda dá para ler
         # project_manager, mas manter a leitura aqui deixa o valor no log junto
@@ -1167,6 +1380,9 @@ class BlockDetailDialog(Toplevel):
         duration_s = resolve_session_duration(
             self._project_data(), self.day_num, self.group_name, subject
         )
+        # The trial this start records: the chosen one, else the next one missing.
+        # ``None`` = a project without trials, which never sends ``trial=``.
+        next_trial = trial if trial is not None else self._next_trial_for(subject)
 
         log.info(
             "block_detail.start_session",
@@ -1175,6 +1391,7 @@ class BlockDetailDialog(Toplevel):
             subject=subject,
             camera_override=self._camera_index_override,
             duration_s=duration_s,
+            trial=next_trial,
         )
 
         # v2.3.1: Actually start the session using session_coordinator
@@ -1186,7 +1403,9 @@ class BlockDetailDialog(Toplevel):
             # Close dialog first so it doesn't block
             self.destroy()
 
-            # Start the live project session
+            # Start the live project session; ``trial=`` only when there is one, so a
+            # project without trials makes exactly the call it always made.
+            trial_kwargs: dict[str, Any] = {} if next_trial is None else {"trial": next_trial}
             success = self.session_coordinator.start_live_project_session(
                 day=self.day_num,
                 group=str(self.group_name),
@@ -1194,26 +1413,17 @@ class BlockDetailDialog(Toplevel):
                 duration_s=duration_s,
                 camera_index_override=override_index,
                 camera_friendly_name_override=override_name,
+                **trial_kwargs,
             )
 
             if not success:
-                # ``start_live_project_session`` returns False in three distinct
-                # situations: a genuine failure (camera missing, bad project
-                # type) AND two legitimate deferrals — "awaiting zone
-                # confirmation" after the auto-detect flow approves a polygon,
-                # and "armed, awaiting the external Arduino trigger". In both
-                # deferred cases the user already has the right affordance on
-                # screen (the LIVE_RECORDING_PENDING banner, or the "Aguardando
-                # sinal externo" notice) — an error popup here would be a lie.
-                cal_coord = getattr(self.session_coordinator, "live_calibration_coordinator", None)
-                deferred = bool(
-                    cal_coord is not None and getattr(cal_coord, "pending_zone_confirmation", False)
-                )
-                if not deferred and hasattr(
-                    self.session_coordinator, "has_pending_external_trigger"
-                ):
-                    deferred = bool(self.session_coordinator.has_pending_external_trigger())
-                if deferred:
+                # ``start_live_project_session`` returns False for a genuine failure
+                # AND for outcomes the call already explained itself: waiting for
+                # zone confirmation (the LIVE_RECORDING_PENDING banner), armed for the
+                # external trigger, a refused trial, a failure it showed. The call's
+                # own ``last_start_outcome`` says which (``live_start_outcome``); only
+                # FAILED_SILENT gets this popup.
+                if live_start_was_explained(self.session_coordinator):
                     log.info(
                         "block_detail.start_session.deferred_for_zones",
                         subject=subject,
@@ -1252,6 +1462,21 @@ class BlockDetailDialog(Toplevel):
             subject: Subject ID to view results for
         """
         session_folder = self._find_session_folder(subject)
+        # With trials a session sits in ``Sujeito_ZZ/Tentativa_N/live_<ts>``: open the
+        # subject's folder, so every trial is one click away, not only the first.
+        if (
+            session_folder
+            and trial_policy.trials_enabled(self._project_data())
+            and any(trial_policy.parse_trial_dirname(part) for part in session_folder.parts)
+        ):
+            session_folder = next(
+                (
+                    parent.parent
+                    for parent in (session_folder, *session_folder.parents)
+                    if trial_policy.parse_trial_dirname(parent.name) is not None
+                ),
+                session_folder,
+            )
 
         if not session_folder or not session_folder.exists():
             messagebox.showwarning(
@@ -1280,49 +1505,91 @@ class BlockDetailDialog(Toplevel):
             )
 
     def _get_completed_subjects_for_partial_report(self) -> list[str]:
+        """Subjects with something to report.
+
+        A subject whose every trial is recorded, as always; in a project with trials, also
+        one with only SOME recorded (a partial report of a block in progress must not drop
+        the animal that has trials 1 and 2 of 3).
+        """
         subjects = self._subjects()
         return [
             subject
             for subject in subjects
             if (self.day_num, self.group_name, subject) in self.completed_sessions
+            or self._subject_trials_done(subject)
         ]
 
-    def _collect_partial_report_summary_files(
-        self, completed_subjects: list[str]
-    ) -> list[tuple[str, Path]]:
-        summary_files = []
-        for subject in completed_subjects:
-            session_folder = self._find_session_folder(subject)
-            if not session_folder or not session_folder.exists():
-                continue
+    def _collect_partial_report_summary_files(self, completed_subjects: list[str]) -> list[tuple]:
+        """The summary workbook of EVERY session of ``completed_subjects``.
 
-            summary_file = find_summary_excel_file(session_folder)
-            if summary_file is not None:
-                summary_files.append((subject, summary_file))
+        ``(subject, path)`` without trials; ``(subject, path, trial)`` in a project that
+        has them. Until 8.2 this read one folder per subject (bug B9): a second video of
+        a subject, and with trials every trial after the first, was dropped without a word.
+        """
+        summary_files: list[tuple] = []
+        taken: set[Path] = set()
+        for subject in completed_subjects:
+            folders = self._session_folders_for_subject(subject)
+            if not folders:
+                # Sessions recorded before ``results_dir`` was stamped on the entry.
+                legacy_folder = self._find_session_folder(subject)
+                folders = [(None, legacy_folder)] if legacy_folder is not None else []
+
+            for trial, session_folder in folders:
+                if not session_folder or not session_folder.exists():
+                    continue
+
+                summary_file = find_summary_excel_file(session_folder)
+                if summary_file is None or summary_file in taken:
+                    continue
+                taken.add(summary_file)
+                summary_files.append(
+                    (subject, summary_file) if trial is None else (subject, summary_file, trial)
+                )
 
         return summary_files
 
-    def _build_partial_report_dataset(self, summary_files: list[tuple[str, Path]]):
+    def _build_partial_report_dataset(self, summary_files: list[tuple]):
         import warnings
 
         import pandas as pd
 
         all_data = []
         parsed_summary_files = []
-        for subject, summary_path in summary_files:
+        # (video, index in all_data, summary file) of the sessions that produced rows.
+        produced: list[tuple[dict[str, Any], int, Path]] = []
+        unreadable: list[str] = []
+        for item in summary_files:
+            subject, summary_path = item[0], item[1]
+            trial = item[2] if len(item) > 2 else None
             try:
                 df = pd.read_excel(summary_path)
                 df["animal"] = subject
                 df["dia"] = self.day_num
                 df["grupo"] = self.group_name
+                if trial is not None:
+                    df[trial_policy.TRIAL_COLUMN] = trial
                 df["source_file"] = summary_path.name
                 all_data.append(df)
-                parsed_summary_files.append((subject, summary_path))
+                parsed_summary_files.append(item)
+                if not df.empty:
+                    candidate = self._session_candidate(subject, summary_path, trial)
+                    if candidate is not None:
+                        produced.append((candidate, len(all_data) - 1, summary_path))
             except Exception as e:
                 log.warning(
                     "block_detail.partial_report.read_failed",
                     summary_path=str(summary_path),
                     error=str(e),
+                )
+                # Left out of the report: said in the document and in a popup, never
+                # only in the log.
+                unreadable.append(
+                    _("{animal} ({file})").format(animal=subject, file=summary_path.name)
+                    if trial is None
+                    else _("{animal}, trial {trial} ({file})").format(
+                        animal=subject, trial=trial, file=summary_path.name
+                    )
                 )
 
         if not all_data:
@@ -1332,6 +1599,8 @@ class BlockDetailDialog(Toplevel):
         if not non_empty_dfs:
             raise ValueError(_("No valid data found (every file was empty)"))
 
+        superseded, replaced_summaries = self._mark_replaced_sessions(all_data, produced)
+
         with warnings.catch_warnings():
             warnings.filterwarnings(
                 "ignore",
@@ -1340,7 +1609,58 @@ class BlockDetailDialog(Toplevel):
             )
             unified_df = pd.concat(non_empty_dfs, ignore_index=True)
 
+        # pandas keeps ``attrs`` through the writers' reads; what the report must SAY about
+        # the replaced videos travels with the frame, so the 3-tuple of this method stays.
+        unified_df.attrs[SUPERSEDED_VIDEOS_ATTR] = superseded
+        unified_df.attrs[REPLACED_SUMMARIES_ATTR] = replaced_summaries
+        unified_df.attrs[UNREADABLE_SUMMARIES_ATTR] = unreadable
         return all_data, unified_df, parsed_summary_files
+
+    def _mark_replaced_sessions(
+        self,
+        all_data: list,
+        produced: list[tuple[dict[str, Any], int, Path]],
+    ) -> tuple[list[Any], dict[str, str]]:
+        """Keep the MOST RECENT video of each trial; mark the others in ``superseded_by``.
+
+        The user's decision for a trial recorded twice: the earlier video stays recorded
+        (its rows stay in the consolidated spreadsheet, marked) but enters no statistic.
+        Only sessions that produced rows compete, so a retake whose analysis came out
+        empty never hides the video that did. The ONE rule is
+        ``trial_policy.latest_per_cell``. Returns the replaced videos and, per replaced
+        summary file, the video kept in its place; both empty without trials.
+        """
+        project_data = self._project_data()
+        if not trial_policy.trials_enabled(project_data):
+            return [], {}
+        for df in all_data:
+            df[trial_policy.SUPERSEDED_COLUMN] = None
+        kept, superseded = trial_policy.latest_per_cell(
+            [candidate for candidate, _index, _summary in produced], project_data
+        )
+        if not superseded:
+            return [], {}
+        kept_ids = {id(candidate) for candidate in kept}
+        replaced = [
+            (index, summary)
+            for candidate, index, summary in produced
+            if id(candidate) not in kept_ids
+        ]
+        # Both lists follow ``produced``'s order: one item per replaced candidate.
+        replaced_summaries: dict[str, str] = {}
+        for (index, summary), video in zip(replaced, superseded, strict=True):
+            kept_name = Path(video.kept_path).name
+            all_data[index][trial_policy.SUPERSEDED_COLUMN] = kept_name
+            replaced_summaries[str(summary)] = kept_name
+        return superseded, replaced_summaries
+
+    @staticmethod
+    def _session_counts(all_data: list, unified_df) -> tuple[int, int]:
+        """``(kept, replaced)``: the sessions the statistics read and the ones a more
+        recent video replaced. Every count the report or a notice shows is ``kept``;
+        the replaced ones are stated separately, never folded into it."""
+        replaced = len(unified_df.attrs.get(REPLACED_SUMMARIES_ATTR) or {})
+        return len(all_data) - replaced, replaced
 
     @staticmethod
     def _get_partial_report_stats_columns(unified_df) -> list[str]:
@@ -1415,18 +1735,32 @@ class BlockDetailDialog(Toplevel):
     def _write_partial_report_excel(self, path: Path, all_data, unified_df) -> None:
         import pandas as pd
 
+        from zebtrack.analysis.reporters.trial_aggregates import drop_superseded
+
         with pd.ExcelWriter(path, engine="openpyxl") as writer:
             # Sheet names are a persistence contract, like the por_animal sheet:
             # third-party scripts open these workbooks by sheet name, so they
             # must not change with ui.language.
+            # Every recorded row, the replaced videos included (marked in ``superseded_by``).
             unified_df.to_excel(writer, sheet_name="Dados Consolidados", index=False)
 
-            stats_cols = self._get_partial_report_stats_columns(unified_df)
+            # Every statistic below reads the rows a more recent video did NOT replace.
+            analysis_df = drop_superseded(unified_df)
+            stats_cols = self._get_partial_report_stats_columns(analysis_df)
             if len(all_data) > 1 and stats_cols:
-                summary_stats = unified_df.groupby("animal")[stats_cols].mean()
+                summary_stats = analysis_df.groupby("animal")[stats_cols].mean()
                 summary_stats.to_excel(writer, sheet_name="Resumo por Animal")  # i18n: not-ui
 
+            # Trials projects only: the levels of S3's aggregation, and what each one is.
+            _aggregation, aggregates, aggregation_error = self._trial_levels(unified_df)
             notes_df = self._block_notes_frame()
+            extra_rows = self._aggregation_note_rows(aggregates, aggregation_error)
+            extra_rows += self._replaced_note_rows(unified_df)
+            if extra_rows:
+                notes_df = pd.concat(
+                    [notes_df, pd.DataFrame(extra_rows, columns=list(NOTE_COLUMNS))],
+                    ignore_index=True,
+                )
             if not notes_df.empty:
                 notes_df.to_excel(writer, sheet_name="Notas", index=False)  # i18n: not-ui
 
@@ -1434,9 +1768,84 @@ class BlockDetailDialog(Toplevel):
             from zebtrack.analysis.reporters.barnes_aggregates import barnes_sheets
 
             for sheet_name, sheet in barnes_sheets(
-                unified_df, group_col="grupo", day_col="dia"
+                analysis_df, group_col="grupo", day_col="dia"
             ).items():
                 sheet.to_excel(writer, sheet_name=sheet_name, index=False)
+
+            # Trials projects only; the sheet names are persistence tokens, in English.
+            levels = aggregates.sheets if aggregates is not None else {}
+            for level_name, level_sheet in levels.items():
+                level_sheet.to_excel(writer, sheet_name=level_name, index=False)
+
+    def _trial_levels(self, unified_df) -> tuple[Any, Any, str | None]:
+        """``(aggregation, levels, error)``: S3's trial levels of the block's rows.
+
+        ``levels`` is ``None`` without trials, and also when computing them failed: that
+        loses the levels, never the report, and ``error`` says so (it goes into both
+        reports and the log). The identity columns are this report's own names.
+        """
+        from zebtrack.analysis.aggregation_policy import resolve_report_aggregation
+        from zebtrack.analysis.reporters.trial_aggregates import compute_trial_aggregates
+
+        aggregation = resolve_report_aggregation(self._project_data())
+        if not aggregation.enabled:
+            return aggregation, None, None
+        try:
+            aggregates = compute_trial_aggregates(
+                unified_df,
+                aggregation,
+                group_col="grupo",
+                subject_col="animal",
+                day_col="dia",
+            )
+        except (ValueError, TypeError, KeyError) as e:
+            log.error("block_detail.partial_report.trial_aggregation_failed", exc_info=True)
+            return aggregation, None, _("Trial aggregation: {error}").format(error=e)
+        return aggregation, aggregates, None
+
+    @staticmethod
+    def _aggregation_note_rows(aggregates: Any, error: str | None) -> list[dict[str, str]]:
+        """What each level is, as ``Notas`` rows, and the reason the levels are missing."""
+        from zebtrack.analysis.reporters.trial_aggregates import (
+            AGGREGATION_NOTE_SCOPE,
+            aggregation_note_rows,
+        )
+
+        rows = aggregation_note_rows(aggregates)
+        if error is not None:
+            rows.append(
+                {
+                    "day": "",
+                    "group": "",
+                    "scope": AGGREGATION_NOTE_SCOPE,
+                    "subject": "aggregation_error",
+                    "note": error,
+                    "updated_at": "",
+                }
+            )
+        return rows
+
+    @staticmethod
+    def _replaced_rule() -> str:
+        """The rule the report states for a trial recorded in more than one video."""
+        return _(
+            "A trial recorded in more than one video keeps only its MOST RECENT video: "
+            "the live capture time, else the live session folder's time, else the "
+            "file's modification time; a tie goes to the path that sorts last. The "
+            "replaced videos stay in the consolidated spreadsheet, marked in "
+            "'superseded_by', and enter no statistic."
+        )
+
+    @staticmethod
+    def _replaced_note_rows(unified_df) -> list[dict[str, str]]:
+        """The rule and each replaced video as ``Notas`` rows; ``[]`` when none was replaced."""
+        from zebtrack.analysis.reporters.trial_aggregates import superseded_note_rows
+
+        superseded = unified_df.attrs.get(SUPERSEDED_VIDEOS_ATTR) or []
+        rows = superseded_note_rows(superseded)
+        if rows:
+            rows[0] = dict(rows[0], note=BlockDetailDialog._replaced_rule())
+        return rows
 
     def _block_notes_frame(self):
         """This block's notes as a table, one row per note (block note first)."""
@@ -1497,6 +1906,18 @@ class BlockDetailDialog(Toplevel):
     ) -> None:
         from docx import Document
 
+        from zebtrack.analysis.reporters.barnes_aggregates import is_barnes_frame
+        from zebtrack.analysis.reporters.trial_aggregates import (
+            drop_superseded,
+            render_trial_aggregates,
+            superseded_lines,
+        )
+
+        superseded = unified_df.attrs.get(SUPERSEDED_VIDEOS_ATTR) or []
+        replaced_summaries: dict[str, str] = unified_df.attrs.get(REPLACED_SUMMARIES_ATTR) or {}
+        # Every statistic below reads the rows a more recent video did NOT replace.
+        analysis_df = drop_superseded(unified_df)
+
         document = Document()
         document.add_heading(
             _("Partial Report - {block}").format(block=_block_label(self.day_num, self.group_name)),
@@ -1507,12 +1928,19 @@ class BlockDetailDialog(Toplevel):
                 timestamp=datetime.now().strftime("%d/%m/%Y %H:%M:%S")
             )
         )
-        document.add_paragraph(_("Aggregated sessions: {count}").format(count=len(all_data)))
+        kept_sessions, replaced_sessions = self._session_counts(all_data, unified_df)
+        document.add_paragraph(_("Aggregated sessions: {count}").format(count=kept_sessions))
+        if replaced_sessions:
+            document.add_paragraph(
+                _("Sessions replaced by a more recent video: {count}").format(
+                    count=replaced_sessions
+                )
+            )
         document.add_paragraph(_("Consolidated spreadsheet: {name}").format(name=excel_name))
 
         # A ressalva vai para DENTRO do documento, não só para o popup: quem lê o
         # relatório meses depois não viu a caixa de diálogo.
-        subjects_in_report = [subject for subject, _path in parsed_summary_files]
+        subjects_in_report = [item[0] for item in parsed_summary_files]
         durations = collect_block_durations(
             self._project_data(), self.day_num, self.group_name, subjects_in_report
         )
@@ -1543,35 +1971,153 @@ class BlockDetailDialog(Toplevel):
                 )
             )
 
+        repeated = self._subjects_with_repeated_sessions(parsed_summary_files)
+        if repeated:
+            document.add_paragraph(
+                _(
+                    "NOTE — these animals have more than one session and no trial to "
+                    "tell them apart: {animals}. Every session is included; the summary "
+                    "table averages them per animal. Check the 'Sessions included' table."
+                ).format(animals=", ".join(repeated))
+            )
+            if is_barnes_frame(unified_df):
+                # Metrics v2 (TASK-089 S6): the Barnes aggregates average each animal's
+                # sessions first, so n counts animals; only the strategy table counts
+                # trials (a strategy belongs to a trial) and says from how many animals.
+                document.add_paragraph(
+                    _(
+                        "In the Barnes Maze results per animal each of these sessions is "
+                        "listed on its own line. The Barnes block means and standard errors "
+                        "average each animal's sessions first, so n counts animals and these "
+                        "animals weigh the same as the others; only the strategy table "
+                        "counts trials, and it says how many animals they come from."
+                    )
+                )
+
+        if superseded:
+            document.add_paragraph(self._replaced_rule())
+            for line in superseded_lines(superseded):
+                document.add_paragraph(line, style="List Bullet")
+
+        unreadable = unified_df.attrs.get(UNREADABLE_SUMMARIES_ATTR) or []
+        if unreadable:
+            document.add_paragraph(
+                _(
+                    "NOTE — these sessions are missing from this report: their summary "
+                    "exists but could not be read (the log has the details): {sessions}."
+                ).format(sessions=", ".join(unreadable))
+            )
+
+        planned_trials = self._trials_per_day()
+        missing = self._subjects_missing_trials(parsed_summary_files, planned_trials)
+        if missing and planned_trials is not None:
+            document.add_paragraph(
+                _(
+                    "NOTE — these animals have not recorded every trial, so their "
+                    "per-animal means cover fewer trials than the others: {animals}."
+                ).format(
+                    animals=", ".join(
+                        _("{animal} ({done} of {total})").format(
+                            animal=subject, done=done, total=planned_trials
+                        )
+                        for subject, done in missing
+                    )
+                )
+            )
+
         document.add_heading(_("Sessions included"), level=2)
-        session_table = document.add_table(rows=1, cols=2)
+        with_trial = any(len(item) > 2 for item in parsed_summary_files)
+        session_table = document.add_table(
+            rows=1, cols=(3 if with_trial else 2) + (1 if replaced_summaries else 0)
+        )
         session_table.style = "Table Grid"
         session_table.rows[0].cells[0].text = _("Animal")
         session_table.rows[0].cells[1].text = _("Source file")
+        if with_trial:
+            session_table.rows[0].cells[2].text = _("Trial")
+        if replaced_summaries:
+            session_table.rows[0].cells[-1].text = _("Replaced by")
 
-        for subject, summary_path in parsed_summary_files:
+        for item in parsed_summary_files:
             row_cells = session_table.add_row().cells
-            row_cells[0].text = str(subject)
-            row_cells[1].text = summary_path.name
+            row_cells[0].text = str(item[0])
+            row_cells[1].text = item[1].name
+            if with_trial:
+                row_cells[2].text = str(item[2]) if len(item) > 2 else "-"
+            if replaced_summaries:
+                row_cells[-1].text = replaced_summaries.get(str(item[1]), "")
 
         # Barnes projects only (nothing is written for any other): the per-animal
         # headline metrics, then the block aggregates, before the wide landscape table.
         from zebtrack.analysis.reporters.barnes_aggregates import (
+            barnes_unavailable_text,
             render_barnes_aggregates,
             render_barnes_per_animal,
         )
 
-        render_barnes_per_animal(document, unified_df)
-        render_barnes_aggregates(document, unified_df, group_col="grupo", day_col="dia")
+        try:
+            render_barnes_per_animal(document, analysis_df)
+        # except Exception justified: a Barnes-only failure must cost the Barnes table,
+        # never the generic partial report or "Mark batch complete" (logged, said in place).
+        except Exception as error:
+            log.error("block_detail.partial_report.barnes_failed", error=str(error), exc_info=True)
+            document.add_paragraph(barnes_unavailable_text(error))
+        render_barnes_aggregates(document, analysis_df, group_col="grupo", day_col="dia")
 
-        stats_cols = self._get_partial_report_stats_columns(unified_df)
+        stats_cols = self._get_partial_report_stats_columns(analysis_df)
         if stats_cols:
-            summary_stats = unified_df.groupby("animal")[stats_cols].mean().reset_index()
+            summary_stats = analysis_df.groupby("animal")[stats_cols].mean().reset_index()
             self._render_partial_summary_table(document, summary_stats, stats_cols)
+
+        # Trials projects only: S3's aggregation levels after the per-animal table.
+        aggregation, aggregates, aggregation_error = self._trial_levels(unified_df)
+        if aggregation_error is not None:
+            document.add_paragraph(aggregation_error)
+        render_trial_aggregates(document, aggregates, aggregation)
 
         self._render_block_notes_section(document, subjects_in_report)
 
         document.save(str(path))
+
+    @staticmethod
+    def _subjects_missing_trials(
+        parsed_summary_files: list[tuple], planned_trials: int | None
+    ) -> list[tuple[str, int]]:
+        """``(animal, trials recorded)`` for each animal with fewer than the planned trials.
+
+        Counted by DISTINCT trial (two sessions of trial 1 are one trial). Empty without a
+        declared number of trials, and a session without a trial number counts for none.
+        """
+        # Without a declared plan, or when no session carries a trial, there is nothing to miss.
+        if planned_trials is None or not any(len(item) > 2 for item in parsed_summary_files):
+            return []
+        done: dict[str, set[int]] = {}
+        for item in parsed_summary_files:
+            trials = done.setdefault(str(item[0]), set())
+            if len(item) > 2 and item[2] is not None:
+                trials.add(item[2])
+        return [
+            (subject, len(trials))
+            for subject, trials in done.items()
+            if len(trials) < planned_trials
+        ]
+
+    @staticmethod
+    def _subjects_with_repeated_sessions(parsed_summary_files: list[tuple]) -> list[str]:
+        """Animals with more than one session and NO trial to tell them apart.
+
+        With trials, a second video of a trial is not a repetition any more: the most
+        recent one replaces the earlier (:meth:`_mark_replaced_sessions`). What is left
+        is a project without trials, where two sessions of an animal are both in the
+        report and the summary table averages them; the report says so instead of
+        doing it in silence.
+        """
+        counts: dict[str, int] = {}
+        for item in parsed_summary_files:
+            if len(item) > 2 and item[2] is not None:
+                continue
+            counts[str(item[0])] = counts.get(str(item[0]), 0) + 1
+        return sorted(subject for subject, count in counts.items() if count > 1)
 
     # Beyond this many columns a Word table stops being readable: each column
     # collapses to a few millimetres and every header wraps one character per
@@ -1743,6 +2289,98 @@ class BlockDetailDialog(Toplevel):
             write_fallback_used,
         )
 
+    @staticmethod
+    def _warn_replaced_videos(unified_df, parent: Any = None) -> None:
+        """Say which videos a more recent one replaced; silent when none was.
+
+        Both ways of making the block report (the button and "mark batch complete") call
+        this, always on the Tk thread; ``parent`` keeps the box on top of the right window
+        when the dialog that asked has already been destroyed.
+        """
+        from zebtrack.analysis.reporters.trial_aggregates import superseded_lines
+
+        superseded = unified_df.attrs.get(SUPERSEDED_VIDEOS_ATTR) or []
+        if not superseded:
+            return
+        lines = superseded_lines(superseded)
+        detail = "\n".join(f"- {line}" for line in lines[:10])
+        extra = "" if len(lines) <= 10 else f"\n(+{len(lines) - 10})"
+        options = {} if parent is None else {"parent": parent}
+        messagebox.showwarning(
+            _("Trials recorded more than once"),
+            _(
+                "Each of these trials has more than one video. The report uses only "
+                "the most recent one; the others stay in the consolidated spreadsheet, "
+                "marked in 'superseded_by', and enter no statistic:\n\n{detail}{extra}"
+            ).format(detail=detail, extra=extra),
+            **options,
+        )
+
+    @staticmethod
+    def _warn_unreadable_summaries(unified_df, parent: Any = None) -> None:
+        """Say which sessions were left out because their summary could not be read.
+
+        Silent when every summary was read. Called by both ways of making the block
+        report, on the Tk thread, like :meth:`_warn_replaced_videos`.
+        """
+        unreadable = unified_df.attrs.get(UNREADABLE_SUMMARIES_ATTR) or []
+        if not unreadable:
+            return
+        detail = "\n".join(f"- {line}" for line in unreadable[:10])
+        extra = "" if len(unreadable) <= 10 else f"\n(+{len(unreadable) - 10})"
+        options = {} if parent is None else {"parent": parent}
+        messagebox.showwarning(
+            _("Sessions left out of the report"),
+            _(
+                "The summary of these sessions exists but could not be read, so they "
+                "are missing from the report (the log has the details):\n\n{detail}{extra}"
+            ).format(detail=detail, extra=extra),
+            **options,
+        )
+
+    @staticmethod
+    def _barnes_version_warning(unified_df) -> tuple[str, str] | None:
+        """``(title, message)`` of the Barnes pooling popup; ``None`` when silent.
+
+        Says when the block pools trials of metrics version 1 (8.1) or trials of
+        different visit rules (TASK-089 S8). Off the Tk thread is fine (no widget is
+        touched): "Mark batch complete" computes it in its worker and shows it in
+        ``_on_done``. A failure degrades to the "Barnes section unavailable" line,
+        never an exception.
+        """
+        from zebtrack.analysis.reporters.barnes_aggregates import (
+            barnes_unavailable_text,
+            metrics_version_note,
+            visit_rule_note,
+        )
+
+        try:
+            version = metrics_version_note(unified_df, group_col="grupo", day_col="dia")
+            rule = visit_rule_note(unified_df)
+        # except Exception justified: a Barnes-only reading must never cost the block
+        # report; logged with its traceback and said in place of the note.
+        except Exception as error:
+            log.error(
+                "block_detail.partial_report.barnes_note_failed", error=str(error), exc_info=True
+            )
+            return _("Barnes Section Unavailable"), barnes_unavailable_text(error)
+        if version is None and rule is None:
+            return None
+        if rule is None:
+            title = _("Barnes metrics of an older version")
+        elif version is None:
+            title = _("Barnes trials of different visit rules")
+        else:
+            title = _("Barnes trials measured differently")
+        return title, "\n\n".join(text for text in (version, rule) if text is not None)
+
+    @staticmethod
+    def _show_barnes_version_warning(warning: tuple[str, str] | None, parent: Any = None) -> None:
+        if warning is None:
+            return
+        options = {} if parent is None else {"parent": parent}
+        messagebox.showwarning(warning[0], warning[1], **options)
+
     def _notify_partial_report_success(
         self,
         excel_output_name: str,
@@ -1859,6 +2497,10 @@ class BlockDetailDialog(Toplevel):
             all_data, unified_df, parsed_summary_files = self._build_partial_report_dataset(
                 summary_files
             )
+            self._warn_replaced_videos(unified_df)
+            self._warn_unreadable_summaries(unified_df)
+            self._show_barnes_version_warning(self._barnes_version_warning(unified_df))
+            kept_sessions, _replaced = self._session_counts(all_data, unified_df)
             (
                 excel_output_name,
                 excel_output_path,
@@ -1876,7 +2518,7 @@ class BlockDetailDialog(Toplevel):
                 "block_detail.partial_report.success",
                 excel_output=str(excel_output_path),
                 word_output=str(word_output_path),
-                session_count=len(all_data),
+                session_count=kept_sessions,
             )
 
             self._publish_project_views_refresh(
@@ -1888,7 +2530,7 @@ class BlockDetailDialog(Toplevel):
             self._notify_partial_report_success(
                 excel_output_name,
                 word_output_name,
-                len(all_data),
+                kept_sessions,
                 write_fallback_used,
             )
             self._prompt_open_partial_report_files(
@@ -2029,11 +2671,13 @@ class BlockDetailDialog(Toplevel):
                     unified_df,
                 )
 
+                kept_sessions, _replaced = self._session_counts(all_data, unified_df)
+                barnes_warning = self._barnes_version_warning(unified_df)
                 persisted = self.live_batch_coordinator.mark_block_complete(
                     group_name,
                     day_num,
                     unified_excel=excel_output_path,
-                    session_count=len(all_data),
+                    session_count=kept_sessions,
                 )
 
                 log.info(
@@ -2041,7 +2685,7 @@ class BlockDetailDialog(Toplevel):
                     day=day_num,
                     group=group_name,
                     excel_output=str(excel_output_path),
-                    session_count=len(all_data),
+                    session_count=kept_sessions,
                     persisted=persisted,
                 )
 
@@ -2051,6 +2695,10 @@ class BlockDetailDialog(Toplevel):
                     self._publish_project_views_refresh(
                         _("Batch complete: {block}").format(block=_block_label(day_num, group_name))
                     )
+                    # Same notice as "Generate partial report", on the Tk thread.
+                    self._warn_replaced_videos(unified_df, parent=master)
+                    self._warn_unreadable_summaries(unified_df, parent=master)
+                    self._show_barnes_version_warning(barnes_warning, parent=master)
                     message = _(
                         "Batch '{block}' marked as complete.\n\n"
                         "📊 Excel: {excel}\n"
@@ -2061,7 +2709,7 @@ class BlockDetailDialog(Toplevel):
                         block=_block_label(day_num, group_name),
                         excel=excel_output_name,
                         word=word_output_name,
-                        count=len(all_data),
+                        count=kept_sessions,
                         folder=reports_dir,
                     )
                     if write_fallback_used:

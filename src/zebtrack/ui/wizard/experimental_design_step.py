@@ -6,6 +6,7 @@ Collects experimental structure for live recording projects:
 - Group names
 - Number of days
 - Number of subjects per group
+- Trials per subject per day (TASK-089; 1 = no trials)
 """
 
 from __future__ import annotations
@@ -14,10 +15,12 @@ from tkinter import Button, Entry, Frame, IntVar, Label, LabelFrame, StringVar
 
 import structlog
 
+from zebtrack.core.services import trial_policy
 from zebtrack.core.services.wizard_service import WizardService
 from zebtrack.i18n import _
 from zebtrack.ui.wizard.base import WizardStep
 from zebtrack.ui.wizard.enums import WizardStepID
+from zebtrack.ui.wizard.models import MAX_TRIALS_PER_DAY
 from zebtrack.ui.wizard.tooltip import ToolTip
 
 log = structlog.get_logger()
@@ -207,6 +210,8 @@ class ExperimentalDesignStep(WizardStep):
         self.num_groups_var = IntVar(value=2)
         self.num_days_var = IntVar(value=1)
         self.subjects_per_group_var = IntVar(value=1)
+        # Trials per subject per day (TASK-089): 1 = no trials, the default.
+        self.trials_per_day_var = IntVar(value=1)
         self.group_name_vars: list[StringVar] = []
         self.group_name_entries: list[Entry] = []
 
@@ -218,6 +223,7 @@ class ExperimentalDesignStep(WizardStep):
         self.days_input: NumberInput | None = None
         self.subjects_input: NumberInput | None = None
         self.groups_input: NumberInput | None = None
+        self.trials_input: NumberInput | None = None
 
     def _commit_inputs(self) -> None:
         """Converte o texto pendente dos três campos para as variáveis.
@@ -228,7 +234,12 @@ class ExperimentalDesignStep(WizardStep):
         perder o último número digitado por causa disso seria trocar um bug
         barulhento por um silencioso.
         """
-        for widget in (self.days_input, self.subjects_input, self.groups_input):
+        for widget in (
+            self.days_input,
+            self.subjects_input,
+            self.groups_input,
+            self.trials_input,
+        ):
             if widget is not None:
                 widget.commit()
 
@@ -332,6 +343,39 @@ class ExperimentalDesignStep(WizardStep):
             ),
         )
 
+        # Trials per day (TASK-089)
+        Label(
+            left_col,
+            text=_("Trials per Day:"),
+            font=("TkDefaultFont", 10, "bold"),
+        ).pack(anchor="w", pady=(0, 2))
+
+        trials_frame = Frame(left_col)
+        trials_frame.pack(fill="x", pady=(0, 15))
+
+        self.trials_input = NumberInput(
+            trials_frame,
+            variable=self.trials_per_day_var,
+            min_val=1,
+            max_val=MAX_TRIALS_PER_DAY,
+            width=5,
+        )
+        self.trials_input.pack(side="left")
+
+        Label(trials_frame, text=_("trials/animal/day"), fg="gray").pack(side="left", padx=5)
+
+        ToolTip(
+            trials_frame,
+            _(
+                "Trials per Day\n\n"
+                "How many times each animal is recorded on the same day.\n\n"
+                "• 1 (default): one recording per animal per day, as usual\n"
+                "• 3: e.g. three sequential Barnes maze trials\n\n"
+                "With more than one, each recording is saved in its own "
+                "Tentativa_N folder and the reports count animals, not trials."
+            ),
+        )
+
         # Number of groups
         Label(
             left_col,
@@ -387,6 +431,7 @@ class ExperimentalDesignStep(WizardStep):
         self.num_days_var.trace_add("write", lambda *_: self._update_summary())
         self.num_groups_var.trace_add("write", lambda *_: self._update_summary())
         self.subjects_per_group_var.trace_add("write", lambda *_: self._update_summary())
+        self.trials_per_day_var.trace_add("write", lambda *_: self._update_summary())
 
         # Right column: Group names
         right_col = LabelFrame(
@@ -493,10 +538,24 @@ class ExperimentalDesignStep(WizardStep):
         num_groups = self.num_groups_var.get()
         num_days = self.num_days_var.get()
         subjects = self.subjects_per_group_var.get()
+        trials = self.trials_per_day_var.get()
 
-        total_sessions = num_groups * num_days * subjects
+        total_sessions = num_groups * num_days * subjects * trials
         total_animals = num_groups * subjects
 
+        if trials > 1:
+            self.summary_var.set(
+                _(
+                    "📊 Total: {sessions} recordings ({animals} animals x {days} days "
+                    "x {trials} trials)"
+                ).format(
+                    sessions=total_sessions,
+                    animals=total_animals,
+                    days=num_days,
+                    trials=trials,
+                )
+            )
+            return
         self.summary_var.set(
             _("📊 Total: {sessions} recordings ({animals} animals x {days} days)").format(
                 sessions=total_sessions, animals=total_animals, days=num_days
@@ -529,6 +588,9 @@ class ExperimentalDesignStep(WizardStep):
             "num_groups": num_groups,
             "subjects_per_group": self.subjects_per_group_var.get(),
             "group_names": [var.get().strip() for var in self.group_name_vars[:num_groups]],
+            # Always present in the WIZARD's data so going back to 1 clears an earlier
+            # choice; the project stores it only above 1 (``set_trials_per_day``).
+            trial_policy.TRIALS_PER_DAY_KEY: self.trials_per_day_var.get(),
         }
 
     def on_show(self) -> None:
@@ -543,7 +605,13 @@ class ExperimentalDesignStep(WizardStep):
         super().on_show()
         if any(
             key in self.wizard_data
-            for key in ("experiment_days", "num_groups", "subjects_per_group", "group_names")
+            for key in (
+                "experiment_days",
+                "num_groups",
+                "subjects_per_group",
+                "group_names",
+                trial_policy.TRIALS_PER_DAY_KEY,
+            )
         ):
             self.set_data(self.wizard_data)
 
@@ -558,6 +626,9 @@ class ExperimentalDesignStep(WizardStep):
 
         if "subjects_per_group" in data:
             self.subjects_per_group_var.set(data["subjects_per_group"])
+
+        # Read through the one rule: absent, 1 or a corrupt value mean no trials.
+        self.trials_per_day_var.set(trial_policy.trials_per_day(data) or 1)
 
         # Store in wizard_data for _rebuild_group_name_entries to use
         if "group_names" in data:

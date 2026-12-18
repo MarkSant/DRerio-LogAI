@@ -6,6 +6,77 @@ This document tracks all major agent interventions, technical debt resolutions, 
 
 ## Active Tasks
 
+### [2026-12-14] Tentativas por sujeito/dia (universal) + Barnes fiel ao protocolo do laboratório
+
+__ID:__ TASK-089
+__Agent:__ Claude Code (Opus 5.5) — hub + sub-sessões em worktrees
+__Status:__ In Progress 🔄 (S0, S1, S7, S2, S3, S1b mesclados em 2026-12-15 e S4 em 2026-12-16, S5 e S6 em 2026-12-17, S8a em 2026-12-18: M1–M4 completos no hub; fim da S9 e o PR
+único para a `main` a seguir; calibração (S8b) depois dos 45 vídeos)
+__Branch:__ hub `claude/barnes-maze-protocol-audit-b66457` (a partir de `main`, 64f44211); cada
+sessão trabalha na sua própria branch, mesclada pelo hub com aprovação do usuário.
+__Description:__
+Auditoria do Barnes contra o protocolo do laboratório e a planilha manual de 45 vídeos
+(GC, Dia 1, 15 animais × 3 tentativas). Dois problemas: (1) o projeto só conhece um vídeo por
+sujeito por dia, e com tentativas sequenciais as estatísticas de grupo contam tentativas como
+animais; (2) as métricas Barnes divergem do protocolo (score só no probe, "Direta" com 3 erros,
+nose poke por sobreposição da bbox, teto fora da UI). A tentativa vira a 4ª dimensão opcional do
+projeto em todos os fluxos, sem regressão em projetos sem tentativas. Plano:
+[`docs/tasks/v8.2/trials/PLAN.md`](../v8.2/trials/PLAN.md).
+
+Frentes (uma sessão cada): S0 contratos + inventário + rede de caracterização; S1 fundação;
+S2 wizard; S3 relatórios/estatística; S4 visões do projeto; S5 ao vivo; S6 métricas Barnes v2;
+S7 validação Barnes; S8 nose poke `head_point`; S9 integração. Marcos para `main`: M1
+(pré-gravado), M2 (relatórios), M3 (ao vivo), M4 (Barnes).
+__Progresso:__
+
+- S0 ✅ (2026-12-15, fast-forward do hub até `0978f54e`): `CONTRACTS.md`, `INVENTORY.md`,
+  ADR-015 e a rede de caracterização (9 goldens). Por decisão do usuário (Q1) corrigiu os bugs
+  existentes B1–B6, B8, B10 e B12 e trocou o rótulo pt_BR para "Buracos até o alvo" (Q3). Duas
+  rodadas de revisão do hub; a 1ª desfez a mudança de pastas do multi-aquário paralelo (B7 → S1,
+  com a análise de colisão entre vídeos no INVENTORY). Ficam B7 (S1), B9 (S4), B11 (S6).
+- S7 ✅ (2026-12-15, merge `84a1be63`): `barnes_validation.py` com `import-wide`, teto comum,
+  divisão 13/1/1 por animal com o conjunto de validação retido, pareamento por tentativa.
+  Linha de base pendente: o usuário processa os 45 vídeos depois (receita em `VALIDATION.md` §7).
+- S1 ✅ (2026-12-15, merge `07cd8929`): `trial_policy`, `aggregation_policy`, pastas
+  `Tentativa_N`, tentativas concluídas; B7 não unificado (paralelo mantém `<stem>/`), mas o
+  sequencial recusa pasta de outro vídeo (decisão do usuário). Riscos restantes de pasta
+  compartilhada → nova etapa S1b; nome do relatório por aquário → S3 (CONTRACTS §7.1).
+- S2 ✅ (2026-12-15, merge `1c0cef27`): padrão de tentativa no assistente, prévia pelo
+  enriquecimento real, avisos (vídeos sem tentativa, células duplicadas, padrão sem âncora),
+  escolha dos níveis estatísticos, templates v6 (v5 sem tentativas inalterado).
+- S3 ✅ (2026-12-15, merge `3c906892`): coluna `trial`, cinco níveis de agregação, n = animais,
+  "o mais recente substitui" (`latest_per_cell`, por aquário, só entre vídeos com dados),
+  relatório por aquário com vídeo + aquário no nome (única mudança sem tentativas), pt_BR
+  "Tentativa". Três rodadas de revisão.
+- S1b ✅ (2026-12-15, merge `32c81f5c`): exclusão/reatribuição nunca tocam arquivos de outro
+  vídeo; nomes ambíguos ficam e são avisados; cópia que falha no meio é desfeita. Três rodadas.
+- S2, ajuste pós-S3 (2026-12-16, fast-forward `5a6b6567`): a prévia segue as chaves de célula
+  do S3 e avisa os vídeos sem grupo, dia ou sujeito detectado.
+- S4 ✅ (2026-12-16, fast-forward até `d04cb88d`): nível Tentativa na árvore de relatórios, no
+  seletor de vídeos e na visão geral (`trial_view.py`, `video_tree_tags.py`); relatório parcial
+  com todas as sessões do sujeito (B9), níveis do S3, regra do mais recente e animais
+  incompletos; "Refazer análises" da tentativa restrito ao aquário; documentos por aquário. Duas
+  rodadas de revisão. O botão "Iniciar Tentativa N" ficou para a S5.
+- S5 ✅ (2026-12-17, fast-forward até `622228a2`): tentativas ao vivo nos dois caminhos de início
+  (`live_trial.py`), resultado por chamada (`live_start_outcome.py`), recusas com mensagem
+  (célula completa, célula ilegível, tentativa inválida), confirmação ao regravar, "Iniciar
+  Tentativa N"/"Refazer tentativa…", `trials_per_day` no assistente, e2e ao vivo com 3 tentativas.
+  Três rodadas de revisão. O usuário autorizou (2026-12-16) mesclar etapas revisadas sem
+  perguntar a cada uma; só o PR final para a `main` depende dele.
+- S6 ✅ (2026-12-17, fast-forward até `1f8edddb`): métricas Barnes v2 (`METRICS_VERSION = 2`),
+  primeiro buraco em toda tentativa, direta ≤ 2 erros, encontro ≤ entrada, intervalo da tentativa
+  (nunca além do STOP da janela), teto efetivo e editável, visita aberta no START sem latência,
+  nada inventado sem visita real, agregados com n = animais, aviso de versões misturadas, seções
+  Barnes protegidas. Quatro rodadas de revisão (incluindo a parte C no diálogo do bloco).
+- S8a ✅ (2026-12-18): regra de visita `head_point` ao lado de `bbox_cover` (padrão inalterado,
+  saída idêntica; o golden ganha só `barnes_visit_rule` e `barnes_head_point_fallback_fraction`),
+  direção pela âncora, borda frontal normalizada, aviso de mistura de regras nos agregados;
+  ferramenta de validação com `--set`, grupo `head_point` justo com `bbox_cover`, `--cv loso` e
+  termo de perda por tentativas sem medida. A S8b (calibração) espera o usuário processar os 45
+  vídeos; a divisão registrada é 39/3/3, com a alternativa 10-LOSO/5 em VALIDATION §7.5.
+- S9 parte 1 (2026-12-17, `40a61165`): guia do usuário (tentativas, Barnes v2), seção "Tentativa"
+  no CLAUDE.md, domínio `trials` no mapa de impacto, guia do assistente.
+
 ### [2026-12-02] Nightly "Flaky Tests Detected" with no test run (#749)
 
 __Agent:__ Claude Code (Opus 5.5)

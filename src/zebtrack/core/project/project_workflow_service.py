@@ -23,7 +23,13 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 
 import structlog
 
+from zebtrack.analysis.aggregation_policy import (
+    AGGREGATION_KEY,
+    resolve_report_aggregation,
+    set_report_aggregation,
+)
 from zebtrack.core.exceptions import ProjectInvalidError
+from zebtrack.core.services import trial_policy
 from zebtrack.core.services.pattern_match import search_value
 from zebtrack.core.services.weight_manager import TARGET_AQUARIUM, TARGET_ZEBRAFISH, VALID_METHODS
 from zebtrack.i18n import _
@@ -649,6 +655,9 @@ class ProjectWorkflowService:
                     custom_patterns,
                     group_display_names,
                 )
+            # The trial is the video's, with or without a design: a multi-aquarium
+            # video keeps its design in the zones and still needs its trial.
+            self._enrich_videos_with_trials(enriched_scanned_videos, custom_patterns)
             kwargs["scanned_videos"] = enriched_scanned_videos
 
             parquet_import_scope = kwargs.get("parquet_import_scope")
@@ -1084,8 +1093,47 @@ class ProjectWorkflowService:
                 resolved[key] = value
         return resolved
 
+    def _persist_report_aggregation(self, kwargs: dict[str, Any]) -> bool:
+        """Store the report aggregation choices the wizard collected; True when it wrote.
+
+        Only a project that declares trials has choices to keep: without them no
+        ``report_aggregation`` key is ever written, so a project without trials stays
+        byte-identical (TASK-089, CONTRACTS §5). The value goes through the policy: what
+        reaches the project is its contract JSON, never the raw wizard value.
+        """
+        raw = kwargs.get(AGGREGATION_KEY)
+        project_data = self.project_manager.project_data
+        if raw is None or not isinstance(project_data, dict):
+            return False
+        if not trial_policy.trials_enabled(project_data):
+            return False
+        before = copy.deepcopy(project_data.get(AGGREGATION_KEY))
+        set_report_aggregation(project_data, resolve_report_aggregation({AGGREGATION_KEY: raw}))
+        return project_data.get(AGGREGATION_KEY) != before
+
+    def _persist_trials_per_day(self, kwargs: dict[str, Any]) -> bool:
+        """Store the live wizard's trials per day; True when it wrote (TASK-089, S5).
+
+        Only a LIVE project with more than one trial gets the key, through
+        ``trial_policy.set_trials_per_day``: a project without trials stays
+        byte-identical. It runs BEFORE the report aggregation, which is kept only
+        for a project that declares trials.
+        """
+        project_data = self.project_manager.project_data
+        # ``project_type`` was normalised to "live" / "pre-recorded" by the wizard-data
+        # preparation before this runs.
+        if not isinstance(project_data, dict) or kwargs.get("project_type") != "live":
+            return False
+        count = trial_policy.trials_per_day(kwargs)
+        if count is None or trial_policy.trials_per_day(project_data) == count:
+            return False
+        trial_policy.set_trials_per_day(project_data, count)
+        return True
+
     def _persist_project_data(self, kwargs: dict[str, Any]) -> None:
         project_updated = False
+        if self._persist_trials_per_day(kwargs):
+            project_updated = True
         # Until 8.0 the det/seg choice went only to _wizard_metadata and a
         # reopened project silently used the GLOBAL method (AUDIT §1).
         model_selection = self._wizard_model_selection(kwargs)
@@ -1098,6 +1146,9 @@ class ProjectWorkflowService:
             if self.project_manager.project_data.get("behavioral_config") != behavioral_analysis:
                 self.project_manager.project_data["behavioral_config"] = behavioral_analysis
                 project_updated = True
+
+        if self._persist_report_aggregation(kwargs):
+            project_updated = True
 
         live_defaults = {
             "selected_live_mode": kwargs.get("selected_live_mode"),
@@ -1672,6 +1723,71 @@ class ProjectWorkflowService:
             enriched["subject"] = subject_value
 
         return subject_value
+
+    @staticmethod
+    def enrich_videos_with_trials(videos: list[dict], custom_patterns: dict | None) -> list[str]:
+        """Store the trial each video's path yields, only in a project with a trial pattern.
+
+        The pattern is the wizard's (``custom_regex_patterns["trial_pattern"]``), read
+        through ``trial_policy`` like every other trial key, and searched on the full
+        path. A video it does not match gets NO trial: the default ``1`` is derived
+        in memory (``resolve_entry_trial``). A project without a pattern never gets
+        the key.
+
+        Mutates ``videos`` in place (they are already this call's own copies) and
+        returns the PATHS of the videos the pattern missed, in order: they will be
+        trial 1 by default, so the wizard can list them (TASK-089 S2). They are
+        also logged as ``project_workflow_service.trials_defaulted`` (a warning).
+        """
+        pattern = trial_policy.trial_pattern(
+            {"_wizard_metadata": {"custom_regex_patterns": custom_patterns or {}}}
+        )
+        if pattern is None:
+            return []
+        stored = 0
+        unmatched: list[str] = []
+        for video in videos:
+            path = str(video.get("path") or "")
+            trial = trial_policy.extract_trial(path, pattern) if path else None
+            if trial is None:
+                unmatched.append(path)
+                continue
+            trial_policy.set_trial(video, trial)
+            stored += 1
+        log.info(
+            "project_workflow_service.trials_enriched",
+            with_trial=stored,
+            without_trial=len(unmatched),
+        )
+        if unmatched:
+            log.warning(
+                "project_workflow_service.trials_defaulted",
+                pattern=pattern,
+                unmatched=unmatched,
+            )
+        return unmatched
+
+    #: The private name the creation path and the older tests use: the same function.
+    _enrich_videos_with_trials = enrich_videos_with_trials
+
+    @classmethod
+    def enrich_videos_with_design_metadata(
+        cls,
+        scanned_videos: list[dict],
+        detected_design: dict | None,
+        custom_patterns: dict | None = None,
+        group_display_names: dict[str, str] | None = None,
+    ) -> list[dict]:
+        """The design enrichment project creation runs, callable without a service.
+
+        Public so the wizard's trial preview runs the SAME enrichment on copies instead of
+        a hand-written partial copy of it (TASK-089 S2). The enrichment reads no
+        collaborator (project manager, model service, state): only its own helpers, so it
+        runs on a bare instance. See :meth:`_enrich_videos_with_design_metadata`.
+        """
+        return object.__new__(cls)._enrich_videos_with_design_metadata(
+            scanned_videos, detected_design, custom_patterns, group_display_names
+        )
 
     def _enrich_videos_with_design_metadata(
         self,

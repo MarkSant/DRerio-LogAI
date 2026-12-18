@@ -91,7 +91,9 @@ def _f(errors=0, crossings=0, fraction=None, transitions=0) -> StrategyFeatures:
 @pytest.mark.parametrize(
     ("features", "found", "expected"),
     [
-        (_f(errors=3, fraction=1.0, transitions=3), True, SearchStrategy.DIRECT),
+        # Direct is at most 2 errors (3 holes counting the target) since metrics v2.
+        (_f(errors=2, fraction=1.0, transitions=2), True, SearchStrategy.DIRECT),
+        (_f(errors=3, fraction=1.0, transitions=3), True, SearchStrategy.SERIAL),
         (_f(errors=0), True, SearchStrategy.DIRECT),
         (_f(errors=4, fraction=1.0, transitions=4), True, SearchStrategy.SERIAL),
         (_f(errors=0, crossings=1, fraction=1.0, transitions=1), True, SearchStrategy.SERIAL),

@@ -36,13 +36,23 @@ from zebtrack.analysis.time_base import (
     resolve_recording_time_base,
     retime_from_ledger,
 )
-from zebtrack.coordinators._unified_report_mixin import UnifiedReportMixin
+from zebtrack.coordinators._unified_report_mixin import (
+    SUMMARY_UNITS_KEY,
+    UnifiedReportMixin,
+    unified_day,
+)
 from zebtrack.coordinators.base_coordinator import BaseCoordinator
 from zebtrack.core.detection import MultiAquariumZoneData, ZoneData
 from zebtrack.core.detection.calibration import Calibration
 from zebtrack.core.project.output_registration_manager import resolve_entry_results_dir
 from zebtrack.core.services.project_settings_snapshot import (
     build_project_settings_snapshot,
+)
+from zebtrack.core.services.trial_policy import (
+    SUPERSEDED_COLUMN,
+    TRIAL_COLUMN,
+    parse_trial,
+    resolve_entry_trial,
 )
 from zebtrack.i18n import _
 from zebtrack.ui import payloads
@@ -61,6 +71,38 @@ if TYPE_CHECKING:
     from zebtrack.utils.video_frame_extractor import VideoFrameExtractor
 
 log = structlog.get_logger()
+
+
+def _positive_float(value: object) -> float | None:
+    """``value`` as a float when it is a finite number > 0, else ``None``."""
+    if isinstance(value, bool):
+        return None
+    try:
+        number = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) and number > 0 else None
+
+
+def record_summary_units(target: dict, *, calibration: object | None, label: object) -> None:
+    """Mark ``target`` (a video entry or an aquarium output) with its summary's units.
+
+    A summary without a tank size is written in PIXELS under the ``*_cm`` column
+    names (INVENTORY B2). The mark travels with the entry, not as a new summary
+    column, so the unified report can warn without changing any schema; a
+    calibrated summary removes it, which keeps a calibrated project unchanged.
+    """
+    if calibration is None:
+        target[SUMMARY_UNITS_KEY] = "px"
+        log.warning("report_generation.summary.pixel_units", video=str(label))
+    else:
+        target.pop(SUMMARY_UNITS_KEY, None)
+
+
+def _entry_metadata(entry: object) -> dict | None:
+    """The video entry's ``metadata`` dict, when it has one."""
+    meta = entry.get("metadata") if isinstance(entry, dict) else None
+    return meta if isinstance(meta, dict) else None
 
 
 class ReportGenerationCoordinator(BaseCoordinator, UnifiedReportMixin):
@@ -390,6 +432,10 @@ class ReportGenerationCoordinator(BaseCoordinator, UnifiedReportMixin):
                 or "1"
             ),
         }
+        # The video's trial (all its aquariums share it); only with trials.
+        trial = resolve_entry_trial(entry, getattr(self.project_manager, "project_data", None))
+        if trial is not None:
+            aq_metadata[TRIAL_COLUMN] = trial
 
         # Geometry
         arena_polygon: list[tuple[float, float]] = []
@@ -472,16 +518,25 @@ class ReportGenerationCoordinator(BaseCoordinator, UnifiedReportMixin):
             aquarium_id=aq_id,
         )
 
-        report_base = self._build_aquarium_report_base(aq_metadata, aq_id)
+        report_base = self._build_aquarium_report_base(
+            aq_metadata, aq_id, trial=aq_metadata.get(TRIAL_COLUMN)
+        )
         self._export_individual_outputs(analysis_result, aq_results_dir, report_base)
 
     @staticmethod
-    def _build_aquarium_report_base(aq_metadata: dict, aq_id: int) -> str:
-        """Nome-base do relatório a partir dos metadados do aquário: ``Grupo_Sujeito_DiaN``.
+    def _build_aquarium_report_base(aq_metadata: dict, aq_id: int, *, trial: object = None) -> str:
+        """Base name of an aquarium's report: ``<stem>_aq<N>_<group>_<subject>_Dia<d>``.
 
-        Ex.: ``Controle_S01_Dia1``. Cai em ``aquario_{N+1}``/``S{N+1}`` por componente
-        ausente. Mantém "Controle"/"S01" (não extrai dígitos), igual à convenção de
-        pastas Grupo_/Sujeito_.
+        Ex.: ``tank video_aq1_Controle_S01_Dia1`` (the stem kept as written), plus
+        ``_Tentativa<t>`` when the
+        project declares trials (``trial``). The stem (``experiment_id``) and the
+        aquarium number keep apart what the design alone did not: two videos, or
+        two aquariums of one video, sharing a group/subject/day wrote the same
+        ``4_Relatorio_<group>_<subject>_Dia<N>`` into a shared sequential folder,
+        and the second silently replaced the first (CONTRACTS §7.1). Without a
+        stem the name starts at ``aq<N>``. A missing group/subject falls back to
+        ``aquario_{N+1}``/``S{N+1}``; "Controle"/"S01" are kept as written, like
+        the Grupo_/Sujeito_ folders.
         """
 
         def _clean(value: object, fallback: str) -> str:
@@ -495,7 +550,18 @@ class ReportGenerationCoordinator(BaseCoordinator, UnifiedReportMixin):
         subject = _clean(aq_metadata.get("subject"), f"S{aq_id + 1:02d}")
         day_match = re.search(r"\d+", str(aq_metadata.get("day", "1")))
         day = day_match.group() if day_match else "1"
-        return f"{group}_{subject}_Dia{day}"
+        # The stem exactly as on disk (it already names a file): the removal and
+        # relocation rules attribute a report to its video by the shape
+        # ``4_Relatorio_<stem>_aq<N>`` (S1b), so it must not be re-spelled.
+        raw_stem = aq_metadata.get("experiment_id")
+        stem = str(raw_stem) if raw_stem not in (None, "") else ""
+        parts = [stem] if stem else []
+        # File-name tokens, never translated (like the Grupo_/Dia_/Sujeito_ folders).
+        parts += [f"aq{aq_id + 1}", group, subject, f"Dia{day}"]  # i18n: not-ui
+        parsed = parse_trial(trial)
+        if parsed is not None:
+            parts.append(f"Tentativa{parsed}")
+        return "_".join(parts)
 
     def _generate_standard_report(
         self, path: Path | str, exp_id: str, entry: dict, metadata: dict
@@ -827,6 +893,12 @@ class ReportGenerationCoordinator(BaseCoordinator, UnifiedReportMixin):
             aq_zone.roi_names,
             aq_zone.roi_colors,
             calib,
+            metadata=_entry_metadata(video),
+        )
+        record_summary_units(
+            video["multi_aquarium_outputs"][str(aq_id)],
+            calibration=cal,
+            label=f"{exp_id}_aq{aq_id + 1}",
         )
 
         aq_meta = {
@@ -837,6 +909,10 @@ class ReportGenerationCoordinator(BaseCoordinator, UnifiedReportMixin):
             "day": out.get("day"),
             "aquarium_id": aq_id + 1,
         }
+        # The summary carries the trial column only in a project with trials (§5.1).
+        trial = resolve_entry_trial(video, self.project_manager.project_data)
+        if trial is not None:
+            aq_meta[TRIAL_COLUMN] = trial
 
         behavioral_config = {}
         if self.analysis_service:
@@ -932,11 +1008,29 @@ class ReportGenerationCoordinator(BaseCoordinator, UnifiedReportMixin):
                 list(zone_data.roi_names),
                 list(zone_data.roi_colors),
                 calib,
+                metadata=_entry_metadata(video),
             )
+            if isinstance(video, dict):
+                record_summary_units(video, calibration=cal, label=exp_id)
 
-            meta = self.project_manager.get_metadata_for_experiment(
-                exp_id, video_path=str(path)
-            ) or {"experiment_id": exp_id}
+            meta = dict(
+                self.project_manager.get_metadata_for_experiment(exp_id, video_path=str(path)) or {}
+            )
+            # The lookup returns the design (group/day/subject) but never the id,
+            # so every summary recorded ``experiment_id = "unknown"`` (B4). A live
+            # session keeps the coordinator's ``day{d}_{g}_{s}`` in its metadata.
+            if not meta.get("experiment_id"):
+                meta["experiment_id"] = (
+                    (_entry_metadata(video) or {}).get("experiment_id")
+                    or (video.get("experiment_id") if isinstance(video, dict) else None)
+                    or exp_id
+                )
+            # The summary carries the trial column only in a project with trials (§5.1).
+            trial = resolve_entry_trial(
+                video if isinstance(video, dict) else None, self.project_manager.project_data
+            )
+            if trial is not None:
+                meta[TRIAL_COLUMN] = trial
             behavioral_config = {}
             service = self.analysis_service
             if service:
@@ -1043,7 +1137,9 @@ class ReportGenerationCoordinator(BaseCoordinator, UnifiedReportMixin):
             df.drop(columns=["group"], inplace=True)
 
         df["subject"] = entry_meta.get("subject") or "N/A"
-        df["day"] = entry_meta.get("day") or "N/A"
+        # One value per day in every flow: live stores "Dia_1", pre-recorded 1 (B5).
+        # The column gets ONE type after alignment (``_homogeneous_day``).
+        df["day"] = unified_day(entry_meta.get("day")) or "N/A"
 
         auth_exp_id = entry_meta.get("experiment_id") or process_entry.get("experiment_id")
         if auth_exp_id:
@@ -1053,6 +1149,15 @@ class ReportGenerationCoordinator(BaseCoordinator, UnifiedReportMixin):
 
         if "aquarium_id" in entry_meta:
             df["aquarium_id"] = entry_meta["aquarium_id"]
+
+        # Only a project with trials puts the trial in ``entry_meta`` (§5.1): a
+        # project without trials gets no column at all, not even an empty one.
+        if TRIAL_COLUMN in entry_meta:
+            df[TRIAL_COLUMN] = entry_meta[TRIAL_COLUMN]
+        # Trials projects only: the video that replaced this one, "" when kept
+        # (``trial_policy.latest_per_cell``).
+        if SUPERSEDED_COLUMN in entry_meta:
+            df[SUPERSEDED_COLUMN] = entry_meta[SUPERSEDED_COLUMN]
 
         if process_entry.get("is_multi"):
             df["is_multi_aquarium"] = True
@@ -1322,6 +1427,24 @@ class ReportGenerationCoordinator(BaseCoordinator, UnifiedReportMixin):
         )
         return from_disk
 
+    @staticmethod
+    def _tank_size_cm(calib: dict | None, metadata: dict | None) -> tuple[float, float] | None:
+        """The tank's (width, height) in cm, or ``None`` when none is set.
+
+        The individual report's precedence (``_resolve_pixel_cm``): the video's own
+        metadata first, then the project calibration, one dimension at a time.
+        The summary geometry and the unified report's "is this pixel summary
+        stale?" check (``_ensure_unified_summaries``) both read it here.
+        """
+        meta, cal = metadata or {}, calib or {}
+        w_cm = _positive_float(meta.get("aquarium_width_cm")) or _positive_float(
+            cal.get("aquarium_width_cm")
+        )
+        h_cm = _positive_float(meta.get("aquarium_height_cm")) or _positive_float(
+            cal.get("aquarium_height_cm")
+        )
+        return None if w_cm is None or h_cm is None else (w_cm, h_cm)
+
     def _prepare_summary_geometry(
         self,
         poly: list,
@@ -1329,20 +1452,52 @@ class ReportGenerationCoordinator(BaseCoordinator, UnifiedReportMixin):
         r_names: list,
         r_colors: list,
         calib: dict,
+        metadata: dict | None = None,
     ) -> tuple:
-        """Common geometry preparation for summary generation."""
+        """Common geometry preparation for summary generation.
+
+        The tank size comes from the video's own metadata, else from the project
+        calibration, one dimension at a time: the individual report's precedence
+        (``_resolve_pixel_cm``). With neither, the project declared "no
+        calibration" (0 x 0 is a valid wizard value): the summary stays in pixel
+        units, px/cm = 1.0, as the individual report does, instead of dividing by
+        zero and losing every summary and the unified report. The caller marks
+        that summary with ``record_summary_units`` so the reports can warn.
+        """
         import numpy as _np  # lazy: only needed for Calibration constructor
 
-        w_cm = calib.get("aquarium_width_cm", 0)
-        h_cm = calib.get("aquarium_height_cm", 0)
-        cal = Calibration(_np.array(poly), w_cm, h_cm)
-        _video_w, video_h = cal.target_dims_px
-        px_x, px_y = cal.pixel_per_cm_ratio
-        poly_warped = cal.transform_points(poly)
+        tank = self._tank_size_cm(calib, metadata)
+
+        cal: Calibration | None = None
+        reason = None
+        if tank is None:
+            reason = "tank size missing"
+        elif len(poly) < 3:
+            reason = "arena polygon has fewer than 3 points"
+        else:
+            cal = Calibration(_np.array(poly), *tank)
+            if cal.homography_matrix is None:
+                reason = "arena corners not found"
+        if cal is None or cal.homography_matrix is None:
+            log.warning("report_generation.summary.no_calibration", reason=reason, units="px")
+            cal = None
+            px_x, px_y = 1.0, 1.0
+            all_points = [p for shape in (poly, *r_polys) for p in shape]
+            video_h = int(max((float(y) for _x, y in all_points), default=0.0))
+        else:
+            _video_w, video_h = cal.target_dims_px
+            px_x, px_y = cal.pixel_per_cm_ratio
+
+        def _transform(points: list) -> list:
+            if cal is None:
+                return [[float(x), float(y)] for x, y in points]
+            return cal.transform_points(points)
+
+        poly_warped = _transform(poly)
 
         rois: list[ROI] = []
         for i, r_poly in enumerate(r_polys):
-            wp = cal.transform_points(r_poly)
+            wp = _transform(r_poly)
             name = r_names[i] if i < len(r_names) else f"ROI {i + 1}"
             roi = build_roi_from_polygon(
                 name, [(float(x), float(y)) for x, y in wp], coordinate_space="px"

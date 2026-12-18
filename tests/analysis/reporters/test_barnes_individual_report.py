@@ -93,6 +93,62 @@ def test_the_barnes_table_states_latencies_errors_and_the_automatic_strategy(tmp
     assert "Visits by hole distance" in _docx_text(out)
 
 
+def test_an_encounter_taken_from_the_entry_says_so(tmp_path):
+    """Metrics v2 (B11): no nose poke was detected, so the encounter is the entry."""
+    context = barnes_context(scripted_rat(3, 2, 0))
+    metrics = context.report["protocol_metrics"]
+    metrics["encounter_source"] = "entry"
+
+    barnes_rows = _barnes_rows(_word(context, tmp_path))
+
+    assert barnes_rows["Encounter latency (first nose poke in the escape hole)"] == (
+        f"{metrics['encounter_latency_s']:.2f} s "
+        "(no nose poke detected: the entry is the encounter)"
+    )
+
+
+def test_an_entry_only_trial_says_the_strategy_was_not_measured(tmp_path):
+    """Metrics v2 (A4): no hole visit, only the entry. The rat entered the burrow, so
+    "no hole was visited" would be false."""
+    context = barnes_context(scripted_rat(3, 2, 0))
+    metrics = context.report["protocol_metrics"]
+    metrics.update(
+        encounter_source="entry", strategy=None, strategy_auto=None, strategy_source=None
+    )
+
+    barnes_rows = _barnes_rows(_word(context, tmp_path))
+
+    assert barnes_rows["Search strategy"] == (
+        "Not measured (no hole visit was detected, only the burrow entry)"
+    )
+
+
+def test_a_manual_correction_of_an_entry_only_trial_says_the_auto_was_not_measured(tmp_path):
+    context = barnes_context(scripted_rat(3, 2, 0))
+    metrics = context.report["protocol_metrics"]
+    metrics.update(
+        encounter_source="entry", strategy="serial", strategy_auto=None, strategy_source="manual"
+    )
+
+    barnes_rows = _barnes_rows(_word(context, tmp_path))
+
+    assert barnes_rows["Search strategy"] == (
+        "Serial (manually corrected; automatic result: not measured)"
+    )
+
+
+def test_a_trial_with_no_hole_and_no_entry_keeps_its_text(tmp_path):
+    context = barnes_context(scripted_rat(3, 2, 0))
+    metrics = context.report["protocol_metrics"]
+    metrics.update(
+        encounter_source="censored", strategy=None, strategy_auto=None, strategy_source=None
+    )
+
+    barnes_rows = _barnes_rows(_word(context, tmp_path))
+
+    assert barnes_rows["Search strategy"] == "N/A (no hole was visited)"
+
+
 def test_a_manual_correction_is_marked_with_the_automatic_result(tmp_path):
     context = barnes_context(
         scripted_rat(3, 2, 0), protocol_inputs={"barnes": {"strategy_override": "random"}}
@@ -105,8 +161,9 @@ def test_a_manual_correction_is_marked_with_the_automatic_result(tmp_path):
 
 
 def test_a_censored_latency_is_a_lower_bound_and_never_zero(tmp_path):
-    # the rat never reaches the escape hole: the encounter is censored at the ceiling
-    context = barnes_context(scripted_rat(3, 2, -2))
+    # the rat never reaches the escape hole and no window sees an entry: the encounter
+    # is censored at the ceiling
+    context = barnes_context(scripted_rat(3, 2, -2), with_window=False)
 
     out = _word(context, tmp_path)
 
@@ -452,10 +509,10 @@ def test_a_missing_value_is_na_and_never_zero_in_the_word_table(tmp_path):
         primary_errors=None,
         total_errors=None,
         perseverative_errors=None,
-        probe_first_hole_score=None,
-        probe_attempts_to_target=None,
-        probe_first_error_latency_s=None,
-        probe_first_hole_offset=None,
+        first_hole_score=None,
+        attempts_to_target=None,
+        first_error_latency_s=None,
+        first_hole_offset=None,
     )
 
     rows = _barnes_rows(_word(context, tmp_path))

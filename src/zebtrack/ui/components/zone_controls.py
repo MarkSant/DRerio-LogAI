@@ -14,6 +14,7 @@ from zebtrack.ui.components.base import BaseWidget
 from zebtrack.ui.dialogs.project_video_import_dialog import VideoMetadataDialog
 from zebtrack.ui.event_bus_v2 import EventBusV2, UIEvents
 from zebtrack.ui.terminology import term
+from zebtrack.ui.video_tree_tags import HIERARCHY_TAGS, NON_VIDEO_TAGS
 
 log = structlog.get_logger()
 
@@ -1267,8 +1268,10 @@ class ZoneControlsWidget(BaseWidget):
         _walk(item_id)
         return result
 
-    # Tags that identify non-video hierarchy nodes (group, day, subject).
-    _HIERARCHY_TAG_PREFIXES = frozenset(("group", "day", "subject"))
+    # Tags of the rows with a delete menu (group, day, subject), and of every row that
+    # is not a video (those plus the trial row, which has no delete menu).
+    _HIERARCHY_TAG_PREFIXES = HIERARCHY_TAGS
+    _NON_VIDEO_TAG_PREFIXES = NON_VIDEO_TAGS
 
     def _get_video_path_from_item(self, item_id: str) -> str | None:
         """Get video path from a tree item ID.
@@ -1293,16 +1296,16 @@ class ZoneControlsWidget(BaseWidget):
 
         # Handle case where tags is a string (single tag)
         if isinstance(tags, str):
-            # Skip hierarchy nodes whose single tag is a known prefix
-            if tags in self._HIERARCHY_TAG_PREFIXES:
+            # Skip structural rows whose single tag is a known prefix
+            if tags in self._NON_VIDEO_TAG_PREFIXES:
                 return None
             return tags if tags else None
 
         # Handle case where tags is a tuple/list
         if len(tags) > 0:
             tag = tags[0]
-            # Skip hierarchy nodes (group, day, subject)
-            if str(tag) in self._HIERARCHY_TAG_PREFIXES:
+            # Skip structural rows (group, day, subject, trial)
+            if str(tag) in self._NON_VIDEO_TAG_PREFIXES:
                 return None
             # Return the tag if it looks like a path (contains path separator or file extension)
             if tag and (

@@ -9018,6 +9018,11 @@ msgstr ""
 msgid "Aggregated sessions: {count}"
 msgstr ""
 
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+#, python-brace-format
+msgid "Sessions replaced by a more recent video: {count}"
+msgstr ""
+
 #: src/zebtrack/ui/dialogs/block_detail_dialog.py:1495
 #, python-brace-format
 msgid "Consolidated spreadsheet: {name}"
@@ -14466,4 +14471,750 @@ msgstr ""
 
 #: src/zebtrack/ui/terminology.py
 msgid "🐾 {label}"
+msgstr ""
+
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+msgid "Aquariums without a group"
+msgstr ""
+
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+#, python-brace-format
+msgid ""
+"These aquariums have no group or subject assigned, so the report lists them as N/A:\n"
+"\n"
+"{detail}{extra}\n"
+"\n"
+"Assign each aquarium's group and subject in the Zone Configuration tab and generate the report again."
+msgstr ""
+
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+msgid "Distances in pixels"
+msgstr ""
+
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+#, python-brace-format
+msgid ""
+"These videos have no tank size (in the project calibration or in the video's metadata), so their distances and speeds are in PIXELS, not cm:\n"
+"\n"
+"{detail}{extra}\n"
+"\n"
+"Set the tank size and generate the report again to have them in cm."
+msgstr ""
+
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+#, python-brace-format
+msgid ""
+"WARNING — the distances and speeds of these videos are in PIXELS, not cm, "
+"because no tank size was set for them: {videos}."
+msgstr ""
+
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+msgid ""
+"This report mixes them with calibrated videos: their values are not "
+"comparable, and Descriptive Stats averages both units together."
+msgstr ""
+
+#: src/zebtrack/coordinators/sequential_processing_coordinator.py
+#, python-brace-format
+msgid ""
+"\n"
+"\n"
+"Aquarium {number} was not processed: its folder already holds the results of another video ({others}):\n"
+"{folder}\n"
+"Two videos with the same group, day and subject would overwrite each other's report there. Give this aquarium its own group, day or subject in the zones, or process the video in parallel mode."
+msgstr ""
+
+#: src/zebtrack/coordinators/sequential_processing_coordinator.py
+#, python-brace-format
+msgid ""
+"\n"
+"\n"
+"Aquarium {number} was not processed: its folder could not be read ({error}):\n"
+"{folder}"
+msgstr ""
+
+#: src/zebtrack/core/services/trial_view.py
+#, python-brace-format
+msgid "Trial {number}"
+msgstr ""
+
+#: src/zebtrack/core/services/trial_view.py
+#, python-brace-format
+msgid "Trials: {done}/{total}"
+msgstr ""
+
+#: src/zebtrack/ui/components/validation_manager.py
+msgid "trial 1 assumed: no trial was recorded or found"
+msgstr ""
+
+#: src/zebtrack/ui/components/validation_manager.py
+msgid "another video has the same trial"
+msgstr ""
+
+#: src/zebtrack/ui/components/project_views/report_tree_builder.py
+msgid "⚠️ Trial warnings"
+msgstr ""
+
+#: src/zebtrack/ui/components/project_views/report_tree_builder.py
+#, python-brace-format
+msgid "{count} videos in this trial"
+msgstr ""
+
+#: src/zebtrack/ui/components/project_views/report_tree_builder.py
+#, python-brace-format
+msgid "{name}: trial 1 assumed (no trial was recorded or found)"
+msgstr ""
+
+#: src/zebtrack/ui/components/project_views/report_tree_builder.py
+#, python-brace-format
+msgid "{group}, {day}, subject {subject}, {trial}: {count} videos ({names})"
+msgstr ""
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+msgid "Partially recorded"
+msgstr ""
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+#, python-brace-format
+msgid "NOTE — these animals have more than one session and no trial to tell them apart: {animals}. Every session is included; the summary table averages them per animal. Check the 'Sessions included' table."
+msgstr ""
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+#, python-brace-format
+msgid "NOTE — these animals have not recorded every trial, so their per-animal means cover fewer trials than the others: {animals}."
+msgstr ""
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+#, python-brace-format
+msgid "{animal} ({done} of {total})"
+msgstr ""
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+msgid "A trial recorded in more than one video keeps only its MOST RECENT video: the live capture time, else the live session folder's time, else the file's modification time; a tie goes to the path that sorts last. The replaced videos stay in the consolidated spreadsheet, marked in 'superseded_by', and enter no statistic."
+msgstr ""
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+msgid "Replaced by"
+msgstr ""
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+#, python-brace-format
+msgid "Each of these trials has more than one video. The report uses only the most recent one; the others stay in the consolidated spreadsheet, marked in 'superseded_by', and enter no statistic:\n\n{detail}{extra}"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Raw (one row per video)"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Per animal × day"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Group × day × trial"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Group × day"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Learning curve (by session)"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Wide table (one row per animal)"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Mean of the trials"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Median of the trials"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Best trial"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "First trial"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Last trial"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Mean"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "SD"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "SEM"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Median"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "IQR"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Min"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Max"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Confidence interval"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "n (animals)"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+#, python-brace-format
+msgid "  • Levels: {levels}"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "none"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+#, python-brace-format
+msgid "  • Per-animal statistic: {statistic}"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+#, python-brace-format
+msgid "  • Difference last − first trial: {state}"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "yes"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "no"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+#, python-brace-format
+msgid "  • Group statistics: {statistics}"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+#, python-brace-format
+msgid "  • Confidence level: {level}"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Report aggregation"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "This project has trials. Choose which tables the reports include; the statistics count animals, never trials."
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Levels:"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Per-animal statistic:"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Difference last − first trial"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Group statistics:"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Confidence level:"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Restore defaults"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Choose at least one aggregation level for the reports."
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "⚠ No level chosen: the reports would have no table."
+msgstr ""
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "⚠ No group statistic chosen: the group tables would be empty."
+msgstr ""
+
+#: src/zebtrack/ui/wizard/confirmation_step.py
+#: src/zebtrack/ui/wizard/detection_step.py
+msgid "Trials"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/confirmation_step.py
+#: src/zebtrack/ui/wizard/detection_step.py
+msgid "🔁 Trials:"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/confirmation_step.py
+msgid "📊 Report aggregation:"
+msgstr ""
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+#: src/zebtrack/ui/wizard/custom_regex_dialog.py
+#: src/zebtrack/ui/wizard/detection_step.py
+msgid "Trial"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/custom_regex_dialog.py
+#, python-brace-format
+msgid "✗ Invalid regex - {error}"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/custom_regex_dialog.py
+#, python-brace-format
+msgid "✓ Found a trial in all {total} video(s)."
+msgstr ""
+
+#: src/zebtrack/ui/wizard/custom_regex_dialog.py
+#, python-brace-format
+msgid "✗ No video matches. The pattern is searched on the whole path: anchor it on the extension, e.g. {example}"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/custom_regex_dialog.py
+#, python-brace-format
+msgid "⚠ Found a trial in {matched} of {total} video(s); the others count as trial 1."
+msgstr ""
+
+#: src/zebtrack/ui/wizard/custom_regex_dialog.py
+msgid "Trial after a dash"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/custom_regex_dialog.py
+msgid "Trial pattern (optional):"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/custom_regex_dialog.py
+#, python-brace-format
+msgid "E.g. {example} - searched on the whole path, so anchor it on the extension. Leave empty if the animals are recorded once a day."
+msgstr ""
+
+#: src/zebtrack/ui/wizard/detection_step.py
+msgid "Trial per file"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/detection_step.py
+#, python-brace-format
+msgid "{trial} (default)"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/templates.py
+msgid "The template's trial pattern is not a valid regular expression and was dropped: the project will have no trials until you set one in the detection step."
+msgstr ""
+
+#: src/zebtrack/ui/wizard/templates.py
+msgid "The template's report aggregation choices could not be read and were dropped: every aggregation level will be on."
+msgstr ""
+
+#: src/zebtrack/ui/wizard/trial_overview.py
+#, python-brace-format
+msgid ", and {count} more"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/trial_overview.py
+#, python-brace-format
+msgid "⚠ The trial pattern matched no trial in {count} video(s); they count as trial 1:"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/trial_overview.py
+#, python-brace-format
+msgid "⚠ {count} cell(s) hold more than one video. Nothing is renumbered: fix the file names or the trial pattern."
+msgstr ""
+
+#: src/zebtrack/ui/wizard/trial_overview.py
+#, python-brace-format
+msgid "    • {group} · {day} · {subject} · trial {trial}: {paths}"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/trial_overview.py
+#, python-brace-format
+msgid "trial {trial}: {count}"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/trial_overview.py
+#, python-brace-format
+msgid "  • Trial pattern: {pattern}"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/trial_overview.py
+#, python-brace-format
+msgid "  • Videos by trial — {counts}"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/trial_overview.py
+#, python-brace-format
+msgid "  • {group} · {day}: {subjects} subject(s), trials {trials}"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/trial_overview.py
+#, python-brace-format
+msgid "      ⚠ {subject} has only trial(s) {trials}"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/templates.py
+msgid "Some of the template's report aggregation choices were not valid and were replaced by the defaults. Check them in the confirmation step."
+msgstr ""
+
+#: src/zebtrack/ui/wizard/trial_overview.py
+#, python-brace-format
+msgid "⚠ The trial pattern is not anchored and equals the day or subject number in {count} of {total} video(s): it may be reading those digits. Anchor it on the extension, e.g. {example}"
+msgstr ""
+
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+msgid "Trial aggregation: {error}"
+msgstr ""
+
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+msgid "Trials recorded more than once"
+msgstr ""
+
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+msgid "Each of these trials has more than one video. The report uses only the most recent one; the others stay in the Data sheet, marked in 'superseded_by', and enter no statistic:\n\n{detail}{extra}"
+msgstr ""
+
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+msgid "Videos left out of the report"
+msgstr ""
+
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+msgid "The report has {included} summaries. These videos have no summary or trajectory, so they are not in it:\n\n{detail}{extra}\n\nGenerate their trajectories and create the report again to include them."
+msgstr ""
+
+#: src/zebtrack/core/project/asset_manager.py
+#, python-brace-format
+msgid "Nothing was deleted from '{folder}': it could not be read ({error})."
+msgstr ""
+
+#: src/zebtrack/core/project/asset_manager.py
+#, python-brace-format
+msgid "Not deleted from '{folder}': {files}. The folder is shared with another video's results, and these files cannot be attributed to the video that was removed."
+msgstr ""
+
+#: src/zebtrack/coordinators/multi_aquarium_coordinator.py
+msgid "Results folder not changed"
+msgstr ""
+
+#: src/zebtrack/coordinators/multi_aquarium_coordinator.py
+#, python-brace-format
+msgid "Aquarium {number} of {video} stays in '{old}': the folder '{new}' already holds another video's results ({files}). Nothing was moved or overwritten. The group, subject and day you chose for it were not applied."
+msgstr ""
+
+#: src/zebtrack/coordinators/multi_aquarium_coordinator.py
+#, python-brace-format
+msgid "Aquarium {number} of {video} stays in '{old}': the folder '{new}' already holds files with the same names ({files}). Nothing was moved or overwritten. The group, subject and day you chose for it were not applied."
+msgstr ""
+
+#: src/zebtrack/coordinators/multi_aquarium_coordinator.py
+#, python-brace-format
+msgid "Aquarium {number} of {video} stays in '{old}': its files could not be moved to '{new}' ({error}). The group, subject and day you chose for it were not applied."
+msgstr ""
+
+#: src/zebtrack/coordinators/project_lifecycle_coordinator.py
+msgid "Some files were not deleted"
+msgstr ""
+
+#: src/zebtrack/coordinators/multi_aquarium_coordinator.py
+#, python-brace-format
+msgid "Aquarium {number} of {video} stays in '{old}': {files} could belong to another video that shares the folder, so nothing was moved. The group, subject and day you chose for it were not applied."
+msgstr ""
+
+#: src/zebtrack/coordinators/multi_aquarium_coordinator.py
+#, python-brace-format
+msgid "Aquarium {number} of {video}: moving its files to '{new}' failed ({error}) and these could not be put back in '{old}': {files}. They are now in '{new}'; the rest of its files are in '{old}'. Move them back by hand. The group, subject and day you chose for it were not applied."
+msgstr ""
+
+#: src/zebtrack/coordinators/multi_aquarium_coordinator.py
+#, python-brace-format
+msgid "A partial copy of {file} was left in '{new}' and can be deleted: the original is intact in '{old}'."
+msgstr ""
+
+#: src/zebtrack/ui/wizard/trial_overview.py
+#, python-brace-format
+msgid "⚠ {count} video(s) have no group, day or subject detected, so their trials cannot be tied to an animal: they get no duplicate check and the report counts each as its own animal:"
+msgstr ""
+
+#: src/zebtrack/analysis/protocols/barnes/metrics.py
+msgid "No nose poke in the escape hole was detected before the burrow entry; the encounter is the entry (the rat cannot enter without finding the hole)."
+msgstr ""
+
+#: src/zebtrack/ui/components/behavioral_config_widget.py
+msgid "Barnes Maze Trial"
+msgstr ""
+
+#: src/zebtrack/ui/components/behavioral_config_widget.py
+msgid "Trial ceiling (s):"
+msgstr ""
+
+#: src/zebtrack/ui/components/behavioral_config_widget.py
+#: src/zebtrack/ui/wizard/calibration_step.py
+#, python-brace-format
+msgid "The Barnes trial ceiling must be greater than 0 and at most {maximum} s"
+msgstr ""
+
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+msgid "Barnes metrics of an older version"
+msgstr ""
+
+#: src/zebtrack/analysis/protocols/barnes/metrics.py
+#, python-brace-format
+msgid "The analysis window stops at most {window} s after the start, but the Barnes trial ceiling of this project is {ceiling} s; the Barnes metrics use the shorter, {used} s, for the censoring and the trial span."
+msgstr ""
+
+#: src/zebtrack/analysis/protocols/barnes/metrics.py
+#, python-brace-format
+msgid "The time in the target quadrant ({seconds:.2f} s) came out longer than the trial span ({span:.2f} s); it was capped at the span."
+msgstr ""
+
+#: src/zebtrack/analysis/protocols/barnes/metrics.py
+#, python-brace-format
+msgid "The rat was already in {roi} at the trial start (the visit began before START), so the latency of that visit was not measured."
+msgstr ""
+
+#: src/zebtrack/analysis/protocols/barnes/metrics.py
+#, python-brace-format
+msgid "The analysis window stopped {stop:.2f} s after the start, before the end of the Barnes trial ({end:.2f} s: the burrow entry or the ceiling). The trial span, the trial path and the quadrant times end at the window's stop, so target + outside quadrant time is not the lab's measure."
+msgstr ""
+
+#: src/zebtrack/analysis/protocols/barnes/metrics.py
+msgid "No hole visit was detected in this Barnes trial, only the burrow entry: the first hole, its score, the first-error latency, the attempts to the target and the automatic search strategy were not measured. Check the hole ROIs of this video."
+msgstr ""
+
+#: src/zebtrack/ui/components/behavioral_config_widget.py
+msgid "A trial ends when the rat enters the escape hole or at this ceiling, whichever comes first; a rat that never enters is censored at it. The project wizard re-applies an unedited Barnes analysis window with this value. Where a window's own ceiling differs, the Barnes metrics use the shorter of the two and the report says so."
+msgstr ""
+
+#: src/zebtrack/ui/wizard/calibration_step.py
+#, python-brace-format
+msgid "The Barnes analysis window will be re-applied with this ceiling ({field} s)."
+msgstr ""
+
+#: src/zebtrack/ui/wizard/calibration_step.py
+#, python-brace-format
+msgid "The analysis window of this project stops at most {window} s after the start, but the trial ceiling is {field} s. The window is kept as it is; the Barnes metrics will use the shorter, {used} s, and the report will say so. Edit the analysis window in the last step of the wizard to change it."
+msgstr ""
+
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+#, python-brace-format
+msgid "{video} ({path}: its summary could not be read)"
+msgstr ""
+
+#: src/zebtrack/ui/dialogs/live_analysis_dialog.py
+msgid "Barnes Trial Ceiling"
+msgstr ""
+
+#: src/zebtrack/ui/dialogs/live_analysis_dialog.py
+#, python-brace-format
+msgid "The analysis window stops the session at most {window} s after the start, before the Barnes trial ceiling of {field} s. A live session that stops early cannot be recorded again: the time after {window} s is lost, and the Barnes metrics will use {window} s.\n\nStart anyway?"
+msgstr ""
+
+#: src/zebtrack/ui/dialogs/live_analysis_dialog.py
+#, python-brace-format
+msgid "The analysis window runs until {window} s after the start, past the Barnes trial ceiling of {field} s: the Barnes metrics will stop at {field} s.\n\nStart anyway?"
+msgstr ""
+
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+msgid "Barnes Section Unavailable"
+msgstr ""
+
+#: src/zebtrack/coordinators/live_camera_session_coordinator.py
+#: src/zebtrack/coordinators/recording_session_coordinator.py
+msgid "Every trial is recorded"
+msgstr ""
+
+#: src/zebtrack/core/services/live_trial.py
+#, python-brace-format
+msgid "Every trial of Animal {subject} ({group}, day {day}) is already recorded.\n\nTo record one again, open the block in the Progress grid and use 'Redo trial…' to choose which trial: the new recording replaces that trial's earlier one in the reports."
+msgstr ""
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+msgid "Redo trial"
+msgstr ""
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+#, python-brace-format
+msgid "Which trial of Animal {subject} do you want to record again (1-{last})?\nRecorded: {done}.\n\nThe new recording replaces that trial's earlier one in the reports; the earlier one stays on disk."
+msgstr ""
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+msgid "🔁 Redo trial…"
+msgstr ""
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+#, python-brace-format
+msgid "▶️ Start Trial {trial}"
+msgstr ""
+
+#: src/zebtrack/ui/dialogs/start_recording_dialog.py
+msgid "Next missing trial"
+msgstr ""
+
+#: src/zebtrack/ui/dialogs/start_recording_dialog.py
+msgid "Trial:"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/confirmation_step.py
+#, python-brace-format
+msgid "  • Trials per day: {trials} (one Tentativa_N folder each)"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/experimental_design_step.py
+msgid "Trials per Day\n\nHow many times each animal is recorded on the same day.\n\n• 1 (default): one recording per animal per day, as usual\n• 3: e.g. three sequential Barnes maze trials\n\nWith more than one, each recording is saved in its own Tentativa_N folder and the reports count animals, not trials."
+msgstr ""
+
+#: src/zebtrack/ui/wizard/experimental_design_step.py
+msgid "Trials per Day:"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/experimental_design_step.py
+msgid "trials/animal/day"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/experimental_design_step.py
+#, python-brace-format
+msgid "📊 Total: {sessions} recordings ({animals} animals x {days} days x {trials} trials)"
+msgstr ""
+
+#: src/zebtrack/coordinators/live_camera_session_coordinator.py
+#: src/zebtrack/coordinators/recording_session_coordinator.py
+msgid "Recording not started"
+msgstr ""
+
+#: src/zebtrack/coordinators/live_camera_session_coordinator.py
+#: src/zebtrack/coordinators/recording_session_coordinator.py
+msgid "Trials are off for this recording"
+msgstr ""
+
+#: src/zebtrack/core/services/live_trial.py
+msgid "Invalid trial"
+msgstr ""
+
+#: src/zebtrack/core/services/live_trial.py
+msgid "Recorded trials could not be read"
+msgstr ""
+
+#: src/zebtrack/core/services/live_trial.py
+msgid "This project's 'trials per day' setting is unreadable, so trials are OFF for this recording, but the project already has recorded trial folders (Tentativa_N).\n\nThis session is saved WITHOUT a trial, outside the trial folders. Fix the setting in the project file before recording more trials."
+msgstr ""
+
+#: src/zebtrack/core/services/live_trial.py
+#, python-brace-format
+msgid "'{trial}' is not a trial of this project: each animal has trials 1 to {count} per day.\n\nNothing was recorded. Choose a trial between 1 and {count}."
+msgstr ""
+
+#: src/zebtrack/core/services/live_trial.py
+#, python-brace-format
+msgid "{trial} of Animal {subject} is already recorded.\n\nThe new recording replaces that trial's earlier one in the reports; the earlier one stays on disk.\n\nRecord it again?"
+msgstr ""
+
+#: src/zebtrack/core/services/live_trial.py
+#, python-brace-format
+msgid "{trial} (recorded — replaces)"
+msgstr ""
+
+#: src/zebtrack/core/services/live_trial.py
+#, python-brace-format
+msgid "The folder of {trial} of Animal {subject} could not be prepared ({error}).\n\nNothing was recorded: a trial session is never saved outside its trial folder, where nothing would count it."
+msgstr ""
+
+#: src/zebtrack/core/services/live_trial.py
+#, python-brace-format
+msgid "Recording {trial}…"
+msgstr ""
+
+#: src/zebtrack/core/services/live_trial.py
+#, python-brace-format
+msgid "Could not read which trials of Animal {subject} ({group}, day {day}) are already recorded: part of the project folder is unavailable (for example a OneDrive file that is not on this computer).\n\nNothing was recorded. Choose the trial yourself: open this block in the Progress grid and use 'Redo trial…' on the animal's row, or pick the trial in the recording dialog's trial list. Or make the folder available and try again."
+msgstr ""
+
+#: src/zebtrack/core/services/live_trial.py
+#, python-brace-format
+msgid "Could not read whether {trial} of Animal {subject} is already recorded.\n\nIf it is, the new recording replaces that trial's earlier one in the reports; the earlier one stays on disk.\n\nRecord {trial}?"
+msgstr ""
+
+#: src/zebtrack/core/services/wizard_service.py
+#, python-brace-format
+msgid "The number of trials per day must be a whole number between 1 and {max}"
+msgstr ""
+
+#: src/zebtrack/ui/wizard/discovery_step.py
+msgid "The template's 'trials per day' is unreadable: this project starts without trials. Set it in the experimental design step if needed."
+msgstr ""
+
+#: src/zebtrack/ui/wizard/discovery_step.py
+#, python-brace-format
+msgid "The template asks for {count} trials per day, above the maximum of {max}: set to {max}. Review it in the experimental design step."
+msgstr ""
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+msgid "Could not read which trials of Animal {subject} are already recorded: part of its folder is unavailable.\n\nWhich trial do you want to record (1-{last})? If it is already recorded, the new recording replaces that trial's earlier one in the reports; the earlier one stays on disk."
+msgstr ""
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+msgid "Sessions left out of the report"
+msgstr ""
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+msgid "In the Barnes Maze results per animal each of these sessions is listed on its own line. The Barnes block means and standard errors average each animal's sessions first, so n counts animals and these animals weigh the same as the others; only the strategy table counts trials, and it says how many animals they come from."
+msgstr ""
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+#, python-brace-format
+msgid "The summary of these sessions exists but could not be read, so they are missing from the report (the log has the details):\n\n{detail}{extra}"
+msgstr ""
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+#, python-brace-format
+msgid "NOTE — these sessions are missing from this report: their summary exists but could not be read (the log has the details): {sessions}."
+msgstr ""
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+#, python-brace-format
+msgid "{animal} ({file})"
+msgstr ""
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+#, python-brace-format
+msgid "{animal}, trial {trial} ({file})"
+msgstr ""
+
+#: src/zebtrack/analysis/protocols/barnes/metrics.py
+#, python-brace-format
+msgid "The head_point visit rule had no heading on {pct:.0f} % of this Barnes trial's frames (the rat had not moved yet, or reappeared after a tracking gap) and judged them by the body centre, which may miss or add nose pokes."
+msgstr ""
+
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+msgid "Barnes trials of different visit rules"
+msgstr ""
+
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+msgid "Barnes trials measured differently"
 msgstr ""

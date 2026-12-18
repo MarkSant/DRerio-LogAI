@@ -97,15 +97,23 @@ def tidy_row(
     probe_error_latency: float | None = None,
     probe_attempts: int | None = None,
     quadrant_pct: float | None = 25.0,
+    path: float | None = 300.0,
+    trial: int | None = None,
+    visit_rule: str | None = None,
+    fallback: float | None = None,
 ) -> dict[str, Any]:
     """One unified-report row: metadata plus the ``barnes_*`` columns the product writes.
 
     The Barnes values come out of ``barnes_columns`` itself (from a metrics dict shaped as
-    CONTRACTS section 7), so a test row can never drift from the real schema.
+    CONTRACTS section 7), so a test row can never drift from the real schema. The
+    ``probe_*`` arguments fill the first-hole metrics (every trial since metrics v2);
+    ``trial`` adds the unified report's ``trial`` column (a trials project).
+    ``visit_rule`` / ``fallback`` fill the TASK-089 S8 columns (blank by default, as a
+    summary written before the rule existed).
     """
     from zebtrack.analysis.data_transformer import barnes_columns
 
-    metrics: dict[str, Any] = {"status": status, "protocol": "barnes", "version": 1}
+    metrics: dict[str, Any] = {"status": status, "protocol": "barnes", "version": 2}
     if status == "ok":
         metrics.update(
             trial_type=trial_type,
@@ -119,6 +127,7 @@ def tidy_row(
             perseverative_errors=0,
             primary_path_length_cm=100.0,
             entry_path_length_cm=120.0,
+            trial_path_length_cm=path,
             target_quadrant_time_s=10.0,
             target_quadrant_time_pct=quadrant_pct,
             visits_by_distance={d: 0 for d in range(10)},
@@ -126,10 +135,12 @@ def tidy_row(
             strategy_source=None if strategy is None else strategy_source,
             strategy_auto=strategy,
             strategy_features={"center_crossings": 0, "adjacent_transition_fraction": 1.0},
-            probe_first_hole_offset=probe_offset,
-            probe_first_hole_score=probe_score,
-            probe_first_error_latency_s=probe_error_latency,
-            probe_attempts_to_target=probe_attempts,
+            first_hole_offset=probe_offset,
+            first_hole_score=probe_score,
+            first_error_latency_s=probe_error_latency,
+            attempts_to_target=probe_attempts,
+            visit_rule=visit_rule,
+            head_point_fallback_fraction=fallback,
         )
     row: dict[str, Any] = {
         "group_id": group,
@@ -139,5 +150,30 @@ def tidy_row(
         "total_distance_cm": 500.0,
         "mean_speed_cm_s": 5.0,
     }
+    if trial is not None:
+        row["trial"] = trial
     row.update(barnes_columns({"protocol_metrics": metrics}, BARNES_CONFIG))
     return row
+
+
+def legacy_v1_row(row: dict[str, Any]) -> dict[str, Any]:
+    """``row`` as DRerio 8.1 (Barnes metrics version 1) wrote it in a summary.
+
+    The first-hole metrics under their ``barnes_probe_*`` names (and only in probes),
+    and none of the columns version 2 added.
+    """
+    from zebtrack.analysis.protocols.barnes.contract import LEGACY_TIDY_COLUMNS
+
+    added = (
+        "barnes_metrics_version",
+        "barnes_encounter_source",
+        "barnes_trial_span_s",
+        "barnes_trial_path_length_cm",
+        "barnes_outside_quadrant_time_s",
+    )
+    old = {key: value for key, value in row.items() if key not in added}
+    probe = row.get("barnes_trial_type") == "probe"
+    for legacy, current in LEGACY_TIDY_COLUMNS.items():
+        value = old.pop(current, None)
+        old[legacy] = value if probe else None
+    return old

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import warnings
 from datetime import datetime
 from pathlib import Path
@@ -22,6 +23,13 @@ from typing import TYPE_CHECKING, Any
 import pandas as pd
 import structlog
 
+from zebtrack.core.services.trial_policy import (
+    SUPERSEDED_COLUMN,
+    TRIAL_COLUMN,
+    latest_per_cell,
+    resolve_entry_trial,
+    trials_enabled,
+)
 from zebtrack.i18n import _
 from zebtrack.ui import payloads
 from zebtrack.ui.event_bus_v2 import UIEvents
@@ -32,6 +40,116 @@ if TYPE_CHECKING:
     from zebtrack.ui.event_bus_v2 import EventBusV2
 
 log = structlog.get_logger()
+
+#: Columns that identify a row, in the order they lead the unified table.
+#: ``group`` is replaced by ``group_id`` before alignment; it stays here for a
+#: frame that never went through ``_enrich_unified_report_metadata``. ``trial``
+#: exists only in a project with trials (CONTRACTS §5.1), right after ``day``.
+_IDENTITY_LEAD = (
+    "group_id",
+    "group",
+    "subject",
+    "day",
+    TRIAL_COLUMN,
+    "experiment_id",
+    SUPERSEDED_COLUMN,
+    "aquarium_id",
+    "is_multi_aquarium",
+)
+
+#: Numeric columns that label a row rather than measure it: never averaged in
+#: ``Descriptive Stats``.
+_NON_METRIC_COLUMNS = frozenset(
+    {
+        "day",
+        TRIAL_COLUMN,
+        "subject",
+        "subject_id",
+        "aquarium_id",
+        "camera_index",
+        "num_aquariums",
+        "animals_per_aquarium",
+        "is_multi_aquarium",
+    }
+)
+
+
+# ``Day01`` / ``Day_1`` / ``day 1``: the English spellings ``normalize_day`` does
+# not peel (``ProjectWorkflowService._extract_day`` stores ``Day01``).
+_ENGLISH_DAY = re.compile(r"^\s*day[\s_-]*(\d+)\s*$", re.IGNORECASE)
+
+# What the enrichment writes for a video without a day.
+_MISSING_DAY = "N/A"
+
+# Entry / aquarium-output key a pixel-unit summary leaves behind
+# (``report_generation_coordinator.record_summary_units``, INVENTORY B2).
+SUMMARY_UNITS_KEY = "summary_distance_units"
+
+
+def unified_day(value: Any) -> Any:
+    """One day, one value: ``1``, ``"1"``, ``"Dia_01"``, ``"D1"`` and ``"Day01"`` are day 1.
+
+    Live sessions store ``"Dia_1"`` and pre-recorded videos ``1``; the unified
+    table carried both, and ``Descriptive Stats`` split one day into two rows
+    (INVENTORY B5). A label that is not a day number is kept as written.
+    """
+    from zebtrack.core.services.session_duration_resolver import normalize_day
+
+    if value is None or (isinstance(value, float) and value != value):
+        return value
+    english = _ENGLISH_DAY.match(str(value))
+    if english:
+        return int(english.group(1))
+    normalized = normalize_day(value)
+    if normalized.startswith("Dia_") and normalized[4:].isdigit():
+        return int(normalized[4:])
+    return value
+
+
+def _homogeneous_day(df: pd.DataFrame) -> pd.DataFrame:
+    """Give the ``day`` column ONE type, so every exporter accepts it.
+
+    The enrichment writes a day number, a text label or ``"N/A"``. A column
+    holding ``1`` and ``"N/A"`` is refused by parquet, as ArrowInvalid or, in the
+    other order, ArrowTypeError, a ``TypeError`` that took the whole unified
+    report down. When every present day is a number the column is a nullable
+    integer (``<NA>`` for a missing day); otherwise every day is text, a missing
+    one ``"N/A"``.
+    """
+    if "day" not in df.columns or df.empty:
+        return df
+    days = [unified_day(v) for v in df["day"]]
+    missing = [v is None or v == _MISSING_DAY or v == "" or pd.isna(v) for v in days]
+    present = [d for d, gone in zip(days, missing, strict=True) if not gone]
+    df = df.copy()
+    if all(isinstance(d, int) and not isinstance(d, bool) for d in present):
+        df["day"] = pd.array(
+            [pd.NA if gone else d for d, gone in zip(days, missing, strict=True)],
+            dtype="Int64",
+        )
+    else:
+        df["day"] = [
+            _MISSING_DAY if gone else str(d) for d, gone in zip(days, missing, strict=True)
+        ]
+    return df
+
+
+def _lead_with_identity(columns: list[str]) -> list[str]:
+    """``columns`` with the identity columns first, the rest in their order."""
+    lead = [c for c in _IDENTITY_LEAD if c in columns]
+    return lead + [c for c in columns if c not in lead]
+
+
+def _aquarium_sort_key(aq_id: object) -> tuple[int, int, str]:
+    """Order of a ``multi_aquarium_outputs`` key: numeric ids by value, anything else after."""
+    try:
+        return (0, int(str(aq_id)), "")
+    except ValueError:
+        return (1, 0, str(aq_id))
+
+
+# The key of a multi-aquarium summary's own trial cell, read only by the selection.
+_CELL_KEY = "_trial_cell"
 
 
 class UnifiedReportMixin:
@@ -92,6 +210,8 @@ class UnifiedReportMixin:
         project_path = self.project_manager.project_path
         if not project_path:
             return
+        project_data = getattr(self.project_manager, "project_data", None)
+        project_data = project_data if isinstance(project_data, dict) else None
 
         # Cada escopo grava em sua própria subpasta para não colidir: gerar o
         # relatório total não apaga mais os parciais (selecionados) e vice-versa.
@@ -117,62 +237,58 @@ class UnifiedReportMixin:
         # second read is refused and reported instead of quietly doubling a row.
         seen_summaries: dict[str, str] = {}
         collided_summaries: list[str] = []
+        # Multi-aquarium rows with no group of their own (shown as N/A).
+        undesigned_aquariums: list[str] = []
+        # Videos whose summary is in pixels: no tank size (INVENTORY B2).
+        pixel_unit_videos: list[str] = []
+        # Videos whose summary exists but could not be read: missing from the report.
+        unreadable_summaries: list[str] = []
 
-        for path in video_paths:
-            entry = self.project_manager.find_video_entry(path=path)
+        # Trials projects only: one video per (group, day, subject, trial) cell, the
+        # most recent (``trial_policy.latest_per_cell``), chosen AFTER the summaries
+        # are read and only among the videos that produced rows: a newer video with
+        # no summary (or a summary another video claimed) never removes an analysed
+        # one. A replaced video stays in the Data sheet, its ``superseded_by``
+        # naming the video kept, and is left out of every statistic; nothing of
+        # this exists without trials.
+        found = [(path, self.project_manager.find_video_entry(path=path)) for path in video_paths]
+        with_trials = trials_enabled(project_data)
+        # Each cell candidate (a video, or one aquarium of it) that produced rows ->
+        # the indexes of its rows in ``dfs``.
+        produced: dict[int, tuple[dict[str, Any], list[int]]] = {}
+
+        for path, entry in found:
             if not entry:
                 continue
-
             self._collect_roi_colors_into(path, roi_colors_map)
 
-            # Handle multi-aquarium entries
-            multi_outputs = entry.get("multi_aquarium_outputs")
-            entries_to_process: list[dict[str, Any]] = []
-
-            if multi_outputs:
-                exp_id = entry.get("experiment_id") or os.path.splitext(os.path.basename(path))[0]
-                fresh_meta = self.project_manager.get_metadata_for_experiment(
-                    exp_id, video_path=path
-                )
-                for aq_id, out_info in multi_outputs.items():
-                    entries_to_process.append(
-                        {
-                            "parquet_files": out_info.get("parquet_files", {}),
-                            "metadata": {
-                                "group": out_info.get("group") or fresh_meta.get("group"),
-                                "group_id": out_info.get("group") or fresh_meta.get("group_id"),
-                                "subject": out_info.get("subject_id") or fresh_meta.get("subject"),
-                                "day": out_info.get("day") or fresh_meta.get("day"),
-                                "experiment_id": (
-                                    f"{os.path.splitext(os.path.basename(path))[0]}"
-                                    f"_aq{int(aq_id) + 1}"
-                                ),
-                                "aquarium_id": int(aq_id) + 1,
-                            },
-                            "is_multi": True,
-                        }
-                    )
-            else:
-                exp_id = entry.get("experiment_id") or os.path.splitext(os.path.basename(path))[0]
-                fresh_meta = self.project_manager.get_metadata_for_experiment(
-                    exp_id, video_path=path
-                )
-                entries_to_process.append(
-                    {
-                        "parquet_files": entry.get("parquet_files", {}),
-                        "metadata": fresh_meta,
-                        "experiment_id": exp_id,
-                        "is_multi": False,
-                    }
-                )
-
-            self._append_entry_summaries(
-                entries_to_process,
+            entries_to_process = self._unified_process_entries(
                 path,
-                dfs,
-                seen_summaries=seen_summaries,
-                collided=collided_summaries,
+                entry,
+                project_data,
+                with_trials=with_trials,
+                undesigned_aquariums=undesigned_aquariums,
             )
+            for process_entry in entries_to_process:
+                before = len(dfs)
+                self._append_entry_summaries(
+                    [process_entry],
+                    path,
+                    dfs,
+                    seen_summaries=seen_summaries,
+                    collided=collided_summaries,
+                    pixel_units=pixel_unit_videos,
+                    unreadable=unreadable_summaries,
+                )
+                if len(dfs) > before:
+                    # One candidate per aquarium; a single-aquarium video is its own.
+                    cell = process_entry.get(_CELL_KEY, entry)
+                    produced.setdefault(id(cell), (cell, []))[1].append(before)
+
+        superseded = self._mark_superseded_rows(list(produced.values()), dfs, project_data)
+        # An unreadable summary leaves its animal out exactly like a missing one: it
+        # is said in the same warning, never only in the log.
+        missing_ids = [*missing_ids, *unreadable_summaries]
 
         if not dfs:
             if missing_ids:
@@ -192,11 +308,7 @@ class UnifiedReportMixin:
             return
 
         if missing_ids:
-            log.warning(
-                "workflow.unified_report.partial_missing",
-                missing=missing_ids,
-                included=len(dfs),
-            )
+            self._warn_missing_summaries(missing_ids, len(dfs))
 
         if collided_summaries:
             # Silenciar isto é o que transforma "faltam animais" num relatório que
@@ -216,8 +328,36 @@ class UnifiedReportMixin:
                 ),
             )
 
+        if undesigned_aquariums:
+            # Each aquarium's group comes from its zones; one without it would
+            # otherwise sit in the report as "N/A" and pool with nothing.
+            log.warning(
+                "workflow.unified_report.aquarium_without_group",
+                aquariums=undesigned_aquariums,
+            )
+            detail = "\n".join(f"- {label}" for label in undesigned_aquariums[:10])
+            extra = (
+                "" if len(undesigned_aquariums) <= 10 else f"\n(+{len(undesigned_aquariums) - 10})"
+            )
+            self._publish_event(
+                UIEvents.UI_SHOW_WARNING,
+                payloads.MessagePayload(
+                    title=_("Aquariums without a group"),
+                    message=_(
+                        "These aquariums have no group or subject assigned, so the "
+                        "report lists them as N/A:\n\n{detail}{extra}\n\n"
+                        "Assign each aquarium's group and subject in the Zone Configuration tab "
+                        "and generate the report again."
+                    ).format(detail=detail, extra=extra),
+                ),
+            )
+
+        caveats = self._pixel_unit_caveats(pixel_unit_videos, len(dfs))
+        self._warn_superseded(superseded)
+
         try:
             final_df, schema_mismatch, all_columns = self._align_and_concatenate_unified_dfs(dfs)
+            self._warn_barnes_metrics_versions(final_df)
             self._export_unified_reports(
                 final_df,
                 unified_dir,
@@ -225,6 +365,8 @@ class UnifiedReportMixin:
                 schema_mismatch,
                 all_columns,
                 report_scope=scope,
+                caveats=caveats,
+                superseded=superseded,
             )
         # except Exception justified: DataFrame alignment + multi-format export
         except Exception as e:
@@ -246,6 +388,7 @@ class UnifiedReportMixin:
 
     # Host-provided method (implemented by ReportGenerationCoordinator)
     generate_parquet_summaries: Any  # (entries: list[dict]) -> None
+    _tank_size_cm: Any  # (calib: dict | None, metadata: dict | None) -> tuple | None
 
     def _video_zone_sets(self, path: Path | str) -> list[Any]:
         """Every zone set of a video: one per aquarium, or the single one.
@@ -273,6 +416,257 @@ class UnifiedReportMixin:
         except (OSError, KeyError, ValueError) as e:
             log.debug("workflow.unified_report.color_collection_failed", path=path, error=str(e))
 
+    def _unified_process_entries(
+        self,
+        path: Path | str,
+        entry: dict[str, Any],
+        project_data: dict[str, Any] | None,
+        *,
+        with_trials: bool,
+        undesigned_aquariums: list[str],
+    ) -> list[dict[str, Any]]:
+        """The summaries one video contributes: itself, or one per aquarium.
+
+        Each carries the metadata its rows are enriched with. In a trials project
+        that includes an empty ``superseded_by``, which ``_mark_superseded_rows``
+        fills in once the most recent video of each cell is known.
+        """
+        # Handle multi-aquarium entries
+        multi_outputs = entry.get("multi_aquarium_outputs")
+        entries_to_process: list[dict[str, Any]] = []
+        # The video's trial, shared by all its aquariums; None without trials,
+        # and then no ``trial`` key anywhere (CONTRACTS §5.1).
+        trial = resolve_entry_trial(entry, project_data)
+
+        if multi_outputs:
+            exp_id = entry.get("experiment_id") or os.path.splitext(os.path.basename(path))[0]
+            fresh_meta = self.project_manager.get_metadata_for_experiment(exp_id, video_path=path)
+            # By aquarium number, never by insertion: aquariums processed in
+            # parallel register in the order they FINISH, which made the unified
+            # table's rows change order from one run to the next.
+            for aq_id, out_info in sorted(
+                multi_outputs.items(), key=lambda item: _aquarium_sort_key(item[0])
+            ):
+                aquarium_label = f"{os.path.splitext(os.path.basename(path))[0]}_aq{int(aq_id) + 1}"
+                # The video's metadata is the FIRST aquarium's design (the zone
+                # assignment copies it there), so only aquarium 1 may fall back
+                # on it. Any other aquarium without a design of its own used to
+                # borrow aquarium 1's group and subject in silence.
+                video_design = fresh_meta if int(aq_id) == 0 else {}
+                group = out_info.get("group") or video_design.get("group")
+                subject = out_info.get("subject_id") or video_design.get("subject")
+                if not group:
+                    undesigned_aquariums.append(aquarium_label)
+                day = out_info.get("day") or fresh_meta.get("day")
+                entries_to_process.append(
+                    {
+                        "parquet_files": out_info.get("parquet_files", {}),
+                        "metadata": {
+                            "group": group,
+                            "group_id": group or video_design.get("group_id"),
+                            "subject": subject,
+                            "day": day,
+                            "experiment_id": aquarium_label,
+                            "aquarium_id": int(aq_id) + 1,
+                            **({} if trial is None else {TRIAL_COLUMN: trial}),
+                            **({SUPERSEDED_COLUMN: ""} if with_trials else {}),
+                        },
+                        "is_multi": True,
+                        "distance_units": out_info.get(SUMMARY_UNITS_KEY),
+                        # Each aquarium is its own (group, day, subject, trial) cell:
+                        # its animal, recorded at the video's time. The video's
+                        # top-level design is aquarium 1's and speaks for no other.
+                        _CELL_KEY: {
+                            "path": entry.get("path") or str(path),
+                            "metadata": {
+                                "group": group,
+                                "subject": subject,
+                                "day": day,
+                                **({} if trial is None else {TRIAL_COLUMN: trial}),
+                            },
+                        },
+                    }
+                )
+        else:
+            exp_id = entry.get("experiment_id") or os.path.splitext(os.path.basename(path))[0]
+            fresh_meta = dict(
+                self.project_manager.get_metadata_for_experiment(exp_id, video_path=path) or {}
+            )
+            # The id SHOWN in the report: a live session keeps the
+            # coordinator's ``day{d}_{g}_{s}`` in its metadata, and the
+            # report used to show the folder name ``live_<ts>`` (B4).
+            # ``exp_id`` stays the stem: it names the files on disk.
+            shown_id = (entry.get("metadata") or {}).get("experiment_id")
+            if shown_id and not fresh_meta.get("experiment_id"):
+                fresh_meta["experiment_id"] = shown_id
+            if trial is not None:
+                fresh_meta[TRIAL_COLUMN] = trial
+            if with_trials:
+                fresh_meta[SUPERSEDED_COLUMN] = ""
+            entries_to_process.append(
+                {
+                    "parquet_files": entry.get("parquet_files", {}),
+                    "metadata": fresh_meta,
+                    "experiment_id": exp_id,
+                    "is_multi": False,
+                    "distance_units": entry.get(SUMMARY_UNITS_KEY),
+                }
+            )
+        return entries_to_process
+
+    def _warn_missing_summaries(self, missing_ids: list[str], included: int) -> None:
+        """Tell the user which registered videos have no rows in a partial report."""
+        log.warning(
+            "workflow.unified_report.partial_missing",
+            missing=missing_ids,
+            included=included,
+        )
+        # The report is partial: an animal missing from it must never look
+        # like an animal that was not recorded.
+        detail = "\n".join(f"- {label}" for label in missing_ids[:10])
+        extra = "" if len(missing_ids) <= 10 else f"\n(+{len(missing_ids) - 10})"
+        self._publish_event(
+            UIEvents.UI_SHOW_WARNING,
+            payloads.MessagePayload(
+                title=_("Videos left out of the report"),
+                message=_(
+                    "The report has {included} summaries. These videos have no summary "
+                    "or trajectory, so they are not in it:\n\n{detail}{extra}\n\n"
+                    "Generate their trajectories and create the report again to "
+                    "include them."
+                ).format(included=included, detail=detail, extra=extra),
+            ),
+        )
+
+    @staticmethod
+    def _mark_superseded_rows(
+        produced: list[tuple[dict[str, Any], list[int]]],
+        dfs: list[pd.DataFrame],
+        project_data: dict[str, Any] | None,
+    ) -> list[Any]:
+        """Keep the most recent video of each cell among those that produced rows.
+
+        ``produced`` pairs each video with the indexes of its rows in ``dfs``. The
+        rows of a replaced video get ``superseded_by`` = the kept video's file name
+        (the column is already there, empty, in a trials project). Returns the
+        ``SupersededVideo`` list; ``[]`` without trials.
+        """
+        candidates = [candidate for candidate, _rows in produced]
+        kept, superseded = latest_per_cell(candidates, project_data)
+        if not superseded:
+            return []
+        kept_ids = {id(candidate) for candidate in kept}
+        replaced = [rows for candidate, rows in produced if id(candidate) not in kept_ids]
+        # Both lists follow ``produced``'s order, one item per replaced candidate.
+        for rows, video in zip(replaced, superseded, strict=True):
+            for index in rows:
+                dfs[index] = dfs[index].assign(**{SUPERSEDED_COLUMN: Path(video.kept_path).name})
+        return superseded
+
+    def _warn_superseded(self, superseded: list[Any]) -> None:
+        """Tell the user which videos a more recent one replaced (trials projects)."""
+        if not superseded:
+            return
+        from zebtrack.analysis.reporters.trial_aggregates import superseded_lines
+
+        lines = superseded_lines(superseded)
+        detail = "\n".join(f"- {line}" for line in lines[:10])
+        extra = "" if len(lines) <= 10 else f"\n(+{len(lines) - 10})"
+        self._publish_event(
+            UIEvents.UI_SHOW_WARNING,
+            payloads.MessagePayload(
+                title=_("Trials recorded more than once"),
+                message=_(
+                    "Each of these trials has more than one video. The report uses only "
+                    "the most recent one; the others stay in the Data sheet, marked in "
+                    "'superseded_by', and enter no statistic:\n\n{detail}{extra}"
+                ).format(detail=detail, extra=extra),
+            ),
+        )
+
+    def _warn_barnes_metrics_versions(self, final_df: pd.DataFrame) -> None:
+        """Tell the user when the report pools Barnes trials measured differently.
+
+        Trials of metrics version 1 (8.1), or trials of different visit rules
+        (TASK-089 S8). The Barnes section of the ``.docx`` and the ``barnes_notes``
+        sheet carry the same notes; a generic project, or a Barnes one measured with
+        one version and one rule, gets nothing.
+        """
+        from zebtrack.analysis.reporters.barnes_aggregates import (
+            barnes_unavailable_text,
+            metrics_version_note,
+            visit_rule_note,
+        )
+
+        try:
+            version = metrics_version_note(final_df)
+            rule = visit_rule_note(final_df)
+        # except Exception justified: a Barnes-only reading must never cost the
+        # generic report; the failure is logged and said in place of the note.
+        except Exception as error:
+            log.error("workflow.unified_report.barnes_note_failed", error=str(error), exc_info=True)
+            title = _("Barnes Section Unavailable")
+            note = barnes_unavailable_text(error)
+        else:
+            if version is None and rule is None:
+                return
+            if rule is None:
+                title = _("Barnes metrics of an older version")
+            elif version is None:
+                title = _("Barnes trials of different visit rules")
+            else:
+                title = _("Barnes trials measured differently")
+            note = "\n\n".join(text for text in (version, rule) if text is not None)
+        self._publish_event(
+            UIEvents.UI_SHOW_WARNING,
+            payloads.MessagePayload(title=title, message=note),
+        )
+
+    def _pixel_unit_caveats(self, pixel_unit_videos: list[str], total: int) -> list[str]:
+        """Warn about pixel-unit summaries now, and return the report's caveat.
+
+        A summary without a tank size keeps its values in PIXELS under the ``*_cm``
+        names (INVENTORY B2). The user is told which videos, and the Word report
+        carries the same caveat; when cm and px summaries share the report, it
+        also says that their values, and the Descriptive Stats averages, mix
+        units.
+        """
+        if not pixel_unit_videos:
+            return []
+        log.warning(
+            "workflow.unified_report.pixel_unit_summaries",
+            videos=pixel_unit_videos,
+            total=total,
+        )
+        detail = "\n".join(f"- {label}" for label in pixel_unit_videos[:10])
+        extra = "" if len(pixel_unit_videos) <= 10 else f"\n(+{len(pixel_unit_videos) - 10})"
+        self._publish_event(
+            UIEvents.UI_SHOW_WARNING,
+            payloads.MessagePayload(
+                title=_("Distances in pixels"),
+                message=_(
+                    "These videos have no tank size (in the project calibration or in "
+                    "the video's metadata), so their distances and speeds are in "
+                    "PIXELS, not cm:\n\n{detail}{extra}\n\nSet the tank size and "
+                    "generate the report again to have them in cm."
+                ).format(detail=detail, extra=extra),
+            ),
+        )
+        caveats = [
+            _(
+                "WARNING — the distances and speeds of these videos are in PIXELS, "
+                "not cm, because no tank size was set for them: {videos}."
+            ).format(videos=", ".join(pixel_unit_videos))
+        ]
+        if len(pixel_unit_videos) < total:
+            caveats.append(
+                _(
+                    "This report mixes them with calibrated videos: their values are "
+                    "not comparable, and Descriptive Stats averages both units together."
+                )
+            )
+        return caveats
+
     def _append_entry_summaries(
         self,
         entries_to_process: list[dict],
@@ -281,8 +675,14 @@ class UnifiedReportMixin:
         *,
         seen_summaries: dict[str, str] | None = None,
         collided: list[str] | None = None,
+        pixel_units: list[str] | None = None,
+        unreadable: list[str] | None = None,
     ) -> None:
         """Lê o sumário de cada process_entry (com fallback em disco) e acumula em ``dfs``.
+
+        ``pixel_units`` collects the label of every summary that is in pixels;
+        ``unreadable`` the video of every summary that exists but could not be read
+        (it is left out of the report, so the caller must say so).
 
         ``seen_summaries`` mapeia caminho normalizado -> rótulo do primeiro vídeo que
         o reivindicou. Um caminho repetido indica que dois vídeos compartilham a mesma
@@ -330,8 +730,27 @@ class UnifiedReportMixin:
                 if entry_meta:
                     df = self._enrich_unified_report_metadata(df, entry_meta, process_entry)
                 dfs.append(df)
+                if pixel_units is not None and process_entry.get("distance_units") == "px":
+                    pixel_units.append(
+                        str(
+                            entry_meta.get("experiment_id")
+                            or process_entry.get("experiment_id")
+                            or fallback_id
+                        )
+                    )
             except (OSError, ValueError) as e:
                 log.warning("workflow.unified_report.read_failed", file=summary_path, error=str(e))
+                if unreadable is not None:
+                    label = str(
+                        entry_meta.get("experiment_id")
+                        or process_entry.get("experiment_id")
+                        or fallback_id
+                    )
+                    unreadable.append(
+                        _("{video} ({path}: its summary could not be read)").format(
+                            video=label, path=path
+                        )
+                    )
 
     def _ensure_unified_summaries(self, video_paths: list[str]) -> list[str]:
         """Garante sumários resolvíveis em disco para os vídeos do relatório.
@@ -342,24 +761,36 @@ class UnifiedReportMixin:
         sumário via ``generate_parquet_summaries`` — a mesma infra do relatório
         por-vídeo, que já tem fallback em disco para a trajetória.
 
+        A summary written in PIXELS (no tank size then, INVENTORY B2) is also
+        regenerated once a tank size resolves for it: the pixel-unit warning tells
+        the user to set the tank size and generate the report again, and reusing
+        the summary on disk would bring the warning back.
+
         Returns:
             Lista de ``experiment_id`` que permanecem sem dados (sem sumário e
             sem trajetória) após a tentativa de regeneração.
         """
         to_regen: list[dict] = []
         regen_paths: list[str] = []
+        stale_pixel: list[dict] = []
         for path in video_paths:
             entry = self.project_manager.find_video_entry(path=path)
             if not entry:
                 continue
             if self._entry_summary_resolved(entry, path):
+                if self._pixel_summary_now_calibrated(entry):
+                    stale_pixel.append(entry)
                 continue
             to_regen.append(entry)
             regen_paths.append(path)
 
-        if to_regen:
-            log.info("workflow.unified_report.summary_regenerating", count=len(to_regen))
-            self.generate_parquet_summaries(to_regen)
+        if to_regen or stale_pixel:
+            log.info(
+                "workflow.unified_report.summary_regenerating",
+                count=len(to_regen),
+                pixel_summaries_now_calibrated=len(stale_pixel),
+            )
+            self.generate_parquet_summaries(to_regen + stale_pixel)
 
         missing: list[str] = []
         for path, entry in zip(regen_paths, to_regen, strict=True):
@@ -368,6 +799,29 @@ class UnifiedReportMixin:
                     entry.get("experiment_id") or os.path.splitext(os.path.basename(path))[0]
                 )
         return missing
+
+    def _pixel_summary_now_calibrated(self, entry: dict) -> bool:
+        """``entry`` has a pixel-unit summary and a tank size resolves for it now."""
+        outputs = entry.get("multi_aquarium_outputs")
+        marked = entry.get(SUMMARY_UNITS_KEY) == "px" or (
+            isinstance(outputs, dict)
+            and any(
+                isinstance(out, dict) and out.get(SUMMARY_UNITS_KEY) == "px"
+                for out in outputs.values()
+            )
+        )
+        if not marked:
+            return False
+        project_data = getattr(self.project_manager, "project_data", None)
+        calib = project_data.get("calibration") if isinstance(project_data, dict) else None
+        metadata = entry.get("metadata")
+        return (
+            self._tank_size_cm(
+                calib if isinstance(calib, dict) else None,
+                metadata if isinstance(metadata, dict) else None,
+            )
+            is not None
+        )
 
     def _entry_summary_resolved(self, entry: dict, video_path: Path | str) -> bool:
         """Verifica/repara o caminho do sumário de um entry (standard ou multi).
@@ -447,9 +901,6 @@ class UnifiedReportMixin:
         if not dfs:
             return pd.DataFrame(), False, []
 
-        if len(dfs) == 1:
-            return dfs[0], False, list(dfs[0].columns)
-
         from zebtrack.analysis.data_transformer import DataTransformer
 
         standardized_dfs = []
@@ -467,21 +918,22 @@ class UnifiedReportMixin:
 
         dfs = standardized_dfs
 
+        # One summary keeps its own column order (a contract for scripts reading
+        # by position); it still gets the translation and the dedup above, which
+        # it used to skip: an older summary's empty Portuguese duplicates then
+        # reached the report, one as ``Latency to latencia_para_X (s)`` (B6).
+        if len(dfs) == 1:
+            single = _homogeneous_day(dfs[0][_lead_with_identity(list(dfs[0].columns))])
+            return single, False, list(single.columns)
+
         all_columns_set: set[str] = set()
         for df in dfs:
             all_columns_set.update(df.columns)
 
-        priority_cols = [
-            "group",
-            "subject",
-            "day",
-            "experiment_id",
-            "aquarium_id",
-            "is_multi_aquarium",
-        ]
-        priority_present = [c for c in priority_cols if c in all_columns_set]
-        other_cols = sorted(c for c in all_columns_set if c not in priority_cols)
-        all_columns = priority_present + other_cols
+        # ``group_id`` leads: it replaced ``group`` in the enrichment step, and
+        # without it in this list the group column landed alphabetically among
+        # the metrics (INVENTORY B12).
+        all_columns = _lead_with_identity(sorted(all_columns_set))
 
         reference_cols = set(dfs[0].columns)
         schema_mismatch = any(set(df.columns) != reference_cols for df in dfs[1:])
@@ -520,7 +972,7 @@ class UnifiedReportMixin:
                     total=len(final_df),
                 )
 
-        return final_df, schema_mismatch, all_columns
+        return _homogeneous_day(final_df), schema_mismatch, all_columns
 
     # ------------------------------------------------------------------
     # Cleanup
@@ -592,8 +1044,16 @@ class UnifiedReportMixin:
         all_columns: list,
         *,
         report_scope: str = "all",
+        caveats: list[str] | None = None,
+        superseded: list[Any] | None = None,
     ) -> None:
-        """Export unified reports (Parquet, Excel, and Word)."""
+        """Export unified reports (Parquet, Excel, and Word).
+
+        ``caveats`` (translated) are written into the Word report. ``superseded``
+        (``trial_policy.SupersededVideo``) are the videos a more recent one
+        replaced: listed in Notes and the Word report, kept in Data, and left out
+        of every statistic (their rows carry ``superseded_by``).
+        """
         from zebtrack.analysis.reporters import export_project_report
 
         run_id = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
@@ -606,6 +1066,20 @@ class UnifiedReportMixin:
         desc_stats_df: pd.DataFrame | None = None
         notes_df = self._collect_unified_notes(final_df)
 
+        # Every statistic reads ``analysis_df``: the rows a more recent video
+        # replaced are gone. ``final_df`` (Data, CSV, parquet) keeps them all.
+        analysis_df, word_caveats = self._without_superseded(final_df, caveats, superseded)
+        # Trials projects only (nothing below changes otherwise): the aggregation
+        # levels, and the existing tables read one row per animal x day so their
+        # counts are animals, never trials (CONTRACTS §5.4).
+        aggregation, aggregates = self._trial_aggregates(analysis_df, export_failures)
+        if aggregates is not None and aggregates.untrialed:
+            from zebtrack.analysis.reporters.trial_aggregates import untrialed_warning
+
+            export_failures.append(untrialed_warning(aggregates.untrialed))
+        stats_source, stats_caveat = self._per_animal_stats_source(analysis_df, aggregation)
+        sheet_notes_df = self._with_aggregation_notes(notes_df, aggregates, superseded)
+
         # 1. Export Parquet
         parquet_path = unified_dir / f"{scope_prefix}_summary_{run_id}.parquet"
         try:
@@ -616,7 +1090,9 @@ class UnifiedReportMixin:
                 "workflow.unified_report.parquet_exported",
                 path=str(parquet_path),
             )
-        except (OSError, ValueError) as e:
+        # TypeError: pyarrow's ArrowTypeError for a column of mixed types. One
+        # bad column loses the parquet, never the .xlsx/.csv of the same report.
+        except (OSError, ValueError, TypeError) as e:
             export_failures.append(f"Parquet: {e}")
             log.error(
                 "workflow.unified_report.parquet_failed",
@@ -633,17 +1109,26 @@ class UnifiedReportMixin:
 
             display_df = DataTransformer().prepare_for_display(final_df)
 
-            desc_stats_df = self._generate_descriptive_stats(final_df)
+            desc_stats_df = self._generate_descriptive_stats(stats_source)
 
             writer = pd.ExcelWriter(excel_path, engine="openpyxl")
             display_df.to_excel(writer, sheet_name="Data", index=False)
             if desc_stats_df is not None and not desc_stats_df.empty:
-                desc_stats_df.to_excel(writer, sheet_name="Descriptive Stats")
-            if not notes_df.empty:
-                notes_df.to_excel(writer, sheet_name="Notes", index=False)
+                desc_stats_df.to_excel(
+                    writer,
+                    sheet_name="Descriptive Stats",
+                    startrow=0 if stats_caveat is None else 2,
+                )
+                if stats_caveat is not None:
+                    writer.sheets["Descriptive Stats"]["A1"] = stats_caveat
+            if not sheet_notes_df.empty:
+                sheet_notes_df.to_excel(writer, sheet_name="Notes", index=False)
             # Barnes projects only: the aggregates behind the Word figures, for
             # statistics software. Empty for a generic project (no sheet at all).
-            for sheet_name, sheet in barnes_sheets(final_df).items():
+            for sheet_name, sheet in barnes_sheets(analysis_df).items():
+                sheet.to_excel(writer, sheet_name=sheet_name, index=False)
+            # Trials projects only: one sheet per enabled aggregation level.
+            for sheet_name, sheet in (aggregates.sheets if aggregates else {}).items():
                 sheet.to_excel(writer, sheet_name=sheet_name, index=False)
 
             exported_artifacts.append(excel_path.name)
@@ -679,7 +1164,7 @@ class UnifiedReportMixin:
         # 3. Export Word
         word_path = unified_dir / f"{scope_prefix}_report_{run_id}"
         try:
-            word_df = final_df.copy()
+            word_df = analysis_df.copy()
             for col in word_df.columns:
                 word_df[col] = (
                     word_df[col].where(word_df[col].notna(), float("nan")).infer_objects(copy=False)
@@ -691,6 +1176,9 @@ class UnifiedReportMixin:
                 detector_params=None,
                 descriptive_stats_df=desc_stats_df if desc_stats_df is not None else None,
                 experiment_notes=notes_df if not notes_df.empty else None,
+                caveats=word_caveats,
+                trial_aggregates=aggregates,
+                aggregation=aggregation,
             )
             exported_artifacts.append(f"{word_path.name}.docx")
             exported_paths["word"] = f"{word_path}.docx"
@@ -698,7 +1186,9 @@ class UnifiedReportMixin:
                 "workflow.unified_report.word_exported",
                 path=str(word_path) + ".docx",
             )
-        except (OSError, PermissionError, ImportError, ValueError) as e:
+        # TypeError: a reader of an unexpected value (an NA among the days broke
+        # the Barnes figure once). It loses the .docx, never the whole report.
+        except (OSError, PermissionError, ImportError, ValueError, TypeError) as e:
             export_failures.append(f"Word: {e}")
             log.error(
                 "workflow.unified_report.word_failed",
@@ -777,6 +1267,105 @@ class UnifiedReportMixin:
             )
 
     # ------------------------------------------------------------------
+    # Trial aggregation (TASK-089)
+    # ------------------------------------------------------------------
+
+    def _trial_aggregates(
+        self, final_df: pd.DataFrame, export_failures: list[str]
+    ) -> tuple[Any, Any]:
+        """The project's aggregation choices and the levels of ``final_df``.
+
+        ``(aggregation, None)`` without trials. A failure computing the levels
+        loses the levels, never the report: it is listed with the export failures
+        the user is warned about, and logged with its traceback.
+        """
+        from zebtrack.analysis.aggregation_policy import resolve_report_aggregation
+        from zebtrack.analysis.reporters.trial_aggregates import compute_trial_aggregates
+
+        project_data = getattr(self.project_manager, "project_data", None)
+        aggregation = resolve_report_aggregation(
+            project_data if isinstance(project_data, dict) else None
+        )
+        if not aggregation.enabled:
+            return aggregation, None
+        try:
+            return aggregation, compute_trial_aggregates(final_df, aggregation)
+        except (ValueError, TypeError, KeyError) as e:
+            export_failures.append(_("Trial aggregation: {error}").format(error=e))
+            log.error("workflow.unified_report.trial_aggregation_failed", exc_info=True)
+            return aggregation, None
+
+    @staticmethod
+    def _without_superseded(
+        final_df: pd.DataFrame, caveats: list[str] | None, superseded: list[Any] | None
+    ) -> tuple[pd.DataFrame, list[str]]:
+        """``final_df`` without the rows a more recent video replaced, and the Word
+        caveats: ``caveats`` plus the rule and one line per replaced video.
+
+        ``final_df`` itself and ``caveats`` unchanged without trials.
+        """
+        word_caveats = list(caveats or [])
+        if SUPERSEDED_COLUMN not in final_df.columns:
+            return final_df, word_caveats
+        from zebtrack.analysis.reporters.trial_aggregates import (
+            drop_superseded,
+            superseded_lines,
+            superseded_rule,
+        )
+
+        if superseded:
+            word_caveats += [superseded_rule(), *superseded_lines(superseded)]
+        return drop_superseded(final_df), word_caveats
+
+    @staticmethod
+    def _per_animal_stats_source(
+        analysis_df: pd.DataFrame, aggregation: Any
+    ) -> tuple[pd.DataFrame, str | None]:
+        """What ``Descriptive Stats`` reads, and the caveat its sheet must carry.
+
+        In a trials project, one row per animal x day: the collapse needs no level,
+        so losing the levels never makes the table count trials. If the collapse
+        fails too, the rows themselves and a caveat saying n counts recordings.
+        Without trials, ``analysis_df`` and no caveat.
+        """
+        if not aggregation.enabled:
+            return analysis_df, None
+        from zebtrack.analysis.reporters.trial_aggregates import (
+            per_animal_rows,
+            recordings_caveat,
+        )
+
+        collapsed = per_animal_rows(analysis_df)
+        if collapsed is None:
+            return analysis_df, recordings_caveat()
+        return collapsed, None
+
+    @staticmethod
+    def _with_aggregation_notes(
+        notes_df: pd.DataFrame, aggregates: Any, superseded: list[Any] | None = None
+    ) -> pd.DataFrame:
+        """The ``Notes`` sheet: the researcher's notes, then what each level is.
+
+        Then the rule of the replaced videos and one row per replaced video, next
+        to the video kept. The aggregation rows have ``scope == "aggregation"``; a
+        project without trials gets ``notes_df`` itself, unchanged.
+        """
+        from zebtrack.analysis.reporters.trial_aggregates import (
+            aggregation_note_rows,
+            superseded_note_rows,
+        )
+
+        rows = aggregation_note_rows(aggregates) + superseded_note_rows(superseded or [])
+        if not rows:
+            return notes_df
+        from zebtrack.core.services.experiment_notes import NOTE_COLUMNS
+
+        extra = pd.DataFrame(rows, columns=list(NOTE_COLUMNS))
+        if notes_df.empty:
+            return extra
+        return pd.concat([notes_df, extra], ignore_index=True)
+
+    # ------------------------------------------------------------------
     # Experiment notes
     # ------------------------------------------------------------------
 
@@ -830,8 +1419,14 @@ class UnifiedReportMixin:
         # carry censored latencies (the trial ceiling, not a measurement): their
         # means live in the censoring-aware Barnes aggregates, never here.
         exclude_prefixes = ("validation_", "roi_color_", "barnes_")
+        # Identity columns label a row; averaging them filled the sheet with
+        # ``subject_mean`` and ``day_mean`` (INVENTORY B5).
         numeric_cols = [
-            c for c in numeric_cols if not any(c.startswith(p) for p in exclude_prefixes)
+            c
+            for c in numeric_cols
+            if not any(c.startswith(p) for p in exclude_prefixes)
+            and c not in _NON_METRIC_COLUMNS
+            and c not in group_cols
         ]
         if not numeric_cols:
             return None

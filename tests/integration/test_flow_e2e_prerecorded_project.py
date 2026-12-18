@@ -44,6 +44,12 @@ the tests at the bottom keep the shipped 1280x720 reference and prove the
 camera reference plays no part in a pre-recorded run (A8-001), and that a zone
 which states its source size keeps it all the way to the worker (A8-002).
 
+With trials (TASK-089): the lab films each animal three times a day
+(``GC1-1.mp4`` .. ``GC1-3.mp4`` = group GC, animal 1, trials 1-3). The variant at
+the bottom drives the same entry point on such a project, with the lab's trial
+pattern ``-(\\d+)\\.\\w+$`` enriched exactly as the wizard does, and asserts each
+trial gets its own ``Grupo_GC/Dia_01/Sujeito_01/Tentativa_N/`` folder.
+
 Runs in CI's default job (no ``slow``/``gui`` marker).
 """
 
@@ -70,6 +76,8 @@ from tests.helpers.prerecorded_pipeline import (
 )
 from zebtrack.core.detection import ZoneData
 from zebtrack.core.project.project_manager import ProjectManager
+from zebtrack.core.project.project_workflow_service import ProjectWorkflowService
+from zebtrack.core.services import trial_policy
 from zebtrack.settings import Settings
 
 pytestmark = pytest.mark.integration
@@ -282,3 +290,170 @@ def test_zones_without_a_source_size_are_this_videos_pixels(tmp_path: Path) -> N
     for day in (1, 2):
         df = pd.read_parquet(run["folders"][day] / f"3_CoordMovimento_{STEM}.parquet")
         assert df["x_center_px"].max() > 400, f"day {day}"
+
+
+# --- with trials (TASK-089 S1, CONTRACTS §3.2) -------------------------------------
+
+LAB_TRIALS = (1, 2, 3)
+LAB_PATTERNS = {
+    "group_pattern": "(GC)",
+    "subject_pattern": r"GC(\d+)-",
+    "trial_pattern": r"-(\d+)\.\w+$",
+}
+
+
+@pytest.fixture(scope="module")
+def trials_run(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
+    """Three trials of one animal on one day, processed through "process pending"."""
+    root = tmp_path_factory.mktemp("flow_prerecorded_trials")
+    source = root / "VideosGC-Dia1"
+    source.mkdir()
+    videos = {}
+    for trial in LAB_TRIALS:
+        path = source / f"GC1-{trial}.mp4"
+        try:
+            write_golden_video(path)
+        except RuntimeError as exc:  # pragma: no cover - codec-less runner
+            pytest.skip(str(exc))
+        videos[trial] = path
+
+    video_files = [
+        {"path": str(videos[t]), "metadata": {"group": "GC", "day": 1, "subject": 1}}
+        for t in LAB_TRIALS
+    ]
+    assert ProjectWorkflowService._enrich_videos_with_trials(video_files, LAB_PATTERNS) == []
+
+    settings = flow_settings()
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        run_worker_in_process(monkeypatch)
+        project_dir = root / "project"
+        pm = ProjectManager(settings_obj=settings)
+        pm.create_new_project(
+            project_dir,
+            "pre-recorded",
+            video_files=video_files,
+            _wizard_metadata={"custom_regex_patterns": dict(LAB_PATTERNS)},
+        )
+        stored = {t: _entry(pm, str(videos[t]))["path"] for t in LAB_TRIALS}
+        for trial in LAB_TRIALS:
+            pm.save_zone_data(make_zone(ARENA_A, ROI_A, "Esquerda"), stored[trial])
+
+        coordinator = build_processing_coordinator(pm, settings)
+        coordinator.process_pending_project_videos([stored[t] for t in LAB_TRIALS])
+        wait_for_processing(coordinator)
+        # S3: the unified report of the three trials (CONTRACTS §5.4, §9).
+        reports = coordinator._report_coordinator
+        assert reports is not None
+        reports.generate_unified_report([stored[t] for t in LAB_TRIALS], replace_existing=True)
+
+    subject = project_dir / "Grupo_GC" / "Dia_01" / "Sujeito_01"
+    return {
+        "unified_dir": project_dir / "unified_reports" / "total",
+        "pm": pm,
+        "videos": videos,
+        "stored_paths": stored,
+        "subject_dir": subject,
+        "folders": {t: subject / f"Tentativa_{t}" for t in LAB_TRIALS},
+    }
+
+
+def test_trials_each_trial_lands_in_its_own_tentativa_folder(trials_run: dict) -> None:
+    for trial, folder in trials_run["folders"].items():
+        stem = f"GC1-{trial}"
+        for name in (
+            f"1_ProcessingArea_{stem}.parquet",
+            f"3_CoordMovimento_{stem}.parquet",
+            f"4_Relatorio_{stem}.docx",
+            f"4_Relatorio_{stem}.xlsx",
+        ):
+            assert (folder / name).is_file(), f"trial {trial}: {name} missing in {folder}"
+        others = sorted(p.name for p in folder.glob("3_CoordMovimento_*"))
+        assert others == [f"3_CoordMovimento_{stem}.parquet"], f"trial {trial}: {others}"
+
+
+def test_trials_the_subject_folder_holds_only_the_trial_folders(trials_run: dict) -> None:
+    assert sorted(p.name for p in trials_run["subject_dir"].iterdir()) == [
+        "Tentativa_1",
+        "Tentativa_2",
+        "Tentativa_3",
+    ]
+
+
+def test_trials_keep_the_immutable_trajectory_schema(trials_run: dict) -> None:
+    for trial, folder in trials_run["folders"].items():
+        df = pd.read_parquet(folder / f"3_CoordMovimento_GC1-{trial}.parquet")
+        assert list(df.columns) == TRAJECTORY_COLUMNS, f"trial {trial}"
+        assert len(df) > 0, f"trial {trial}: the trajectory is empty"
+
+
+def test_trials_each_entry_registers_its_own_trial_folder(trials_run: dict) -> None:
+    pm: ProjectManager = trials_run["pm"]
+    for trial, stored in trials_run["stored_paths"].items():
+        entry = pm.find_video_entry(path=stored)
+        assert entry is not None
+        folder = trials_run["folders"][trial]
+        assert trial_policy.trial_of_entry(entry) == trial
+        assert trial_policy.resolve_entry_trial(entry, pm.project_data) == trial
+        assert Path(entry["results_dir"]).resolve() == folder.resolve(), f"trial {trial}"
+        trajectory = (entry.get("parquet_files") or {}).get("trajectory")
+        assert trajectory, f"trial {trial}: trajectory not registered"
+        assert (
+            Path(trajectory).resolve()
+            == (folder / f"3_CoordMovimento_GC1-{trial}.parquet").resolve()
+        )
+
+
+def test_trials_the_project_declares_them_and_no_cell_is_duplicated(trials_run: dict) -> None:
+    pm: ProjectManager = trials_run["pm"]
+    assert trial_policy.trials_enabled(pm.project_data)
+    assert trial_policy.duplicate_cells(pm.get_all_videos(), pm.project_data) == {}
+
+
+def test_the_project_without_a_pattern_has_no_trial_anywhere(project_run: dict) -> None:
+    """The no-trial run above: no trial key on any entry and no Tentativa folder."""
+    pm: ProjectManager = project_run["pm"]
+    assert not trial_policy.trials_enabled(pm.project_data)
+    assert all(trial_policy.trial_of_entry(e) is None for e in pm.get_all_videos())
+    assert not list(project_run["project_dir"].rglob("Tentativa_*"))
+
+
+def _trials_unified_sheets(trials_run: dict) -> dict[str, pd.DataFrame]:
+    workbooks = sorted(trials_run["unified_dir"].glob("unified_summary_*.xlsx"))
+    assert len(workbooks) == 1, workbooks
+    return pd.read_excel(workbooks[0], sheet_name=None)
+
+
+def test_trials_summaries_carry_the_trial_column(trials_run: dict) -> None:
+    """CONTRACTS §5.1: each ``<stem>_summary.parquet`` says which trial it is."""
+    for trial, folder in trials_run["folders"].items():
+        summary = pd.read_parquet(folder / f"GC1-{trial}_summary.parquet")
+        assert list(summary[trial_policy.TRIAL_COLUMN]) == [trial]
+
+
+def test_trials_unified_report_has_the_trial_column_and_every_level(trials_run: dict) -> None:
+    sheets = _trials_unified_sheets(trials_run)
+    assert list(sheets) == [
+        "Data",
+        "Descriptive Stats",
+        "Notes",
+        "animal_day",
+        "group_day_trial",
+        "group_day",
+        "learning_curve",
+        "wide_by_animal",
+    ]
+    data = sheets["Data"]
+    assert list(data.columns[:4]) == ["Group", "Subject", "Day", "Trial"]
+    assert sorted(data["Trial"]) == list(LAB_TRIALS)
+
+
+def test_trials_of_one_animal_count_as_one_animal(trials_run: dict) -> None:
+    """Three trials of GC 1: n = 1 animal everywhere, never 3 (pseudo-replication)."""
+    sheets = _trials_unified_sheets(trials_run)
+    assert list(sheets["animal_day"]["n_trials"]) == [3]
+    assert list(sheets["group_day"]["n_animals"]) == [1]
+    assert set(sheets["group_day_trial"]["n_animals"]) == {1}
+    assert list(sheets["learning_curve"]["session"]) == ["D1-T1", "D1-T2", "D1-T3"]
+    assert len(sheets["wide_by_animal"]) == 1
+    counts = [c for c in sheets["Descriptive Stats"].columns if c.endswith("_count")]
+    assert counts and {int(sheets["Descriptive Stats"][c].iloc[0]) for c in counts} <= {0, 1}

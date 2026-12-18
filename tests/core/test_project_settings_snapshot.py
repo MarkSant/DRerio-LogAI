@@ -220,6 +220,33 @@ class TestUnionOfBothFormerCopies:
         )
         assert snapshot.video_processing.display_interval == 23
 
+    @pytest.mark.parametrize(
+        ("interval", "inherited_offset", "expected_offset"),
+        [(1, 1, 0), (5, 7, 2), (10, 1, 1), (2, 0, 0)],
+    )
+    def test_a_project_interval_brings_the_inherited_offset_into_range(
+        self, baseline, interval, inherited_offset, expected_offset
+    ):
+        """A project interval of 1 was refused whenever the session offset was 1
+        (``config.yaml``): the run silently kept the global interval (B3). An offset
+        the project does not set is a phase inherited from the session; it keeps
+        that phase inside the project's interval (``offset % interval``)."""
+        baseline.video_processing.processing_offset = inherited_offset
+        snapshot = build_project_settings_snapshot(baseline, {"analysis_interval_frames": interval})
+        assert snapshot.video_processing.processing_interval == interval
+        assert snapshot.video_processing.processing_offset == expected_offset
+
+    def test_an_explicit_offset_is_never_rewritten(self, baseline):
+        """Only the INHERITED offset is brought into range; the project's own
+        out-of-range value is still refused, the interval applied without it."""
+        snapshot = build_project_settings_snapshot(
+            baseline, {"analysis_interval_frames": 4, "analysis_offset_frames": 6}
+        )
+        assert snapshot.video_processing.processing_interval == 4
+        assert snapshot.video_processing.processing_offset == (
+            baseline.video_processing.processing_offset % 4
+        )
+
     def test_roi_rule_still_resolved(self, baseline):
         snapshot = build_project_settings_snapshot(
             baseline, {"roi_settings": {"roi_inclusion_rule": "centroid_in"}}

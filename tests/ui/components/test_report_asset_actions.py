@@ -73,11 +73,15 @@ class _Project:
         self.entry = entry
         self.resets = resets or {}
         self.reset_calls: list[tuple[str, bool]] = []
+        self.reset_aquariums: dict[str, int | None] = {}
         self.results_dir = results_dir
         self.resolve_calls: list[tuple[str, Any, Any]] = []
 
-    def reset_analysis_data(self, path: str, *, delete_files: bool) -> bool:
+    def reset_analysis_data(
+        self, path: str, *, delete_files: bool, aquarium_id: int | None = None
+    ) -> bool:
         self.reset_calls.append((path, delete_files))
+        self.reset_aquariums[path] = aquarium_id
         return self.resets.get(path, True)
 
     def find_video_entry(self, *, path: str) -> dict | None:
@@ -246,6 +250,24 @@ class TestResetAnalysisData:
         actions.reset_analysis_data_for_videos(["D:/a.mp4", "D:/b.mp4"], target_label="x")
 
         assert project.reset_calls == [("D:/a.mp4", delete_files), ("D:/b.mp4", delete_files)]
+
+    def test_an_aquarium_scoped_reset_reaches_only_that_aquarium(self):
+        project = _Project()
+        actions, _dialogs, _menu = _actions(project)
+
+        actions.reset_analysis_data_for_videos(
+            ["D:/a.mp4", "D:/b.mp4"], target_label="x", aquarium_ids={"D:/a.mp4": 1}
+        )
+
+        assert project.reset_aquariums == {"D:/a.mp4": 1, "D:/b.mp4": None}
+
+    def test_a_reset_with_no_scope_leaves_the_whole_video(self):
+        project = _Project()
+        actions, _dialogs, _menu = _actions(project)
+
+        actions.reset_analysis_data_for_videos(["D:/a.mp4"], target_label="x")
+
+        assert project.reset_aquariums == {"D:/a.mp4": None}
 
     def test_a_reset_refreshes_the_views_once_through_the_selector_manager(self):
         selector = _Selector()
@@ -719,6 +741,58 @@ class TestOpenResultsFolderOfAReportVideo:
         actions.handle_report_video_node(self._node(results_dir=str(tmp_path)))
 
         assert opened == [str(tmp_path)]
+
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "4_Relatorio_CTRL_1_Dia1.docx",  # the per-aquarium report before trials
+            "4_Relatorio_GC1-2_aquarium_1_Tentativa_2.xlsx",  # after: stem, aquarium, trial
+            "4_Relatorio_GC1-2.docx",
+        ],
+    )
+    def test_a_report_counts_under_the_old_and_the_new_name(self, tmp_path, opened, name):
+        (tmp_path / name).write_bytes(b"x")
+        actions, _dialogs, _menu = _actions(_Project(entry=None))
+
+        actions.handle_report_video_node(self._node(results_dir=str(tmp_path)))
+
+        assert opened == [str(tmp_path)]
+
+    def test_a_report_with_another_extension_is_not_a_result(self, tmp_path, opened):
+        (tmp_path / "4_Relatorio_GC1-2.txt").write_bytes(b"x")
+        (tmp_path / "Relatorio_GC1-2.docx").write_bytes(b"x")  # no 4_ prefix
+        actions, dialogs, _menu = _actions(_Project(entry=None))
+
+        actions.handle_report_video_node(self._node(results_dir=str(tmp_path)))
+
+        assert len(dialogs.warnings) == 1 and opened == []
+
+    def test_a_multi_aquarium_video_with_reports_only_in_an_aquarium_folder_opens(
+        self, tmp_path, opened
+    ):
+        video_folder = tmp_path / "Tentativa_2"
+        aquarium_folder = video_folder / "aquarium_2"
+        aquarium_folder.mkdir(parents=True)
+        (aquarium_folder / "4_Relatorio_GC1-2_aquarium_2_Tentativa_2.docx").write_bytes(b"x")
+        entry = {"multi_aquarium_outputs": {"1": {"results_dir": str(aquarium_folder)}}}
+        actions, _dialogs, _menu = _actions(_Project(entry=entry))
+
+        actions.handle_report_video_node(self._node(results_dir=str(video_folder)))
+
+        assert opened == [str(video_folder)]
+
+    def test_an_aquarium_folder_without_reports_does_not_make_the_video_ready(
+        self, tmp_path, opened
+    ):
+        video_folder = tmp_path / "Tentativa_2"
+        aquarium_folder = video_folder / "aquarium_2"
+        aquarium_folder.mkdir(parents=True)
+        entry = {"multi_aquarium_outputs": {"1": {"results_dir": str(aquarium_folder)}, "2": "x"}}
+        actions, dialogs, _menu = _actions(_Project(entry=entry))
+
+        actions.handle_report_video_node(self._node(results_dir=str(video_folder)))
+
+        assert len(dialogs.warnings) == 1 and opened == []
 
     def test_a_folder_without_results_warns_and_is_not_opened(self, tmp_path, opened):
         (tmp_path / "3_CoordMovimento_CECT_4.parquet").write_bytes(b"x")

@@ -19,7 +19,7 @@ def test_persisted_tokens_are_frozen():
     assert c.HOLE_ROI_PREFIX == "buraco_"
     assert c.LAYOUT_METADATA_KEY == "barnes_layout"
     assert c.LAYOUT_SCHEMA_VERSION == 1
-    assert c.METRICS_VERSION == 1
+    assert c.METRICS_VERSION == 2
     assert c.STOP_REASON_BURROW_ENTRY == "burrow_entry"
     assert c.ASSISTANT_ID == "barnes_layout"
     assert c.EXCEL_VISITS_SHEET == "barnes_visits"
@@ -33,6 +33,14 @@ def test_persisted_tokens_are_frozen():
         "unavailable",
         "not_applicable",
     ]
+    assert [s.value for s in c.EncounterSource] == ["visit", "entry", "censored"]
+    # 8.1 summaries are read through this map; its tokens are frozen too.
+    assert dict(c.LEGACY_TIDY_COLUMNS) == {
+        "barnes_probe_first_hole_offset": "barnes_first_hole_offset",
+        "barnes_probe_first_hole_score": "barnes_first_hole_score",
+        "barnes_probe_first_error_latency_s": "barnes_first_error_latency_s",
+        "barnes_probe_attempts_to_target": "barnes_attempts_to_target",
+    }
 
 
 # --- offsets and names -------------------------------------------------------
@@ -68,8 +76,8 @@ def test_infer_n_holes_from_partial_names(names, expected):
     assert c.infer_n_holes(names) == expected
 
 
-def test_probe_score_of_the_opposite_hole_is_ten_on_eighteen_holes():
-    assert c.probe_score(c.max_offset(18), c.BarnesParams().probe_score_cap) == 10
+def test_error_score_of_the_opposite_hole_is_ten_on_eighteen_holes():
+    assert c.error_score(c.max_offset(18), c.BarnesParams().probe_score_cap) == 10
 
 
 def test_max_offset():
@@ -195,13 +203,13 @@ def test_the_opposite_name_does_not_exist_with_an_odd_count():
     ("offset", "cap", "score"),
     [(0, 10, 1), (1, 10, 2), (-1, 10, 2), (8, 10, 9), (9, 10, 10), (10, 10, 10), (10, 11, 11)],
 )
-def test_probe_score(offset, cap, score):
-    assert c.probe_score(offset, cap) == score
+def test_error_score(offset, cap, score):
+    assert c.error_score(offset, cap) == score
 
 
-def test_probe_score_refuses_a_zero_cap():
+def test_error_score_refuses_a_zero_cap():
     with pytest.raises(ValueError):
-        c.probe_score(1, 0)
+        c.error_score(1, 0)
 
 
 # --- params ------------------------------------------------------------------
@@ -223,12 +231,18 @@ def test_params_defaults_are_the_protocol_values():
     assert params.visit_enter_frames == 2
     assert params.visit_exit_frames == 3
     assert params.visit_max_speed_cm_s is None
+    # TASK-089 S8: head_point exists, uncalibrated; the default stays bbox_cover.
+    assert params.visit_rule == "bbox_cover"
+    assert params.heading_window_s == 0.5
+    assert params.heading_min_displacement_fraction == 0.25
+    assert params.poke_min_area_fraction == 0.6
     assert params.entry_min_cover == 0.5
     assert params.entry_max_visible_fraction == 0.35
     assert params.entry_hold_s == 0.5
     assert params.entry_absent_s == 3.0
     assert params.entry_min_reference_frames == 10
-    assert params.strategy_direct_max_errors == 3
+    # 2 errors = at most 3 holes counting the target (TASK-089, user decision).
+    assert params.strategy_direct_max_errors == 2
     assert params.strategy_serial_min_adjacent_fraction == pytest.approx(2 / 3)
     assert params.strategy_serial_max_center_crossings == 1
     assert params.strategy_adjacent_max_step == 2
@@ -244,6 +258,26 @@ def test_parse_params_keeps_valid_values():
 
     assert (params.n_holes, params.max_trial_s) == (18, 180.0)
     assert warnings == ()
+
+
+def test_the_head_point_rule_and_its_parameters_are_kept():
+    raw = {
+        "visit_rule": "head_point",
+        "heading_window_s": 1.5,
+        "heading_min_displacement_fraction": 1,
+        "poke_min_area_fraction": 1,
+    }
+
+    params, warnings = c.parse_barnes_params(raw)
+
+    assert (
+        params.visit_rule,
+        params.heading_window_s,
+        params.heading_min_displacement_fraction,
+        params.poke_min_area_fraction,
+    ) == ("head_point", 1.5, 1.0, 1.0)
+    assert warnings == ()
+    assert c.VISIT_RULES == ("bbox_cover", "head_point")
 
 
 def test_parse_params_ignores_unknown_keys():
@@ -262,6 +296,21 @@ def test_parse_params_ignores_unknown_keys():
         ("entry_max_visible_fraction", 1.0),
         ("default_trial_type", "exam"),
         ("max_trial_s", "long"),
+        ("max_trial_s", float("inf")),
+        ("max_trial_s", "inf"),
+        ("max_trial_s", float("nan")),
+        ("visit_rule", "nose_tip"),
+        ("visit_rule", "HEAD_POINT"),
+        ("heading_window_s", 0),
+        ("heading_window_s", float("inf")),
+        ("heading_window_s", "nan"),
+        ("heading_min_displacement_fraction", 0),
+        ("heading_min_displacement_fraction", 1.01),
+        ("heading_min_displacement_fraction", float("inf")),
+        ("heading_min_displacement_fraction", "nan"),
+        ("poke_min_area_fraction", 0),
+        ("poke_min_area_fraction", 1.01),
+        ("poke_min_area_fraction", float("nan")),
     ],
 )
 def test_a_bad_field_falls_back_to_its_default_with_a_warning(field, value):
@@ -432,7 +481,17 @@ def test_layout_validation():
 
 def test_metrics_keys_start_with_the_shared_protocol_shape():
     assert c.METRICS_KEYS[:4] == ("status", "protocol", "version", "reason")
-    assert len(c.METRICS_KEYS) == len(set(c.METRICS_KEYS)) == 30
+    assert len(c.METRICS_KEYS) == len(set(c.METRICS_KEYS)) == 37
+    assert "trial_span_undetected_s" in c.METRICS_KEYS
+    assert not [key for key in c.METRICS_KEYS if key.startswith("probe_")]
+    assert c.METRICS_KEYS[-6:] == (
+        "first_hole_offset",
+        "first_hole_score",
+        "first_error_latency_s",
+        "attempts_to_target",
+        "visit_rule",  # TASK-089 S8: appended last, so every older key keeps its place
+        "head_point_fallback_fraction",  # S8 review: after it, for the same reason
+    )
 
 
 def test_visit_fields_and_sheet_columns():
@@ -455,9 +514,28 @@ def test_tidy_columns_for_twenty_holes():
     columns = c.barnes_tidy_columns(20)
 
     assert columns[0] == "barnes_status"
-    assert columns[1] == "barnes_trial_type"
+    assert columns[1] == "barnes_metrics_version"
+    assert columns[2] == "barnes_trial_type"
     assert columns[-11:] == tuple(f"barnes_visits_d{d:02d}" for d in range(11))
-    assert len(columns) == 23 + 11
+    assert len(columns) == 31 + 11
+    # TASK-089 S8: the rule that decided the visits, then the head_point centre
+    # fallback share, the last scalar columns.
+    assert columns[-13:-11] == ("barnes_visit_rule", "barnes_head_point_fallback_fraction")
+    assert "barnes_trial_span_undetected_s" in columns
+    assert not [column for column in columns if column.startswith("barnes_probe_")]
+    for column in (
+        "barnes_encounter_source",
+        "barnes_trial_span_s",
+        "barnes_trial_path_length_cm",
+        "barnes_outside_quadrant_time_s",
+        "barnes_first_hole_offset",
+        "barnes_first_hole_score",
+        "barnes_first_error_latency_s",
+        "barnes_attempts_to_target",
+    ):
+        assert column in columns
+    # Every v2 name an 8.1 column maps to is a real tidy column.
+    assert set(c.LEGACY_TIDY_COLUMNS.values()) <= set(columns)
     assert all(column.startswith("barnes_") for column in columns)
     assert len(set(columns)) == len(columns)
 

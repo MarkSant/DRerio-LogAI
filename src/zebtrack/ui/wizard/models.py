@@ -14,6 +14,7 @@ from typing import Annotated, Any, Literal
 import structlog
 from pydantic import BaseModel, BeforeValidator, Field, field_validator, model_validator
 
+from zebtrack.core.services import trial_policy
 from zebtrack.core.services.experiment_profile import (
     ANIMAL_MODEL_KEY,
     PROTOCOL_KEY,
@@ -253,6 +254,11 @@ class LiveConfigData(BaseModel):
         return v
 
 
+#: Highest number of trials per subject per day the wizard offers (TASK-089); the
+#: one bound lives in ``trial_policy``.
+MAX_TRIALS_PER_DAY = trial_policy.MAX_TRIALS_PER_DAY
+
+
 class ExperimentalDesignData(BaseModel):
     """Experimental design step data with validation."""
 
@@ -261,6 +267,13 @@ class ExperimentalDesignData(BaseModel):
     subjects_per_group: int = Field(ge=1, le=20, description="Number of subjects per group")
     group_names: list[str] = Field(
         min_length=1, max_length=6, description="Names of experimental groups"
+    )
+    #: Trials per subject per day (TASK-089). ``1`` = no trials, the default: the
+    #: project is created exactly as before. Above one, each subject is recorded that
+    #: many times a day, each session in its own ``Tentativa_N`` folder. Persisted as
+    #: ``project_data["trials_per_day"]`` through ``trial_policy.set_trials_per_day``.
+    trials_per_day: int = Field(
+        default=1, ge=1, le=MAX_TRIALS_PER_DAY, description="Trials per subject per day"
     )
 
     @field_validator("group_names")
@@ -338,16 +351,22 @@ class MultiAquariumData(BaseModel):
         default="day",
         description="Capture group name for the experiment day",
     )
+    regex_trial_field: str = Field(
+        default="trial",
+        description="Capture group name for the trial (optional fourth dimension)",
+    )
 
     @staticmethod
     def build_combined_regex_pattern(
         group_pattern: str | None = None,
         day_pattern: str | None = None,
         subject_pattern: str | None = None,
+        *,
+        trial_pattern: str | None = None,
     ) -> str:
         """Build a combined regex pattern from individual patterns.
 
-        Combines separate group, day, and subject patterns into a single
+        Combines separate group, day, subject and (optionally) trial patterns into a single
         pattern with named capture groups that can be used with ``re.finditer``
         to extract multiple subjects from filenames like ``G1_D1_S1--G1_D1_S2``.
         The pattern matches ONE block; ``finditer`` finds every block, whatever
@@ -362,19 +381,24 @@ class MultiAquariumData(BaseModel):
 
         **Full-context** (each pattern contains separators / other fields):
             ``(G\\d+)_D\\d+_C\\d+`` — already matches the whole block.
-            Joining these with ``_`` would produce an invalid pattern.
-            In this case we build a single self-contained pattern from
-            the **subject** pattern, injecting named groups for all three
-            captures so that a single ``finditer`` pass extracts group,
-            day **and** subject from each block.
+            Joining these with ``_`` would produce an invalid pattern, so no
+            combined pattern is built: the result is ``""``, and the caller
+            falls back to running each pattern on its own with ``finditer``
+            (``_process_path_with_individual_patterns``), which handles
+            multi-subject filenames.
 
         Args:
             group_pattern: Pattern for capturing group ID
             day_pattern: Pattern for capturing day
             subject_pattern: Pattern for capturing subject
+            trial_pattern: Pattern for capturing the trial (TASK-089), joined last under
+                the named group ``trial``. ``None`` (the default) changes nothing: the
+                result is byte-identical to what this method returned before trials
+                existed.
 
         Returns:
-            Combined regex with named groups, or ``""`` if nothing provided.
+            Combined regex with named groups; ``""`` if nothing is provided or
+            if any pattern is full-context.
 
         Examples:
             Atomic patterns::
@@ -393,9 +417,9 @@ class MultiAquariumData(BaseModel):
                 ...     day_pattern=r"G\\d+_D(\\d+)_C\\d+",
                 ...     subject_pattern=r"G\\d+_D\\d+_(C\\d+)",
                 ... )
-                '(?P<group>G\\d+)_D(?P<day>\\d+)_(?P<subject>C\\d+)'
+                ''
         """
-        if not any([group_pattern, day_pattern, subject_pattern]):
+        if not any([group_pattern, day_pattern, subject_pattern, trial_pattern]):
             return ""
 
         def convert_to_named_group(pattern: str | None, group_name: str) -> str | None:
@@ -439,7 +463,8 @@ class MultiAquariumData(BaseModel):
             return bool(re.search(r"[_\-]{2}|(?<![\\])_", cleaned))
 
         full_context = any(
-            _is_full_context(p) for p in [group_pattern, day_pattern, subject_pattern]
+            _is_full_context(p)
+            for p in [group_pattern, day_pattern, subject_pattern, trial_pattern]
         )
 
         if full_context:
@@ -457,6 +482,7 @@ class MultiAquariumData(BaseModel):
                 group_pattern=group_pattern,
                 day_pattern=day_pattern,
                 subject_pattern=subject_pattern,
+                trial_pattern=trial_pattern,
                 result="(skipped — patterns are full-context)",
             )
             return ""
@@ -465,6 +491,7 @@ class MultiAquariumData(BaseModel):
         group_named = convert_to_named_group(group_pattern, "group")
         day_named = convert_to_named_group(day_pattern, "day")
         subject_named = convert_to_named_group(subject_pattern, "subject")
+        trial_named = convert_to_named_group(trial_pattern, "trial")
 
         parts = []
         if group_named:
@@ -473,6 +500,8 @@ class MultiAquariumData(BaseModel):
             parts.append(day_named)
         if subject_named:
             parts.append(subject_named)
+        if trial_named:
+            parts.append(trial_named)
 
         if not parts:
             return ""
@@ -487,6 +516,7 @@ class MultiAquariumData(BaseModel):
             group_pattern=group_pattern,
             day_pattern=day_pattern,
             subject_pattern=subject_pattern,
+            trial_pattern=trial_pattern,
             result=combined,
         )
 
@@ -527,7 +557,8 @@ class MultiAquariumData(BaseModel):
             filename: Video filename.
 
         Returns:
-            List of dictionaries with extracted fields (group, subject, day).
+            List of dictionaries with extracted fields (group, subject, day, and
+            ``trial`` only when its named group took part in the match).
             One dictionary per match found.
         """
         results: list[dict[str, str]] = []
@@ -545,6 +576,9 @@ class MultiAquariumData(BaseModel):
                     "subject": groups.get(self.regex_subject_field) or "",
                     "day": groups.get(self.regex_day_field) or "",
                 }
+                trial = groups.get(self.regex_trial_field)
+                if trial is not None:
+                    meta["trial"] = trial
                 results.append(meta)
 
         except re.error as e:

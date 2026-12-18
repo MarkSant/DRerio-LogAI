@@ -169,6 +169,37 @@ def _collect_interval_overrides(project_data: dict[str, Any]) -> dict[str, Any]:
     return changes
 
 
+def _offset_within_interval(snapshot: Any, changes: dict[str, Any]) -> dict[str, Any]:
+    """Keep ``processing_offset`` below a project's ``processing_interval``.
+
+    The offset is a phase inside the interval. A project that sets its interval
+    but not its offset inherits the session's offset (1 in ``config.yaml``), and
+    ``Settings`` refuses an offset >= interval: a project interval of 1 was
+    dropped with a warning and the run kept the session's 10 (INVENTORY B3).
+    The inherited offset keeps its phase inside the new interval
+    (``offset % interval``). An offset the PROJECT sets out of range is refused,
+    as before, and the in-range inherited phase is used in its place.
+    """
+    interval = changes.get("processing_interval")
+    if not isinstance(interval, int) or interval <= 0:
+        return changes
+    explicit = changes.get("processing_offset")
+    if isinstance(explicit, int) and 0 <= explicit < interval:
+        return changes
+    current = getattr(getattr(snapshot, "video_processing", None), "processing_offset", None)
+    if not isinstance(current, int) or current < 0:
+        return changes
+    adjusted = {**changes, "processing_offset": current % interval}
+    if explicit is not None:
+        log.warning(
+            "project_settings_snapshot.offset.out_of_range",
+            offset=explicit,
+            interval=interval,
+            used=adjusted["processing_offset"],
+        )
+    return adjusted
+
+
 def _collect_threshold_overrides(params: dict[str, Any]) -> dict[str, Any]:
     """Freezing and sharp-turn thresholds."""
     changes: dict[str, Any] = {}
@@ -290,7 +321,10 @@ def build_project_settings_snapshot(
     _apply_submodel(
         snapshot,
         "video_processing",
-        {**_collect_interval_overrides(data), **_collect_threshold_overrides(params)},
+        {
+            **_offset_within_interval(snapshot, _collect_interval_overrides(data)),
+            **_collect_threshold_overrides(params),
+        },
     )
     _apply_smoothing(snapshot, params)
     _apply_submodel(snapshot, "behavioral_analysis", _collect_behavioral_overrides(data))

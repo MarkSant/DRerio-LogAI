@@ -1,7 +1,8 @@
 # Labirinto de Barnes (ratos)
 
-Guia de uso do protocolo de Barnes, introduzido na versão 8.1 (#633). Para os detalhes técnicos,
-veja [`docs/tasks/v8.1/barnes/`](../../tasks/v8.1/barnes/).
+Guia de uso do protocolo de Barnes, introduzido na versão 8.1 (#633), com as métricas v2 da
+TASK-089. Para os detalhes técnicos, veja [`docs/tasks/v8.1/barnes/`](../../tasks/v8.1/barnes/).
+Versão em inglês: [Barnes maze](BARNES_MAZE.md).
 
 ## 1. Criar o projeto
 
@@ -11,12 +12,20 @@ veja [`docs/tasks/v8.1/barnes/`](../../tasks/v8.1/barnes/).
 2. O Barnes fixa a vista de cima, analisa todo quadro (`analysis_interval_frames = 1`) e já cria
    a janela de análise com a predefinição Barnes v2.
 3. Na **Calibração**, informe o **Diâmetro da mesa (cm)** (padrão 184 cm). Ele vale para largura
-   e altura.
+   e altura. O quadro **Tentativa do Labirinto de Barnes** traz o **Teto da tentativa (s)**: o
+   tempo a partir do qual uma tentativa sem entrada é censurada. O padrão é 240 s; a planilha do
+   laboratório usa 180 s.
 4. Escolha o peso de detecção do rato. O peso precisa ter as classes `arena`, `experimenter`,
    `rat` e `start_box` com papéis definidos (arena, contexto, sujeito, contexto).
+5. **Várias tentativas por dia:** quando cada rato faz várias tentativas no mesmo dia (por
+   exemplo, `GC1-1.mp4`, `GC1-2.mp4`, `GC1-3.mp4`), declare a tentativa no assistente. No
+   pré-gravado, use o **Padrão da tentativa** em **🔧 Regex personalizada**; ao vivo, preencha
+   **Tentativas por Dia**. Cada tentativa ganha a sua pasta `Tentativa_N/`, e os relatórios contam
+   animais, não tentativas. Veja
+   [Tentativas](PRIMEIROS_PASSOS.md#tentativas-várias-sessões-do-mesmo-animal-no-mesmo-dia).
 
-Para um vídeo avulso ou uma sessão ao vivo sem projeto, os mesmos dois campos aparecem no diálogo
-de configuração.
+Para um vídeo avulso ou uma sessão ao vivo sem projeto, os mesmos campos aparecem no diálogo de
+configuração.
 
 ## 2. Desenhar a arena com o Assistente Barnes
 
@@ -29,7 +38,7 @@ Na aba **Zonas**, o botão **Assistente Barnes** aparece só em projetos Barnes.
 3. **Número de buracos:** o assistente testa 18 e 20 e mostra o resultado ("detectado: N ·
    projeto: M"). A mesa atual do laboratório tem 18. Se a contagem detectada for diferente da do
    projeto, ele pergunta antes de mudar.
-4. **Tipo de ensaio:** **Treino** ou **Teste (probe)**, por vídeo.
+4. **Tipo de sessão:** **Treino** ou **Teste (probe)**, por vídeo.
 5. **Aplicar.** São criadas a arena, a ROI `quadrante_alvo` (a fatia com a toca e mais dois
    buracos de cada lado), a ROI `toca` e uma ROI por buraco-isca, nomeada pela distância à toca
    (`buraco_+01`, `buraco_-01`, …, `buraco_oposto`; positivo = sentido horário).
@@ -39,13 +48,21 @@ Na aba **Zonas**, o botão **Assistente Barnes** aparece só em projetos Barnes.
 
 Não renomeie essas ROIs: os nomes são o que as métricas leem.
 
-## 3. Como o app decide encontro e entrada
+## 3. Como o app decide visitas, encontro e entrada
 
 - **Início:** a caixa de partida e o experimentador saem de cena e o rato está visível.
-- **Encontro (nose poke):** o primeiro quadro em que o rato cobre parte do disco da toca.
+- **Visita a um buraco (nose poke):** a caixa de detecção do rato cobre pelo menos 30 % do disco do
+  buraco por 2 quadros. O rabo ou o flanco passando ao lado de um buraco também podem contar; veja
+  a seção 5.
+- **Encontro:** a primeira visita à toca. Nunca vem depois da entrada. Quando nenhuma investigação
+  é detectada antes da entrada, o encontro é a entrada, com aviso (o rato não entra sem achar o
+  buraco).
 - **Entrada (quatro patas):** o rato fica majoritariamente sobre a toca e visivelmente menor do
-  que no resto do ensaio (parte do corpo já dentro do buraco) por meio segundo, ou some com a
-  última posição na toca. Sem entrada, a latência é 240 s, marcada como censurada.
+  que no resto da tentativa (parte do corpo já dentro do buraco) por meio segundo, ou some com a
+  última posição na toca. Sem entrada, a latência é o teto, marcada como censurada.
+- **Teto efetivo:** o menor entre o teto da tentativa e o teto da janela de análise. Uma janela
+  que parou antes nunca deixa o relatório afirmar um tempo que ninguém observou; o aviso diz qual
+  teto valeu.
 
 A janela de análise fecha na entrada, não no primeiro toque. Uma janela criada antes da 8.1 (v1)
 continua valendo; no editor da janela, **Atualizar para a predefinição Barnes v2…** explica o que
@@ -53,31 +70,56 @@ muda antes de trocar.
 
 ## 4. Resultados
 
-- **Relatório individual (`.docx`):** a seção do Barnes traz as latências (censuradas aparecem
-  como "≥ 240 s"), os erros primários, totais e perseverativos, a estratégia de busca, o tempo no
-  quadrante-alvo e, no probe, o score do primeiro buraco, a latência do primeiro erro e as
-  tentativas. Inclui um diagrama dos buracos com a ordem das visitas e a trajetória numerada.
+As métricas seguem a planilha de pontuação manual do laboratório (métricas v2):
+
+- **Em toda tentativa** (treino e probe):
+  - o **score do primeiro buraco** (o "Score Erro" da planilha: toca = 1, +1 por buraco de
+    distância, oposto = 10);
+  - a **latência do primeiro erro**;
+  - as **tentativas** até a toca.
+- **Estratégia:** **Direta** é até 2 erros. Para corrigir, clique com o botão direito no vídeo, na
+  árvore de relatórios, e escolha a estratégia. O relatório marca o valor como "corrigido
+  manualmente"; gere o relatório de novo depois de corrigir.
+- **Intervalo da tentativa:** do início à entrada, ou ao teto quando não há entrada, limitado ao
+  fim da gravação e ao STOP da janela. A **distância**, o **tempo no quadrante-alvo** e o **tempo
+  fora dele** são medidos nesse intervalo, então os dois tempos somam o intervalo.
+- **Nada é inventado.** Sem nenhuma visita real detectada, o score, as tentativas e a estratégia
+  automática ficam "não medido". Uma visita já em curso no início guarda o buraco, mas a latência
+  dela fica sem medida.
+- **Relatório individual (`.docx`):** latências (as censuradas aparecem como "≥" o teto, por
+  exemplo "≥ 240 s"), erros primários, totais e perseverativos, estratégia, primeiro buraco,
+  tempos de quadrante, um diagrama dos buracos com a ordem das visitas e a trajetória numerada.
 - **Planilha (`.xlsx`):** colunas `barnes_*` e a aba `barnes_visits` com a sequência de visitas.
-- **Relatórios parcial e unificado:** curvas de aprendizagem por grupo e dia (média ± EPM),
-  distribuição das estratégias e comparação do probe. Latências censuradas são contadas à parte.
-- **Corrigir a estratégia:** clique com o botão direito no vídeo, na árvore de relatórios, e
-  escolha a estratégia. O relatório marca o valor como "corrigido manualmente"; gere o relatório
-  de novo depois de corrigir.
+- **Relatórios parcial e unificado:** curvas de aprendizagem por grupo e dia, e por sessão
+  (D1-T1, D1-T2, …), distribuição das estratégias e comparação do probe, com **n = animais
+  distintos**: as tentativas de um animal entram primeiro numa média. Latências censuradas são
+  contadas à parte.
+- **Relatórios da 8.1:** um relatório que mistura sumários da 8.1 e da v2 avisa quais métricas
+  mudaram. Gere de novo os relatórios individuais para atualizá-los.
+- **Falhas:** uma falha numa seção do Barnes vira a linha "Seção de Barnes indisponível", e o
+  relatório genérico sai normalmente.
 
 ## 5. Calibrar contra a pontuação manual
 
 Os limiares de visita e de entrada são provisórios até serem comparados com a pontuação manual
-do laboratório. O passo a passo, incluindo o que exportar das planilhas, está em
-[`VALIDATION.md`](../../tasks/v8.1/barnes/VALIDATION.md). O comando de partida é:
+do laboratório. O passo a passo, incluindo o que exportar das planilhas e uma divisão recomendada
+dos vídeos, está em [`VALIDATION.md`](../../tasks/v8.1/barnes/VALIDATION.md). O comando de
+partida é:
 
 ```bash
 python scripts/barnes_validation.py init-mapping --out mapeamento.yaml
 ```
 
+Além da regra atual (`bbox_cover`), a calibração pode testar a regra de visita `head_point`. Ela
+olha onde está a CABEÇA (a frente da caixa de detecção, no sentido do movimento), então o rabo
+deixa de contar como investigação. Ela não é o padrão e ainda não tem opção no app: só vira o
+padrão se a calibração mostrar que concorda melhor com a pontuação manual.
+
 ## 6. Limites conhecidos
 
-- Um ensaio por vídeo.
+- Uma tentativa por vídeo; várias tentativas do mesmo rato no mesmo dia são vídeos separados, um
+  por tentativa.
 - Uma arena com um animal (multi-aquário não é suportado no Barnes).
-- Se a caixa de detecção inclui a cauda, a entrada pode ser detectada mais tarde ou não ser
-  detectada.
+- Se a caixa de detecção inclui a cauda, uma visita pode ser contada onde só passou o rabo, e a
+  entrada pode ser detectada mais tarde ou não ser detectada.
 - Os padrões do roedor (congelamento 2,0 cm/s por 1,0 s) são provisórios.

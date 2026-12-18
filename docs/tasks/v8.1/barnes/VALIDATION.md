@@ -61,16 +61,18 @@ The labels may be in any spelling of direct / serial / random; `direta`, `seriad
 and the English words are built in, and anything else goes in the mapping's `label_map`. A label
 the tool does not know is **reported**, never guessed.
 
-### 1.3 Probe
+### 1.3 First-hole score (and probe)
 
-| Grupo | Dia | Animal | Score 1º buraco | Latência 1º erro (s) | Tentativas |
+| Grupo | Dia | Animal | Score Erro (1 - 10) | Latência 1º erro (s) | Tentativas |
 |---|---|---|---|---|---|
 | CBD | 4 | 7 | 4 | 12,3 | 3 |
 
-* *Score of the first hole*: the lab's number for the hole the rat visited first.
-  **Confirm with the lab** that it is `min(distance + 1, 10)` (target = 1, +1 per hole away, the
-  opposite hole = 10): that is what the app computes (`probe_score`, CONTRACTS §3), and this
-  comparison is how that assumption gets checked.
+* *First-hole score* (`first_hole_score`; the lab's *Score Erro (1 - 10)*): the lab's number for the
+  hole the rat visited first — burrow (target) = 1, **+1 per hole of distance**, the opposite hole
+  = 10, i.e. `min(distance + 1, 10)`. The lab confirmed that this is what its column holds, and it is
+  what the app computes (CONTRACTS §3). It is compared in **every** trial the sheet covers, not only
+  in probes. (`probe_score` is the old name of the field and is still read as an alias; the sheet
+  is still called `probe` in the mapping.)
 * *First-error latency* is blank when the first hole was the target (the app also leaves it
   blank); a blank on both sides counts as agreement.
 * *Attempts*: visits up to and including the first visit to the target.
@@ -134,9 +136,19 @@ sheets:
       group: Grupo
       day: Dia
       subject: Animal
-      probe_score: "Score 1º buraco"
+      first_hole_score: "Score Erro (1 - 10)"   # burrow = 1, +1 per hole, opposite = 10
       first_error_latency_s: "Latência 1º erro (s)"
       attempts: "Tentativas"
+  spatial:                         # where the rat spent the trial (optional)
+    file: espacial.xlsx
+    columns:
+      group: Grupo
+      day: Dia
+      subject: Animal
+      trial: Tentativa
+      target_quadrant_time_s: "Tempo Quadrante (Toca)"     # up to the entry (or the ceiling)
+      outside_quadrant_time_s: "Tempo Quadrante (Fora)"     # up to the entry (or the ceiling)
+      path_length_cm: "Distância (cm)"                       # up to the entry (or the ceiling)
 
 app:
   columns: {}                      # only if the unified file's headers differ (see §3.1)
@@ -150,7 +162,8 @@ app:
 | `encounter_censored`, `entry_censored` | Optional yes/no columns; ORed with "value ≥ `censor_at_s`". |
 | `primary_errors`, `total_errors` | Error counts (latencies sheet). |
 | `strategy` | Strategy label (strategy sheet). |
-| `probe_score`, `first_error_latency_s`, `attempts` | Probe sheet. |
+| `first_hole_score`, `first_error_latency_s`, `attempts` | The `probe` sheet. `probe_score` is accepted as the old name of `first_hole_score`. |
+| `target_quadrant_time_s`, `outside_quadrant_time_s`, `path_length_cm` | Spatial sheet (§4.3). The lab measures all three **up to the burrow entry**, or up to the ceiling when the rat never enters. |
 
 Optional per sheet: `encoding`, `delimiter` (csv), `header_row`, `censor_at_s`. A mistake in the file
 (unknown sheet or field, a column the sheet does not have, a label the map cannot place) stops the
@@ -176,11 +189,30 @@ that finds a candidate decides:
 
 **Trial numbers on the app side.** The app does not always know which trial a video was. In this
 order, and with every count written into the report notes: an explicit value (a `trial` column in
-the unified file, a `Tentativa_N`/`Trial_N` folder in the results), a number in the experiment id
-or video path (`..._Trial_2`, `Tentativa 3`), and finally the **order** of the videos within their
-group/day/subject (by experiment id, numbered from 1; only where that group/day/subject repeats).
-The order is a guess at the lab's numbering — check the note and the `pairs_*` tab before trusting
-it, and prefer naming the trial in the video or folder.
+the unified file, a `Tentativa_N`/`Trial_N` folder in the results, or the project entry's
+`metadata.trial`), the **video's own name** through `match.name_pattern` (below), a number in the
+experiment id or video path (`..._Trial_2`, `Tentativa 3`, a live session's `_t2` suffix). The trial
+is never taken from the **order** of the rows unless `match.trial_from_order: true`: since TASK-089
+S0 the live ids of a project with trials share `day{d}_{g}_{s}`, so numbering by id order pairs the
+wrong rows as soon as the ids stop sorting like the sessions. Videos that repeat a
+group/day/subject with no trial number are **counted in the notes and match nothing** when `trial`
+is a match key — name the trial in the video or folder.
+
+**Identity from the video's name** (`match.name_pattern`). The lab names its files `GC<animal>-<trial>.mp4`
+and the unified file knows only the file stem, so the pattern reads group/subject/trial out of it:
+
+```yaml
+match:
+  keys: [group, subject, trial]
+  name_pattern: '^(?P<group>[A-Za-z]+)(?P<subject>\d+)-(?P<trial>\d+)$'   # GC12-3 -> gc, 12, 3
+  app_defaults: {day: "1"}          # the fields the name does not carry (a Dia1 folder)
+  trial_from_order: false           # the default; true numbers repeats by experiment id (a guess)
+```
+
+The pattern needs at least one named group of `group`/`day`/`subject`/`trial`; it is searched
+(case-insensitively) in the video's file stem, else in the experiment id. It only **fills blank**
+fields: a `Grupo_*/Dia_*/Sujeito_*` folder or a unified-file column always wins, and `app_defaults`
+apply only to rows whose name matched. `import-wide` (§3.1) writes all of this for you.
 
 A row with several candidates, or two lab rows claiming one app row, is **ambiguous and matched to
 nothing** (two trials of one animal on one day are ambiguous unless `trial` is a key). Rows without a counterpart are listed on both sides (report and workbook): read that list
@@ -190,6 +222,57 @@ first, it is the usual reason numbers look wrong.
 
 Everything is read-only. In a git worktree run `source scripts/wt-env.sh` first
 (`. .\scripts\wt-env.ps1` in PowerShell); in the main checkout `poetry run python …` works too.
+
+### 3.0 `import-wide` — read the lab's WIDE sheet (one animal per row)
+
+The lab's spreadsheet is not one row per trial: it has **one row per animal** and, side by side,
+one block of columns per day and trial (`Dia 1 -Treino 1`, `Dia 1 -Treino 2`, … merged over their
+columns, with the titles of the columns below). `import-wide` turns it into the long format the
+other modes read, and writes the mapping for it:
+
+```powershell
+python scripts/barnes_validation.py import-wide `
+  --lab-file "C:\lab\Treinos - Barnes.xlsx" `
+  --group GC --days 1 --censor-at 180 `
+  --video-dir C:\lab\VideosGC-Dia1 `
+  --out C:\lab\import
+```
+
+| Output | Content |
+|---|---|
+| `lab_long.csv` | One row per (group, animal, day, trial): the identity, the video name and every value the sheet had. |
+| `lab_mapping.yaml` | A complete mapping over `lab_long.csv` (all four sheets), with `match.keys`, `name_pattern`, the ceiling and — with a single day — `app_defaults`. Pass it to `validate`/`calibrate`. |
+| `import_report.md` | Counts and **cell addresses only**: blocks found, blank blocks skipped, the columns that matched no field, the cells that could not be read, the check that the videos exist. It repeats no value of the sheet, so it can leave the lab. |
+
+How the sheet is read, so a wrong guess is visible rather than silent:
+
+* **Blocks** are found from the merged label row (`Dia N … Treino M`); the first rows are searched
+  for it. The titles are the next row and the animals start under it. `--block-row`, `--header-row`,
+  `--first-data-row` and `--animal-column` (a letter or a title) override each position.
+* **Columns** are mapped by title, **first rule wins**, on the title folded to lower-case letters and
+  digits (accents, spaces and punctuation ignored), **by the words and not by their order**: any title
+  with *entrada* / *entry* (*Latência (Entrada)*, *Entrada (Latência)*) → entry latency; *nose*,
+  *poke*, *encontro* → encounter latency; a **bare** *Latência* is the encounter only when the block
+  has no other candidate for it; *Estratégia*; *Tempo Quadrante (Toca)* → target quadrant; *(Fora)* →
+  outside quadrant; *Score* → first-hole score; *Distância* → path length (cm). `--column-map file.json|yaml` (`field: [regex, …]`)
+  adds rules that are tried **first**. A title that matches nothing, or a second title for the same
+  field in one block, is **listed with its cell address** and ignored.
+* **Cells** accept seconds (`83.5`, `83,5`), clock times (`1:05`, an Excel time) and blanks. A blank
+  cell stays blank; a cell with other text is blank **and listed**. A block with no value at all (a
+  day that was not run, a trial an animal did not do) is skipped and counted.
+* **Animal** cells are read with `--animal-pattern` (default `GC-1` → group `GC`, subject `1`); a
+  group the cell does not give comes from `--group`. A cell that gives neither is listed, not guessed.
+* **Video name**: `--video-template` (default `{group}{subject}-{trial}.mp4`, fields `group`,
+  `subject`, `trial`, `day`), built from the identity — never from the row order. With `--video-dir`
+  the report says how many of those files exist. The matching reads the same fields back from the
+  app's file names (§2).
+* **Checks that cost nothing**: on the lab's sheet *Tempo Quadrante (Toca)* + *(Fora)* = the entry
+  latency (the rat is timed up to the entry, or up to the ceiling when it never enters). The report
+  counts the trials where it does and lists **by row** (day and trial, never a value) those where it
+  differs by more than 0.5 s — a typing slip, or a trial scored with another stop rule. An entry
+  before the encounter is flagged too.
+
+`--censor-at` (default 240) goes into the mapping as the ceiling of the latencies sheet.
 
 ### 3.1 `validate` — the lab's sheets against the app's unified report
 
@@ -212,6 +295,17 @@ skips a metric. If the censoring flags (`barnes_*_censored`) are missing, they a
 `latency >= 240 s` (the lab sheet's `censor_at_s`) so a ceiling value never counts as an observation;
 the notes say how many were derived.
 
+`validate` (and `recompute`, §3.2) take `--split-file split.json` too: the animals of its
+**validation** set are then **left out** of the comparison, and the report says how many videos
+were. `--reveal-validation` includes them — once, when the choice of thresholds is final. Without
+`--split-file`, `--reveal-validation` is refused. The validation animals stay untouched whatever
+mode you run.
+
+If a unified report has rows from both vocabularies (an older v2 summary and a newer 8.1 one), each
+renamed metric is read **row by row**: where the v2 column is empty the 8.1 column is used, and the
+notes count the rows that came from the fallback. A v2 value is never replaced. The 8.1 path length
+stops at the entry, so for it the notes say how many rows have only that value.
+
 ### 3.2 `recompute` — re-run the analysis only
 
 ```powershell
@@ -226,7 +320,16 @@ python scripts/barnes_validation.py recompute `
 It re-runs **the analysis, never the detection**, through the real public entry
 (`AnalysisService.run_full_analysis`), with the trajectory, zones and `3c` object sidecar that
 already exist, and with `BarnesParams` overrides (`--set KEY=VALUE`, JSON values; a name that is not a `BarnesParams`
-field, or a value `BarnesParams` rejects, stops the run). Mirroring the
+field, or a value `BarnesParams` rejects, stops the run). The nose-poke rule is one of them
+(TASK-089 S8): `--set visit_rule=head_point --set heading_min_displacement_fraction=0.25 --set
+poke_min_area_fraction=0.6` (CONTRACTS §6 "Visit rule"). The `app_results` sheet has a
+`visit_rule` column and the notes name the rule of the compared rows; `validate` reads
+`barnes_visit_rule` from the unified report (a report without the column predates the rule: its
+visits were `bbox_cover`; a computed row whose cell is blank is read as `bbox_cover` too, and the
+notes count those rows) and WARNS when the rows mix rules, or when a row that may carry metrics has
+no rule at all (counted as `unknown`). The `head_point_fallback_fraction` column (the share of a
+`head_point` trial judged by the body centre, which may miss or add pokes) is in `app_results` and
+the `pairs_*` tabs, and the notes give its median, maximum and the rows above 20 %. Mirroring the
 individual report, it works in the arena's local pixel space and uses the report's pixel/cm rule
 (falling back to the table diameter, `--table-diameter-cm`, when the project has no calibration).
 
@@ -248,7 +351,12 @@ individual report, it works in the arena's local pixel space and uses the report
   and its frame rate and any warning; a recording none of them can date is **refused**.
 * Multi-aquarium trajectories are skipped (Barnes is one arena per video).
 
-Without `--mapping` it only writes the recomputed table (`app_results` sheet).
+Without `--mapping` it only writes the recomputed table (`app_results` sheet). With `--mapping` and
+`--split-file`, the validation animals are **not analysed at all** unless `--reveal-validation` is
+given (§3.1).
+
+When the analysis reports only the 8.1 `entry_path_length_cm`, the recomputed `path_length_cm` runs
+from the START to the entry rather than over the whole trial: the notes say so, once.
 
 Without `--project` the project's Barnes block is unknown, so the `BarnesParams` defaults apply
 (18 holes — the metrics use the count the ROI names describe and warn if it differs — and a 184 cm
@@ -278,12 +386,13 @@ python scripts/barnes_validation.py calibrate `
    of an animal goes where the animal goes; a group of two animals keeps one on each side; groups of a
    single animal are pooled. With too few animals the held-out subset can be empty — the report then
    says **nothing was evaluated** (and the command prints a warning) instead of "keep the defaults".
-2. The parameters are optimised in three **groups**, in this order, each over the Cartesian product
+2. The parameters are optimised in four **groups**, in this order, each over the Cartesian product
    of its own grid with the earlier groups fixed at their chosen values:
 
    | Group | Parameters (current default → default grid) | Judged on |
    |---|---|---|
-   | `visits` | `visit_min_cover` (0.3 → 0.2, 0.3, 0.4, 0.5); `visit_enter_frames` (2 → 1, 2, 3); `visit_exit_frames` (3 → 2, 3, 5) — 36 candidates | encounter-latency MAD **and the number of pairs the two sides disagree on being censored**, primary/total-error MAD, probe score / attempts / first-error MAD |
+   | `visits` | `visit_min_cover` (0.3 → 0.2, 0.3, 0.4, 0.5); `visit_enter_frames` (2 → 1, 2, 3); `visit_exit_frames` (3 → 2, 3, 5) — 36 candidates | encounter-latency MAD **and the number of pairs the two sides disagree on being censored**, primary/total-error MAD, first-hole score / attempts / first-error MAD, **and the share of the trials the lab measured in which the app left a visit metric blank** (`unmeasured_trials`, item 3) |
+   | `head_point` (TASK-089 S8) | `visit_rule` (`bbox_cover` → `bbox_cover`, `head_point`); `heading_min_displacement_fraction` (0.25 → 0.15, 0.25, 0.4); `poke_min_area_fraction` (0.6 → 0.5, 0.6, 0.7); `visit_max_speed_cm_s` (`None` → `None`, 5.0) — 20 candidates: the 18 `head_point` combinations and 2 `bbox_cover` ones, with the slowdown filter off and on. The filter applies to both rules, so `bbox_cover` is tried with it too and a gain that comes from the filter alone goes to `bbox_cover` + filter, never to the rule; the `head_point`-only values of a `bbox_cover` candidate stay at their current values (not repeated per meaningless combination). `heading_window_s` (0.5) belongs to the group but is not in the default grid: it only bounds the tracking gaps a heading survives; give it values with `--set` or a `--grid` file | the same as `visits` |
    | `entry` | `entry_min_cover` (0.5 → 0.4, 0.5, 0.65); `entry_max_visible_fraction` (0.35 → 0.25, 0.35, 0.5); `entry_hold_s` (0.5 → 0.3, 0.5, 1.0); `entry_absent_s` (3.0 → 2, 3, 5) — 81 candidates | entry-latency MAD and the number of pairs the two sides disagree on being censored |
    | `strategy` | `center_radius_ratio` (0.5 → 0.4, 0.5, 0.6); `strategy_direct_max_errors` (3 → 2, 3, 4); `strategy_serial_min_adjacent_fraction` (⅔ → 0.5, ⅔, 0.8); `strategy_serial_max_center_crossings` (1 → 0, 1, 2) — 81 candidates | share of strategies that differ from the lab's |
 
@@ -293,25 +402,107 @@ python scripts/barnes_validation.py calibrate `
    parameters are not searched by default.
 3. The score of a candidate is the **relative loss**: the mean over the group's metrics of
    `(m + ε) / (m_start + ε)`, where `m_start` is the metric at the group's starting values and ε a
-   small constant (0.5 s, 0.05 errors, 0.02 disagreement) so a perfect start does not divide by zero.
+   small constant (0.5 s, 0.05 errors, 0.02 disagreement, 0.03 for the unmeasured-trial rate) so a
+   perfect start does not divide by zero.
    `1.0` = no better than where it started; `< 1` = better. It is scale-free because seconds, error
    counts and a disagreement rate cannot be added. A candidate that leaves any of the starting
    metrics **undefined** (for instance every latency became censored, so no pair is left to compare)
    is **rejected**, not scored on what remains: a threshold must not win by hiding the hard trials
-   (the censoring-mismatch term closes the same loophole from the other side).
+   (the censoring-mismatch term closes the same loophole from the other side). The
+   `unmeasured_trials` term closes it for the visits: a stricter rule that finds no real visit in a
+   trial leaves its first hole, score, attempts and first-error latency blank, which takes the trial
+   out of those MADs; the term is the share of the trials the lab measured (encounter, errors, score,
+   attempts or first-error latency) in which the app left at least one of those values blank, so
+   measuring less never scores better. It counts distinct TRIALS, not cells (a trial with no real
+   visit blanks three or four values at once), and it is a RATE, so it scales with the data set:
+   from a start with nothing unmeasured, one lost trial of 39 multiplies the term by
+   (1/39 + 0.03) / 0.03 = 1.85 and one of 200 by 1.17, which a clearly better rest of the group
+   outweighs, while a rule that loses one trial in ten multiplies it by 4.3 and loses. ε = 0.03 is
+   about one trial of the decided 39-video calibration set. The pooled LOSO verdict uses the same
+   term. `summary.json` records the counts under `visit_trials`.
 4. The best candidate wins; **ties go to the one closest to the current values** — the tool does not
-   move a threshold without evidence.
+   move a threshold without evidence. A value that is not a number (a different visit rule, a filter
+   switched on from `None`) counts as one unit of distance, so a tie keeps the current rule.
 5. Finally the defaults and the chosen values are both evaluated on the **held-out** videos. The
    report says, per group, whether the calibrated values improved there (`relative loss < 1`),
-   "keep the defaults", or "not evaluated" (no held-out video could judge the group).
+   "keep the defaults", or "not evaluated" (no held-out video could judge the group). Every verdict
+   table shows the **n** of each metric on both sides (`n (defaults)`, `n (calibrated)`): a metric
+   computed on fewer pairs after calibration is a warning sign even when its value improved.
    **Only the held-out result counts**; the calibration-subset numbers are optimistic by
    construction.
+
+#### Calibration / test / validation, split by animal
+
+For a result that is going to be quoted, split the animals three ways instead of two:
+
+```powershell
+python scripts/barnes_validation.py calibrate `
+  --mapping C:\lab\import\lab_mapping.yaml `
+  --results-root C:\Projetos\Barnes --project C:\Projetos\Barnes `
+  --split-by subject --test-subjects 1 --validation-subjects 1 --seed 1 `
+  --censor-at 180 `
+  --out C:\lab\calibration_run1
+```
+
+* The unit is the **animal** (group + subject): the trials of one rat are never divided between sets,
+  so a threshold tuned on a rat is never "confirmed" on it. With 15 animals and 3 trials each, the
+  numbers above give 13 / 1 / 1 animals — 39 / 3 / 3 videos.
+* The split is **deterministic**: the animals are sorted, shuffled with `--seed` and cut — the first
+  `--validation-subjects`, then `--test-subjects`, the rest calibrate. It is **not** stratified.
+* The thresholds are searched on the **calibration** set only. The **test** set is the held-out
+  evaluation of §3.3 item 5. The **validation** set is **never analysed** — not while searching and
+  not for the report, which says "Validation set - untouched" — until the run is repeated with
+  `--reveal-validation`, which then judges the chosen values on it once. Use it for the final
+  confirmation, not to choose between candidates.
+* `split.json` is written to the output folder: version, unit, seed and the animals of each set (never
+  the lab's values). A later stage reuses **exactly** these animals with `--split-file split.json`
+  (the seed and the counts are then ignored; an animal the file does not know, or one named in two
+  sets, stops the run). A split file also works on a subset of the videos.
+* Without `--split-by` the original two-way, seeded, group-stratified split of §3.3 item 1 applies,
+  and `split.json` is still written.
 
 Options: `--grid grid.yaml` (a map `parameter: [values…]`, replacing or adding axes — only the
 parameters above are accepted), `--max-candidates N` (default 500 per group; the run refuses a larger
 grid instead of starting something that takes a day), `--seed`. Every candidate re-runs the analysis
 of every calibration video, so time ≈ candidates × calibration videos × seconds per video: time a
-`recompute` on a handful of videos first and size the grid from that.
+`recompute` on a handful of videos first and size the grid from that (§7.3 has a measurement).
+
+`--set KEY=VALUE` (TASK-089 S8) gives every candidate a **starting value**, validated like a
+`recompute --set`: `--set visit_rule=head_point` tunes the `visits` debounce
+(`visit_enter_frames`/`visit_exit_frames`) for `head_point` instead of `bbox_cover`. A `--set` value is
+not the project's, so the suggested block **always** lists it, at its final value.
+
+#### Leave-one-animal-out cross-validation (`--cv loso`, TASK-089 S8)
+
+With few animals a single test animal says little. `--cv loso` adds a cross-validation **inside the
+calibration set**:
+
+* Each calibration animal is held out once (all its trials together); the whole search of item 2
+  runs on the **other** calibration animals; the values it chooses are applied to the held-out
+  animal only. A fold never analyses its held-out animal while searching.
+* The held-out rows of every fold are **pooled** into one evaluation, judged against the defaults on
+  the same videos: the report's "Leave-one-animal-out cross-validation" table (per group: defaults,
+  cross-validated, relative loss, improves), then the choice of every fold and how often each value
+  was chosen. A choice that changes from fold to fold is not a stable one; the pooled score judges
+  the **search**, not the single choice of the run over all calibration animals.
+* The **test** set is untouched by it (it is still the held-out evaluation of item 5) and the
+  **validation** set stays sealed until `--reveal-validation`, exactly as without `--cv`. With
+  `--test-subjects 0` the cross-validation IS the held-out evaluation, and the report says so instead
+  of "nothing was evaluated".
+* A fold whose training animals have no pair for a group **skips** it, and its held-out animal is
+  then scored at that group's **defaults**. The table of folds lists every skipped group with the
+  reason, and the choice counts count those folds as `skipped (defaults)`: a pooled score that
+  looks good because half the folds never searched is visible as such.
+* A cross-validation that judged **no** group on the held-out rows says so in the report ("the
+  cross-validation evaluated NOTHING"), and then, without test animals, the run still warns that
+  nothing was evaluated (in the report and on the console).
+* `--cv loso` needs at least two calibration animals; with fewer the run stops **before** the main
+  search, not after it.
+* Cost: up to one search per fold on top of the main one, but every analysis is cached per (video,
+  parameters), so folds that walk the same candidates re-use the main search's runs; the extra cost
+  comes from the groups that follow a group whose choice changed in that fold.
+* `comparison.xlsx` gets a `cv_folds` sheet (held-out animal, videos, chosen values, skipped
+  groups).
 
 The end of the report contains the suggested block, e.g.
 
@@ -334,6 +525,7 @@ In the `--out` folder:
 | `report.md` | The reading below, per sheet, plus the calibration section. |
 | `comparison.xlsx` | `Summary` (every statistic as `sheet / metric / statistic / value`), one `pairs_<sheet>` tab per sheet (the lab row and the app row side by side, for finding the trials that disagree), `unmatched_<sheet>`, `app_results` (recompute/calibrate) and `calibration`. |
 | `summary.json` | The same numbers, machine-readable. |
+| `split.json` | `calibrate` only: the animals of each set (§3.3), for the next stage to reuse. |
 
 ## 4. Reading the results
 
@@ -343,6 +535,24 @@ In the `--out` folder:
 * Counts of what was compared are always shown: pairs, lab blanks, app blanks, and the app's
   `status` of the matched rows (`ok`, or e.g. `unavailable:layout_unresolved` — a row the app could
   not compute is *visible*, not dropped).
+* **`--censor-at`** (validate / recompute / calibrate; else the mapping's `censor_at_s`, else 240) is
+  applied to **both** sides before anything is compared. The lab's 180 s sheet and the protocol's 240 s differ,
+  and the app may have run with a different `max_trial_s`: every app latency at or above the ceiling
+  is flagged censored (a flag the app already set is never lowered) and values above it are set to
+  it, so a 200 s measurement is, by the lab's rule, a rat that had not found the hole. In `recompute`
+  and `calibrate` the same number — taken from the mapping when `--censor-at` is not given — is also
+  the analysis' own `max_trial_s`, so the trial really closes there. The report prints how many
+  values the ceiling changed.
+* **Trials are matched by (group, animal, day, trial)** and the trial comes from the file name or the
+  project metadata, never from the row order (§2).
+* **Both metric vocabularies are read.** The 8.1 names (`barnes_probe_first_hole_score`,
+  `barnes_probe_first_error_latency_s`, `barnes_probe_attempts_to_target`, `barnes_entry_path_cm`) and
+  the v2 names (`barnes_first_hole_score`, `barnes_first_error_latency_s`,
+  `barnes_attempts_to_target`, `barnes_trial_path_length_cm`, `barnes_target_quadrant_time_s`,
+  `barnes_outside_quadrant_time_s`) — the same for `protocol_metrics`. The v2 name is read first and
+  a v2 key that exists but is blank is **not** replaced by the older one. The 8.1 distance stops at
+  the **entry**, not at the end of the trial; the notes say so when it is the one used. Scores and
+  strategy are compared for **every** trial the sheets cover, not only probes.
 * **Strategy is compared with the app's automatic result** (`barnes_strategy_auto`), never with a
   manually corrected `barnes_strategy`: a correction made while looking at the lab's answer would
   leak it into the comparison.
@@ -382,9 +592,16 @@ Three blocks per latency, in this order of importance:
   label. Pairs where the lab label is blank or unmapped, or the app produced none (a trial with no
   hole visit), are counted separately. Landis & Koch's bands (0.41–0.60 moderate, 0.61–0.80
   substantial, > 0.80 almost perfect) are the usual convention.
-* **Probe**: exact-agreement rate of the first-hole score (and of attempts, with MAD and Spearman);
+* **First-hole score and probe**: exact-agreement rate of the first-hole score (every trial) and of
+  attempts, with MAD and Spearman;
   for the first-error latency, how many trials have both, neither, or only one side present, then
   the usual Bland–Altman/ICC on the trials with both.
+* **Spatial** (the `spatial` sheet): bias, limits of agreement, MAD, ICC(2,1) and Spearman ρ of the
+  time in the target quadrant (*Tempo Quadrante (Toca)*), the time **outside** it (*(Fora)*, once the
+  app writes `outside_quadrant_time_s`) and the path length in cm. The lab measures all
+  three **up to the burrow entry** (or the ceiling when the rat never enters) and *Toca + Fora =
+  entry latency* on its sheet (§3.0 flags the rows where it does not): compare them with the app's
+  values up to the entry (the 8.1 `barnes_entry_path_cm`), not with a whole-trial value.
 * **START offset** (app START − manual START, seconds): mean, median, SD, extremes, 5th/95th
   percentiles and the share of trials within ±0.5, ±1 and ±2 s. A systematic offset of a second or
   more inflates every latency by the same amount and is the first thing to rule out; a large spread
@@ -403,7 +620,9 @@ These are not statistics the tool can settle; the `pairs_*` tabs tell you which 
   up crossings and push a serial search to "random". If strategy disagreements cluster there, that is
   the cause.
 * **Tail inflating the bbox** (#651) and **trials the lab scored by hand** show up as lab-only
-  censored entries.
+  censored entries. For the visits, the `head_point` rule (TASK-089 S8) is the candidate answer:
+  compare the two rules with `recompute --set visit_rule=…` on the same videos (the notes say which
+  rule each table used) and calibrate it with the `head_point` group (§7.4).
 
 ## 5. A suggested order of work
 
@@ -423,4 +642,235 @@ These are not statistics the tool can settle; the `pairs_*` tabs tell you which 
   sheet while searching visits; interactions between groups beyond the fixed order are not explored.
 * Seeded splits are reproducible (same seed, same files); a different seed will pick different
   animals — a result that depends heavily on the seed means the sample is too small.
+* `--cv loso` estimates how the search generalises to an animal it has not seen; it does not replace
+  the validation set: the pooled score is still computed on the animals the run's own choice was
+  fitted on.
 * No real lab data is in the repository: every number in the tests is synthetic.
+
+## 7. The baseline on the lab's 45 videos (TASK-089 S7)
+
+**Status: not produced.** The app has **no outputs** for these videos yet — no
+`3_CoordMovimento_*`, `3c_Objetos_*`, unified report or project exist for them on the machine that
+holds the lab data — and the tool only reads the app's results, so there is nothing to compare with
+the lab's sheet. Producing them means running detection with the rat weight over all 45 videos,
+which takes hours and was **not started**: the lab's videos are processed by the user themself, with the recipe of §7.2 (time estimate in §7.3). No lab value is
+quoted anywhere in this repository; the numbers below describe the *corpus*, not any animal.
+
+### 7.1 The corpus (aggregate facts)
+
+| | |
+|---|---|
+| Videos | 45 = 15 animals × 3 trials, day 1, group GC (the GS and GL sheets are empty) |
+| Names | `GC<animal>-<trial>.mp4` |
+| Resolution | 640 × 428, one size for all of them |
+| Frame rate | 9.89–9.93 fps (a variable frame rate: never use `settings.video_processing.fps`, §3.2) |
+| Frames | 48 877 in total; 199–1 937 per video (median 913) |
+| Duration | 82 minutes in total; 20–196 s per video (median 92 s) |
+| Size | 0.25 GB |
+| Lab ceiling | 180 s on this sheet (`--censor-at 180`); the tool's default stays 240 |
+| Weight | `best_det_topdown_rat_v1` / `_v2`, classes `arena, experimenter, rat, start_box` (roles: `rat` is the subject) |
+
+The split the user chose (2026-12-14) is 39 / 3 / 3 videos = **13 calibration animals, 1 test
+animal, 1 validation animal**, split by animal and seeded: `--split-by subject --test-subjects 1
+--validation-subjects 1 --seed 1`. It is written to `split.json` so TASK-089 S8 (the nose-poke rule)
+reuses the same animals; §7.4 gives the `head_point` calibration on it. §7.5 describes an
+**alternative** the hub recommended (10 animals with leave-one-animal-out, 5 held out); it is **not**
+the decision on record and applies only if the user chooses it.
+
+### 7.2 How to produce the baseline (a recipe to follow on your own)
+
+Everything below is done by you, on the machine that holds the videos. Nothing is copied into the
+repository. Replace the folders by yours (`C:\lab\...` for the lab's files, `C:\Projetos\Barnes`
+for the project).
+
+**Step 1 — import the lab's sheet (seconds).**
+
+```powershell
+python scripts/barnes_validation.py import-wide `
+  --lab-file "C:\lab\Treinos - Barnes.xlsx" `
+  --group GC --days 1 --censor-at 180 `
+  --video-dir C:\lab\VideosGC-Dia1 `
+  --out C:\lab\import
+```
+
+Read `C:\lab\import\import_report.md`: "Videos in …: 45 of 45" confirms the names; the unmapped
+titles and unreadable cells are listed by cell address; the *Toca + Fora* section lists the rows
+(day and trial) where it differs from the entry latency, to be looked at in the sheet.
+
+**Step 2 — create the project in the app (manual, once).**
+
+1. Project wizard → **pre-recorded** project over the 45 videos. In **Experiment Profile** choose
+   **Animal model: Rodent** and **Protocol: Barnes maze (rodents)** (or the **Barnes maze (rat)**
+   template); table diameter 184 cm; the rat weight (`best_det_topdown_rat_v2`, classes `arena`,
+   `experimenter`, `rat`, `start_box`, `rat` is the subject).
+2. Once the trial dimension of TASK-089 (S1/S2) is in your build, give the project the trial
+   pattern `-(\d+)\.\w+$` (the trial is the number before the extension: `GC12-3.mp4` → 3). Before
+   that, leave it: the matching reads the trial out of the file name by itself
+   (`match.name_pattern` in the generated mapping).
+3. **Zones** tab → **Barnes assistant** (guide: `docs/wiki/user-guide/BARNES_MAZE.md` §2): detect
+   the table, click the escape hole, confirm **18 holes**, trial type **Training**, **Apply**, then
+   **Apply to other videos…** to copy the layout (the burrow is the same in all 45 trials of day
+   1). The ROIs `toca`, `quadrante_alvo`, `buraco_±NN`, `buraco_oposto` must keep their names —
+   the metrics read them.
+
+**Step 3 — process the batch (the long step).** In the app, start the batch: detection, tracking,
+recording and analysis of the 45 videos, then generate the **unified report** (it is the same
+`barnes_*` columns `validate` reads). Plan for 1–2 hours (§7.3).
+
+**Step 4 — the baseline with the current thresholds.** Only the calibration and the test animals
+are looked at; the validation animal stays untouched (no `--reveal-validation`).
+
+```powershell
+python scripts/barnes_validation.py calibrate `
+  --mapping C:\lab\import\lab_mapping.yaml `
+  --results-root C:\Projetos\Barnes --project C:\Projetos\Barnes `
+  --split-by subject --test-subjects 1 --validation-subjects 1 --seed 1 `
+  --censor-at 180 --grid C:\lab\pinned.yaml --out C:\lab\baseline
+```
+
+`pinned.yaml` lists each searched parameter with **one** value, its current one (the table in §3.3:
+`visit_min_cover: [0.3]`, `visit_enter_frames: [2]`, …): a file you give is *merged over* the
+default grid, so an empty file would still search everything. With one candidate per group nothing
+is searched, and `report.md` holds the **default-parameter** numbers on the calibration and the
+test animals, with `split.json` holding the three sets.
+
+**Step 5 — compare straight from the unified report (seconds)**, keeping the validation animal out
+with the same split:
+
+```powershell
+python scripts/barnes_validation.py validate `
+  --mapping C:\lab\import\lab_mapping.yaml `
+  --unified C:\Projetos\Barnes\unified_reports\total `
+  --split-file C:\lab\baseline\split.json --censor-at 180 --out C:\lab\validate_baseline
+```
+
+**Step 6 — calibrate.** Repeat step 4 without `--grid` (the default grid; hours — size it first, §7.3)
+or with a grid file of your own, with `--split-file C:\lab\baseline\split.json` so the same animals
+stay in the same sets. Read the **test** section of `report.md` only. When the thresholds are final,
+run it **once** more with `--reveal-validation`.
+
+**Step 7 — what may leave the lab.** Copy only the **aggregate** figures (bias, limits of agreement,
+MAD, ICC, kappa, agreement rates) into this section — never a per-animal row of `pairs_*`,
+`lab_long.csv` or `comparison.xlsx`.
+
+### 7.3 Time: estimated (steps 2–3) and measured (one recompute)
+
+* **Step 3 (machine time).** 48 877 frames through the rat detector on OpenVINO plus tracking
+  and recording. At 50–150 ms per processed frame that is **≈ 40–120 minutes**, so plan for **1–2
+  hours**, less when two videos run in parallel (`performance.max_parallel_videos`, default 2).
+  The estimate comes from the frame count above; the per-frame cost depends on the machine and has
+  not been measured on it.
+* **Step 2 (manual).** Drawing/placing the arena and ROIs for one table, then reusing them: a few
+  tens of minutes.
+* **Step 4.** `validate` takes seconds. `calibrate` re-runs the analysis for every candidate of
+  every calibration video: with the default grid (36 + 20 + 81 + 81 candidates) and 39 calibration
+  videos that is ~8 500 analyses. For the baseline use the pinned grid above.
+
+**Measured (TASK-089 S8, synthetic fixtures, the S8 development machine).** One `recompute` of one
+video (`Recomputer.run_case`: the window rebuilt with preset v2 and the full report analysis, after
+the one-time load) on the synthetic results of `tests/scripts/test_barnes_validation.py`, median of
+7 runs:
+
+| Synthetic video | Detections | First run (with load) | `bbox_cover` | `head_point` |
+|---|---|---|---|---|
+| The test fixture (`_write_case`, ~10 s) | 43 | 0.18 s | 0.051 s | 0.049 s |
+| A 180 s trial at 10 fps (the lab's ceiling; 32 pokes) | 1 781 | 0.28 s | 0.110 s | 0.103 s |
+
+The two rules cost the same: the analysis around the visits dominates, not the rule. The lab's videos
+have 199–1 937 frames (median 913), so ≈ 0.1 s per candidate per video is a fair planning figure on
+that machine; re-time one real video before a long run (§3.2). Sizing for the `head_point` group
+(20 candidates + 1 reference, the three other groups pinned to one value each): on the 39
+calibration videos of §7.4 ≈ 820 analyses ≈ 1.5 minutes, plus at most 13 fold searches with
+`--cv loso` (≈ 20 minutes in the worst case, less with the cache); on the 30 of §7.5 ≈ 1.5 minutes,
+plus at most 10 fold searches (≈ 15 minutes). The full default grid (218 candidates) on 30 videos
+is ≈ 11 minutes without `--cv`.
+
+### 7.4 The `head_point` calibration on the decided split (13 / 1 / 1)
+
+On the user's split of §7.1, with the same `split.json` as the baseline (§7.2 step 4), and the grid
+file `head_point_grid.yaml` of §7.5 step 2 (the other groups pinned):
+
+```powershell
+python scripts/barnes_validation.py calibrate `
+  --mapping C:\lab\import\lab_mapping.yaml `
+  --results-root C:\Projetos\Barnes --project C:\Projetos\Barnes `
+  --split-file C:\lab\baseline\split.json `
+  --censor-at 180 --grid C:\lab\head_point_grid.yaml `
+  --out C:\lab\head_point_run1
+```
+
+Read the **test** section (one animal, 3 videos: a thin verdict on its own). Adding `--cv loso` runs
+a leave-one-animal-out over the 13 calibration animals on top of it, without touching the test or
+the validation animal, and gives a pooled held-out score on 13 animals (39 videos). When the choice
+is final, run it **once** more with `--reveal-validation`. The default switches to `head_point` (a
+small PR: `BarnesParams.visit_rule`, CONTRACTS §3.2) only if the held-out evidence supports it and
+the validation animal does not contradict it.
+
+### 7.5 An alternative recipe (recommended by the hub; pending the user's choice)
+
+**This is NOT the decision on record** (§7.1 is). The hub recommended it because one test animal
+(3 videos) cannot tell two visit rules apart, while leave-one-animal-out over 10 animals gives 10
+held-out animals (30 videos) and still keeps 5 animals (15 videos) sealed for the final word. Use it
+only if the user chooses it.
+
+1. **Baseline on all 45 videos with the current rule.** Once the app has processed the 45 videos
+   with the defaults (`visit_rule: bbox_cover`, §7.2 steps 1–3):
+
+   ```powershell
+   python scripts/barnes_validation.py validate `
+     --mapping C:\lab\import\lab_mapping.yaml `
+     --unified C:\Projetos\Barnes\unified_reports\total `
+     --censor-at 180 --out C:\lab\baseline_all45
+   ```
+
+   Nothing is tuned here: these are the shipped defaults on every animal, the number every later
+   run is compared with. The notes must say `Visit rule of the app rows: bbox_cover (45).` Do not use
+   this run to choose anything.
+
+2. **Calibrate on 10 animals with leave-one-animal-out**, holding 5 animals out (seeded):
+
+   ```powershell
+   python scripts/barnes_validation.py calibrate `
+     --mapping C:\lab\import\lab_mapping.yaml `
+     --results-root C:\Projetos\Barnes --project C:\Projetos\Barnes `
+     --split-by subject --test-subjects 0 --validation-subjects 5 --seed 1 `
+     --cv loso --censor-at 180 --grid C:\lab\head_point_grid.yaml `
+     --out C:\lab\head_point_cv
+   ```
+
+   `head_point_grid.yaml` pins the other groups to their current values and leaves the `head_point`
+   axes at the default grid (or narrows them):
+
+   ```yaml
+   visit_min_cover: [0.3]
+   visit_enter_frames: [2]
+   visit_exit_frames: [3]
+   entry_min_cover: [0.5]
+   entry_max_visible_fraction: [0.35]
+   entry_hold_s: [0.5]
+   entry_absent_s: [3.0]
+   center_radius_ratio: [0.5]
+   strategy_direct_max_errors: [2]
+   strategy_serial_min_adjacent_fraction: [0.6666666666666666]
+   strategy_serial_max_center_crossings: [1]
+   ```
+
+   Read the **cross-validation** section: does the pooled `head_point` row improve on the defaults
+   (`relative loss < 1`), and do most folds choose `head_point`? Optionally, a second run with
+   `--set visit_rule=head_point --split-file C:\lab\head_point_cv\split.json` and the `visits` axes
+   unpinned re-tunes the debounce for the new rule.
+
+3. **Final validation on the 5 held-out animals**, once, when the choice is made:
+
+   ```powershell
+   python scripts/barnes_validation.py calibrate `
+     --mapping C:\lab\import\lab_mapping.yaml `
+     --results-root C:\Projetos\Barnes --project C:\Projetos\Barnes `
+     --split-file C:\lab\head_point_cv\split.json --reveal-validation `
+     --cv loso --censor-at 180 --grid C:\lab\head_point_grid.yaml `
+     --out C:\lab\head_point_final
+   ```
+
+   The default switches to `head_point` (a small PR: `BarnesParams.visit_rule`, CONTRACTS §3.2) only
+   if the cross-validation improves AND the validation animals do not contradict it. Otherwise
+   `bbox_cover` stays, and that is a result too. Only aggregate figures leave the lab (§7.2 step 7).

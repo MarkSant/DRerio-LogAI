@@ -21,6 +21,7 @@ translations of the same labels).
 - [Defining the start and end of the analysis](#defining-the-start-and-end-of-the-analysis)
 - [Processing the videos](#processing-the-videos)
 - [Reports and results](#reports-and-results)
+- [Trials: several sessions of one animal on one day](#trials-several-sessions-of-one-animal-on-one-day)
 - [Live camera projects](#live-camera-projects)
 - [Analysing a single video without a project](#analysing-a-single-video-without-a-project)
 - [Keyboard and mouse](#keyboard-and-mouse)
@@ -191,6 +192,10 @@ confidence value and a summary of what was found.
 Confirm the group names before moving on: everything downstream — folders, reports, comparisons —
 is built from them.
 
+If each animal was recorded more than once on the same day (for example `GC1-1.mp4`, `GC1-2.mp4`,
+`GC1-3.mp4`), declare the **trial**: see
+[Trials](#trials-several-sessions-of-one-animal-on-one-day).
+
 ### Step 5 — Models and Weights
 
 ![Wizard — models, weights and detector parameters](../screenshots/wizard_step4_detection.png)
@@ -221,6 +226,10 @@ ROIs already exist, choose the strategy: **Replace (overwrite)**, **Merge (keep 
 
 Project name and location, a summary of every answer, and **💾 Save as Template** to reuse this
 configuration for the next study. **Finish** creates the project.
+
+A project with trials also shows the **Report aggregation** frame. It chooses the tables and
+statistics of the partial and unified reports, and the default turns everything on. Details in
+[Trials](#trials-several-sessions-of-one-animal-on-one-day).
 
 ## Drawing the arena and the ROIs
 
@@ -441,6 +450,58 @@ Every column name and formula: [`docs/reference/metrics.md`](../../reference/met
 > of entries, time in ROI). The application warns before generating the report and stamps the caveat
 > inside the `.docx`; normalise using the `video_duration_s` column in the `.xlsx`.
 
+## Trials: several sessions of one animal on one day
+
+A project organises recordings by **Group / Day / Subject**. When a protocol records the same
+animal several times on the same day (the Barnes maze runs three trials in a row, for example),
+declare the **Trial**, the project's fourth dimension. Without it, each trial would count as a
+different animal and the group's *n* would be multiplied.
+
+A project without declared trials works as it always has: same folders, same columns, same tables.
+
+**Pre-recorded.**
+
+- In step 4, **🔧 Custom Regex** has a **Trial pattern (optional)** field. The **Trial after a
+  dash** template matches names like `GC1-2.mp4`.
+- The step shows a **Trial per file** frame with what it found:
+  - a video with no trial in its name counts as trial 1, with a warning;
+  - two recordings in one cell (same animal, day and trial) also get a warning, and nothing is
+    renumbered.
+
+**Live.**
+
+- In the **Experimental Design** step, set **Trials per Day**. A value of 1 leaves trials off, and
+  the maximum is 10.
+- In the day's block, **▶️ Start Trial N** records the next missing trial, and **🔁 Redo trial…**
+  re-records one already recorded after asking first.
+- The recording dialog's **Trial** field starts on **Next missing trial** or takes a number.
+- The app refuses, with a message, to record an animal that already has every trial of the day.
+
+**Folders.** Each trial has its own: `Grupo_X/Dia_Y/Sujeito_Z/Tentativa_N/` pre-recorded and
+`…/Sujeito_Z/Tentativa_N/live_<timestamp>/` live. These folder names are never translated.
+
+**Views.** The project tree, the reports tree and the video selector gain the Trial level, and the
+status shows how many of each animal's trials are done.
+
+**Reports.** The *n* is always the number of **distinct animals**, never of trials. The **Report
+aggregation** frame appears in the wizard's confirmation step only when the project has trials.
+It chooses:
+
+- **Levels:**
+  - **Raw** (one row per video);
+  - **Per animal × day**;
+  - **Group × day × trial**;
+  - **Group × day** (from the per-animal means);
+  - **Learning curve** (D1-T1, D1-T2, …);
+  - **Wide table** (one row per animal, one column per day × trial).
+- **Per-animal statistic:** mean, median, best, first or last trial, and whether to include the
+  difference between the last and the first trial.
+- **Group statistics:** mean, SD, SEM, median, IQR, min, max and confidence interval, with the
+  confidence level.
+
+When a trial is redone, the most recent video replaces the earlier one, with a warning. The partial
+(block) report also lists the animals that do not have all their trials yet.
+
 ## Live camera projects
 
 A live project records and analyses at the same time, following an experimental design.
@@ -448,8 +509,8 @@ A live project records and analyses at the same time, following an experimental 
 ### Creating it (6 steps)
 
 1. **Discovery** — project type: live.
-2. **Experimental Design** — duration in days, number of groups and their names, animals per group.
-   The wizard shows the resulting number of recordings.
+2. **Experimental Design** — duration in days, number of groups and their names, animals per group
+   and **Trials per Day** (1 = no trials). The wizard shows the resulting number of recordings.
 
    ![Live wizard — experimental design](../screenshots/live_wizard_experimental_design.png)
 

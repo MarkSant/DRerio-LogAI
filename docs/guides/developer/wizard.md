@@ -133,6 +133,31 @@ class LiveConfigStep(WizardStep):
 6. `FileSelectionStep` - Seleção de vídeos (pre-recorded only)
 7. `ConfirmationStep` - Resumo final
 
+### Trials (TASK-089, v8.2)
+
+The trial is the optional 4th project dimension. In the wizard it is OFF unless the user turns
+it on, and a project without trials goes through every step exactly as before.
+
+- **Pre-recorded:**
+  - `custom_regex_dialog.py` takes an optional **Trial pattern**, with a "Trial after a dash"
+    preset. Matching goes through `core/services/pattern_match.py`, like the other three fields.
+  - `detection_step.py` shows the **Trial per file** frame only when a trial pattern exists. A
+    file with no match counts as trial 1, and a cell holding two videos is reported; nothing is
+    renumbered.
+- **Live:** `experimental_design_step.py` has **Trials per Day**, where 1 means off and the
+  maximum is 10. The writer is `trial_policy.set_trials_per_day`.
+- **Confirmation:** `confirmation_step.py` builds `aggregation_choices.AggregationChoicesFrame`
+  (report aggregation) only for a project with trials. `analysis/aggregation_policy` is the
+  model, resolver and writer.
+- **Templates:** schema v6 (`templates.TEMPLATE_SCHEMA_VERSION`) adds `trial_pattern` under
+  `custom_regex_patterns`, plus `report_aggregation`. A template WITHOUT trials is still saved as
+  v5 (`NO_TRIALS_TEMPLATE_SCHEMA_VERSION`), byte for byte, so an older install can read it.
+- **Creation:** `ProjectWorkflowService` stamps `metadata["trial"]` through `trial_policy`, never
+  directly.
+- **Test:** `tests/integration/test_wizard_trials_e2e.py` drives the wizard data end to end.
+
+Contracts: [`docs/tasks/v8.2/trials/CONTRACTS.md`](../../tasks/v8.2/trials/CONTRACTS.md).
+
 ## Fluxo de Dados
 
 ```text

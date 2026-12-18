@@ -6,6 +6,7 @@ creation, loading, configuration management, and asset tracking for zebrafish be
 
 from __future__ import annotations
 
+import dataclasses
 import threading
 from collections.abc import Iterator, Sequence
 from pathlib import Path
@@ -28,6 +29,8 @@ from zebtrack.core.project.types import AssetType
 from zebtrack.core.project.video_manager import VideoManager
 from zebtrack.core.project.zone_manager import ZoneManager
 from zebtrack.core.project.zone_orchestration_manager import ZoneOrchestrationManager
+from zebtrack.core.services import trial_policy
+from zebtrack.core.services.live_trial import TrialScan
 from zebtrack.core.state_manager import StateManager
 from zebtrack.i18n import _
 
@@ -86,6 +89,11 @@ class ProjectManager:
         self.video_manager = VideoManager()
         self.zone_manager = ZoneManager()
         self.asset_manager = AssetManager()
+        #: What removals kept because another video may own it (see ``AssetManager``),
+        #: gathered across a cascade until ``take_removal_notices`` hands them over.
+        #: Folders, not texts: the texts are built from the disk at the end.
+        self._removal_kept_folders: dict[str, None] = {}
+        self._removal_unreadable: list[str] = []
 
         # Phase 4.2: New specialized managers
         self.parquet_io_manager = ParquetIOManager()
@@ -883,6 +891,7 @@ class ProjectManager:
                 clear_zone_data_fn=lambda vp: self.clear_zone_data_for_video(vp, persist=False),
                 refresh_last_zone_source_fn=self._refresh_last_zone_source,
             )
+            self._collect_removal_notices()
         else:
             raise ValueError(f"Asset type '{asset}' desconhecido.")
 
@@ -892,6 +901,35 @@ class ProjectManager:
             self.save_project()
 
         return changed
+
+    def _collect_removal_notices(self) -> None:
+        """Keep what the removal just done left on disk, to be shown to the user."""
+        # One folder can be visited twice by one removal (the entry's results dir
+        # and an aquarium's design folder): it is one key, so it is said once.
+        self._removal_kept_folders.update(self.asset_manager.kept_folders)
+        if self.asset_manager.removal_notices:
+            log.info(
+                "project_manager.removal.kept_files", notices=self.asset_manager.removal_notices
+            )
+        for notice in self.asset_manager.unreadable_notices:
+            if notice not in self._removal_unreadable:
+                self._removal_unreadable.append(notice)
+
+    def take_removal_notices(self) -> list[str]:
+        """The notices of the removals since the last call, and forget them.
+
+        Each is a translated sentence naming files a removal did not delete
+        because they may belong to another video. They are built NOW from what is
+        left on disk, so a file a later step of the same cascade deleted is not
+        named, and a folder the cascade emptied is not reported. The caller shows them.
+        """
+        notices = [
+            *self._removal_unreadable,
+            *self.asset_manager.kept_notices(self._removal_kept_folders),
+        ]
+        self._removal_kept_folders = {}
+        self._removal_unreadable = []
+        return notices
 
     # ====================================================================
     # Hierarchy cascade deletion  (Phase 3C.2)
@@ -930,8 +968,12 @@ class ProjectManager:
                 aq_id = self._find_aquarium_for_subject(video_entry, subject_id)
                 if aq_id is not None:
                     ok = self.asset_manager.remove_aquarium_subject_data(
-                        video_entry, aq_id, delete_files
+                        video_entry,
+                        aq_id,
+                        delete_files,
+                        other_entries=self.get_all_videos(),
                     )
+                    self._collect_removal_notices()
                     if ok:
                         removed += 1
                     else:
@@ -949,6 +991,7 @@ class ProjectManager:
                     clear_zone_data_fn=lambda vp: self.clear_zone_data_for_video(vp, persist=False),
                     refresh_last_zone_source_fn=self._refresh_last_zone_source,
                 )
+                self._collect_removal_notices()
                 if ok:
                     removed += 1
                 else:
@@ -984,7 +1027,9 @@ class ProjectManager:
             video_entry,
             aquarium_id,
             delete_files,
+            other_entries=self.get_all_videos(),
         )
+        self._collect_removal_notices()
 
         if delete_zone:
             multi_data = self.get_multi_aquarium_zone_data(video_path_str)
@@ -1198,6 +1243,8 @@ class ProjectManager:
             derive_processing_metadata_fn=self.derive_processing_metadata,
             per_video_fallback=should_use_per_video_results_dir(self.project_data),
             sibling_video_paths_fn=self._registered_video_paths,
+            project_data=self.project_data,
+            find_video_entry_fn=self.find_video_entry,
         )
 
     def _registered_video_paths(self) -> list[str]:
@@ -1218,8 +1265,9 @@ class ProjectManager:
         day: str | None = None,
         subject_id: str | None = None,
         polygon_source: str | None = None,
+        trial: int | None = None,
     ) -> bool:
-        """Update project metadata with analysis artifacts."""
+        """Update project metadata with analysis artifacts (``trial``: TASK-089, live)."""
         return self.output_registration_manager.register_processing_outputs(
             video_path,
             project_path=self.project_path,
@@ -1237,6 +1285,7 @@ class ProjectManager:
             day=day,
             subject_id=subject_id,
             polygon_source=polygon_source,
+            trial=trial,
         )
 
     # =========================================================================
@@ -1247,12 +1296,24 @@ class ProjectManager:
         self,
         experiment_id: str,
         aquarium_configs: list[dict],
+        *,
+        video_path: str | None = None,
     ) -> dict[int, Path]:
-        """Resolve results directories for multiple aquariums."""
+        """Resolve results directories for multiple aquariums.
+
+        With ``video_path``, a project with trials puts each aquarium under the
+        video's ``Tentativa_N`` (CONTRACTS 3.4): the entry is found by PATH, and
+        ``trial_policy.resolve_entry_trial`` applies stored > pattern > ``1``.
+        """
+        trial = None
+        if video_path:
+            entry = self.find_video_entry(path=video_path) or {"path": video_path}
+            trial = trial_policy.resolve_entry_trial(entry, self.project_data)
         return self.output_registration_manager.resolve_multi_aquarium_results_directories(
             experiment_id,
             aquarium_configs,
             project_path=self.project_path,
+            trial=trial,
         )
 
     def register_multi_aquarium_outputs(
@@ -1482,19 +1543,53 @@ class ProjectManager:
         que comparam contra os nomes de grupo do projeto — nunca reconhecem
         como concluídas as sessões de grupos com espaço/caractere especial.
         """
-        raw = MetadataManager.get_completed_sessions(self.project_path)
+        raw = MetadataManager.get_completed_sessions(
+            self.project_path, project_data=self.project_data
+        )
+        canonical = self._canonical_group_names()
+        if not canonical:
+            return raw
+        return {(d, canonical.get(g, g), s) for (d, g, s) in raw}
+
+    def get_completed_trials(self) -> set[tuple[int, str, str, int]]:
+        """Every trial with a session, ``(day, group, subject, trial)`` (TASK-089, C§3.6).
+
+        Delegates to MetadataManager; the group is canonicalised back to the
+        project's name like ``get_completed_sessions`` does.
+        """
+        return set(self.scan_completed_trials().done)
+
+    def scan_completed_trials(self) -> TrialScan:
+        """:meth:`get_completed_trials` plus whether every folder could be read.
+
+        ``readable=False`` means the answer may be missing trials: a decision such as
+        "which trial is next" must not take it as "nothing recorded" (TASK-089 S5).
+        """
+        scan = MetadataManager.scan_completed_trials(self.project_path)
+        canonical = self._canonical_group_names()
+        if not canonical:
+            return scan
+        return dataclasses.replace(
+            scan,
+            done=frozenset((d, canonical.get(g, g), s, t) for (d, g, s, t) in scan.done),
+            unknown_cells=frozenset(
+                (canonical.get(prefix[0], prefix[0]), *prefix[1:]) if prefix else prefix
+                for prefix in scan.unknown_cells
+            ),
+        )
+
+    def _canonical_group_names(self) -> dict[str, str]:
+        """Sanitised folder name -> the project's group name (empty without groups)."""
         groups = (self.project_data or {}).get("groups") or []
         if not groups:
-            return raw
+            return {}
 
         from zebtrack.core.project.output_registration_manager import (
             OutputRegistrationManager,
         )
 
         sanitize = OutputRegistrationManager._sanitize_path_component
-        # Mapa: nome-de-pasta-sanitizado -> nome canônico do projeto.
-        canonical = {sanitize(g, fallback=str(g)): g for g in groups}
-        return {(d, canonical.get(g, g), s) for (d, g, s) in raw}
+        return {sanitize(g, fallback=str(g)): g for g in groups}
 
     def save_last_session_details(self, day: int, group: str) -> None:
         """Save last selected day and group. Delegates to MetadataManager."""

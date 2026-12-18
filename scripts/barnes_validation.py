@@ -15,7 +15,8 @@ Modes (``python scripts/barnes_validation.py <mode> --help``)::
                   results: the analysis runs on private copies of the trajectories.
     calibrate     Grid-search the thresholds on a calibration subset, report the agreement
                   on a held-out subset, and print a suggested ``protocol_params.barnes``
-                  block. Never overwrites the project's settings.
+                  block. Never overwrites the project's settings. ``--cv loso`` adds a
+                  leave-one-animal-out cross-validation inside the calibration set.
 
 Conventions that hold in every report:
 
@@ -43,7 +44,7 @@ import sys
 import tempfile
 import unicodedata
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from datetime import time as dt_time
 from itertools import product
@@ -66,7 +67,7 @@ logger = structlog.get_logger()
 DEFAULT_CENSOR_AT_S: Final = 240.0
 _CENSOR_TOLERANCE_S: Final = 1e-6
 
-SHEET_NAMES: Final = ("latencies", "strategy", "probe")
+SHEET_NAMES: Final = ("latencies", "strategy", "probe", "spatial")
 
 #: Canonical columns a lab sheet may map, per sheet. ``video``/``group``/``day``/``subject``
 #: identify the row; ``start_time_s`` is the manual START.
@@ -93,9 +94,21 @@ SHEET_FIELDS: Final[dict[str, tuple[str, ...]]] = {
         "subject",
         "trial",
         "start_time_s",
-        "probe_score",
+        "first_hole_score",
         "first_error_latency_s",
         "attempts",
+    ),
+    #: Where the rat spent the trial: time in / outside the target quadrant, path length.
+    "spatial": (
+        "video",
+        "group",
+        "day",
+        "subject",
+        "trial",
+        "start_time_s",
+        "target_quadrant_time_s",
+        "outside_quadrant_time_s",
+        "path_length_cm",
     ),
 }
 _IDENTITY_FIELDS: Final = ("video", "group", "day", "subject", "trial")
@@ -105,8 +118,14 @@ _TIME_FIELDS: Final = (
     "encounter_latency_s",
     "entry_latency_s",
     "first_error_latency_s",
+    "target_quadrant_time_s",
+    "outside_quadrant_time_s",
 )
-_COUNT_FIELDS: Final = ("primary_errors", "total_errors", "probe_score", "attempts")
+_COUNT_FIELDS: Final = ("primary_errors", "total_errors", "first_hole_score", "attempts")
+#: Names an older mapping may still use for a lab field: read as the canonical one.
+_LAB_FIELD_ALIASES: Final = {"probe_score": "first_hole_score"}
+#: Plain numbers (a distance in cm), read with the decimal comma tolerated.
+_NUMBER_FIELDS: Final = ("path_length_cm",)
 _FLAG_FIELDS: Final = ("encounter_censored", "entry_censored")
 
 #: Metric fields (not identity) each sheet needs at least one of.
@@ -151,9 +170,16 @@ APP_COLUMNS: Final = (
     "total_errors",
     "strategy_auto",
     "strategy",
-    "probe_first_hole_score",
-    "probe_first_error_latency_s",
-    "probe_attempts_to_target",
+    "first_hole_score",
+    "first_error_latency_s",
+    "attempts_to_target",
+    "target_quadrant_time_s",
+    "outside_quadrant_time_s",
+    "path_length_cm",
+    # TASK-089 S8: the rule that decided the visits (``bbox_cover`` / ``head_point``).
+    "visit_rule",
+    # S8 review: the share of a head_point trial judged by the body centre (blank otherwise).
+    "head_point_fallback_fraction",
 )
 _APP_NUMERIC: Final = (
     "t_start_s",
@@ -161,9 +187,13 @@ _APP_NUMERIC: Final = (
     "entry_latency_s",
     "primary_errors",
     "total_errors",
-    "probe_first_hole_score",
-    "probe_first_error_latency_s",
-    "probe_attempts_to_target",
+    "first_hole_score",
+    "first_error_latency_s",
+    "attempts_to_target",
+    "target_quadrant_time_s",
+    "outside_quadrant_time_s",
+    "path_length_cm",
+    "head_point_fallback_fraction",
 )
 _APP_FLAGS: Final = ("encounter_censored", "entry_censored")
 #: Who a row is (kept when a recompute fills in the metrics).
@@ -189,9 +219,34 @@ UNIFIED_COLUMNS: Final[dict[str, tuple[str, ...]]] = {
     "total_errors": ("barnes_total_errors",),
     "strategy_auto": ("barnes_strategy_auto",),
     "strategy": ("barnes_strategy",),
-    "probe_first_hole_score": ("barnes_probe_first_hole_score",),
-    "probe_first_error_latency_s": ("barnes_probe_first_error_latency_s",),
-    "probe_attempts_to_target": ("barnes_probe_attempts_to_target",),
+    # The v2 names (CONTRACTS trials §6) first, then the 8.1 ones: a report written by either
+    # version reads. They are computed in every trial from v2 on, in probe trials only before.
+    "first_hole_score": ("barnes_first_hole_score", "barnes_probe_first_hole_score"),
+    "first_error_latency_s": (
+        "barnes_first_error_latency_s",
+        "barnes_probe_first_error_latency_s",
+    ),
+    "attempts_to_target": ("barnes_attempts_to_target", "barnes_probe_attempts_to_target"),
+    "target_quadrant_time_s": ("barnes_target_quadrant_time_s",),
+    # Only a v2 report has it: against an older one the column is listed as missing.
+    "outside_quadrant_time_s": ("barnes_outside_quadrant_time_s",),
+    # v2: the whole trial. Before: START -> entry only (a different quantity, said in the notes).
+    "path_length_cm": ("barnes_trial_path_length_cm", "barnes_entry_path_cm"),
+    # TASK-089 S8. A report without the column predates the rule: its visits are bbox_cover.
+    "visit_rule": ("barnes_visit_rule",),
+    "head_point_fallback_fraction": ("barnes_head_point_fallback_fraction",),
+}
+#: The only visit rule an app version without ``barnes_visit_rule`` knew.
+LEGACY_VISIT_RULE: Final = "bbox_cover"
+#: Metric keys of ``report["protocol_metrics"]``: the v2 name first, the 8.1 one as a fallback.
+_METRIC_KEYS: Final[dict[str, tuple[str, ...]]] = {
+    "first_hole_score": ("first_hole_score", "probe_first_hole_score"),
+    "first_error_latency_s": ("first_error_latency_s", "probe_first_error_latency_s"),
+    "attempts_to_target": ("attempts_to_target", "probe_attempts_to_target"),
+    "path_length_cm": ("trial_path_length_cm", "entry_path_length_cm"),
+    "target_quadrant_time_s": ("target_quadrant_time_s",),
+    "outside_quadrant_time_s": ("outside_quadrant_time_s",),
+    "head_point_fallback_fraction": ("head_point_fallback_fraction",),
 }
 
 _ID_PREFIX_RE: Final = re.compile(
@@ -202,10 +257,15 @@ _FOLDER_RE: Final[dict[str, re.Pattern[str]]] = {
     "group": re.compile(r"^(?:grupo|group)[\s_\-]*(.+)$", re.IGNORECASE),
     "day": re.compile(r"^(?:dia|day)[\s_\-]*(.+)$", re.IGNORECASE),
     "subject": re.compile(r"^(?:sujeito|subject)[\s_\-]*(.+)$", re.IGNORECASE),
-    "trial": re.compile(r"^(?:tentativa|trial)[\s_\-]*(.+)$", re.IGNORECASE),
 }
+#: The trial folder the app writes (CONTRACTS section 3): ``Tentativa_N``, unpadded - a padded
+#: ``Tentativa_01`` is read too. Anything else (``Trials_pilot``, ``Tentativa_x``) is not one.
+_TRIAL_FOLDER_RE: Final = re.compile(r"^(?:tentativa|trial)_(\d+)$", re.IGNORECASE)
 #: A trial number written into an experiment id or a video path (``..._Trial_2``, ``Tentativa 3``).
 _TRIAL_NAME_RE: Final = re.compile(r"(?:trial|tentativa)[\s_\-]*(\d+)", re.IGNORECASE)
+#: ``..._t2``: how a live session of a project with trials is named (``day1_g_s_t2``).
+_TRIAL_SUFFIX_RE: Final = re.compile(r"[_\-]t(\d+)$", re.IGNORECASE)
+_NAME_GROUPS: Final = ("group", "day", "subject", "trial")
 _TRAJECTORY_PREFIX: Final = "3_CoordMovimento_"
 _ARENA_PREFIX: Final = "1_ProcessingArea_"
 _ROIS_PREFIX: Final = "2_AreasOfInterest_"
@@ -303,6 +363,20 @@ def parse_seconds(value: Any) -> float:
         return float(text)
     except ValueError:
         return math.nan
+
+
+def parse_number(value: Any) -> float:
+    """A plain number from a spreadsheet cell (``915.2``, ``915,2``); ``nan`` when it is not one."""
+    if _is_missing(value) or isinstance(value, bool):
+        return math.nan
+    if isinstance(value, int | float | np.integer | np.floating):
+        number = float(value)
+        return number if math.isfinite(number) else math.nan
+    try:
+        number = float(str(value).strip().replace(",", "."))
+    except ValueError:
+        return math.nan
+    return number if math.isfinite(number) else math.nan
 
 
 def parse_flag(value: Any) -> bool | None:
@@ -586,12 +660,19 @@ def agreement_block(app: Numbers, lab: Numbers) -> dict[str, Any]:
 
 
 def count_block(app: Numbers, lab: Numbers) -> dict[str, Any]:
-    """Agreement of two integer counts: exact rate, ±1 rate, MAD, bias, Spearman."""
-    a, b = _paired(app, lab)
+    """Agreement of two integer counts: exact rate, ±1 rate, MAD, bias, Spearman.
+
+    ``app_missing`` counts the pairs the lab measured and the app did not (a blank app
+    value): they are out of every statistic, so a calibration must see them separately.
+    """
+    app_values = np.asarray(app, dtype=float)
+    lab_values = np.asarray(lab, dtype=float)
+    a, b = _paired(app_values, lab_values)
     n = len(a)
     rho, p_value = spearman(a, b)
     return {
         "n": n,
+        "app_missing": int((np.isfinite(lab_values) & ~np.isfinite(app_values)).sum()),
         "exact_agreement": exact_agreement(a, b),
         "within_1": float((np.abs(a - b) <= 1).mean()) if n else _NAN,
         "mad": float(np.abs(a - b).mean()) if n else _NAN,
@@ -730,7 +811,7 @@ sheets:
       group: Grupo
       day: Dia
       subject: Animal
-      probe_score: "Score 1o buraco"
+      first_hole_score: "Score 1o buraco"      # the lab's "Score Erro (1-10)"
       first_error_latency_s: "Latencia 1o erro (s)"
       attempts: "Tentativas"
 
@@ -764,6 +845,13 @@ class MatchSpec:
     use_video_path: bool = True
     allow_unique_basename: bool = False
     aliases: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
+    #: Regex with the named groups group/day/subject/trial, searched in the app video's file
+    #: stem to fill the fields the app's folders and columns leave blank (``GC1-1`` -> GC, 1, 1).
+    name_pattern: str | None = None
+    #: Values for the fields the name does not carry (``{"day": "1"}`` for a ``Dia1`` folder).
+    app_defaults: Mapping[str, str] = field(default_factory=dict)
+    #: Number videos that share a group/day/subject by experiment-id order (a guess; off).
+    trial_from_order: bool = False
 
 
 @dataclass(frozen=True)
@@ -819,6 +907,7 @@ def load_mapping(path: str | Path) -> ValidationMapping:
         aliases[field_name] = {
             (normalize_token(k) or ""): (normalize_token(v) or "") for k, v in table.items()
         }
+    name_pattern, app_defaults = _parse_name_identity(match_raw)
     app_raw = raw.get("app") or {}
     app_columns = {str(k): str(v) for k, v in (app_raw.get("columns") or {}).items()}
     unknown_app = [k for k in app_columns if k not in UNIFIED_COLUMNS]
@@ -831,9 +920,50 @@ def load_mapping(path: str | Path) -> ValidationMapping:
             use_video_path=bool(match_raw.get("use_video_path", True)),
             allow_unique_basename=bool(match_raw.get("allow_unique_basename", False)),
             aliases=aliases,
+            name_pattern=name_pattern,
+            app_defaults=app_defaults,
+            trial_from_order=bool(match_raw.get("trial_from_order", False)),
         ),
         app_columns=app_columns,
     )
+
+
+def _parse_name_identity(match_raw: Mapping[str, Any]) -> tuple[str | None, dict[str, str]]:
+    """``match.name_pattern`` and ``match.app_defaults``, validated."""
+    pattern = match_raw.get("name_pattern")
+    if pattern in (None, ""):
+        pattern = None
+    else:
+        try:
+            compiled = re.compile(str(pattern))
+        except re.error as exc:
+            raise ValidationInputError(f"match.name_pattern is not a regex: {exc}") from exc
+        if not set(compiled.groupindex) & set(_NAME_GROUPS):
+            raise ValidationInputError(
+                f"match.name_pattern needs at least one named group of {list(_NAME_GROUPS)}"
+            )
+    defaults_raw = match_raw.get("app_defaults") or {}
+    if not isinstance(defaults_raw, Mapping) or any(k not in _NAME_GROUPS for k in defaults_raw):
+        raise ValidationInputError(
+            f"match.app_defaults must map {list(_NAME_GROUPS)} to values, got {defaults_raw!r}"
+        )
+    return (str(pattern) if pattern else None), {str(k): str(v) for k, v in defaults_raw.items()}
+
+
+def derive_identity(
+    app: pd.DataFrame, spec: MatchSpec | None, *, label: str
+) -> tuple[pd.DataFrame, list[str]]:
+    """The app rows' group/day/subject/trial: folders and columns, then the name, then the rest.
+
+    The one call every reader of app rows makes (the unified file, the results folders), so the
+    two ways of obtaining them number trials by the same rules (:func:`derive_trials`).
+    """
+    spec = spec or MatchSpec()
+    named, name_notes = fill_identity_from_name(
+        app, spec.name_pattern, spec.app_defaults, label=label
+    )
+    out, trial_notes = derive_trials(named, label=label, trial_from_order=spec.trial_from_order)
+    return out, [*name_notes, *trial_notes]
 
 
 def _parse_sheet(name: str, block: Any, *, base: Path) -> SheetSpec:
@@ -845,6 +975,7 @@ def _parse_sheet(name: str, block: Any, *, base: Path) -> SheetSpec:
     columns_raw = block.get("columns")
     if not isinstance(columns_raw, Mapping) or not columns_raw:
         raise ValidationInputError(f"sheets.{name}.columns is required")
+    columns_raw = {_LAB_FIELD_ALIASES.get(str(k), str(k)): v for k, v in columns_raw.items()}
     allowed = SHEET_FIELDS[name]
     unknown = [k for k in columns_raw if k not in allowed]
     if unknown:
@@ -962,6 +1093,8 @@ def read_lab_sheet(spec: SheetSpec) -> tuple[pd.DataFrame, list[str]]:
             out[canonical] = parsed.astype(float)
         elif canonical in _COUNT_FIELDS:
             out[canonical] = pd.to_numeric(column, errors="coerce").astype(float)
+        elif canonical in _NUMBER_FIELDS:
+            out[canonical] = column.map(parse_number).astype(float)
         elif canonical in _FLAG_FIELDS:
             out[canonical] = column.map(parse_flag)
         elif canonical == "strategy":
@@ -990,6 +1123,529 @@ def _strategy_label(value: Any, label_map: Mapping[str, str]) -> str | None:
 
 
 # =============================================================================
+# The lab's WIDE sheet (one row per animal, one block of columns per day and trial)
+# =============================================================================
+
+#: Header rules of the lab's wide sheet: canonical field -> regex searched in the header, folded
+#: and reduced to letters, digits and single spaces (accents, case and spacing do not matter).
+#: The FIRST rule that matches a header wins, so "Latência (Entrada)" is the entry latency before
+#: the bare "Latência" rule can take it. Override per field with ``--column-map``.
+WIDE_COLUMN_RULES: Final[tuple[tuple[str, str], ...]] = (
+    # Words, not order: any title that says "entrada" is the entry, whatever else it says.
+    ("entry_latency_s", r"\b(?:entrada|entry)\b"),
+    ("encounter_latency_s", r"\b(?:nose|poke|encontro|encounter)\b"),
+    ("strategy", r"\b(?:estrategia|strategy)\b"),
+    ("target_quadrant_time_s", r"\b(?:quadrante|quadrant)\b.*\b(?:toca|target|alvo)\b"),
+    ("outside_quadrant_time_s", r"\b(?:quadrante|quadrant)\b.*\b(?:fora|outside)\b"),
+    ("first_hole_score", r"\bscore\b"),
+    ("path_length_cm", r"\b(?:distancia|distance)\b"),
+)
+WIDE_FIELDS: Final = tuple(name for name, _ in WIDE_COLUMN_RULES)
+#: A bare "Latencia" says nothing about WHICH latency: it is the encounter only when the block
+#: has no other candidate for it (the lab's later blocks title the encounter just "Latencia").
+_BARE_LATENCY_RE: Final = re.compile(r"\b(?:latencia|latency)\b")
+#: A block label: ``Dia 1 -Treino 2``, ``Day 1 - Trial 2``, ``Dia 3 Tentativa 1``.
+_BLOCK_LABEL_RE: Final = re.compile(
+    r"\b(?:dia|day)\s*(\d+)\b.*?\b(?:treino|tentativa|trial|training)\s*(\d+)\b"
+)
+#: ``GC-1`` -> group GC, subject 1 (the group may be absent: ``--group`` then supplies it).
+DEFAULT_ANIMAL_PATTERN: Final = r"^\s*(?P<group>[A-Za-z]*)[\s_\-]*(?P<subject>\d+)\s*$"
+DEFAULT_VIDEO_TEMPLATE: Final = "{group}{subject}-{trial}.mp4"
+_ANIMAL_HEADERS: Final = frozenset({"animal", "rato", "rat", "subject", "sujeito"})
+_BLOCK_SEARCH_ROWS: Final = 30
+#: Entry latency vs the two quadrant times: how far (s) a row may be from "Toca + Fora = entry".
+_QUADRANT_SUM_TOLERANCE_S: Final = 0.5
+
+
+def _plain_header(value: Any) -> str:
+    """A header as the rules see it: folded, letters and digits only, single spaces."""
+    return " ".join(re.sub(r"[^a-z0-9]+", " ", fold(value)).split())
+
+
+@dataclass(frozen=True)
+class WideSpec:
+    """How to read the lab's wide sheet (every position and rule can be overridden)."""
+
+    file: Path
+    sheet: str | int | None = None
+    #: 1-based rows; ``None`` = find them (block labels in the first rows, then the next two).
+    block_row: int | None = None
+    header_row: int | None = None
+    first_data_row: int | None = None
+    #: Header text or column letter of the animal; ``None`` = the column titled "Animal".
+    animal_column: str | None = None
+    animal_pattern: str = DEFAULT_ANIMAL_PATTERN
+    group: str | None = None
+    days: tuple[int, ...] | None = None
+    video_template: str = DEFAULT_VIDEO_TEMPLATE
+    video_dir: Path | None = None
+    #: Extra header rules, tried BEFORE :data:`WIDE_COLUMN_RULES`: (field, regex).
+    column_rules: tuple[tuple[str, str], ...] = ()
+    encoding: str | None = None
+    delimiter: str | None = None
+
+
+@dataclass
+class WideImport:
+    """The long table and what could not be mapped (counts and addresses, never values)."""
+
+    table: pd.DataFrame
+    notes: list[str] = field(default_factory=list)
+    unmapped_headers: list[str] = field(default_factory=list)
+    unreadable_cells: list[str] = field(default_factory=list)
+    unreadable_animals: list[str] = field(default_factory=list)
+    #: Trials whose Toca + Fora is not the entry latency (by sheet row, never by value).
+    quadrant_mismatches: list[str] = field(default_factory=list)
+    mapped: dict[str, list[str]] = field(default_factory=dict)
+    blocks: list[tuple[int, int]] = field(default_factory=list)
+    empty_blocks: int = 0
+    skipped_rows: int = 0
+
+
+def read_grid(
+    path: Path, *, sheet: str | int | None, encoding: str | None, delimiter: str | None
+) -> pd.DataFrame:
+    """The sheet as a headerless grid of cells (merged cells arrive blank but the first)."""
+    if not path.is_file():
+        raise ValidationInputError(f"file not found: {path}")
+    suffix = path.suffix.lower()
+    try:
+        if suffix in (".xlsx", ".xlsm", ".xls"):
+            return pd.read_excel(path, sheet_name=sheet if sheet is not None else 0, header=None)
+        if suffix in (".csv", ".tsv", ".txt"):
+            return pd.read_csv(
+                path,
+                sep=delimiter or ("\t" if suffix == ".tsv" else None),
+                engine="python",
+                encoding=encoding or "utf-8-sig",
+                header=None,
+            )
+    except (OSError, ValueError, KeyError) as exc:
+        raise ValidationInputError(f"cannot read {path}: {exc}") from exc
+    raise ValidationInputError(f"unsupported file type '{suffix}' for {path} (use .xlsx or .csv)")
+
+
+def _column_letter(index: int) -> str:
+    """Excel's letter of a 0-based column index (0 -> A, 26 -> AA)."""
+    letters = ""
+    number = index + 1
+    while number:
+        number, rest = divmod(number - 1, 26)
+        letters = chr(ord("A") + rest) + letters
+    return letters
+
+
+def _column_index(letters: str) -> int:
+    """0-based index of an Excel column letter (``B`` -> 1)."""
+    total = 0
+    for char in letters.upper():
+        total = total * 26 + (ord(char) - ord("A") + 1)
+    return total - 1
+
+
+def _block_of(value: Any) -> tuple[int, int] | None:
+    """``(day, trial)`` of a block label cell, ``None`` when the cell is not one."""
+    if _is_missing(value):
+        return None
+    found = _BLOCK_LABEL_RE.search(_plain_header(value))
+    return (int(found.group(1)), int(found.group(2))) if found else None
+
+
+def _find_block_row(grid: pd.DataFrame, wanted: int | None) -> int:
+    """0-based index of the row that holds the block labels."""
+    if wanted is not None:
+        if not 1 <= wanted <= len(grid):
+            raise ValidationInputError(
+                f"--block-row {wanted} is outside the sheet ({len(grid)} rows)"
+            )
+        return wanted - 1
+    for row in range(min(len(grid), _BLOCK_SEARCH_ROWS)):
+        if any(_block_of(v) for v in grid.iloc[row].tolist()):
+            return row
+    raise ValidationInputError(
+        f"no block labels like 'Dia 1 - Treino 1' in the first {_BLOCK_SEARCH_ROWS} rows; "
+        "pass --block-row (and --header-row) to say where they are"
+    )
+
+
+def _animal_column(grid: pd.DataFrame, spec: WideSpec, rows: Sequence[int]) -> int:
+    """0-based column of the animal: the letter or title given, else the column titled Animal."""
+    if spec.animal_column:
+        wanted = spec.animal_column.strip()
+        if re.fullmatch(r"[A-Za-z]{1,3}", wanted) and _column_index(wanted) < grid.shape[1]:
+            return _column_index(wanted)
+        for row in rows:
+            for col, value in enumerate(grid.iloc[row].tolist()):
+                if not _is_missing(value) and _plain_header(value) == _plain_header(wanted):
+                    return col
+        raise ValidationInputError(
+            f"--animal-column '{spec.animal_column}' is neither a column letter nor a title in "
+            f"rows {[r + 1 for r in rows]}"
+        )
+    for row in rows:
+        for col, value in enumerate(grid.iloc[row].tolist()):
+            if not _is_missing(value) and _plain_header(value) in _ANIMAL_HEADERS:
+                return col
+    raise ValidationInputError(
+        "no column titled 'Animal' next to the block labels; pass --animal-column "
+        "(a column letter or the title)"
+    )
+
+
+def _wide_rules(spec: WideSpec) -> list[tuple[str, re.Pattern[str]]]:
+    rules: list[tuple[str, re.Pattern[str]]] = []
+    for name, pattern in (*spec.column_rules, *WIDE_COLUMN_RULES):
+        name = _LAB_FIELD_ALIASES.get(name, name)
+        if name not in WIDE_FIELDS:
+            raise ValidationInputError(
+                f"unknown field '{name}' in the column map; use {WIDE_FIELDS}"
+            )
+        try:
+            rules.append((name, re.compile(pattern)))
+        except re.error as exc:
+            raise ValidationInputError(f"column map: '{pattern}' is not a regex: {exc}") from exc
+    return rules
+
+
+def _cell(value: Any, field_name: str) -> Any:
+    """The parsed value of a wide-sheet cell (``nan`` / ``None`` when blank or unreadable)."""
+    if field_name == "strategy":
+        return None if _is_missing(value) or not str(value).strip() else str(value).strip()
+    if field_name in _TIME_FIELDS:
+        return parse_seconds(value)
+    return parse_number(value)
+
+
+def video_name(template: str, **parts: Any) -> str:
+    """The file name of a trial from the lab's naming (``{group}{subject}-{trial}.mp4``)."""
+    try:
+        return template.format(**parts)
+    except (KeyError, IndexError, ValueError) as exc:
+        raise ValidationInputError(
+            f"--video-template '{template}' uses {exc}; the fields are group, day, subject, trial"
+        ) from exc
+
+
+def _map_wide_columns(
+    grid: pd.DataFrame,
+    header_row: int,
+    column_block: Mapping[int, tuple[int, int]],
+    rules: Sequence[tuple[str, re.Pattern[str]]],
+    result: WideImport,
+) -> dict[tuple[int, int], dict[str, int]]:
+    """The field of every titled column, per block: first rule wins, a bare latency last.
+
+    What no rule takes, and a second column for a field already taken in the block, is listed
+    in ``result.unmapped_headers`` by cell address.
+    """
+    fields_of: dict[tuple[int, int], dict[str, int]] = {}
+    bare: list[tuple[int, tuple[int, int], str]] = []
+    for col, block in column_block.items():
+        title = grid.iat[header_row, col]
+        if _is_missing(title) or not str(title).strip():
+            continue
+        plain = _plain_header(title)
+        matched = next((name for name, regex in rules if regex.search(plain)), None)
+        where = f"{_column_letter(col)}{header_row + 1} (day {block[0]}, trial {block[1]})"
+        if matched is None and _BARE_LATENCY_RE.search(plain):
+            bare.append((col, block, where))
+            continue
+        if matched is None:
+            result.unmapped_headers.append(f"{where}: '{str(title).strip()}'")
+            continue
+        slot = fields_of.setdefault(block, {})
+        if matched in slot:
+            result.unmapped_headers.append(
+                f"{where}: '{str(title).strip()}' is a second '{matched}' in the block (ignored)"
+            )
+            continue
+        slot[matched] = col
+        result.mapped.setdefault(matched, []).append(_column_letter(col))
+    for col, block, where in bare:
+        slot = fields_of.setdefault(block, {})
+        title_text = str(grid.iat[header_row, col]).strip()
+        if "encounter_latency_s" in slot:
+            result.unmapped_headers.append(
+                f"{where}: '{title_text}' is a bare latency and the block already has an "
+                "encounter latency (ignored)"
+            )
+            continue
+        slot["encounter_latency_s"] = col
+        result.mapped.setdefault("encounter_latency_s", []).append(_column_letter(col))
+    for letters in result.mapped.values():
+        letters.sort(key=_column_index)
+    return fields_of
+
+
+def read_wide_sheet(spec: WideSpec) -> WideImport:
+    """Read the lab's wide sheet into a long table: one row per (group, animal, day, trial).
+
+    The sheet has a row per animal and, left to right, one block of columns per day and trial
+    (a merged cell above each block says ``Dia 1 -Treino 2``; the row below titles the columns).
+    The block labels give the day and the trial; each column title is matched to a field by
+    :data:`WIDE_COLUMN_RULES` (or the rules of ``spec.column_rules``); the animal cell
+    (``GC-1``) gives the group and the subject; the video is named from ``spec.video_template``.
+    A block whose cells are all blank is skipped (and counted); a cell that is not a number or a
+    time is left blank and listed by address. Nothing is guessed: what could not be mapped is in
+    the result.
+
+    Raises:
+        ValidationInputError: no block labels, no animal column, a bad rule or template.
+    """
+    grid = read_grid(spec.file, sheet=spec.sheet, encoding=spec.encoding, delimiter=spec.delimiter)
+    block_row = _find_block_row(grid, spec.block_row)
+    header_row = (spec.header_row - 1) if spec.header_row else block_row + 1
+    first_data = (spec.first_data_row - 1) if spec.first_data_row else header_row + 1
+    if header_row >= len(grid):
+        raise ValidationInputError("the sheet has no column titles below the block labels")
+    animal_col = _animal_column(grid, spec, [header_row, block_row])
+    try:
+        animal_re = re.compile(spec.animal_pattern)
+    except re.error as exc:
+        raise ValidationInputError(f"--animal-pattern is not a regex: {exc}") from exc
+    if "subject" not in animal_re.groupindex:
+        raise ValidationInputError("--animal-pattern needs a named group 'subject' (and 'group')")
+    rules = _wide_rules(spec)
+    result = WideImport(table=pd.DataFrame())
+
+    # Block of every column: a label spans the columns to its right until the next label.
+    column_block: dict[int, tuple[int, int]] = {}
+    current: tuple[int, int] | None = None
+    for col, value in enumerate(grid.iloc[block_row].tolist()):
+        label = _block_of(value)
+        if label is not None:
+            current = label
+        elif not _is_missing(value) and str(value).strip():
+            current = None
+        if current is not None:
+            column_block[col] = current
+    fields_of = _map_wide_columns(grid, header_row, column_block, rules, result)
+    blocks = sorted(b for b in fields_of if spec.days is None or b[0] in spec.days)
+    result.blocks = blocks
+    if not blocks:
+        raise ValidationInputError("no day/trial block with a mapped column was found")
+
+    rows: list[dict[str, Any]] = []
+    for r in range(first_data, len(grid)):
+        raw_animal = grid.iat[r, animal_col]
+        if _is_missing(raw_animal) or not str(raw_animal).strip():
+            result.skipped_rows += 1
+            continue
+        found = animal_re.match(str(raw_animal))
+        group = (found.group("group") if found and "group" in animal_re.groupindex else "") or (
+            spec.group or ""
+        )
+        if found is None or not found.group("subject") or not group:
+            result.unreadable_animals.append(
+                f"{_column_letter(animal_col)}{r + 1}: the animal cell does not give a group and a "
+                "subject (use --group and/or --animal-pattern)"
+            )
+            continue
+        subject = normalize_token(found.group("subject")) or ""
+        for day, trial in blocks:
+            values: dict[str, Any] = {}
+            for field_name, col in fields_of[(day, trial)].items():
+                raw = grid.iat[r, col]
+                parsed = _cell(raw, field_name)
+                blank = parsed is None or (isinstance(parsed, float) and math.isnan(parsed))
+                if blank and not _is_missing(raw) and str(raw).strip():
+                    result.unreadable_cells.append(
+                        f"{_column_letter(col)}{r + 1} ({field_name}): not a "
+                        f"{'text' if field_name == 'strategy' else 'number or time'}"
+                    )
+                values[field_name] = parsed
+            if all(v is None or (isinstance(v, float) and math.isnan(v)) for v in values.values()):
+                result.empty_blocks += 1
+                continue
+            rows.append(
+                {
+                    "group": group,
+                    "day": day,
+                    "subject": subject,
+                    "trial": trial,
+                    "video": video_name(
+                        spec.video_template, group=group, day=day, subject=subject, trial=trial
+                    ),
+                    **values,
+                    "source_row": r + 1,
+                }
+            )
+    columns = ["group", "day", "subject", "trial", "video", *WIDE_FIELDS, "source_row"]
+    table = pd.DataFrame(rows, columns=columns)
+    result.table = table
+    result.notes = _wide_notes(table, spec, result)
+    return result
+
+
+def _wide_notes(table: pd.DataFrame, spec: WideSpec, result: WideImport) -> list[str]:
+    """What the import found, as counts: nothing here repeats a value of the sheet."""
+    notes = [
+        f"{len(table)} trial row(s) from {len({(r.group, r.subject) for r in table.itertuples()})} "
+        f"animal(s) in {len(result.blocks)} day/trial block(s); "
+        f"{result.empty_blocks} blank block(s) skipped, {result.skipped_rows} blank row(s)."
+    ]
+    if result.unmapped_headers:
+        notes.append(f"{len(result.unmapped_headers)} column(s) matched no field (listed below).")
+    if result.unreadable_cells:
+        notes.append(f"{len(result.unreadable_cells)} cell(s) could not be read (listed below).")
+    if result.unreadable_animals:
+        notes.append(f"{len(result.unreadable_animals)} animal cell(s) could not be read.")
+    for name, letters in result.mapped.items():
+        notes.append(f"{name}: {len(letters)} column(s) ({', '.join(letters[:6])}...)")
+    entry = table.get("entry_latency_s")
+    if entry is not None and {"target_quadrant_time_s", "outside_quadrant_time_s"} <= set(
+        table.columns
+    ):
+        both = table[
+            ["entry_latency_s", "target_quadrant_time_s", "outside_quadrant_time_s"]
+        ].dropna()
+        if len(both):
+            close = (
+                (
+                    both["target_quadrant_time_s"]
+                    + both["outside_quadrant_time_s"]
+                    - both["entry_latency_s"]
+                )
+                .abs()
+                .le(_QUADRANT_SUM_TOLERANCE_S)
+            )
+            result.quadrant_mismatches = [
+                f"row {int(table.loc[i, 'source_row'])} "
+                f"(day {table.loc[i, 'day']}, trial {table.loc[i, 'trial']})"
+                for i in both.index[~close]
+            ]
+            notes.append(
+                f"Quadrant times: 'Toca + Fora' equals the entry latency (within "
+                f"{_QUADRANT_SUM_TOLERANCE_S:g} s) in {int(close.sum())} of {len(both)} trial(s) "
+                "that have the three."
+            )
+    if {"encounter_latency_s", "entry_latency_s"} <= set(table.columns):
+        both = table[["encounter_latency_s", "entry_latency_s"]].dropna()
+        late = int((both["entry_latency_s"] < both["encounter_latency_s"]).sum())
+        if late:
+            notes.append(f"{late} trial(s) have an entry before the encounter (check the sheet).")
+    if spec.video_dir is not None:
+        missing = [v for v in table["video"] if not (spec.video_dir / str(v)).is_file()]
+        notes.append(
+            f"Videos in {spec.video_dir}: {len(table) - len(missing)} of {len(table)} trial row(s) "
+            f"have their file; missing: {sorted(set(missing))[:30]}"
+        )
+    return notes
+
+
+def _template_pattern(template: str) -> str | None:
+    """A ``name_pattern`` regex for a video template (``GC1-1`` for ``{group}{subject}-{trial}``).
+
+    Group is letters, the others digits - the lab's naming; edit the mapping when it differs.
+    """
+    stem = re.sub(r"\.\w{2,4}$", "", template)
+    parts = re.split(r"(\{\w+\})", stem)
+    shapes = {"group": "[A-Za-z]+", "day": r"\d+", "subject": r"\d+", "trial": r"\d+"}
+    pattern = ""
+    for part in parts:
+        token = re.fullmatch(r"\{(\w+)\}", part)
+        if token is None:
+            pattern += re.escape(part)
+        elif token.group(1) in shapes:
+            pattern += f"(?P<{token.group(1)}>{shapes[token.group(1)]})"
+        else:
+            return None
+    return f"^{pattern}$" if "(?P<" in pattern else None
+
+
+def wide_mapping(
+    wide: WideImport, spec: WideSpec, *, long_file: str, censor_at_s: float
+) -> dict[str, Any]:
+    """The mapping file (as a dict) that reads ``long_file`` back through ``load_mapping``."""
+    table = wide.table
+    days = sorted({int(d) for d in table["day"]}) if len(table) else []
+    identity = {"group": "group", "day": "day", "subject": "subject", "trial": "trial"}
+
+    def sheet(columns: Sequence[str], **extra: Any) -> dict[str, Any]:
+        present = [c for c in columns if c in table.columns and table[c].notna().any()]
+        return {
+            "file": long_file,
+            "columns": {**identity, "video": "video", **{c: c for c in present}},
+            **extra,
+        }
+
+    sheets: dict[str, Any] = {}
+    layout = {
+        "latencies": ("encounter_latency_s", "entry_latency_s"),
+        "strategy": ("strategy",),
+        "probe": ("first_hole_score",),
+        "spatial": ("target_quadrant_time_s", "outside_quadrant_time_s", "path_length_cm"),
+    }
+    for name, columns in layout.items():
+        if any(c in table.columns and table[c].notna().any() for c in columns):
+            sheets[name] = sheet(
+                columns, **({"censor_at_s": censor_at_s} if name == "latencies" else {})
+            )
+    single_day = len(days) == 1
+    match: dict[str, Any] = {
+        "keys": ["group", "subject", "trial"]
+        if single_day
+        else ["group", "day", "subject", "trial"],
+        "use_video_path": True,
+        # Day-1 file names repeat nowhere; with several days the name does not say which day.
+        "allow_unique_basename": single_day,
+    }
+    pattern = _template_pattern(spec.video_template)
+    if pattern:
+        match["name_pattern"] = pattern
+    if single_day:
+        match["app_defaults"] = {"day": str(days[0])}
+    return {"match": match, "sheets": sheets}
+
+
+def write_wide_import(
+    out_dir: str | Path, wide: WideImport, spec: WideSpec, *, censor_at_s: float
+) -> dict[str, Path]:
+    """Write ``lab_long.csv``, ``lab_mapping.yaml`` and ``import_report.md`` into ``out_dir``."""
+    folder = Path(out_dir)
+    folder.mkdir(parents=True, exist_ok=True)
+    long_path = folder / "lab_long.csv"
+    wide.table.to_csv(long_path, index=False, encoding="utf-8-sig")
+    mapping_path = folder / "lab_mapping.yaml"
+    mapping_path.write_text(
+        "# Written by 'barnes_validation.py import-wide'. Paths are relative to this file.\n"
+        "# Use it as --mapping for validate / recompute / calibrate; edit match.* if the app's\n"
+        "# results are named differently from the videos.\n"
+        + yaml.safe_dump(
+            wide_mapping(wide, spec, long_file=long_path.name, censor_at_s=censor_at_s),
+            sort_keys=False,
+            allow_unicode=True,
+        ),
+        encoding="utf-8",
+    )
+    lines = [
+        "# Import of the lab's wide sheet",
+        "",
+        f"Source: `{spec.file.name}`; ceiling written into the mapping: {censor_at_s:g} s. "
+        "Only counts and cell addresses are listed - no value of the sheet is repeated here.",
+        "",
+        "## What was read",
+        "",
+        *[f"- {n}" for n in wide.notes],
+        "",
+    ]
+    for title, items in (
+        ("Columns that matched no field", wide.unmapped_headers),
+        ("Cells that could not be read", wide.unreadable_cells),
+        ("Animal cells that could not be read", wide.unreadable_animals),
+        ("Rows where Toca + Fora differs from the entry latency", wide.quadrant_mismatches),
+    ):
+        lines += [f"## {title} ({len(items)})", ""]
+        lines += [f"- {item}" for item in items[:100]] or ["- none"]
+        if len(items) > 100:
+            lines.append(f"- ... and {len(items) - 100} more")
+        lines.append("")
+    report_path = folder / "import_report.md"
+    report_path.write_text("\n".join(lines), encoding="utf-8")
+    return {"long": long_path, "mapping": mapping_path, "report": report_path}
+
+
+# =============================================================================
 # App results
 # =============================================================================
 
@@ -1015,19 +1671,81 @@ def newest_unified_file(folder: Path) -> Path:
     return max(candidates, key=age_key)
 
 
-def derive_trials(app: pd.DataFrame, *, label: str = "app") -> tuple[pd.DataFrame, list[str]]:
+def _video_stem(row: Mapping[str, Any]) -> str:
+    """The file stem of an app row's video, else its experiment id (``""`` when neither)."""
+    parts = path_parts(row.get("video_path"))
+    if parts:
+        return parts[-1]
+    experiment = row.get("experiment_id")
+    return "" if _is_missing(experiment) else str(experiment)
+
+
+def fill_identity_from_name(
+    app: pd.DataFrame,
+    pattern: str | None,
+    defaults: Mapping[str, str] | None = None,
+    *,
+    label: str = "app",
+) -> tuple[pd.DataFrame, list[str]]:
+    """Fill BLANK group/day/subject/trial of the app rows from the video's file name.
+
+    ``pattern`` is a regex with the named groups ``group``/``day``/``subject``/``trial``,
+    searched (case-insensitively) in the video's file stem, else in the experiment id. A folder
+    the app wrote (``Grupo_*/Dia_*/Sujeito_*/Tentativa_*``) or a column of the unified file always
+    wins: only a blank field is filled. ``defaults`` fill the fields the name does not carry (the
+    day, for videos kept in a ``Dia1`` folder) and only on rows whose name matched.
+    """
+    if not pattern:
+        return app, []
+    regex = re.compile(pattern, re.IGNORECASE)
+    out = app.copy()
+    filled = 0
+    unmatched = 0
+    for index in out.index:
+        text = _video_stem(out.loc[index])
+        found = regex.search(text) if text else None
+        if found is None:
+            unmatched += 1
+            continue
+        values = {
+            name: normalize_token(found.group(name))
+            for name in _NAME_GROUPS
+            if name in regex.groupindex and found.group(name) is not None
+        }
+        for name, default in (defaults or {}).items():
+            values.setdefault(name, normalize_token(default))
+        touched = False
+        for name, value in values.items():
+            if value is not None and normalize_token(out.at[index, name]) is None:
+                out.at[index, name] = value
+                touched = True
+        filled += int(touched)
+    notes = [
+        f"{label}: group/day/subject/trial taken from the video name (match.name_pattern) on "
+        f"{filled} row(s); {unmatched} row(s) whose name does not fit it."
+    ]
+    return out, notes
+
+
+def derive_trials(
+    app: pd.DataFrame, *, label: str = "app", trial_from_order: bool = False
+) -> tuple[pd.DataFrame, list[str]]:
     """Fill the ``trial`` column of the app rows, and say how each value was obtained.
 
     A lab working-memory protocol runs several trials per subject per day, so group/day/subject
     is not a row key. The app does not always know the trial number; in this order:
 
-    1. an explicit ``trial`` value (a column of the unified file, a ``Tentativa_N`` folder);
-    2. a number written in the experiment id or video path (``..._Trial_2``, ``Tentativa 3``);
-    3. the ORDER of the rows inside their group/day/subject (sorted by experiment id, then video
-       path), numbered from 1 - only when no row of that group/day/subject has a trial yet, and
-       only where the group/day/subject repeats (a single row stays without a trial).
+    1. an explicit ``trial`` value (a column of the unified file, a ``Tentativa_N`` folder, or the
+       video name through ``match.name_pattern``);
+    2. a number written in the experiment id or video path (``..._Trial_2``, ``Tentativa 3``,
+       a live session's ``_t2`` suffix);
+    3. only with ``trial_from_order``: the ORDER of the rows inside their group/day/subject
+       (sorted by experiment id, then video path), numbered from 1 - and only where no row of
+       that group/day/subject has a trial yet and the group/day/subject repeats.
 
-    Order is a guess about the lab's numbering: the returned notes count every source, so the
+    Order is OFF by default: a trial is a property of the recording, and numbering by the order
+    of the ids pairs the wrong rows as soon as ids stop sorting like the sessions (live ids of a
+    project with trials share ``day{d}_{g}_{s}``). The returned notes count every source, so the
     report states how much of the match leans on each.
     """
     out = app.copy()
@@ -1041,15 +1759,21 @@ def derive_trials(app: pd.DataFrame, *, label: str = "app") -> tuple[pd.DataFram
             continue
         text = f"{row.get('experiment_id') or ''} {row.get('video_path') or ''}"
         named = _TRIAL_NAME_RE.search(text)
-        trials.append(normalize_token(named.group(1)) if named else None)
-        sources.append("name" if named else "")
+        suffix = _TRIAL_SUFFIX_RE.search(_video_stem(row))
+        found = named or suffix
+        trials.append(normalize_token(found.group(1)) if found else None)
+        sources.append("name" if found else "")
     positions: dict[tuple[str | None, ...], list[int]] = {}
     for position, (_, row) in enumerate(out.iterrows()):
         key = tuple(normalize_token(row.get(k)) for k in ("group", "day", "subject"))
         if None not in key:
             positions.setdefault(key, []).append(position)
+    repeated = 0
     for members in positions.values():
         if len(members) < 2 or any(trials[i] is not None for i in members):
+            continue
+        if not trial_from_order:
+            repeated += len(members)
             continue
         ordered = sorted(
             members,
@@ -1070,6 +1794,13 @@ def derive_trials(app: pd.DataFrame, *, label: str = "app") -> tuple[pd.DataFram
             f"experiment id / video path, {counts['order']} assigned by order within "
             "group/day/subject (a guess at the lab's numbering: check it), "
             f"{len(trials) - sum(counts.values())} without a trial."
+        )
+    if repeated:
+        notes.append(
+            f"{label}: {repeated} video(s) share a group/day/subject and carry no trial number, "
+            "so they cannot be told apart and match nothing when 'trial' is a match key. Name the "
+            "trial in the video or folder (match.name_pattern, a Tentativa_N folder, a trial "
+            "column) - or set match.trial_from_order to number them by experiment id, a guess."
         )
     return out, notes
 
@@ -1104,11 +1835,49 @@ def derive_censoring(
     return out, notes
 
 
+def apply_ceiling(
+    app: pd.DataFrame, ceiling_s: float, *, rows: Iterable[int] | None = None
+) -> tuple[pd.DataFrame, dict[str, dict[str, int]]]:
+    """Censor the app's latencies at the lab's ceiling, the way the lab's own are.
+
+    The lab scores "did not happen within ``ceiling_s``" as the ceiling (180 s on the lab's
+    sheet, 240 s in the protocol), and the app may run with another ``max_trial_s``: a latency
+    the app measured at 200 s is, by the lab's rule, a rat that had not encountered the hole
+    yet. So, on a COPY, every app latency at or above the ceiling is flagged censored (an app
+    flag that is already ``True`` is never lowered) and values above it are set to the ceiling.
+    Applied on both sides before anything is compared; the counts (restricted to ``rows`` when
+    given) say how many values the ceiling changed.
+    """
+    out = app.copy()
+    counted = set(out.index) if rows is None else set(rows)
+    counts: dict[str, dict[str, int]] = {}
+    for event in ("encounter", "entry"):
+        latency, flag = f"{event}_latency_s", f"{event}_censored"
+        values = pd.to_numeric(out[latency], errors="coerce").to_numpy(dtype=float)
+        at_ceiling = np.isfinite(values) & (values >= ceiling_s - _CENSOR_TOLERANCE_S)
+        flags = [bool(f) if not _is_missing(f) else None for f in out[flag]]
+        newly = [bool(hit) and f is not True for hit, f in zip(at_ceiling, flags, strict=True)]
+        above = [bool(hit) and v > ceiling_s for hit, v in zip(at_ceiling, values, strict=True)]
+        out[flag] = pd.Series(
+            [True if hit else f for hit, f in zip(at_ceiling, flags, strict=True)],
+            index=out.index,
+            dtype=object,
+        )
+        out[latency] = np.where(at_ceiling, np.minimum(values, ceiling_s), values)
+        positions = [i for i, label in enumerate(out.index) if label in counted]
+        counts[event] = {
+            "newly_censored": sum(newly[i] for i in positions),
+            "clamped_to_ceiling": sum(above[i] for i in positions),
+        }
+    return out, counts
+
+
 def read_unified(
     path: str | Path,
     overrides: Mapping[str, str] | None = None,
     *,
     max_trial_s: float = DEFAULT_CENSOR_AT_S,
+    match: MatchSpec | None = None,
 ) -> tuple[pd.DataFrame, list[str]]:
     """Read the app's unified summary into :data:`APP_COLUMNS`.
 
@@ -1137,16 +1906,59 @@ def read_unified(
     }
     out = pd.DataFrame(index=frame.index)
     for canonical in APP_COLUMNS:
-        header = next((h for h in names[canonical] if h in frame.columns), None)
-        if header is None:
+        present = [h for h in names[canonical] if h in frame.columns]
+        if not present and canonical == "visit_rule":
+            # Not a missing measurement: before TASK-089 S8 every visit was bbox_cover.
+            out[canonical] = LEGACY_VISIT_RULE
+            notes.append(
+                f"{target.name}: no {names[canonical]} column (an app version before the visit "
+                f"rule): every visit was measured with {LEGACY_VISIT_RULE}"
+            )
+            continue
+        if not present:
             out[canonical] = np.nan if canonical in _APP_NUMERIC else None
             notes.append(f"{target.name}: column {names[canonical]} not found ({canonical} blank)")
             continue
-        out[canonical] = frame[header]
+        # The v2 name first; a row where it is empty takes the 8.1 name's value (a report that
+        # mixes summaries written by both versions has each metric in one column or the other).
+        values = frame[present[0]].copy()
+        for header in present[1:]:
+            empty = values.map(_is_missing)
+            usable = empty & ~frame[header].map(_is_missing)
+            if usable.any():
+                values = values.where(~usable, frame[header])
+                notes.append(_fallback_note(target.name, canonical, header, int(usable.sum())))
+        out[canonical] = values
+        if canonical == "path_length_cm" and present[0] != names[canonical][0]:
+            notes.append(
+                _fallback_note(target.name, canonical, present[0], int(values.notna().sum()))
+            )
     app = coerce_app_frame(out)
-    app, trial_notes = derive_trials(app, label=target.name)
+    blank_rule = (app["status"] == "ok") & app["visit_rule"].isna()
+    if blank_rule.any():
+        # A computed trial with a blank rule was measured before TASK-089 S8 (its summary
+        # predates the column): bbox_cover, the only rule there was.
+        app.loc[blank_rule, "visit_rule"] = LEGACY_VISIT_RULE
+        notes.append(
+            f"{target.name}: {int(blank_rule.sum())} computed row(s) have a blank visit rule "
+            f"(summaries written before the rule existed): read as {LEGACY_VISIT_RULE}"
+        )
+    app, trial_notes = derive_identity(app, match, label=target.name)
     app, censor_notes = derive_censoring(app, ceiling_s=max_trial_s, label=target.name)
     return app, [*notes, *trial_notes, *censor_notes]
+
+
+def _fallback_note(file_name: str, canonical: str, header: str, rows: int) -> str:
+    """How many rows of ``canonical`` came from the 8.1 column ``header`` instead of the v2 one."""
+    if canonical == "path_length_cm":
+        return (
+            f"{file_name}: {canonical}: {rows} row(s) have only '{header}' (START -> entry), not "
+            "the whole trial's path; a v2 report has barnes_trial_path_length_cm."
+        )
+    return (
+        f"{file_name}: {canonical}: {rows} row(s) filled from '{header}' "
+        "(the 8.1 name; the v2 column was empty there)."
+    )
 
 
 def coerce_app_frame(frame: pd.DataFrame) -> pd.DataFrame:
@@ -1156,9 +1968,74 @@ def coerce_app_frame(frame: pd.DataFrame) -> pd.DataFrame:
         out[column] = pd.to_numeric(out[column], errors="coerce").astype(float)
     for column in _APP_FLAGS:
         out[column] = out[column].map(parse_flag).astype(object)
-    for column in ("status", "trial_type", "strategy_auto", "strategy"):
+    for column in ("status", "trial_type", "strategy_auto", "strategy", "visit_rule"):
         out[column] = out[column].map(lambda v: None if _is_missing(v) else str(v))
     return out.reset_index(drop=True)
+
+
+#: How :func:`visit_rule_notes` lists the rows whose rule nobody recorded.
+UNKNOWN_VISIT_RULE: Final = "unknown"
+
+
+def visit_rule_notes(app: pd.DataFrame, indexes: Iterable[int] | None = None) -> list[str]:
+    """Which visit rule measured the app rows (TASK-089 S8); a WARNING when they mix rules.
+
+    A comparison that pools ``bbox_cover`` and ``head_point`` rows measures neither rule, so the
+    report says so instead of averaging them silently. A row that may carry metrics (status
+    ``ok`` or unknown) with no rule is counted as ``unknown`` and warned about: nothing says
+    which rule measured it. A row the app could not compute has no rule to report.
+    """
+    rows = app if indexes is None else app.loc[[i for i in indexes if i in app.index]]
+    if "visit_rule" not in rows.columns or rows.empty:
+        return []
+    status = rows["status"] if "status" in rows.columns else pd.Series(None, index=rows.index)
+    measured = status.map(lambda v: _is_missing(v) or str(v) == "ok").astype(bool)
+    rules = rows.loc[measured, "visit_rule"].map(
+        lambda v: UNKNOWN_VISIT_RULE if _is_missing(v) else str(v)
+    )
+    counts = rules.value_counts().sort_index()
+    if counts.empty:
+        return []
+    listed = ", ".join(f"{rule} ({n})" for rule, n in counts.items())
+    notes = []
+    unknown = int(counts.get(UNKNOWN_VISIT_RULE, 0))
+    if unknown:
+        notes.append(
+            f"WARNING: {unknown} app row(s) have no visit rule, so the rule that measured them "
+            f"is unknown ({listed}). Recompute them, or read a report that records the rule."
+        )
+    known = counts.drop(UNKNOWN_VISIT_RULE, errors="ignore")
+    if len(known) > 1:
+        notes.append(
+            f"WARNING: the app rows mix visit rules: {listed}. Compare one rule at a time "
+            "(recompute with --set visit_rule=...)."
+        )
+    elif not unknown:
+        notes.append(f"Visit rule of the app rows: {listed}.")
+    return notes
+
+
+def fallback_notes(app: pd.DataFrame, indexes: Iterable[int] | None = None) -> list[str]:
+    """How much of the ``head_point`` rows was judged by the body centre (S8 review).
+
+    Those frames may miss or add pokes, so a calibration that rewards ``head_point`` on rows
+    with a large share has to be read with it. Nothing when no row has the share.
+    """
+    from zebtrack.analysis.protocols.barnes.head_point import FALLBACK_WARN_FRACTION
+
+    rows = app if indexes is None else app.loc[[i for i in indexes if i in app.index]]
+    if "head_point_fallback_fraction" not in rows.columns:
+        return []
+    shares = pd.to_numeric(rows["head_point_fallback_fraction"], errors="coerce").dropna()
+    if shares.empty:
+        return []
+    above = int((shares > FALLBACK_WARN_FRACTION).sum())
+    return [
+        f"head_point centre fallback over {len(shares)} row(s): median {shares.median():.0%}, "
+        f"max {shares.max():.0%}; {above} row(s) above {FALLBACK_WARN_FRACTION:.0%} (those "
+        "frames may miss or add nose pokes; see app_head_point_fallback_fraction in the "
+        "pairs)."
+    ]
 
 
 def metrics_row(
@@ -1189,11 +2066,23 @@ def metrics_row(
         total_errors=metrics.get("total_errors"),
         strategy_auto=metrics.get("strategy_auto"),
         strategy=metrics.get("strategy"),
-        probe_first_hole_score=metrics.get("probe_first_hole_score"),
-        probe_first_error_latency_s=metrics.get("probe_first_error_latency_s"),
-        probe_attempts_to_target=metrics.get("probe_attempts_to_target"),
+        # metrics without the key predate TASK-089 S8: bbox_cover was the only rule
+        visit_rule=metrics.get("visit_rule", LEGACY_VISIT_RULE),
+        **{column: _metric(metrics, column) for column in _METRIC_KEYS},
     )
     return row
+
+
+def _metric(metrics: Mapping[str, Any], column: str) -> Any:
+    """The value of canonical app ``column`` in a ``protocol_metrics`` dict, v2 name first.
+
+    A v2 key that exists but is blank (``None``) is the answer: the 8.1 fallback is only
+    consulted when the v2 key is absent, so a newer run never reads an older name's value.
+    """
+    for key in _METRIC_KEYS[column]:
+        if key in metrics:
+            return metrics[key]
+    return None
 
 
 # =============================================================================
@@ -1455,18 +2344,25 @@ def compare_sheet(
         if has("lab", "strategy"):
             block["strategy"] = _strategy_block(pairs)
     elif name == "probe":
-        if has("lab", "probe_score"):
+        if has("lab", "first_hole_score"):
             block["score"] = count_block(
-                col("app", "probe_first_hole_score").to_numpy(dtype=float),
-                col("lab", "probe_score").to_numpy(dtype=float),
+                col("app", "first_hole_score").to_numpy(dtype=float),
+                col("lab", "first_hole_score").to_numpy(dtype=float),
             )
         if has("lab", "attempts"):
             block["attempts"] = count_block(
-                col("app", "probe_attempts_to_target").to_numpy(dtype=float),
+                col("app", "attempts_to_target").to_numpy(dtype=float),
                 col("lab", "attempts").to_numpy(dtype=float),
             )
         if has("lab", "first_error_latency_s"):
             block["first_error_latency"] = _first_error_block(pairs)
+    elif name == "spatial":
+        for lab_field in ("target_quadrant_time_s", "outside_quadrant_time_s", "path_length_cm"):
+            if has("lab", lab_field):
+                block[lab_field] = agreement_block(
+                    col("app", lab_field).to_numpy(dtype=float),
+                    col("lab", lab_field).to_numpy(dtype=float),
+                )
     if has("lab", "start_time_s"):
         block["start_offset"] = asdict(
             start_offset_distribution(
@@ -1495,7 +2391,7 @@ def _strategy_block(pairs: pd.DataFrame) -> dict[str, Any]:
 
 def _first_error_block(pairs: pd.DataFrame) -> dict[str, Any]:
     lab = pd.to_numeric(pairs["lab_first_error_latency_s"], errors="coerce")
-    app = pd.to_numeric(pairs["app_probe_first_error_latency_s"], errors="coerce")
+    app = pd.to_numeric(pairs["app_first_error_latency_s"], errors="coerce")
     return {
         "missing": {
             "both_present": int((lab.notna() & app.notna()).sum()),
@@ -1552,13 +2448,17 @@ def evaluate(
     for name, table in lab_tables.items():
         result = matches[name]
         pairs = [(li, ai) for li, ai in result.pairs if keep is None or ai in keep]
-        pair_table = build_pair_table(table, app, pairs)
-        pair_tables[name] = pair_table
-        block = compare_sheet(
-            name,
-            pair_table,
-            lab_ceiling=float(table.attrs.get("censor_at_s", DEFAULT_CENSOR_AT_S)),
+        ceiling = float(table.attrs.get("censor_at_s", DEFAULT_CENSOR_AT_S))
+        censored_app, ceiling_counts = (
+            apply_ceiling(app, ceiling, rows=[ai for _li, ai in pairs])
+            if name == "latencies"
+            else (app, {})
         )
+        pair_table = build_pair_table(table, censored_app, pairs)
+        pair_tables[name] = pair_table
+        block = compare_sheet(name, pair_table, lab_ceiling=ceiling)
+        if ceiling_counts:
+            block["ceiling"] = {"censor_at_s": ceiling, **ceiling_counts}
         if keep is None:
             block["matching"] = match_summary(table, app, result)
         else:
@@ -1567,6 +2467,9 @@ def evaluate(
             statuses = pair_table["app_status"].fillna("missing").value_counts()
             block["app_status"] = {str(k): int(v) for k, v in statuses.items()}
         summary[name] = block
+    trials = visit_trial_counts(pair_tables)
+    if trials is not None:
+        summary["visit_trials"] = trials
     return ValidationResult(summary=summary, pair_tables=pair_tables)
 
 
@@ -1578,6 +2481,15 @@ def evaluate(
 # depend on an earlier one: errors depend on the visits and on where the trial ends).
 PARAM_GROUPS: Final[dict[str, tuple[str, ...]]] = {
     "visits": ("visit_min_cover", "visit_enter_frames", "visit_exit_frames"),
+    # TASK-089 S8: the nose-poke rule. Judged on the same metrics as "visits"; a candidate
+    # whose rule is not head_point keeps the head_point-only values (see HEAD_POINT_GROUP).
+    "head_point": (
+        "visit_rule",
+        "heading_window_s",
+        "heading_min_displacement_fraction",
+        "poke_min_area_fraction",
+        "visit_max_speed_cm_s",
+    ),
     "entry": (
         "entry_min_cover",
         "entry_max_visible_fraction",
@@ -1595,10 +2507,19 @@ PARAM_GROUPS: Final[dict[str, tuple[str, ...]]] = {
 
 #: Candidate values per parameter (the default grid; ``--grid`` replaces entries). The
 #: current default of each parameter is included so "no change" is always a candidate.
-DEFAULT_GRID: Final[dict[str, list[float | int]]] = {
+DEFAULT_GRID: Final[dict[str, list[Any]]] = {
     "visit_min_cover": [0.2, 0.3, 0.4, 0.5],
     "visit_enter_frames": [1, 2, 3],
     "visit_exit_frames": [2, 3, 5],
+    # head_point (TASK-089 S8): 3 x 3 x 2 = 18 head_point candidates + 2 bbox_cover ones (the
+    # slowdown filter off and on: it applies to both rules, so bbox_cover is tried with it
+    # too and a gain from the filter alone is never credited to the rule). heading_window_s
+    # only bounds the tracking gaps the heading survives; it stays at its value here and is
+    # reachable through --set or a --grid file.
+    "visit_rule": ["bbox_cover", "head_point"],
+    "heading_min_displacement_fraction": [0.15, 0.25, 0.4],
+    "poke_min_area_fraction": [0.5, 0.6, 0.7],
+    "visit_max_speed_cm_s": [None, 5.0],
     "entry_min_cover": [0.4, 0.5, 0.65],
     "entry_max_visible_fraction": [0.25, 0.35, 0.5],
     "entry_hold_s": [0.3, 0.5, 1.0],
@@ -1609,6 +2530,15 @@ DEFAULT_GRID: Final[dict[str, list[float | int]]] = {
     "strategy_serial_max_center_crossings": [0, 1, 2],
     "strategy_adjacent_max_step": [2],
 }
+
+#: The group whose candidates are visit rules. Its parameters other than the rule and the
+#: slowdown filter only mean something to ``head_point``: a candidate with another rule keeps
+#: them at their current values (one candidate per filter value, not one per meaningless
+#: combination). The default grid gives 18 ``head_point`` + 2 ``bbox_cover`` candidates.
+HEAD_POINT_GROUP: Final = "head_point"
+_HEAD_POINT_RULE: Final = "head_point"
+#: The ``head_point`` group's parameters that apply to every rule (kept in the pruning).
+_RULE_SHARED_KEYS: Final = ("visit_max_speed_cm_s",)
 
 _PRESET_KEYS: Final = (
     "entry_min_cover",
@@ -1653,11 +2583,17 @@ def discover_cases(root: str | Path) -> tuple[list[CaseFiles], list[str]]:
         arena = trajectory.with_name(f"{_ARENA_PREFIX}{base}.parquet")
         rois = trajectory.with_name(f"{_ROIS_PREFIX}{base}.parquet")
         identity: dict[str, str | None] = dict.fromkeys(("group", "day", "subject", "trial"))
-        for part in trajectory.parent.relative_to(base_dir).parts:
+        folders = trajectory.parent.relative_to(base_dir).parts
+        for part in folders:
             for field_name, pattern in _FOLDER_RE.items():
                 match = pattern.match(part)
                 if match and identity[field_name] is None:
                     identity[field_name] = normalize_token(match.group(1))
+        for part in reversed(folders):  # the INNERMOST trial folder: an outer one never wins
+            trial = _TRIAL_FOLDER_RE.match(part)
+            if trial:
+                identity["trial"] = str(int(trial.group(1)))
+                break
         cases.append(
             CaseFiles(
                 base=base,
@@ -1709,6 +2645,13 @@ class CaseRunner(Protocol):
     ) -> dict[str, Any]: ...
 
 
+_PATH_FALLBACK_NOTE: Final = (
+    "recompute: path_length_cm is the 8.1 entry_path_length_cm (START -> entry), not the whole "
+    "trial's path: this analysis does not report trial_path_length_cm, and the lab's distance may "
+    "cover more."
+)
+
+
 class Recomputer:
     """Re-runs the analysis (never detection) of existing results with ``BarnesParams`` overrides.
 
@@ -1728,6 +2671,10 @@ class Recomputer:
         k_frames: START persistence of the rebuilt window (the preset's default).
         table_diameter_cm: Overrides the pixel/cm fallback (table diameter).
         trial_type: Default trial type; ``probe_regex`` marks probe videos by their path.
+        match: The matching rules; here only the ones that decide the app rows' identity
+            (``name_pattern``, ``app_defaults``, ``trial_from_order``).
+        base_overrides: ``BarnesParams`` values every case starts from (the lab's trial ceiling
+            as ``max_trial_s``): part of the "current" values, so never in a suggested block.
     """
 
     def __init__(
@@ -1741,6 +2688,8 @@ class Recomputer:
         trial_type: str = "training",
         probe_regex: str | None = None,
         settings_obj: Any = None,
+        match: MatchSpec | None = None,
+        base_overrides: Mapping[str, Any] | None = None,
     ) -> None:
         if window_mode not in ("preset_v2", "project", "none"):
             raise ValidationInputError(f"unknown window mode '{window_mode}'")
@@ -1760,6 +2709,10 @@ class Recomputer:
         self._analysis: dict[str, Any] = self._service.collect_analysis_parameters(self._project)
         profile = resolve_experiment_profile(project_data=self._project)
         self._base_params: dict[str, Any] = dict(profile.protocol_params)
+        self._match = match
+        if base_overrides:
+            check_override_keys(base_overrides)
+            self._base_params.update(base_overrides)
         self._workdir = Path(tempfile.mkdtemp(prefix="barnes_validation_"))
         self._prepared: dict[int, dict[str, Any]] = {}
         self._identity: pd.DataFrame | None = None
@@ -1794,14 +2747,17 @@ class Recomputer:
     def identity_table(self) -> pd.DataFrame:
         """One identity-only app row per case (group/day/subject/trial/experiment/video path).
 
-        The trial comes from a ``Tentativa_*`` folder, else from the name, else from the order
-        within group/day/subject (:func:`derive_trials`); how many of each is in ``notes``.
+        The trial comes from a ``Tentativa_*`` folder or the project entry, else from the name
+        (``match.name_pattern``, ``..._Trial_2``, a ``_t2`` suffix), and only with
+        ``match.trial_from_order`` from the order within group/day/subject
+        (:func:`derive_identity`); how many of each is in ``notes``.
         """
         if self._identity is not None:
             return self._identity.copy()
         rows = []
         for case in self._cases:
             entry = self._project_entry(case)
+            stored_trial = normalize_token(((entry or {}).get("metadata") or {}).get("trial"))
             rows.append(
                 {
                     **{column: None for column in APP_COLUMNS},
@@ -1809,17 +2765,30 @@ class Recomputer:
                     "group": case.group,
                     "day": case.day,
                     "subject": case.subject,
-                    "trial": case.trial,
+                    "trial": case.trial if case.trial is not None else stored_trial,
                     "experiment_id": case.base,
                     "video_path": (entry or {}).get("path"),
                 }
             )
-        frame, trial_notes = derive_trials(
-            coerce_app_frame(pd.DataFrame(rows, columns=list(APP_COLUMNS))), label="results"
+        frame, trial_notes = derive_identity(
+            coerce_app_frame(pd.DataFrame(rows, columns=list(APP_COLUMNS))),
+            self._match,
+            label="results",
         )
         self.notes.extend(trial_notes)
         self._identity = frame
         return frame.copy()
+
+    def add_starting_values(self, overrides: Mapping[str, Any]) -> None:
+        """Make ``overrides`` part of the starting values (``calibrate --set``), validated.
+
+        Checked like a ``recompute --set`` (an unknown name or a value ``BarnesParams`` rejects
+        stops the run) and then folded into the base, so every candidate starts from them.
+        """
+        if not overrides:
+            return
+        self._check_overrides(overrides)
+        self._base_params.update(overrides)
 
     def run_case(self, index: int, overrides: Mapping[str, Any] | None = None) -> dict[str, Any]:
         """Analyse one case with ``overrides`` on top of the project's Barnes params."""
@@ -1852,7 +2821,15 @@ class Recomputer:
             protocol_inputs=inputs,
         )
         start = None if window is None or window.start is None else window.start.t_s
-        row = metrics_row(report["protocol_metrics"], window_start_s=start)
+        metrics = report["protocol_metrics"]
+        if (
+            metrics.get("status") == "ok"
+            and "trial_path_length_cm" not in metrics
+            and metrics.get("entry_path_length_cm") is not None
+            and _PATH_FALLBACK_NOTE not in self.notes
+        ):
+            self.notes.append(_PATH_FALLBACK_NOTE)
+        row = metrics_row(metrics, window_start_s=start)
         row.update(group=case.group, day=case.day, subject=case.subject, experiment_id=case.base)
         return row
 
@@ -1928,6 +2905,14 @@ class Recomputer:
                     for k in ("group", "day", "subject")
                 )
                 == wanted
+            ]
+        if len(entries) > 1 and case.trial is not None:
+            # Two sessions of one animal on one day share every other field: the trial tells
+            # them apart (``metadata["trial"]``, written by a project with trials).
+            entries = [
+                e
+                for e in entries
+                if normalize_token((e.get("metadata") or {}).get("trial")) == case.trial
             ]
         return entries[0] if len(entries) == 1 else None
 
@@ -2119,6 +3104,13 @@ _LOSS_EPS: Final[dict[str, float]] = {
     "mad_attempts": 0.05,
     "mad_first_error": 0.5,
     "strategy_disagreement": 0.02,
+    # A RATE (unmeasured trials / trials checked), not a count: one lost trial among hundreds
+    # must not veto a candidate. 0.03 is about one trial of the decided 39-video calibration
+    # set (1/39 = 0.026), the noise level of the term: from a start with nothing unmeasured,
+    # one lost trial of 39 multiplies the term by (1/39 + 0.03) / 0.03 = 1.85, one of 200 by
+    # 1.17, which a clearly better rest of the group outweighs; a rule that loses 20 % of the
+    # trials multiplies it by 7.7 and loses.
+    "unmeasured_trials": 0.03,
 }
 
 
@@ -2131,12 +3123,123 @@ def _get(block: Mapping[str, Any], *path: str) -> float:
     return float(node) if isinstance(node, int | float) and node is not None else _NAN
 
 
+#: Where each loss metric's statistic and its pair count (``n``) live in a summary.
+_LOSS_PATHS: Final[dict[str, tuple[str, ...]]] = {
+    "mad_encounter": ("latencies", "encounter", "observed"),
+    "encounter_censoring_mismatch": ("latencies", "encounter", "censoring"),
+    "mad_entry": ("latencies", "entry", "observed"),
+    "entry_censoring_mismatch": ("latencies", "entry", "censoring"),
+    "mad_primary_errors": ("latencies", "primary_errors"),
+    "mad_total_errors": ("latencies", "total_errors"),
+    "mad_probe_score": ("probe", "score"),
+    "mad_attempts": ("probe", "attempts"),
+    "mad_first_error": ("probe", "first_error_latency", "agreement"),
+    "strategy_disagreement": ("strategy", "strategy", "kappa"),
+}
+
+
+#: The visit-driven metrics of each sheet, as ``(lab column, app column)`` of its pair table.
+#: The encounter is special-cased: the lab "measured" it when the cell holds a latency OR the
+#: row is flagged censored (see :func:`latency_comparison`).
+_VISIT_METRIC_COLUMNS: Final[dict[str, tuple[tuple[str, str], ...]]] = {
+    "latencies": (
+        ("lab_encounter_latency_s", "app_encounter_latency_s"),
+        ("lab_primary_errors", "app_primary_errors"),
+        ("lab_total_errors", "app_total_errors"),
+    ),
+    "probe": (
+        ("lab_first_hole_score", "app_first_hole_score"),
+        ("lab_attempts", "app_attempts_to_target"),
+        ("lab_first_error_latency_s", "app_first_error_latency_s"),
+    ),
+}
+
+
+def visit_trial_counts(pair_tables: Mapping[str, pd.DataFrame]) -> dict[str, Any] | None:
+    """How many DISTINCT trials the lab measured a visit-driven metric of, and in how many of
+    them the app left at least one of those metrics blank; ``None`` when no sheet has any.
+
+    A trial with no real visit blanks its first hole, score, attempts and first-error latency
+    at once: counted per CELL it would weigh three or four times. A trial is its app row
+    (``app_index``), so the same trial matched by the latency and the probe sheets is one.
+    """
+    checked: set[int] = set()
+    unmeasured: set[int] = set()
+    found = False
+    for name, columns in _VISIT_METRIC_COLUMNS.items():
+        table = pair_tables.get(name)
+        if table is None or table.empty or "app_index" not in table.columns:
+            continue
+        rows = table["app_index"].to_numpy()
+        lab_any = np.zeros(len(table), dtype=bool)
+        blank_any = np.zeros(len(table), dtype=bool)
+        for lab_column, app_column in columns:
+            if lab_column not in table.columns:
+                continue
+            found = True
+            lab_known = pd.to_numeric(table[lab_column], errors="coerce").notna().to_numpy()
+            if lab_column == "lab_encounter_latency_s" and "lab_encounter_censored" in table:
+                lab_known = lab_known | _as_flags(table["lab_encounter_censored"])
+            app_values = (
+                pd.to_numeric(table[app_column], errors="coerce")
+                if app_column in table.columns
+                else pd.Series(np.nan, index=table.index)
+            )
+            app_known = app_values.notna().to_numpy()
+            lab_any |= lab_known
+            blank_any |= lab_known & ~app_known
+        checked.update(int(r) for r in rows[lab_any])
+        unmeasured.update(int(r) for r in rows[blank_any])
+    if not found:
+        return None
+    return {
+        "checked": len(checked),
+        "unmeasured": len(unmeasured),
+        "rate": len(unmeasured) / len(checked) if checked else _NAN,
+    }
+
+
+def _unmeasured(summary: Mapping[str, Any]) -> tuple[int, int] | None:
+    """``(unmeasured trials, trials checked)`` from :func:`visit_trial_counts`; ``None``
+    without a visit-driven metric.
+
+    A trial the lab measured and the app left blank (no real visit found, so no first hole,
+    score, attempts or first-error latency) is out of every MAD. Counted here, a candidate
+    can no longer score better by leaving the hard trials unmeasured.
+    """
+    block = summary.get("visit_trials")
+    if not isinstance(block, Mapping) or "checked" not in block:
+        return None
+    return int(block.get("unmeasured", 0)), int(block["checked"])
+
+
+def group_counts(group: str, summary: Mapping[str, Any]) -> dict[str, int]:
+    """How many pairs each of :func:`group_losses`'s metrics was computed on (its ``n``).
+
+    ``unmeasured_trials`` counts the trials it was checked against.
+    """
+    counts: dict[str, int] = {}
+    for name in group_losses(group, summary):
+        if name == "unmeasured_trials":
+            unmeasured = _unmeasured(summary)
+            counts[name] = 0 if unmeasured is None else unmeasured[1]
+            continue
+        node: Any = summary
+        for step in _LOSS_PATHS[name]:
+            node = node.get(step, {}) if isinstance(node, Mapping) else {}
+        value = node.get("n") if isinstance(node, Mapping) else None
+        counts[name] = int(value) if isinstance(value, int | float) else 0
+    return counts
+
+
 def group_losses(group: str, summary: Mapping[str, Any]) -> dict[str, float]:
     """The lower-is-better values a parameter group is judged on, from an evaluation summary.
 
-    * ``visits``: MAD of encounter latency (both observed) and the number of pairs the two
-      sides disagree on being censored, primary and total error MAD, and the probe score /
-      attempts / first-error latency, whichever the lab sheets provide;
+    * ``visits`` and ``head_point``: MAD of encounter latency (both observed) and the number
+      of pairs the two sides disagree on being censored, primary and total error MAD, and the
+      probe score / attempts / first-error latency, whichever the lab sheets provide, plus
+      ``unmeasured_trials``: the SHARE of the trials the lab measured in which the app left
+      a visit-driven metric blank (:func:`visit_trial_counts`);
     * ``entry``: MAD of entry latency (both observed) and the number of pairs the two sides
       disagree on being censored;
     * ``strategy``: share of pairs whose automatic strategy differs from the lab's.
@@ -2144,7 +3247,7 @@ def group_losses(group: str, summary: Mapping[str, Any]) -> dict[str, float]:
     lat = summary.get("latencies", {})
     probe = summary.get("probe", {})
     values: dict[str, float] = {}
-    if group == "visits":
+    if group in ("visits", HEAD_POINT_GROUP):
         values["mad_encounter"] = _get(lat, "encounter", "observed", "mad")
         cens = lat.get("encounter", {}).get("censoring", {})
         if cens.get("n"):
@@ -2158,6 +3261,12 @@ def group_losses(group: str, summary: Mapping[str, Any]) -> dict[str, float]:
         values["mad_probe_score"] = _get(probe, "score", "mad")
         values["mad_attempts"] = _get(probe, "attempts", "mad")
         values["mad_first_error"] = _get(probe, "first_error_latency", "agreement", "mad")
+        unmeasured = _unmeasured(summary)
+        if unmeasured is not None and unmeasured[1]:
+            # The twin of the censoring term: a stricter rule that finds no real visit in a
+            # trial blanks its first hole, score and attempts, and the MAD would shrink. A
+            # rate, so the term scales with the data set (eps in _LOSS_EPS).
+            values["unmeasured_trials"] = unmeasured[0] / unmeasured[1]
     elif group == "entry":
         values["mad_entry"] = _get(lat, "entry", "observed", "mad")
         cens = lat.get("entry", {}).get("censoring", {})
@@ -2207,12 +3316,7 @@ def split_cases(
     if not 0.0 < fraction < 1.0:
         raise ValidationInputError("--calibration-fraction must be between 0 and 1")
     rng = np.random.default_rng(seed)
-    animals: dict[tuple[str, str], list[int]] = {}
-    for index in sorted(indexes):
-        row = identities.loc[index]
-        group = normalize_token(row.get("group")) or ""
-        subject = normalize_token(row.get("subject")) or f"__video_{index}"
-        animals.setdefault((group, subject), []).append(index)
+    animals = _animals_of(identities, indexes)
     by_group: dict[str, list[tuple[str, str]]] = {}
     for key in animals:
         by_group.setdefault(key[0], []).append(key)
@@ -2236,13 +3340,196 @@ def split_cases(
     return sorted(calibration), sorted(held_out)
 
 
-def grid_candidates(
-    grid: Mapping[str, Sequence[float | int]], keys: Sequence[str]
-) -> list[dict[str, float | int]]:
+SPLIT_SETS: Final = ("calibration", "test", "validation")
+SPLIT_FILE_VERSION: Final = 1
+
+
+@dataclass(frozen=True)
+class SplitSpec:
+    """How :func:`calibrate` divides the animals into calibration / test / validation.
+
+    ``test_subjects`` and ``validation_subjects`` are COUNTS of animals; everything else is
+    calibration. ``seed`` makes it reproducible. ``from_file`` is a ``split.json`` an earlier run
+    wrote: the animals it names are used as they are (seed and counts ignored), so a later stage
+    works on exactly the same animals.
+    """
+
+    test_subjects: int = 1
+    validation_subjects: int = 1
+    seed: int = 1
+    from_file: Mapping[str, Any] | None = None
+
+
+@dataclass
+class AnimalSplit:
+    """The three sets (video indexes) and the animals (group, subject) each one holds."""
+
+    calibration: list[int]
+    test: list[int]
+    validation: list[int]
+    animals: dict[str, list[tuple[str, str]]]
+    seed: int | None
+    source: str
+
+    def to_json(self) -> dict[str, Any]:
+        """The ``split.json`` payload: identities by animal, never by video index."""
+        return {
+            "version": SPLIT_FILE_VERSION,
+            "unit": "subject",
+            "source": self.source,
+            "seed": self.seed,
+            "sets": {
+                name: [{"group": g, "subject": subj} for g, subj in self.animals[name]]
+                for name in SPLIT_SETS
+            },
+            "videos": {name: len(getattr(self, name)) for name in SPLIT_SETS},
+        }
+
+
+def _unnamed_animal(row: Mapping[str, Any], index: int) -> str:
+    """The subject of a video that has none: the video itself, named by its file, never by index.
+
+    The index of a row changes with the order the videos are listed in, so a split file written
+    with it could not be applied to a later run; the file stem (else the experiment id) does not.
+    """
+    # no leading underscore: normalize_token strips it, and a file's subject is normalised on read
+    stem = normalize_token(_video_stem(row)) or str(index)
+    return f"unnamed_video_{stem}"
+
+
+def _animal_key(row: Mapping[str, Any], index: int) -> tuple[str, str]:
+    """(group, subject) of a video, as a split and a split file both spell it."""
+    group = normalize_token(row.get("group")) or ""
+    subject = normalize_token(row.get("subject")) or _unnamed_animal(row, index)
+    return group, subject
+
+
+def _animals_of(
+    identities: pd.DataFrame, indexes: Sequence[int]
+) -> dict[tuple[str, str], list[int]]:
+    """Video indexes grouped by animal (group, subject); a video without a subject is its own."""
+    animals: dict[tuple[str, str], list[int]] = {}
+    for index in sorted(indexes):
+        animals.setdefault(_animal_key(identities.loc[index], index), []).append(index)
+    return animals
+
+
+def split_by_subject(
+    identities: pd.DataFrame, indexes: Sequence[int], spec: SplitSpec
+) -> AnimalSplit:
+    """Seeded calibration / test / validation split BY ANIMAL (group + subject).
+
+    The unit is the animal, never the video or the trial: the three trials of one rat go where
+    the rat goes, so a threshold tuned on a rat is never "confirmed" on it. The animals are put
+    in a fixed order (sorted by group, subject), shuffled with ``seed`` and cut: the first
+    ``validation_subjects`` are the validation set, the next ``test_subjects`` the test set, the
+    rest calibration. The same seed and the same animals give the same sets on any machine.
+
+    Raises:
+        ValidationInputError: negative counts, or not enough animals to leave one in calibration.
+    """
+    if spec.from_file is not None:
+        return _split_from_file(identities, indexes, spec.from_file)
+    if spec.test_subjects < 0 or spec.validation_subjects < 0:
+        raise ValidationInputError("--test-subjects and --validation-subjects cannot be negative")
+    animals = _animals_of(identities, indexes)
+    keys = sorted(animals)
+    held = spec.test_subjects + spec.validation_subjects
+    if held >= len(keys):
+        raise ValidationInputError(
+            f"{len(keys)} animal(s) matched the lab sheets: {spec.test_subjects} test + "
+            f"{spec.validation_subjects} validation would leave none to calibrate on"
+        )
+    order = np.random.default_rng(spec.seed).permutation(len(keys)).tolist()
+    shuffled = [keys[i] for i in order]
+    cut_validation = spec.validation_subjects
+    cut_test = cut_validation + spec.test_subjects
+    chosen = {
+        "validation": shuffled[:cut_validation],
+        "test": shuffled[cut_validation:cut_test],
+        "calibration": shuffled[cut_test:],
+    }
+    return AnimalSplit(
+        calibration=sorted(i for k in chosen["calibration"] for i in animals[k]),
+        test=sorted(i for k in chosen["test"] for i in animals[k]),
+        validation=sorted(i for k in chosen["validation"] for i in animals[k]),
+        animals={name: sorted(members) for name, members in chosen.items()},
+        seed=spec.seed,
+        source="seed",
+    )
+
+
+def _split_from_file(
+    identities: pd.DataFrame, indexes: Sequence[int], data: Mapping[str, Any]
+) -> AnimalSplit:
+    """The split a previous run wrote (``split.json``) applied to these animals."""
+    if data.get("version") != SPLIT_FILE_VERSION or data.get("unit") != "subject":
+        raise ValidationInputError(
+            f"the split file must be version {SPLIT_FILE_VERSION} with unit 'subject'"
+        )
+    sets = data.get("sets")
+    if not isinstance(sets, Mapping) or set(sets) != set(SPLIT_SETS):
+        raise ValidationInputError(f"the split file needs the sets {list(SPLIT_SETS)}")
+    owner: dict[tuple[str, str], str] = {}
+    for name in SPLIT_SETS:
+        for item in sets[name]:
+            key = _animal_key(item, -1)
+            if key in owner:
+                raise ValidationInputError(f"animal {key} is in two sets of the split file")
+            owner[key] = name
+    animals = _animals_of(identities, indexes)
+    unknown = sorted(key for key in animals if key not in owner)
+    if unknown:
+        raise ValidationInputError(
+            f"{len(unknown)} matched animal(s) are not in the split file (e.g. {unknown[:3]}): "
+            "it was written for another set of animals"
+        )
+    by_set: dict[str, list[tuple[str, str]]] = {name: [] for name in SPLIT_SETS}
+    for key in sorted(animals):
+        by_set[owner[key]].append(key)
+    seed = data.get("seed")
+    return AnimalSplit(
+        calibration=sorted(i for k in by_set["calibration"] for i in animals[k]),
+        test=sorted(i for k in by_set["test"] for i in animals[k]),
+        validation=sorted(i for k in by_set["validation"] for i in animals[k]),
+        animals=by_set,
+        seed=int(seed) if isinstance(seed, int) else None,
+        source="file",
+    )
+
+
+def grid_candidates(grid: Mapping[str, Sequence[Any]], keys: Sequence[str]) -> list[dict[str, Any]]:
     """Cartesian product of the grid values of ``keys`` (a key absent from the grid is fixed)."""
     axes = [list(grid[key]) for key in keys if grid.get(key)]
     names = [key for key in keys if grid.get(key)]
     return [dict(zip(names, combo, strict=True)) for combo in product(*axes)] if names else [{}]
+
+
+def group_candidates(
+    group: str, grid: Mapping[str, Sequence[Any]], keys: Sequence[str]
+) -> list[dict[str, Any]]:
+    """The candidates of one group: :func:`grid_candidates`, then the visit-rule pruning.
+
+    In :data:`HEAD_POINT_GROUP` the parameters other than the rule and the slowdown filter
+    (:data:`_RULE_SHARED_KEYS`) only mean something to ``head_point``: a candidate with any
+    other rule keeps them at their current values, so it is one candidate per filter value
+    (``{"visit_rule": rule, "visit_max_speed_cm_s": v}``), not one per meaningless
+    combination. Order is kept; duplicates go.
+    """
+    candidates = grid_candidates(grid, keys)
+    if group != HEAD_POINT_GROUP:
+        return candidates
+    pruned: list[dict[str, Any]] = []
+    for candidate in candidates:
+        rule = candidate.get("visit_rule")
+        if rule is not None and rule != _HEAD_POINT_RULE:
+            candidate = {
+                "visit_rule": rule,
+                **{k: candidate[k] for k in _RULE_SHARED_KEYS if k in candidate},
+            }
+        if candidate not in pruned:
+            pruned.append(candidate)
+    return pruned
 
 
 def _differs(current: Any, candidate: Any) -> bool:
@@ -2256,12 +3543,23 @@ def _differs(current: Any, candidate: Any) -> bool:
 
 
 def _distance_to_defaults(candidate: Mapping[str, Any], defaults: Mapping[str, Any]) -> float:
-    """Tie-break: how far a candidate is from the current values (relative, summed)."""
+    """Tie-break: how far a candidate is from the current values (relative, summed).
+
+    A value that is not a number (a visit rule, a filter switched on from ``None``) counts 1
+    when it differs, so a tie never moves the rule or switches a filter on without evidence.
+    """
     total = 0.0
     for key, value in candidate.items():
         base = defaults.get(key)
-        if isinstance(base, int | float) and isinstance(value, int | float):
+        if (
+            isinstance(base, int | float)
+            and isinstance(value, int | float)
+            and not isinstance(base, bool)
+            and not isinstance(value, bool)
+        ):
             total += abs(float(value) - float(base)) / (abs(float(base)) or 1.0)
+        elif value != base:
+            total += 1.0
     return total
 
 
@@ -2280,84 +3578,96 @@ class CalibrationOutcome:
     calibration_default: dict[str, Any]
     calibration_calibrated: dict[str, Any]
     held_out_verdict: dict[str, Any]
+    #: The validation set stays untouched (never analysed, nothing computed) until the run is
+    #: asked to reveal it; the three dicts below are empty until then.
+    validation_cases: list[int] = field(default_factory=list)
+    validation_revealed: bool = False
+    validation_default: dict[str, Any] = field(default_factory=dict)
+    validation_calibrated: dict[str, Any] = field(default_factory=dict)
+    validation_verdict: dict[str, Any] = field(default_factory=dict)
+    #: ``split.json``: the animals of each set, so a later stage reuses exactly the same ones.
+    split: dict[str, Any] = field(default_factory=dict)
+    #: ``--cv loso`` (TASK-089 S8): per-fold choices and the pooled held-out score. Empty
+    #: without it.
+    cv: dict[str, Any] = field(default_factory=dict)
 
 
-def calibrate(
-    recomputer: CaseRunner,
-    lab_tables: Mapping[str, pd.DataFrame],
-    match_spec: MatchSpec,
-    *,
-    grid: Mapping[str, Sequence[float | int]],
-    seed: int = 1,
-    calibration_fraction: float = 0.6,
-    max_candidates: int = 500,
-    groups: Sequence[str] = tuple(PARAM_GROUPS),
-) -> CalibrationOutcome:
-    """Grid-search the Barnes thresholds on a calibration subset; judge them on the rest.
+CV_MODES: Final = ("none", "loso")
 
-    The groups of :data:`PARAM_GROUPS` are optimised in order, each over the Cartesian product
-    of its own grid with the earlier groups fixed at their chosen values; the loss of a
-    candidate is :func:`relative_loss` against the group's starting point. The best candidate
-    wins; ties go to the one closest to the current values ("do not move without evidence").
-    A group whose lab data is absent is skipped. Nothing is written to the project.
+
+def loso_folds(
+    identities: pd.DataFrame, calibration_cases: Sequence[int]
+) -> list[tuple[tuple[str, str], list[int], list[int]]]:
+    """Leave-one-subject-out folds of the calibration set: ``(animal, held, train)`` each.
+
+    The unit is the animal (group + subject), as in every split of this tool: all trials of the
+    held-out animal leave together, so a fold never trains on one trial of a rat and scores
+    another. Every calibration animal is held out exactly once.
+
+    Raises:
+        ValidationInputError: fewer than two calibration animals (nothing left to train on).
     """
-    unknown = sorted(k for k in grid if k not in {p for g in PARAM_GROUPS.values() for p in g})
-    if unknown:
-        raise ValidationInputError(f"the grid has parameters that cannot be calibrated: {unknown}")
-    identities = recomputer.identity_table()
-    matches = match_all(lab_tables, identities, match_spec)
-    matched = sorted({ai for m in matches.values() for _li, ai in m.pairs})
-    if len(matched) < 4:
+    animals = _animals_of(identities, calibration_cases)
+    if len(animals) < 2:
         raise ValidationInputError(
-            f"only {len(matched)} video(s) match the lab sheets; calibration needs at least 4"
+            f"--cv loso needs at least 2 calibration animals, got {len(animals)}"
         )
-    calibration_cases, held_out_cases = split_cases(
-        identities, matched, fraction=calibration_fraction, seed=seed
-    )
-    logger.info(
-        "barnes_validation.calibrate.split",
-        calibration=len(calibration_cases),
-        held_out=len(held_out_cases),
-        seed=seed,
-    )
+    folds = []
+    for key in sorted(animals):
+        held = sorted(animals[key])
+        train = sorted(i for i in calibration_cases if i not in set(held))
+        folds.append((key, held, train))
+    return folds
 
-    if not held_out_cases:
-        logger.warning("barnes_validation.calibrate.no_held_out", animals=len(matched))
-    cache: dict[tuple[int, tuple[tuple[str, Any], ...]], dict[str, Any]] = {}
 
-    def frame_for(params: Mapping[str, Any], indexes: Sequence[int]) -> pd.DataFrame:
-        key_params = tuple(sorted(params.items()))
-        rows = {}
-        for i in indexes:
-            if (i, key_params) not in cache:
-                cache[(i, key_params)] = recomputer.run_case(i, params)
-            rows[i] = cache[(i, key_params)]
-        frame = pd.DataFrame.from_dict(rows, orient="index", columns=list(APP_COLUMNS))
-        return coerce_app_frame(frame.reset_index(drop=True)).set_axis(frame.index)
+#: :func:`_choice_counts`'s label for a fold whose group was skipped (defaults kept).
+SKIPPED_CHOICE: Final = "skipped (defaults)"
 
-    def summarise(params: Mapping[str, Any], indexes: Sequence[int]) -> dict[str, Any]:
-        app = identities.copy()
-        computed = frame_for(params, indexes)
-        for column in APP_COLUMNS:
-            if column in IDENTITY_APP_COLUMNS:
-                continue  # who the video is does not depend on the parameters
-            app[column] = app[column].astype(object)
-            app.loc[computed.index, column] = computed[column].astype(object)
-        app = coerce_app_frame(app)
-        return evaluate(lab_tables, app, matches, only_app_rows=indexes).summary
 
-    defaults = recomputer.base_params
+def _choice_counts(folds: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, int]]:
+    """How many folds chose each value of each parameter (the stability of the choice).
+
+    A fold whose group was skipped (its training animals had no pair for it) kept the
+    defaults for that group's parameters: counted as :data:`SKIPPED_CHOICE`, never hidden.
+    """
+    counts: dict[str, dict[str, int]] = {}
+    for fold in folds:
+        labels = {key: json.dumps(jsonable(value)) for key, value in fold["chosen"].items()}
+        for key in fold.get("skipped_params", ()):
+            labels.setdefault(key, SKIPPED_CHOICE)
+        for key, label in labels.items():
+            counts.setdefault(key, {})
+            counts[key][label] = counts[key].get(label, 0) + 1
+    return {key: dict(sorted(values.items())) for key, values in sorted(counts.items())}
+
+
+def _search_groups(
+    cases: Sequence[int],
+    *,
+    groups: Sequence[str],
+    grid: Mapping[str, Sequence[Any]],
+    max_candidates: int,
+    defaults: Mapping[str, Any],
+    summarise: Any,
+    log: bool = True,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The group-by-group search on ``cases`` only: (chosen values, per-group outcome).
+
+    Each group of :data:`PARAM_GROUPS` (in ``groups`` order) is searched over its own
+    candidates (:func:`group_candidates`) with the earlier groups fixed at their chosen values;
+    ``summarise(params, cases)`` evaluates one parameter set. Only ``cases`` is ever analysed.
+    """
     current: dict[str, Any] = {}
     outcome_groups: dict[str, dict[str, Any]] = {}
     for group in groups:
         keys = PARAM_GROUPS[group]
-        candidates = grid_candidates(grid, keys)
+        candidates = group_candidates(group, grid, keys)
         if len(candidates) > max_candidates:
             raise ValidationInputError(
                 f"group '{group}' has {len(candidates)} candidates (> {max_candidates}); "
                 "shrink the grid or raise --max-candidates"
             )
-        start_summary = summarise({**defaults, **current}, calibration_cases)
+        start_summary = summarise({**defaults, **current}, cases)
         reference = group_losses(group, start_summary)
         if not reference:
             outcome_groups[group] = {
@@ -2367,19 +3677,25 @@ def calibrate(
             continue
         scored: list[tuple[float, float, dict[str, Any], dict[str, float]]] = []
         for number, candidate in enumerate(candidates, start=1):
-            summary = summarise({**defaults, **current, **candidate}, calibration_cases)
+            summary = summarise({**defaults, **current, **candidate}, cases)
             values = group_losses(group, summary)
             loss = relative_loss(values, reference)
             scored.append(
-                (loss, _distance_to_defaults(candidate, {**defaults, **current}), candidate, values)
+                (
+                    loss,
+                    _distance_to_defaults(candidate, {**defaults, **current}),
+                    candidate,
+                    values,
+                )
             )
-            logger.info(
-                "barnes_validation.calibrate.candidate",
-                group=group,
-                n=number,
-                of=len(candidates),
-                loss=round(loss, 4),
-            )
+            if log:
+                logger.info(
+                    "barnes_validation.calibrate.candidate",
+                    group=group,
+                    n=number,
+                    of=len(candidates),
+                    loss=round(loss, 4),
+                )
         scored.sort(key=lambda item: (item[0], item[1]))
         best_loss, _distance, best, best_values = scored[0]
         if not math.isfinite(best_loss):
@@ -2401,20 +3717,240 @@ def calibrate(
                 for loss, _d, cand, vals in scored[:5]
             ],
         }
+    return current, outcome_groups
+
+
+def _cross_validate(
+    folds_of: Sequence[tuple[tuple[str, str], list[int], list[int]]],
+    calibration_cases: Sequence[int],
+    *,
+    search: Any,
+    summarise_rows: Any,
+    defaults: Mapping[str, Any],
+    pooled_default: Mapping[str, Any],
+    groups: Sequence[str],
+    group_keys: Mapping[str, Sequence[str]],
+) -> dict[str, Any]:
+    """``--cv loso``: search on every fold's training animals, pool the held-out rows.
+
+    ``folds_of`` is :func:`loso_folds`'s output, checked before the main search.
+    ``search(cases, log=...)`` returns ``(chosen, per_group)`` and sees ONLY ``cases`` (the
+    fold's training videos); ``summarise_rows(params_of, indexes)`` evaluates each video with
+    its own parameters. A held-out animal's videos are analysed only with the values chosen
+    without them. A group a fold could not search (no pair for it among its training animals)
+    leaves the held-out animal at the defaults of ``group_keys[group]``: listed per fold, with
+    the reason, and counted in the choice counts.
+    """
+    folds = []
+    params_of: dict[int, dict[str, Any]] = {}
+    for animal, held, train in folds_of:
+        fold_current, fold_groups = search(train, log=False)
+        for i in held:
+            params_of[i] = {**defaults, **fold_current}
+        skipped = {
+            g: info["reason"] for g, info in fold_groups.items() if info["status"] == "skipped"
+        }
+        folds.append(
+            {
+                "held_out": {"group": animal[0], "subject": animal[1]},
+                "held_out_videos": held,
+                "train_videos": train,
+                "chosen": fold_current,
+                "searched": [g for g, i in fold_groups.items() if i["status"] == "searched"],
+                "skipped": skipped,
+                "skipped_params": [k for g in skipped for k in group_keys.get(g, ())],
+            }
+        )
+        logger.info(
+            "barnes_validation.calibrate.cv_fold",
+            held_out=list(animal),
+            videos=len(held),
+            chosen=fold_current,
+        )
+    pooled = summarise_rows(params_of, calibration_cases)
+    return {
+        "mode": "loso",
+        "folds": folds,
+        "choice_counts": _choice_counts(folds),
+        "pooled_default": dict(pooled_default),
+        "pooled_cv": pooled,
+        "verdict": _held_out_verdict(pooled_default, pooled, groups=groups),
+    }
+
+
+def calibrate(
+    recomputer: CaseRunner,
+    lab_tables: Mapping[str, pd.DataFrame],
+    match_spec: MatchSpec,
+    *,
+    grid: Mapping[str, Sequence[Any]],
+    seed: int = 1,
+    calibration_fraction: float = 0.6,
+    max_candidates: int = 500,
+    groups: Sequence[str] = tuple(PARAM_GROUPS),
+    split_spec: SplitSpec | None = None,
+    reveal_validation: bool = False,
+    cv: str = "none",
+    starting_overrides: Mapping[str, Any] | None = None,
+) -> CalibrationOutcome:
+    """Grid-search the Barnes thresholds on a calibration subset; judge them on the rest.
+
+    The groups of :data:`PARAM_GROUPS` are optimised in order, each over the Cartesian product
+    of its own grid with the earlier groups fixed at their chosen values; the loss of a
+    candidate is :func:`relative_loss` against the group's starting point. The best candidate
+    wins; ties go to the one closest to the current values ("do not move without evidence").
+    A group whose lab data is absent is skipped. Nothing is written to the project.
+
+    Without ``split_spec`` the animals are split in two by ``calibration_fraction`` (the held-out
+    set is then what the report calls held out). With one they are split in three BY ANIMAL
+    (:func:`split_by_subject`): calibration, test (the held-out evaluation) and validation.
+    The validation videos are never analysed - not while searching, not for the report - unless
+    ``reveal_validation`` is set; that is how the set stays untouched until the end.
+
+    ``cv="loso"`` adds a leave-one-animal-out cross-validation INSIDE the calibration set
+    (:func:`loso_folds`): each calibration animal is held out once, the whole search runs on
+    the others, and the values it chooses are scored on the held-out animal only. The held-out
+    rows of every fold are pooled into one evaluation against the defaults on the same videos:
+    an estimate of how the SEARCH (not one choice) generalises, on more animals than the test
+    set has. The test and validation sets are not touched by it. Runs are cached per (video,
+    parameters), so folds that walk the same candidates cost little more than one search.
+
+    ``starting_overrides`` are the ``--set`` values the runner already starts from: they are
+    not the project's, so the suggested block lists them (with the final value) even when the
+    search keeps them.
+    """
+    unknown = sorted(k for k in grid if k not in {p for g in PARAM_GROUPS.values() for p in g})
+    if unknown:
+        raise ValidationInputError(f"the grid has parameters that cannot be calibrated: {unknown}")
+    if cv not in CV_MODES:
+        raise ValidationInputError(f"unknown --cv mode '{cv}'; use one of {list(CV_MODES)}")
+    identities = recomputer.identity_table()
+    matches = match_all(lab_tables, identities, match_spec)
+    matched = sorted({ai for m in matches.values() for _li, ai in m.pairs})
+    if len(matched) < 4:
+        raise ValidationInputError(
+            f"only {len(matched)} video(s) match the lab sheets; calibration needs at least 4"
+        )
+    if split_spec is None:
+        calibration_cases, held_out_cases = split_cases(
+            identities, matched, fraction=calibration_fraction, seed=seed
+        )
+        validation_cases: list[int] = []
+        animals = _animals_of(identities, matched)
+        split_info: dict[str, Any] = AnimalSplit(
+            calibration=calibration_cases,
+            test=held_out_cases,
+            validation=[],
+            animals={
+                "calibration": sorted(
+                    k for k, v in animals.items() if set(v) <= set(calibration_cases)
+                ),
+                "test": sorted(k for k, v in animals.items() if set(v) <= set(held_out_cases)),
+                "validation": [],
+            },
+            seed=seed,
+            source="seed",
+        ).to_json()
+    else:
+        animal_split = split_by_subject(identities, matched, split_spec)
+        calibration_cases = animal_split.calibration
+        held_out_cases = animal_split.test
+        validation_cases = animal_split.validation
+        split_info = animal_split.to_json()
+    logger.info(
+        "barnes_validation.calibrate.split",
+        calibration=len(calibration_cases),
+        held_out=len(held_out_cases),
+        validation=len(validation_cases),
+        seed=seed,
+    )
+
+    if not held_out_cases:
+        logger.warning("barnes_validation.calibrate.no_held_out", animals=len(matched))
+    # Checked BEFORE the main search: a run with one calibration animal must not search for
+    # nothing and fail at the end.
+    cv_folds = loso_folds(identities, calibration_cases) if cv == "loso" else []
+    cache: dict[tuple[int, tuple[tuple[str, Any], ...]], dict[str, Any]] = {}
+
+    def frame_for(params: Mapping[str, Any], indexes: Sequence[int]) -> pd.DataFrame:
+        key_params = tuple(sorted(params.items()))
+        rows = {}
+        for i in indexes:
+            if (i, key_params) not in cache:
+                cache[(i, key_params)] = recomputer.run_case(i, params)
+            rows[i] = cache[(i, key_params)]
+        frame = pd.DataFrame.from_dict(rows, orient="index", columns=list(APP_COLUMNS))
+        return coerce_app_frame(frame.reset_index(drop=True)).set_axis(frame.index)
+
+    def summarise_rows(
+        params_of: Mapping[int, Mapping[str, Any]], indexes: Sequence[int]
+    ) -> dict[str, Any]:
+        """Evaluate ``indexes``, each video analysed with ITS OWN parameters (``params_of``)."""
+        app = identities.copy()
+        for column in APP_COLUMNS:
+            if column not in IDENTITY_APP_COLUMNS:
+                app[column] = app[column].astype(object)
+        by_params: dict[tuple[tuple[str, Any], ...], list[int]] = {}
+        for i in indexes:
+            by_params.setdefault(tuple(sorted(params_of[i].items())), []).append(i)
+        for key, members in by_params.items():
+            computed = frame_for(dict(key), members)
+            for column in APP_COLUMNS:
+                if column in IDENTITY_APP_COLUMNS:
+                    continue  # who the video is does not depend on the parameters
+                app.loc[computed.index, column] = computed[column].astype(object)
+        app = coerce_app_frame(app)
+        return evaluate(lab_tables, app, matches, only_app_rows=indexes).summary
+
+    def summarise(params: Mapping[str, Any], indexes: Sequence[int]) -> dict[str, Any]:
+        return summarise_rows(dict.fromkeys(indexes, params), indexes)
+
+    defaults = recomputer.base_params
+
+    def search(cases: Sequence[int], *, log: bool = True) -> tuple[dict[str, Any], dict[str, Any]]:
+        return _search_groups(
+            cases,
+            groups=groups,
+            grid=grid,
+            max_candidates=max_candidates,
+            defaults=defaults,
+            summarise=summarise,
+            log=log,
+        )
+
+    current, outcome_groups = search(calibration_cases)
 
     changed = {k: v for k, v in current.items() if _differs(defaults.get(k), v)}
+    # --set values are not the project's: the block must carry them. They are part of the
+    # runner's starting values, so a search that moves one away lists it in ``changed``, which
+    # wins here: the block always holds the final value.
+    suggested = {**dict(starting_overrides or {}), **changed}
     held_default = summarise(defaults, held_out_cases) if held_out_cases else {}
     held_chosen = summarise({**defaults, **current}, held_out_cases) if held_out_cases else {}
     cal_default = summarise(defaults, calibration_cases)
     cal_chosen = summarise({**defaults, **current}, calibration_cases)
-    verdict = _held_out_verdict(
-        held_default,
-        held_chosen,
-        groups=[g for g, info in outcome_groups.items() if info["status"] == "searched"],
+    searched = [g for g, info in outcome_groups.items() if info["status"] == "searched"]
+    verdict = _held_out_verdict(held_default, held_chosen, groups=searched)
+    revealed = bool(reveal_validation and validation_cases)
+    validation_default = summarise(defaults, validation_cases) if revealed else {}
+    validation_chosen = summarise({**defaults, **current}, validation_cases) if revealed else {}
+    cv_info = (
+        _cross_validate(
+            cv_folds,
+            calibration_cases,
+            search=search,
+            summarise_rows=summarise_rows,
+            defaults=defaults,
+            pooled_default=cal_default,
+            groups=searched,
+            group_keys={g: [k for k in PARAM_GROUPS[g] if grid.get(k)] for g in groups},
+        )
+        if cv == "loso"
+        else {}
     )
     return CalibrationOutcome(
         chosen=dict(current),
-        suggested_block={"protocol_params": {"barnes": changed}},
+        suggested_block={"protocol_params": {"barnes": suggested}},
         groups=outcome_groups,
         calibration_cases=calibration_cases,
         held_out_cases=held_out_cases,
@@ -2424,6 +3960,17 @@ def calibrate(
         calibration_default=cal_default,
         calibration_calibrated=cal_chosen,
         held_out_verdict=verdict,
+        validation_cases=validation_cases,
+        validation_revealed=revealed,
+        validation_default=validation_default,
+        validation_calibrated=validation_chosen,
+        validation_verdict=(
+            _held_out_verdict(validation_default, validation_chosen, groups=searched)
+            if revealed
+            else {}
+        ),
+        split=split_info,
+        cv=cv_info,
     )
 
 
@@ -2445,6 +3992,8 @@ def _held_out_verdict(
         verdict[group] = {
             "default_metrics": ref,
             "calibrated_metrics": new,
+            "default_n": group_counts(group, default),
+            "calibrated_n": group_counts(group, chosen),
             "relative_loss": loss,
             "evaluated": evaluated,
             "improves": (bool(math.isfinite(loss) and loss < 1.0) if evaluated else None),
@@ -2545,6 +4094,36 @@ def _render_agreement(title: str, block: Mapping[str, Any]) -> list[str]:
         )
     )
     return lines
+
+
+def _render_plain_agreement(title: str, block: Mapping[str, Any], unit: str) -> list[str]:
+    """One agreement table (a measure with no censoring): n, bias, limits, MAD, ICC, rho."""
+    ba, icc = block.get("bland_altman", {}), block.get("icc_2_1", {})
+    return [
+        f"#### {title}",
+        "",
+        md_table(
+            [
+                "n",
+                f"bias (app-lab) {unit}",
+                f"95 % limits {unit}",
+                f"MAD {unit}",
+                "ICC(2,1) [95 % CI]",
+                "Spearman rho",
+            ],
+            [
+                [
+                    block.get("n"),
+                    ba.get("bias"),
+                    f"{_fmt(ba.get('loa_lower'), 2)} … {_fmt(ba.get('loa_upper'), 2)}",
+                    ba.get("mean_abs_diff"),
+                    f"{_fmt(icc.get('icc'))} "
+                    f"[{_fmt(icc.get('ci_lower'), 2)}, {_fmt(icc.get('ci_upper'), 2)}]",
+                    block.get("spearman_rho"),
+                ]
+            ],
+        ),
+    ]
 
 
 def _render_counts(title: str, block: Mapping[str, Any]) -> list[str]:
@@ -2678,9 +4257,32 @@ def render_markdown(
         if block.get("app_status"):
             lines += ["", f"App status of the matched rows: {block['app_status']}"]
         lines.append("")
+        if block.get("ceiling"):
+            ceiling = block["ceiling"]
+            lines += [
+                f"Ceiling {_fmt(ceiling.get('censor_at_s'), 0)} s applied to BOTH sides: app "
+                f"latencies at or above it were censored (encounter "
+                f"{ceiling.get('encounter', {}).get('newly_censored')}, entry "
+                f"{ceiling.get('entry', {}).get('newly_censored')} newly flagged), values above "
+                f"it set to it (encounter {ceiling.get('encounter', {}).get('clamped_to_ceiling')}"
+                f", entry {ceiling.get('entry', {}).get('clamped_to_ceiling')}).",
+                "",
+            ]
         for event in ("encounter", "entry"):
             if event in block:
                 lines += [*_render_agreement(f"{event.capitalize()} latency", block[event]), ""]
+        for spatial, unit in (
+            ("target_quadrant_time_s", "s"),
+            ("outside_quadrant_time_s", "s"),
+            ("path_length_cm", "cm"),
+        ):
+            if spatial in block:
+                lines += [
+                    *_render_plain_agreement(
+                        spatial.replace("_", " ").capitalize(), block[spatial], unit
+                    ),
+                    "",
+                ]
         for key in ("primary_errors", "total_errors"):
             if key in block:
                 lines += [*_render_counts(key.replace("_", " ").capitalize(), block[key]), ""]
@@ -2719,12 +4321,61 @@ def render_markdown(
     return "\n".join(lines) + "\n"
 
 
+_IMPROVES: Final = {True: "yes", False: "no - keep the defaults", None: "not evaluated"}
+
+
+def _verdict_table(verdict: Mapping[str, Any], calibrated_label: str) -> str:
+    """A verdict as a table: each side's metrics and the ``n`` each metric was computed on."""
+    rows = [
+        [
+            group,
+            json.dumps(info["default_metrics"]),
+            json.dumps(info.get("default_n", {})),
+            json.dumps(info["calibrated_metrics"]),
+            json.dumps(info.get("calibrated_n", {})),
+            info["relative_loss"],
+            _IMPROVES[info["improves"]],
+        ]
+        for group, info in verdict.items()
+    ]
+    return md_table(
+        [
+            "group",
+            "defaults",
+            "n (defaults)",
+            calibrated_label,
+            f"n ({calibrated_label})",
+            "relative loss",
+            "improves",
+        ],
+        rows,
+    )
+
+
+def cv_evaluated(cv: Mapping[str, Any]) -> bool:
+    """Whether a ``--cv loso`` run evaluated anything (some group judged on held-out rows)."""
+    return any(info.get("evaluated") for info in (cv.get("verdict") or {}).values())
+
+
 def _render_calibration(cal: Mapping[str, Any]) -> list[str]:
+    sets = (cal.get("split") or {}).get("sets") or {}
+    validation_cases = cal.get("validation_cases") or []
+    split_text = (
+        f"Seeded split: {len(cal['calibration_cases'])} calibration videos, "
+        f"{len(cal['held_out_cases'])} held out"
+    )
+    if sets:
+        split_text = (
+            f"Split by animal ({(cal.get('split') or {}).get('source')}, seed "
+            f"{(cal.get('split') or {}).get('seed')}): "
+            f"{len(sets.get('calibration', []))} animal(s) / {len(cal['calibration_cases'])} "
+            f"calibration videos, {len(sets.get('test', []))} / {len(cal['held_out_cases'])} test "
+            f"(held out), {len(sets.get('validation', []))} / {len(validation_cases)} validation"
+        )
     lines = [
         "## Calibration",
         "",
-        f"Seeded split: {len(cal['calibration_cases'])} calibration videos, "
-        f"{len(cal['held_out_cases'])} held out. Loss = mean of (metric+ε)/(reference+ε); "
+        f"{split_text}. Loss = mean of (metric+ε)/(reference+ε); "
         "below 1 beats the starting values.",
         "",
     ]
@@ -2747,7 +4398,13 @@ def _render_calibration(cal: Mapping[str, Any]) -> list[str]:
             "",
         ]
     lines += ["### Held-out evaluation (videos the thresholds were NOT fitted on)", ""]
-    if not cal["held_out_cases"]:
+    if not cal["held_out_cases"] and cv_evaluated(cal.get("cv") or {}):
+        lines += [
+            "There are no test videos: the leave-one-animal-out cross-validation below is the "
+            "held-out evaluation of this run.",
+            "",
+        ]
+    elif not cal["held_out_cases"]:
         lines += [
             "**WARNING: there are no held-out videos, so NOTHING was evaluated.** The numbers "
             "above were fitted on every matched video and prove nothing; do not use the "
@@ -2755,20 +4412,20 @@ def _render_calibration(cal: Mapping[str, Any]) -> list[str]:
             "--calibration-fraction.",
             "",
         ]
-    rows = []
-    for group, info in cal["held_out_verdict"].items():
-        rows.append(
-            [
-                group,
-                json.dumps(info["default_metrics"]),
-                json.dumps(info["calibrated_metrics"]),
-                info["relative_loss"],
-                {True: "yes", False: "no - keep the defaults", None: "not evaluated"}[
-                    info["improves"]
-                ],
-            ]
-        )
-    lines.append(md_table(["group", "defaults", "calibrated", "relative loss", "improves"], rows))
+    lines.append(_verdict_table(cal["held_out_verdict"], "calibrated"))
+    lines += _render_cv(cal.get("cv") or {})
+    if validation_cases and not cal.get("validation_revealed"):
+        lines += [
+            "",
+            "### Validation set - untouched",
+            "",
+            f"{len(validation_cases)} validation video(s) were NOT analysed: not while searching, "
+            "not for this report. Run once more with `--reveal-validation` (the same seed or "
+            "`--split-file split.json`) when the choice of thresholds is final.",
+        ]
+    elif cal.get("validation_revealed"):
+        lines += ["", "### Validation (revealed - the set the choice was never shown)", ""]
+        lines.append(_verdict_table(cal["validation_verdict"], "calibrated"))
     lines += [
         "",
         "### Suggested `protocol_params.barnes` block",
@@ -2782,6 +4439,60 @@ def _render_calibration(cal: Mapping[str, Any]) -> list[str]:
         "",
     ]
     return lines
+
+
+def _render_cv(cv: Mapping[str, Any]) -> list[str]:
+    """The ``--cv loso`` section: the pooled held-out score, the per-fold choices."""
+    if not cv:
+        return []
+    folds = cv.get("folds") or []
+    lines = [
+        "",
+        "### Leave-one-animal-out cross-validation (inside the calibration set)",
+        "",
+        f"{len(folds)} folds: each calibration animal was held out once, the search ran on the "
+        "others, and its choice was scored on the held-out animal only. The pooled score below "
+        "compares those held-out rows with the defaults on the same videos; it judges the "
+        "SEARCH, not the single choice above.",
+        "",
+    ]
+    if not cv_evaluated(cv):
+        lines += [
+            "**WARNING: the cross-validation evaluated NOTHING** (no group could be judged on the "
+            "held-out animals' rows); it supports no choice.",
+            "",
+        ]
+    lines.append(_verdict_table(cv.get("verdict") or {}, "cross-validated"))
+    lines += ["", "Choices per fold:", ""]
+    lines.append(
+        md_table(
+            ["held-out animal", "videos", "chosen", "skipped (held out at the defaults)"],
+            [
+                [
+                    f"{fold['held_out']['group']} / {fold['held_out']['subject']}",
+                    len(fold["held_out_videos"]),
+                    json.dumps(fold["chosen"]),
+                    _skipped_text(fold.get("skipped") or {}),
+                ]
+                for fold in folds
+            ],
+        )
+    )
+    counts = cv.get("choice_counts") or {}
+    if counts:
+        lines += ["", "How often each value was chosen (a stable choice wins most folds):", ""]
+        lines.append(
+            md_table(
+                ["parameter", "value: folds"],
+                [[key, json.dumps(values)] for key, values in counts.items()],
+            )
+        )
+    return lines
+
+
+def _skipped_text(skipped: Mapping[str, str]) -> str:
+    """A fold's skipped groups with their reasons; ``-`` when it skipped none."""
+    return "; ".join(f"{group}: {reason}" for group, reason in skipped.items()) or "-"
 
 
 def flatten_summary(summary: Mapping[str, Any]) -> pd.DataFrame:
@@ -2847,6 +4558,13 @@ def write_outputs(
         ),
         encoding="utf-8",
     )
+    written: dict[str, Path] = {}
+    if calibration is not None and calibration.split:
+        split_path = folder / "split.json"
+        split_path.write_text(
+            json.dumps(jsonable(calibration.split), indent=2, ensure_ascii=False), encoding="utf-8"
+        )
+        written["split"] = split_path
     xlsx_path = folder / "comparison.xlsx"
     with pd.ExcelWriter(xlsx_path, engine="openpyxl") as writer:
         flatten_summary(result.summary).to_excel(writer, sheet_name="Summary", index=False)
@@ -2882,7 +4600,21 @@ def write_outputs(
                 for i, t in enumerate(info["top"])
             ]
             pd.DataFrame(rows).to_excel(writer, sheet_name="calibration", index=False)
-    return {"report": report_path, "workbook": xlsx_path, "summary": json_path}
+            if calibration.cv:
+                pd.DataFrame(
+                    [
+                        {
+                            "held_out_group": fold["held_out"]["group"],
+                            "held_out_subject": fold["held_out"]["subject"],
+                            "held_out_videos": len(fold["held_out_videos"]),
+                            "train_videos": len(fold["train_videos"]),
+                            "chosen": json.dumps(jsonable(fold["chosen"])),
+                            "skipped": _skipped_text(fold.get("skipped") or {}),
+                        }
+                        for fold in calibration.cv["folds"]
+                    ]
+                ).to_excel(writer, sheet_name="cv_folds", index=False)
+    return {"report": report_path, "workbook": xlsx_path, "summary": json_path, **written}
 
 
 # =============================================================================
@@ -2904,7 +4636,7 @@ def _parse_overrides(items: Sequence[str]) -> dict[str, Any]:
     return overrides
 
 
-def _load_grid(path: str | None) -> dict[str, list[float | int]]:
+def _load_grid(path: str | None) -> dict[str, list[Any]]:
     grid = {k: list(v) for k, v in DEFAULT_GRID.items()}
     if path:
         try:
@@ -2916,6 +4648,65 @@ def _load_grid(path: str | None) -> dict[str, list[float | int]]:
         for key, values in custom.items():
             grid[str(key)] = list(values) if isinstance(values, list | tuple) else [values]
     return grid
+
+
+def _load_column_map(path: str | None) -> tuple[tuple[str, str], ...]:
+    """``--column-map``: a JSON/YAML object ``field -> regex or [regexes]`` for the wide sheet."""
+    if not path:
+        return ()
+    target = Path(path)
+    try:
+        text = target.read_text(encoding="utf-8")
+        raw = json.loads(text) if target.suffix.lower() == ".json" else yaml.safe_load(text)
+    except (OSError, ValueError, yaml.YAMLError) as exc:
+        raise ValidationInputError(f"cannot read the column map {target}: {exc}") from exc
+    if not isinstance(raw, Mapping):
+        raise ValidationInputError("the column map must be an object: field -> regex(es)")
+    rules: list[tuple[str, str]] = []
+    for name, patterns in raw.items():
+        if name not in WIDE_FIELDS:
+            raise ValidationInputError(
+                f"column map: unknown field '{name}'; use {list(WIDE_FIELDS)}"
+            )
+        for pattern in patterns if isinstance(patterns, list | tuple) else [patterns]:
+            rules.append((str(name), str(pattern)))
+    return tuple(rules)
+
+
+def _with_ceiling(
+    mapping: ValidationMapping | None, censor_at: float | None
+) -> ValidationMapping | None:
+    """``mapping`` with every sheet's ceiling replaced by ``--censor-at`` (when given)."""
+    if mapping is None or censor_at is None:
+        return mapping
+    if not math.isfinite(censor_at) or censor_at <= 0:
+        raise ValidationInputError("--censor-at must be a positive number of seconds")
+    return replace(
+        mapping,
+        sheets={
+            name: replace(sheet, censor_at_s=censor_at) for name, sheet in mapping.sheets.items()
+        },
+    )
+
+
+def _wide_spec_from(args: argparse.Namespace) -> WideSpec:
+    sheet: str | int | None = args.sheet
+    if isinstance(sheet, str) and sheet.isdigit():
+        sheet = int(sheet)
+    return WideSpec(
+        file=Path(args.lab_file),
+        sheet=sheet,
+        block_row=args.block_row,
+        header_row=args.header_row,
+        first_data_row=args.first_data_row,
+        animal_column=args.animal_column,
+        animal_pattern=args.animal_pattern,
+        group=args.group,
+        days=tuple(int(d) for d in args.days.split(",")) if args.days else None,
+        video_template=args.video_template,
+        video_dir=Path(args.video_dir) if args.video_dir else None,
+        column_rules=_load_column_map(args.column_map),
+    )
 
 
 def _load_project(path: str | None) -> dict[str, Any]:
@@ -2940,9 +4731,57 @@ def _build_parser() -> argparse.ArgumentParser:
     init = sub.add_parser("init-mapping", help="write a documented example mapping file")
     init.add_argument("--out", required=True, help="where to write the example (.yaml)")
 
+    wide = sub.add_parser(
+        "import-wide",
+        help="read the lab's wide sheet (one row per animal, blocks 'Dia N - Treino M') into the "
+        "long format, with a ready mapping",
+    )
+    wide.add_argument("--lab-file", required=True, help="the lab's .xlsx / .csv")
+    wide.add_argument("--out", required=True, help="folder for lab_long.csv, lab_mapping.yaml, ...")
+    wide.add_argument("--sheet", help="sheet name or 0-based index (default: the first sheet)")
+    wide.add_argument("--group", help="group for animal cells that do not carry one")
+    wide.add_argument("--days", help="comma-separated days to keep (default: every day)")
+    wide.add_argument("--block-row", type=int, help="1-based row of the 'Dia N - Treino M' labels")
+    wide.add_argument("--header-row", type=int, help="1-based row of the column titles")
+    wide.add_argument("--first-data-row", type=int, help="1-based row of the first animal")
+    wide.add_argument(
+        "--animal-column", help="column letter or title of the animal (default: Animal)"
+    )
+    wide.add_argument(
+        "--animal-pattern",
+        default=DEFAULT_ANIMAL_PATTERN,
+        help="regex with the named groups group and subject for the animal cell",
+    )
+    wide.add_argument(
+        "--column-map",
+        help="JSON/YAML: field -> regex (or list) searched in the folded column titles, "
+        f"tried before the built-in rules; fields: {', '.join(WIDE_FIELDS)}",
+    )
+    wide.add_argument(
+        "--video-template",
+        default=DEFAULT_VIDEO_TEMPLATE,
+        help="how a trial's video is named: {group} {day} {subject} {trial}",
+    )
+    wide.add_argument("--video-dir", help="check that the named videos exist in this folder")
+    wide.add_argument(
+        "--censor-at",
+        type=float,
+        default=DEFAULT_CENSOR_AT_S,
+        help="the lab's latency ceiling (s) written into the mapping (default 240; 180 for the "
+        "lab's sheet)",
+    )
+
     def common(p: argparse.ArgumentParser, *, mapping_required: bool) -> None:
         p.add_argument("--mapping", required=mapping_required, help="mapping file (.yaml/.json)")
         p.add_argument("--out", required=True, help="folder for report.md / comparison.xlsx")
+        p.add_argument(
+            "--censor-at",
+            type=float,
+            default=None,
+            help="the lab's latency ceiling in seconds (e.g. 180): replaces every sheet's "
+            "censor_at_s, censors the app's latencies at or above it too, and (recompute / "
+            "calibrate) closes the analysed trial there. Default: the mapping's, else 240",
+        )
 
     def recompute_args(p: argparse.ArgumentParser) -> None:
         p.add_argument(
@@ -2966,11 +4805,24 @@ def _build_parser() -> argparse.ArgumentParser:
             help="pixel/cm fallback when the project has no calibration",
         )
 
+    def hold_back_args(p: argparse.ArgumentParser) -> None:
+        p.add_argument(
+            "--split-file",
+            help="a split.json of a calibrate run: its validation animals are left out (and, for "
+            "recompute, never analysed) unless --reveal-validation is given",
+        )
+        p.add_argument(
+            "--reveal-validation",
+            action="store_true",
+            help="include the validation animals of --split-file (do it once, at the end)",
+        )
+
     validate = sub.add_parser("validate", help="lab sheets vs the app's unified report")
     common(validate, mapping_required=True)
     validate.add_argument(
         "--unified", required=True, help="unified*_summary_*.parquet (or the folder that holds it)"
     )
+    hold_back_args(validate)
 
     recompute = sub.add_parser("recompute", help="re-run the analysis with BarnesParams overrides")
     common(recompute, mapping_required=False)
@@ -2980,8 +4832,10 @@ def _build_parser() -> argparse.ArgumentParser:
         action="append",
         default=[],
         metavar="KEY=VALUE",
-        help="a BarnesParams override, e.g. --set visit_min_cover=0.4",
+        help="a BarnesParams override, e.g. --set visit_min_cover=0.4 or "
+        "--set visit_rule=head_point --set heading_window_s=0.5",
     )
+    hold_back_args(recompute)
 
     calibrate_p = sub.add_parser("calibrate", help="grid-search thresholds, hold out the rest")
     common(calibrate_p, mapping_required=True)
@@ -2990,13 +4844,60 @@ def _build_parser() -> argparse.ArgumentParser:
     calibrate_p.add_argument("--seed", type=int, default=1)
     calibrate_p.add_argument("--calibration-fraction", type=float, default=0.6)
     calibrate_p.add_argument("--max-candidates", type=int, default=500)
+    calibrate_p.add_argument(
+        "--split-by",
+        choices=("subject",),
+        help="split the animals in THREE sets (calibration / test / validation) instead of two; "
+        "an animal's trials always stay together",
+    )
+    calibrate_p.add_argument(
+        "--test-subjects", type=int, default=None, help="animals in the test set (default 1)"
+    )
+    calibrate_p.add_argument(
+        "--validation-subjects",
+        type=int,
+        default=None,
+        help="animals in the validation set (default 1)",
+    )
+    calibrate_p.add_argument(
+        "--split-file",
+        help="a split.json of an earlier run: use exactly those animals (seed and counts ignored)",
+    )
+    calibrate_p.add_argument(
+        "--reveal-validation",
+        action="store_true",
+        help="analyse and report the validation set (never done otherwise; do it once, at the end)",
+    )
+    calibrate_p.add_argument(
+        "--cv",
+        choices=CV_MODES,
+        default="none",
+        help="loso: also cross-validate inside the calibration set, leaving one animal out at a "
+        "time; the report gives the pooled held-out score (the test and validation sets are "
+        "untouched by it)",
+    )
+    calibrate_p.add_argument(
+        "--set",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="a starting value for every candidate, e.g. --set visit_rule=head_point to tune "
+        "the visit debounce for head_point; listed in the suggested block",
+    )
     return parser
 
 
-def _recomputer_from(args: argparse.Namespace) -> Recomputer:
+def _recomputer_from(
+    args: argparse.Namespace, mapping: ValidationMapping | None = None
+) -> Recomputer:
     cases, notes = discover_cases(args.results_root)
     if not cases:
         raise ValidationInputError(f"no 3_CoordMovimento_* trajectories under {args.results_root}")
+    ceiling = args.censor_at
+    if ceiling is None and mapping is not None and "latencies" in mapping.sheets:
+        # the lab's own ceiling (the mapping's, already replaced by --censor-at when given) is
+        # where the trial ends: errors, strategy and quadrant times must stop there too
+        ceiling = mapping.sheets["latencies"].censor_at_s
     recomputer = Recomputer(
         cases,
         project_data=_load_project(args.project),
@@ -3004,9 +4905,87 @@ def _recomputer_from(args: argparse.Namespace) -> Recomputer:
         table_diameter_cm=args.table_diameter_cm,
         trial_type=args.trial_type,
         probe_regex=args.probe_regex,
+        match=mapping.match if mapping else None,
+        base_overrides={"max_trial_s": ceiling} if ceiling is not None else None,
     )
     recomputer.notes.extend(notes)
+    if ceiling is not None:
+        recomputer.notes.append(
+            f"--censor-at {ceiling:g}: the analysed trial closes at {ceiling:g} s "
+            "(BarnesParams.max_trial_s) and latencies at or above it are censored on both sides; "
+            "max_trial_s is part of the starting values, so a suggested block never lists it."
+        )
     return recomputer
+
+
+def _read_split_file(path: str) -> dict[str, Any]:
+    """The JSON of a ``split.json`` (an unreadable file stops the run)."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValidationInputError(f"cannot read the split file {path}: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ValidationInputError(f"the split file {path} must hold a JSON object")
+    return data
+
+
+def hold_back_validation(
+    identities: pd.DataFrame,
+    matches: Mapping[str, MatchResult],
+    args: argparse.Namespace,
+) -> tuple[list[int] | None, list[str]]:
+    """The app rows ``validate``/``recompute`` may look at: the validation animals are held back.
+
+    Without ``--split-file`` nothing is held back (``None``). With one, the animals of its
+    ``validation`` set are left out of the comparison - and, in ``recompute``, never analysed -
+    unless ``--reveal-validation`` says the choice is final. ``--reveal-validation`` alone means
+    nothing and is refused.
+
+    Returns:
+        (the app rows to use or ``None`` for all, notes for the report)
+    """
+    split_file = getattr(args, "split_file", None)
+    reveal = bool(getattr(args, "reveal_validation", False))
+    if not split_file:
+        if reveal:
+            raise ValidationInputError("--reveal-validation needs --split-file")
+        return None, []
+    matched = sorted({ai for m in matches.values() for _li, ai in m.pairs})
+    split = split_by_subject(identities, matched, SplitSpec(from_file=_read_split_file(split_file)))
+    if reveal:
+        return None, [
+            f"Validation REVEALED: the {len(split.validation)} video(s) of the validation animals "
+            f"in {split_file} are included. Use this once, when the thresholds are final."
+        ]
+    keep = [i for i in matched if i not in set(split.validation)]
+    return keep, [
+        f"Validation animals left out: {len(split.validation)} video(s) of the validation set of "
+        f"{split_file} are not compared (and not analysed); {len(keep)} video(s) are. "
+        "Run once more with --reveal-validation when the choice is final."
+    ]
+
+
+def _split_spec_from(args: argparse.Namespace) -> SplitSpec | None:
+    """The three-way split ``calibrate`` was asked for, ``None`` for the two-way fraction."""
+    given = (
+        args.test_subjects is not None
+        or args.validation_subjects is not None
+        or args.reveal_validation
+    )
+    if args.split_file:
+        return SplitSpec(seed=args.seed, from_file=_read_split_file(args.split_file))
+    if args.split_by is None:
+        if given:
+            raise ValidationInputError(
+                "--test-subjects / --validation-subjects / --reveal-validation need "
+                "--split-by subject (or --split-file)"
+            )
+        return None
+    return SplitSpec(
+        test_subjects=1 if args.test_subjects is None else args.test_subjects,
+        validation_subjects=1 if args.validation_subjects is None else args.validation_subjects,
+        seed=args.seed,
+    )
 
 
 def run(argv: Sequence[str] | None = None) -> int:
@@ -3019,7 +4998,18 @@ def run(argv: Sequence[str] | None = None) -> int:
             target.write_text(EXAMPLE_MAPPING, encoding="utf-8")
             print(f"wrote {target}")
             return 0
-        mapping = load_mapping(args.mapping) if args.mapping else None
+        if args.mode == "import-wide":
+            spec = _wide_spec_from(args)
+            wide = read_wide_sheet(spec)
+            paths = write_wide_import(args.out, wide, spec, censor_at_s=args.censor_at)
+            for line in wide.notes[:3]:
+                print(line)
+            for label, path in paths.items():
+                print(f"{label}: {path}")
+            return 0
+        mapping = _with_ceiling(
+            load_mapping(args.mapping) if args.mapping else None, args.censor_at
+        )
 
         if args.mode == "validate":
             assert mapping is not None
@@ -3029,31 +5019,59 @@ def run(argv: Sequence[str] | None = None) -> int:
                 args.unified,
                 mapping.app_columns,
                 max_trial_s=latency_sheet.censor_at_s if latency_sheet else DEFAULT_CENSOR_AT_S,
+                match=mapping.match,
             )
-            result = evaluate(lab_tables, app, match_all(lab_tables, app, mapping.match))
-            result.notes = [*notes, *app_notes]
+            matches = match_all(lab_tables, app, mapping.match)
+            keep, hold_notes = hold_back_validation(app, matches, args)
+            result = evaluate(lab_tables, app, matches, only_app_rows=keep)
+            result.notes = [
+                *notes,
+                *app_notes,
+                *hold_notes,
+                *visit_rule_notes(app, keep),
+                *fallback_notes(app, keep),
+            ]
             paths = write_outputs(
                 args.out, result, title="Barnes validation — unified report vs lab"
             )
         elif args.mode == "recompute":
             overrides = _parse_overrides(args.set)
-            with _recomputer_from(args) as recomputer:
-                app = recomputer.run_all(overrides)
+            with _recomputer_from(args, mapping) as recomputer:
                 identities = recomputer.identity_table()
-                app["video_path"] = identities["video_path"].to_numpy()
-                notes = list(recomputer.notes)
+                lab_tables, lab_notes = ({}, []) if mapping is None else load_lab_tables(mapping)
+                matches = (
+                    {} if mapping is None else match_all(lab_tables, identities, mapping.match)
+                )
+                if mapping is None and (args.split_file or args.reveal_validation):
+                    raise ValidationInputError("--split-file needs --mapping (the lab's sheets)")
+                keep, hold_notes = hold_back_validation(identities, matches, args)
+                app = recomputer.run_all(overrides, indexes=keep)
+                app["video_path"] = identities.loc[app.index, "video_path"].to_numpy()
+                notes = [
+                    *recomputer.notes,
+                    *hold_notes,
+                    *visit_rule_notes(app),
+                    *fallback_notes(app),
+                ]
                 if mapping is None:
                     result = ValidationResult(summary={}, pair_tables={}, notes=notes)
                 else:
-                    lab_tables, lab_notes = load_lab_tables(mapping)
-                    result = evaluate(lab_tables, app, match_all(lab_tables, app, mapping.match))
+                    result = evaluate(lab_tables, app, matches, only_app_rows=keep)
                     result.notes = [*lab_notes, *notes]
             title = f"Barnes validation — recompute {overrides or '(project params)'} vs lab"
             paths = write_outputs(args.out, result, title=title, app_table=app)
         else:
             assert mapping is not None
             lab_tables, lab_notes = load_lab_tables(mapping)
-            with _recomputer_from(args) as recomputer:
+            split_spec = _split_spec_from(args)
+            starting = _parse_overrides(args.set)
+            with _recomputer_from(args, mapping) as recomputer:
+                recomputer.add_starting_values(starting)
+                if starting:
+                    recomputer.notes.append(
+                        f"--set {starting}: every candidate starts from these values; they are "
+                        "listed in the suggested block (the project does not have them)."
+                    )
                 outcome = calibrate(
                     recomputer,
                     lab_tables,
@@ -3062,6 +5080,10 @@ def run(argv: Sequence[str] | None = None) -> int:
                     seed=args.seed,
                     calibration_fraction=args.calibration_fraction,
                     max_candidates=args.max_candidates,
+                    split_spec=split_spec,
+                    reveal_validation=args.reveal_validation,
+                    cv=args.cv,
+                    starting_overrides=starting,
                 )
                 result = ValidationResult(
                     summary=outcome.held_out_calibrated,
@@ -3074,7 +5096,7 @@ def run(argv: Sequence[str] | None = None) -> int:
                 title="Barnes calibration — held-out evaluation",
                 calibration=outcome,
             )
-            if not outcome.held_out_cases:
+            if not outcome.held_out_cases and not cv_evaluated(outcome.cv):
                 print(
                     "warning: no held-out videos; nothing was evaluated, do not use the suggested "
                     "block",

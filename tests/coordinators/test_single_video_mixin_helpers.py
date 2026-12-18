@@ -367,6 +367,47 @@ class TestExecuteSingleVideoAnalysis:
         tasks = coordinator.process_videos.call_args.args[0]
         assert tasks[0]["results_dir"] == worker_fallback
 
+    @pytest.mark.parametrize(
+        ("project_data", "stored", "expected"),
+        [
+            (
+                {"_wizard_metadata": {"custom_regex_patterns": {"trial_pattern": r"-(\d+)\.\w+$"}}},
+                None,
+                2,
+            ),
+            (
+                {"_wizard_metadata": {"custom_regex_patterns": {"trial_pattern": r"-(\d+)\.\w+$"}}},
+                3,
+                3,
+            ),
+            ({"project_type": "pre-recorded"}, 3, None),  # trials off: no stamp at all
+        ],
+    )
+    def test_a_single_selection_stamps_the_same_trial_as_the_batch(
+        self, coordinator, monkeypatch, tmp_path, project_data, stored, expected
+    ):
+        """Hub review #6: a parallel multi-aquarium video selected on its own must get
+        the trial folder the batch gives it."""
+        from zebtrack.core.project.project_manager import ProjectManager
+        from zebtrack.core.video.processing_worker import AQUARIUM_TRIAL_TASK_KEY
+
+        video = "C:/videos/GC1-2.mp4"
+        scanned = [{"path": video}]
+        self._prepare(coordinator, tmp_path / "GC1-2", scanned)
+        monkeypatch.setattr(
+            ProjectManager, "scan_input_paths", staticmethod(lambda _paths: scanned)
+        )
+        coordinator.project_manager.project_data = project_data
+        coordinator.project_manager.find_video_entry.return_value = (
+            None if stored is None else {"path": video, "metadata": {"trial": stored}}
+        )
+
+        coordinator._execute_single_video_analysis(video)
+
+        (task,) = coordinator.process_videos.call_args.args[0]
+        assert task.get(AQUARIUM_TRIAL_TASK_KEY) == expected
+        assert (AQUARIUM_TRIAL_TASK_KEY in task) is (expected is not None)
+
     def test_aborts_when_no_video_is_identified(self, coordinator, monkeypatch):
         from zebtrack.core.project.project_manager import ProjectManager
 

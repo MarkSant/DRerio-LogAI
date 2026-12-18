@@ -14,6 +14,7 @@ from zebtrack.analysis.analysis_window_service import resolve_analysis_window
 from zebtrack.analysis.protocols import protocol_inputs_of_entry
 from zebtrack.analysis.time_base import RECORDING_CLOCK_SOURCES, resolve_recording_time_base
 from zebtrack.core.project.output_registration_manager import resolve_entry_results_dir
+from zebtrack.core.services import trial_policy
 from zebtrack.i18n import _
 from zebtrack.ui import payloads as payloads
 from zebtrack.ui.event_bus_v2 import Event, UIEvents
@@ -325,6 +326,13 @@ class AnalysisControlViewModel:
                 for key in ("subject", "group"):
                     if metadata.get(key) in (None, ""):
                         metadata[key] = entry.get(key, "Unknown")
+                # The trial this video is the recording of (a project with trials only).
+                # Resolved, never stored: the entry is not written to by a report run.
+                video_trial = trial_policy.resolve_entry_trial(
+                    entry, self.project_manager.project_data
+                )
+                if video_trial is not None:
+                    metadata[trial_policy.TRIAL_KEY] = video_trial
 
                 # The folder the worker wrote to. Resolving it again from the
                 # "Unknown" placeholders above pointed at Grupo_Unknown/.../Sujeito_Unknown,

@@ -578,6 +578,35 @@ publish `REPORT_GENERATE` with `report_type="unified"` and a `report_scope`
   exists, it regenerates the summary through `generate_parquet_summaries` (same
   on-disk-trajectory fallback used by `generate_project_reports`). Only videos
   with neither summary nor trajectory are reported as missing, by name.
+- **Pixel-unit summaries (TASK-089 S0, INVENTORY B2):** with no tank size
+  (`ReportGenerationCoordinator._tank_size_cm`: video metadata first, then the
+  project calibration, the individual report's order) a summary is written in
+  pixel units and its video entry, or the aquarium's entry in
+  `multi_aquarium_outputs`, carries `summary_distance_units: "px"`; a calibrated
+  summary removes the key. The unified/partial report warns ("Distances in
+  pixels") and stamps a caveat in the `.docx`, also when px and cm summaries mix.
+  `_ensure_unified_summaries` regenerates a `px` summary once a tank size
+  resolves for it. Not a summary column: the parquet schema is unchanged.
+- **Unified identity columns (TASK-089 S0, B5/B12):** the table leads with
+  `group_id, subject, day, experiment_id, aquarium_id`; `day` has one type per
+  report (`Int64` with NA when every day is a number, else text with `N/A`);
+  `Descriptive Stats` never aggregates identity columns (`_NON_METRIC_COLUMNS`).
+- **Barnes metrics versions (TASK-089 S6):** `_warn_barnes_metrics_versions` publishes
+  `UI_SHOW_WARNING` when the report mixes 8.1 summaries (`barnes_metrics_version` 1) with
+  v2 ones. It names the metrics whose definition changed and the videos by group, day,
+  subject and trial. The partial report shows the same warning in both of its paths. The
+  Barnes note, sheets and `.docx` sections are guarded: a Barnes failure leaves a
+  translated "Barnes section unavailable" line and a popup with that title, and the generic
+  exports are still written. A summary that exists but cannot be read is named in the
+  user-visible "missing" warning (unified and partial).
+- **Barnes visit rule (TASK-089 S8a):** `BarnesParams.visit_rule` (`bbox_cover`, the default,
+  or `head_point`) is recorded per trial in `protocol_metrics["visit_rule"]` and the tidy column
+  `barnes_visit_rule`. `head_point_fallback_fraction` / `barnes_head_point_fallback_fraction`
+  is the share of the trial span without a heading (None under `bbox_cover`). The note from
+  `barnes_aggregates.visit_rule_note()` joins the metrics-version note in `aggregate_notes`, in
+  the unified popup and in the block popup. When both notes apply, the popup is titled
+  "Barnes trials measured differently". A blank rule on a v2 row reads as `bbox_cover`. Visits
+  are offline only: the live analysis window never evaluates them.
 - **UI access buttons:** `ProcessingReportsWidget._open_latest_unified_file` and
   `_update_button_states` scan `unified_reports/` recursively (both subfolders +
   legacy root); open-latest prefers the newest `latest_unified_run.json` artifact,
@@ -1308,11 +1337,28 @@ registers `ArduinoManager.set_event_sink` for the session, the reader thread sta
 numeric line with `perf_counter` right after `readline()` and offers it to the sink first,
 and a claimed code stops there (§5.17).
 
-**Consequence for callers:** `start_live_project_session` returns `False` for
-three different reasons — genuine failure, awaiting zone confirmation, and armed
-awaiting the trigger. Anything that shows an error on `False` must probe
-`live_calibration_coordinator.pending_zone_confirmation` **and**
-`has_pending_external_trigger()` first, or it will lie to the user.
+**Consequence for callers:** `start_live_project_session` (and the legacy
+`RecordingSessionCoordinator.start_recording`) returns `False` for different reasons:
+a genuine failure, awaiting zone confirmation, armed awaiting the trigger, or a trial
+refused (TASK-089). Every call sets the coordinator's `last_start_outcome`
+(`core/services/live_start_outcome.LiveStartOutcome`: `STARTED`, `DEFERRED_ZONES`,
+`ARMED_TRIGGER`, `REFUSED_SHOWN`, `FAILED_SHOWN`, `FAILED_SILENT`, `CANCELLED`) on
+every return path, after resetting it at the top. Anything that shows a generic error
+on `False` asks `live_start_outcome.caller_must_report(coordinator)`, which is True only
+for `FAILED_SILENT`. Never probe the coordinator's current state
+(`pending_zone_confirmation`, an armed trigger): a deferral left from an earlier start
+hid a later genuine failure, and an error the call had published itself got a second
+popup. `has_pending_external_trigger()` no longer exists.
+
+**Trials on the live start (TASK-089 S5).** Both paths take the trial
+(`start_live_project_session(..., trial=None)`, `details["trial"]`), resolved by
+`core/services/live_trial.resolve_live_trial`: in a project with `trials_per_day`, an
+explicit trial wins (invalid or above `trials_per_day` ⇒ refused); otherwise the next
+missing trial from `MetadataManager.scan_completed_trials` plus the trials started in
+this run; a complete cell, or a cell an unreadable folder hides, is refused
+(`REFUSED_SHOWN`). Re-recording a recorded trial asks first, in the UI. A trial
+session goes to `Grupo_X/Dia_YY/Sujeito_ZZ/Tentativa_N/live_<ts>/` and never falls
+back to an untrialed folder. Without trials nothing changes.
 
 ### 5.12. Per-Subject Recording Duration (August 2026)
 

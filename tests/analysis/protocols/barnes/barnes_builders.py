@@ -220,18 +220,28 @@ class FakeRoiAnalyzer:
     """``get_time_spent_in_rois`` as the report's analyser answers it.
 
     Records the span each call asked for, so a test can check the metrics measure
-    the quadrant over the trial and not over the whole window.
+    the quadrant over the trial and not over the whole window. Like the real
+    analyser, it never answers more than the span asked for, unless
+    ``cap_to_span=False`` (a tracking gap before START can make the real one do so).
     """
 
-    def __init__(self, seconds: Mapping[str, float]) -> None:
+    def __init__(self, seconds: Mapping[str, float], *, cap_to_span: bool = True) -> None:
         self._seconds = dict(seconds)
+        self._cap_to_span = cap_to_span
         self.spans: list[tuple[float | None, float | None]] = []
 
     def get_time_spent_in_rois(
         self, t0: float | None = None, t_end: float | None = None
     ) -> dict[str, dict[str, float]]:
         self.spans.append((t0, t_end))
-        return {name: {"seconds": s, "percentage": 0.0} for name, s in self._seconds.items()}
+        span = None if t0 is None or t_end is None else t_end - t0
+        return {
+            name: {
+                "seconds": s if span is None or not self._cap_to_span else min(s, span),
+                "percentage": 0.0,
+            }
+            for name, s in self._seconds.items()
+        }
 
 
 def make_context(
@@ -243,6 +253,7 @@ def make_context(
     inputs: Mapping[str, Any] | None = None,
     params: Mapping[str, Any] | None = None,
     quadrant_s: float | None = 4.0,
+    cap_quadrant_to_span: bool = True,
     gap_threshold_s: float = float("inf"),
     pixelcm: float = 1.0,
     warnings: list[str] | None = None,
@@ -275,6 +286,10 @@ def make_context(
         behavioral_config=MappingProxyType(behavioral_config),
         inputs=MappingProxyType(dict(inputs or {})),
         behavioral_analyzer=SimpleNamespace(gap_threshold_s=gap_threshold_s),  # type: ignore[arg-type]
-        roi_analyzer=FakeRoiAnalyzer(seconds) if rois else None,  # type: ignore[arg-type]
+        roi_analyzer=(
+            FakeRoiAnalyzer(seconds, cap_to_span=cap_quadrant_to_span)  # type: ignore[arg-type]
+            if rois
+            else None
+        ),
         warnings=[] if warnings is None else warnings,
     )

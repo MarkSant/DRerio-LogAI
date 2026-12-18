@@ -138,18 +138,21 @@ def test_create_drawing_buttons_builds_and_positions(monkeypatch):
     frame.place.assert_called_once_with(relx=1.0, rely=0.0, anchor="ne", x=-10, y=10)
 
 
-def _render_grid_texts(monkeypatch, project_data):
-    """Render the progress grid with Tk stubbed out; return each cell's text."""
+def _render_grid_cells(monkeypatch, project_data, sessions=(), trials=()):
+    """Render the progress grid with Tk stubbed out; return each cell's (text, colour)."""
     import tkinter
 
     from zebtrack.ui.builders import project_widgets
     from zebtrack.ui.builders.project_widgets import ProjectWidgetsBuilder
 
-    cell_texts: list[str] = []
+    cells: list[list[str]] = []
 
     def _fake_button(*_args, **kwargs):
-        cell_texts.append(kwargs["text"])
-        return Mock()
+        cell = [kwargs["text"], ""]
+        cells.append(cell)
+        button = Mock()
+        button.configure.side_effect = lambda **opts: cell.__setitem__(1, opts["background"])
+        return button
 
     monkeypatch.setattr(tkinter, "Button", _fake_button)
     monkeypatch.setattr(project_widgets, "ttk", Mock())
@@ -157,7 +160,8 @@ def _render_grid_texts(monkeypatch, project_data):
     pm = Mock()
     pm.get_project_type.return_value = "live"
     pm.project_data = project_data
-    pm.get_completed_sessions.return_value = []
+    pm.get_completed_sessions.return_value = list(sessions)
+    pm.get_completed_trials.return_value = set(trials)
     pm.get_batch_reports.return_value = {}
     container = Mock()
     container.winfo_children.return_value = []
@@ -170,7 +174,14 @@ def _render_grid_texts(monkeypatch, project_data):
     common.build_day_title.side_effect = lambda day: f"Dia {day}"
 
     ProjectWidgetsBuilder(gui, common, None, None).render_progress_grid()
-    return cell_texts
+    return [tuple(cell) for cell in cells]
+
+
+def _render_grid_texts(monkeypatch, project_data, sessions=(), trials=()):
+    """Render the progress grid with Tk stubbed out; return each cell's text."""
+    return [
+        text for text, _colour in _render_grid_cells(monkeypatch, project_data, sessions, trials)
+    ]
 
 
 def test_progress_grid_marks_blocks_with_experiment_notes(monkeypatch):
@@ -191,3 +202,64 @@ def test_progress_grid_without_notes_is_unmarked(monkeypatch):
     project_data = {"experiment_days": 1, "groups": ["Controle"], "subjects_per_group": 2}
 
     assert _render_grid_texts(monkeypatch, project_data) == ["0/2"]
+
+
+def test_progress_grid_never_counts_more_animals_than_the_block_has(monkeypatch):
+    """TASK-089 S5 (B8 side effect): only the block's planned animals count."""
+    project_data = {"experiment_days": 1, "groups": ["Controle"], "subjects_per_group": 2}
+    sessions = [
+        (1, "Controle", "1"),
+        (1, "Controle", "01"),  # the same animal, spelled padded
+        (1, "Controle", "Indefinido"),
+        (1, "Controle", "7"),  # not an animal of this block
+        (2, "Controle", "2"),  # another day
+    ]
+
+    assert _render_grid_texts(monkeypatch, project_data, sessions) == ["1/2"]
+
+
+def test_progress_grid_shows_the_trials_of_a_trials_project(monkeypatch):
+    project_data = {
+        "experiment_days": 1,
+        "groups": ["GC", "GT"],
+        "subjects_per_group": 2,
+        "trials_per_day": 3,
+    }
+    trials = {
+        (1, "GC", "1", 1),
+        (1, "GC", "1", 2),
+        (1, "GC", "1", 3),
+        (1, "GC", "01", 3),  # the same trial, spelled padded
+        (1, "GC", "2", 1),
+        (1, "GC", "2", 9),  # beyond trials_per_day
+        (1, "GC", "5", 1),  # not an animal of this block
+    }
+    sessions = [(1, "GC", "1")]
+
+    cells = _render_grid_cells(monkeypatch, project_data, sessions, trials)
+
+    assert cells == [
+        ("1/2\nTrials: 4/6", "#FFFACD"),
+        ("0/2\nTrials: 0/6", "#E0E0E0"),
+    ]
+
+
+def test_progress_grid_colours_a_block_with_only_some_trials_as_started(monkeypatch):
+    project_data = {
+        "experiment_days": 1,
+        "groups": ["GC"],
+        "subjects_per_group": 1,
+        "trials_per_day": 3,
+    }
+
+    cells = _render_grid_cells(monkeypatch, project_data, (), {(1, "GC", "1", 1)})
+
+    assert cells == [("0/1\nTrials: 1/3", "#FFFACD")]
+
+
+def test_progress_grid_without_trials_never_scans_trial_folders(monkeypatch):
+    project_data = {"experiment_days": 1, "groups": ["Controle"], "subjects_per_group": 2}
+
+    cells = _render_grid_cells(monkeypatch, project_data, [(1, "Controle", "1")])
+
+    assert cells == [("1/2", "#FFFACD")]

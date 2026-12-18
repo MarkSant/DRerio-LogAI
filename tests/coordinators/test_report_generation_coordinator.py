@@ -3,7 +3,7 @@
 import json
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, ClassVar
 from unittest.mock import MagicMock, patch
 
 import numpy as np
@@ -1287,6 +1287,54 @@ class TestOneCoordinateSpace:
         summary = pd.read_parquet(video["parquet_files"]["summary"]).iloc[0]
         assert summary["time_in_Canto_s"] == pytest.approx(10.0, abs=0.2)
 
+    @pytest.mark.parametrize(
+        ("video_extra", "expected"),
+        [
+            # Live session: the coordinator's ``day{d}_{g}_{s}`` id lives in the metadata.
+            ({"metadata": {"group": "CTRL", "experiment_id": "day1_CTRL_1"}}, "day1_CTRL_1"),
+            ({"experiment_id": "stored_id", "metadata": {"group": "CTRL"}}, "stored_id"),
+            ({"metadata": {"group": "CTRL"}}, "exp1"),
+        ],
+    )
+    def test_the_summary_names_its_experiment(
+        self, mock_project_manager, tmp_path, video_extra, expected
+    ):
+        """The metadata lookup returns group/day/subject but no ``experiment_id``,
+        so every summary said ``unknown`` (INVENTORY B4)."""
+        df = _animal_in_the_corner()
+        trajectory = tmp_path / "3_CoordMovimento_exp1.parquet"
+        df.to_parquet(trajectory)
+        mock_project_manager.project_data = {
+            "calibration": {"aquarium_width_cm": 20, "aquarium_height_cm": 20}
+        }
+        mock_project_manager.resolve_results_directory.return_value = str(tmp_path)
+        mock_project_manager.get_metadata_for_experiment.return_value = {
+            "group": "CTRL",
+            "day": 1,
+            "subject": "1",
+        }
+        coordinator = _real_coordinator(mock_project_manager)
+        coordinator._resolve_summary_zone_data = MagicMock(
+            return_value=SimpleNamespace(
+                polygon=_OFFSET_ARENA,
+                roi_polygons=[_CORNER_ROI],
+                roi_names=["Canto"],
+                roi_colors=[],
+            )
+        )
+        video: dict[str, Any] = {"parquet_files": {"trajectory": str(trajectory)}, **video_extra}
+
+        status, *_rest = coordinator._process_standard_summary_video(
+            video, "exp1", str(tmp_path / "v.mp4"), coordinator.settings, ["Canto"]
+        )
+
+        assert status == "completed"
+        summary = pd.read_parquet(video["parquet_files"]["summary"])
+        assert summary["experiment_id"].tolist() == [expected]
+        # One vocabulary: no legacy Portuguese ROI column next to the English one (B6).
+        assert not [c for c in summary.columns if c.startswith(("tempo_no_", "entradas_no_"))]
+        assert summary["entries_in_Canto"].notna().all()
+
     def test_the_window_gets_the_masks_in_the_space_of_its_df(self, coordinator, tmp_path):
         """``RoiInside`` with ``seg_overlap`` must compare like the report does (#640)."""
         from shapely import wkb
@@ -1430,3 +1478,233 @@ class TestMultiAquariumCarriesItsAquarium:
 
         assert context.call_args.kwargs["aquarium_id"] == 0
         assert "protocol_inputs" not in context.call_args.kwargs
+
+
+# --- summary geometry without a tank size (INVENTORY B2) -----------------------
+
+_ARENA = [(40, 40), (600, 40), (600, 440), (40, 440)]
+_ROI = [(40, 40), (320, 40), (320, 440), (40, 440)]
+
+
+def test_summary_geometry_warps_with_the_project_tank(coordinator):
+    px_x, px_y, poly, video_h, rois, colors, cal = coordinator._prepare_summary_geometry(
+        _ARENA,
+        [_ROI],
+        ["Esquerda"],
+        [(255, 0, 0)],
+        {"aquarium_width_cm": 20.0, "aquarium_height_cm": 15.0},
+    )
+
+    assert cal is not None and cal.homography_matrix is not None
+    assert (px_x, px_y) == pytest.approx((600 / 20.0, 450 / 15.0))
+    assert video_h == 450
+    assert [r.name for r in rois] == ["Esquerda"]
+    assert colors == {"Esquerda": (255, 0, 0)}
+
+
+def test_summary_geometry_falls_back_to_the_videos_own_tank(coordinator):
+    """No project tank: the video's metadata decides, as in the individual report."""
+    px_x, px_y, _poly, video_h, _rois, _colors, cal = coordinator._prepare_summary_geometry(
+        _ARENA,
+        [_ROI],
+        ["Esquerda"],
+        [(255, 0, 0)],
+        {"aquarium_width_cm": 0, "aquarium_height_cm": 0},
+        metadata={"aquarium_width_cm": 30.0, "aquarium_height_cm": 30.0},
+    )
+
+    assert cal is not None and cal.homography_matrix is not None
+    assert (px_x, px_y) == pytest.approx((20.0, 20.0))
+    assert video_h == 600
+
+
+def test_summary_geometry_without_any_tank_stays_in_pixels(coordinator):
+    """0 x 0 is documented as "no calibration": a pixel-unit summary, never a crash.
+
+    It used to divide by zero, so every summary failed and the unified report came
+    out empty with only a log warning.
+    """
+    px_x, px_y, poly, video_h, rois, _colors, cal = coordinator._prepare_summary_geometry(
+        _ARENA, [_ROI], ["Esquerda"], [(255, 0, 0)], {}
+    )
+
+    assert cal is None
+    assert (px_x, px_y) == (1.0, 1.0)
+    assert poly == [[40.0, 40.0], [600.0, 40.0], [600.0, 440.0], [40.0, 440.0]]
+    # The arena's bottom edge: the geotaxis floor the individual report uses too.
+    assert video_h == 440
+    assert [r.name for r in rois] == ["Esquerda"]
+    assert rois[0].geometry.bounds == (40.0, 40.0, 320.0, 440.0)
+
+
+def test_summary_geometry_takes_the_videos_tank_before_the_projects(coordinator):
+    """The individual report's precedence (``_resolve_pixel_cm``): the video's own
+    metadata first, then the project calibration. The summary read them the other
+    way round, so one video gave two px/cm ratios."""
+    px_x, px_y, *_rest, cal = coordinator._prepare_summary_geometry(
+        _ARENA,
+        [_ROI],
+        ["Esquerda"],
+        [(255, 0, 0)],
+        {"aquarium_width_cm": 20.0, "aquarium_height_cm": 15.0},
+        metadata={"aquarium_width_cm": 30.0, "aquarium_height_cm": 30.0},
+    )
+
+    assert cal is not None
+    assert (px_x, px_y) == pytest.approx((20.0, 20.0))
+
+
+@pytest.mark.parametrize(
+    ("arena", "calib", "reason"),
+    [
+        (_ARENA, {}, "tank size missing"),
+        (
+            _ARENA[:2],
+            {"aquarium_width_cm": 20.0, "aquarium_height_cm": 15.0},
+            "arena polygon has fewer than 3 points",
+        ),
+    ],
+)
+def test_summary_geometry_logs_the_real_reason_for_pixel_units(coordinator, arena, calib, reason):
+    """A two-point arena is not "tank size missing"."""
+    from structlog.testing import capture_logs
+
+    with capture_logs() as logs:
+        *_rest, cal = coordinator._prepare_summary_geometry(arena, [], [], [], calib)
+
+    assert cal is None
+    assert [
+        e["reason"] for e in logs if e["event"] == "report_generation.summary.no_calibration"
+    ] == [reason]
+
+
+def test_a_pixel_unit_summary_is_marked_on_its_entry_and_a_calibrated_one_clears_it():
+    """The unit decision travels with the entry, so the unified report can tell a
+    pixel summary from a cm one without a new column in the summary."""
+    from zebtrack.coordinators.report_generation_coordinator import record_summary_units
+
+    entry: dict = {}
+    record_summary_units(entry, calibration=None, label="V1")
+    assert entry == {"summary_distance_units": "px"}
+
+    record_summary_units(entry, calibration=object(), label="V1")
+    assert entry == {}
+
+
+class TestMultiAquariumWithTrials:
+    """TASK-089 I3: in a trials project, each aquarium's summary carries the video's
+    trial and its report is named ``<stem>_aq<N>_..._Tentativa<t>``.
+
+    The trial comes from the project's trial pattern (``GC1-2.mp4`` is trial 2), as
+    in a pre-recorded project: no entry stores it, so only the resolution names it.
+    """
+
+    TRIALS: ClassVar[dict[str, Any]] = {
+        "_wizard_metadata": {"custom_regex_patterns": {"trial_pattern": r"-(\d+)\.\w+$"}}
+    }
+
+    ENTRY: ClassVar[dict[str, Any]] = {
+        "path": "C:/lab/GC1-2.mp4",
+        "metadata": {"experiment_id": "GC1-2", "group": "GC", "subject": 1, "day": 1},
+        "multi_aquarium_outputs": {"0": {"parquet_files": {}}},
+    }
+
+    @patch("os.path.exists", return_value=True)
+    def test_the_aquarium_report_names_its_trial(self, _exists, coordinator, mock_project_manager):
+        mock_project_manager.project_data = self.TRIALS
+        coordinator._read_trajectory = MagicMock(
+            return_value=pd.DataFrame({"x": [1, 2], "y": [3, 4], "width": [9, 9], "height": [9, 9]})
+        )
+        coordinator.analysis_service = MagicMock()
+        coordinator._export_individual_outputs = MagicMock(return_value={})
+        coordinator._process_single_aquarium_in_multi(
+            "C:/lab/GC1-2.mp4",
+            "GC1-2",
+            dict(self.ENTRY),
+            0,
+            {"results_dir": "dir", "parquet_files": {"trajectory": "traj.parquet"}},
+            None,
+            {},
+            30.0,
+            100,
+            100,
+            {},
+        )
+        metadata = coordinator.analysis_service.run_full_analysis_as_dto.call_args.kwargs[
+            "metadata"
+        ]
+        assert metadata["trial"] == 2
+        report_base = coordinator._export_individual_outputs.call_args.args[2]
+        assert report_base == "GC1-2_aq1_GC_1_Dia1_Tentativa2"
+
+    @patch("os.path.exists", return_value=True)
+    @patch("zebtrack.analysis.reporters.ParquetSummaryReporter")
+    @patch("zebtrack.analysis.reporters.ReporterContext")
+    def test_the_aquarium_summary_carries_the_trial(
+        self, context, _reporter, _exists, coordinator, mock_project_manager, tmp_path
+    ):
+        mock_project_manager.project_data = self.TRIALS
+        coordinator.analysis_service = None
+        frame = pd.DataFrame({"x": [1.0], "y": [2.0]})
+        coordinator._read_trajectory = MagicMock(return_value=frame)
+        coordinator._resolve_report_time_base = MagicMock(return_value=(frame, MagicMock()))
+        coordinator._report_fps = MagicMock(return_value=30.0)
+        coordinator._prepare_summary_geometry = MagicMock(
+            return_value=(10.0, 10.0, [], 100, {}, {}, None)
+        )
+        coordinator._resolve_window = MagicMock(return_value=None)
+        aquarium = SimpleNamespace(
+            id=0, polygon=[(0, 0), (9, 0), (9, 9)], roi_polygons=[], roi_names=[], roi_colors=[]
+        )
+        video = {**self.ENTRY, "multi_aquarium_outputs": {"0": {"parquet_files": {}}}}
+        coordinator._process_one_aquarium_summary(
+            video,
+            "GC1-2",
+            "C:/lab/GC1-2.mp4",
+            0,
+            {
+                "results_dir": str(tmp_path / "aquarium_1"),
+                "parquet_files": {"trajectory": "traj.parquet"},
+                "group": "GC",
+                "subject_id": 1,
+                "day": 1,
+            },
+            SimpleNamespace(aquariums=[aquarium]),
+            coordinator.settings,
+            None,
+        )
+        metadata = context.call_args.kwargs["metadata"]
+        assert metadata["trial"] == 2
+        assert metadata["experiment_id"] == "GC1-2_aq1"
+
+    @patch("os.path.exists", return_value=True)
+    @patch("zebtrack.analysis.reporters.ParquetSummaryReporter")
+    @patch("zebtrack.analysis.reporters.ReporterContext")
+    def test_without_trials_the_summary_has_no_trial(
+        self, context, _reporter, _exists, coordinator, mock_project_manager, tmp_path
+    ):
+        mock_project_manager.project_data = {}
+        coordinator.analysis_service = None
+        frame = pd.DataFrame({"x": [1.0], "y": [2.0]})
+        coordinator._read_trajectory = MagicMock(return_value=frame)
+        coordinator._resolve_report_time_base = MagicMock(return_value=(frame, MagicMock()))
+        coordinator._report_fps = MagicMock(return_value=30.0)
+        coordinator._prepare_summary_geometry = MagicMock(
+            return_value=(10.0, 10.0, [], 100, {}, {}, None)
+        )
+        coordinator._resolve_window = MagicMock(return_value=None)
+        aquarium = SimpleNamespace(
+            id=0, polygon=[(0, 0), (9, 0), (9, 9)], roi_polygons=[], roi_names=[], roi_colors=[]
+        )
+        video = {**self.ENTRY, "multi_aquarium_outputs": {"0": {"parquet_files": {}}}}
+        coordinator._process_one_aquarium_summary(
+            video,
+            "GC1-2",
+            "C:/lab/GC1-2.mp4",
+            0,
+            {"results_dir": str(tmp_path / "aq"), "parquet_files": {"trajectory": "t.parquet"}},
+            SimpleNamespace(aquariums=[aquarium]),
+            coordinator.settings,
+            None,
+        )
+        assert "trial" not in context.call_args.kwargs["metadata"]

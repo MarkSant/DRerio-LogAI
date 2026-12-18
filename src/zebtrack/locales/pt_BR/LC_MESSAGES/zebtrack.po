@@ -10989,6 +10989,11 @@ msgstr "Gerado em: {timestamp}"
 msgid "Aggregated sessions: {count}"
 msgstr "Sessões agregadas: {count}"
 
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+#, python-brace-format
+msgid "Sessions replaced by a more recent video: {count}"
+msgstr "Sessões substituídas por um vídeo mais recente: {count}"
+
 #: src/zebtrack/ui/dialogs/block_detail_dialog.py:1495
 #, python-brace-format
 msgid "Consolidated spreadsheet: {name}"
@@ -16601,7 +16606,8 @@ msgid ""
 "The analysis window of this Barnes trial cannot detect the burrow entry (it "
 "has no burrow_entry stop); the entry latency was not measured."
 msgstr ""
-"A janela de análise deste ensaio de Barnes não consegue detectar a entrada "
+"A janela de análise desta tentativa de Barnes não consegue detectar a "
+"entrada "
 "na toca (ela não tem parada burrow_entry); a latência de entrada não foi "
 "medida."
 
@@ -16616,7 +16622,8 @@ msgid ""
 "The Barnes trial has no detection to measure; the Barnes metrics were not "
 "computed."
 msgstr ""
-"O ensaio de Barnes não tem detecção para medir; as métricas de Barnes não "
+"A tentativa de Barnes não tem detecção para medir; as métricas de Barnes "
+"não "
 "foram calculadas."
 
 #: src/zebtrack/analysis/protocols/barnes/metrics.py:259
@@ -16624,7 +16631,7 @@ msgid ""
 "The analysis window has no START; the Barnes trial is timed from the first "
 "detection."
 msgstr ""
-"A janela de análise não tem INÍCIO; o ensaio de Barnes é cronometrado a "
+"A janela de análise não tem INÍCIO; a tentativa de Barnes é cronometrada a "
 "partir da primeira detecção."
 
 #: src/zebtrack/analysis/protocols/barnes/metrics.py:230
@@ -16970,6 +16977,762 @@ msgstr "A estratégia de busca foi salva como corrigida. Gere novamente o relat�
 #: src/zebtrack/ui/components/project_views/report_tree_builder.py
 msgid "🐀 Search strategy (Barnes)"
 msgstr "🐀 Estratégia de busca (Barnes)"
+
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+msgid "Aquariums without a group"
+msgstr "Aquários sem grupo"
+
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+#, python-brace-format
+msgid ""
+"These aquariums have no group or subject assigned, so the report lists them as N/A:\n"
+"\n"
+"{detail}{extra}\n"
+"\n"
+"Assign each aquarium's group and subject in the Zone Configuration tab and generate the report again."
+msgstr ""
+"Estes aquários não têm grupo nem sujeito atribuídos, por isso o relatório os lista como N/A:\n"
+"\n"
+"{detail}{extra}\n"
+"\n"
+"Atribua o grupo e o sujeito de cada aquário na aba Configuração de Zonas e gere o relatório de novo."
+
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+msgid "Distances in pixels"
+msgstr "Distâncias em pixels"
+
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+#, python-brace-format
+msgid ""
+"These videos have no tank size (in the project calibration or in the video's metadata), so their distances and speeds are in PIXELS, not cm:\n"
+"\n"
+"{detail}{extra}\n"
+"\n"
+"Set the tank size and generate the report again to have them in cm."
+msgstr ""
+"Estes vídeos não têm o tamanho do aquário (nem na calibração do projeto nem nos metadados do vídeo), por isso suas distâncias e velocidades estão em PIXELS, não em cm:\n"
+"\n"
+"{detail}{extra}\n"
+"\n"
+"Defina o tamanho do aquário e gere o relatório de novo para tê-las em cm."
+
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+#, python-brace-format
+msgid ""
+"WARNING — the distances and speeds of these videos are in PIXELS, not cm, "
+"because no tank size was set for them: {videos}."
+msgstr ""
+"AVISO — as distâncias e velocidades destes vídeos estão em PIXELS, não em "
+"cm, porque nenhum tamanho de aquário foi definido para eles: {videos}."
+
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+msgid ""
+"This report mixes them with calibrated videos: their values are not "
+"comparable, and Descriptive Stats averages both units together."
+msgstr ""
+"Este relatório os mistura com vídeos calibrados: seus valores não são "
+"comparáveis, e a aba Descriptive Stats faz a média das duas unidades "
+"juntas."
+
+#: src/zebtrack/coordinators/sequential_processing_coordinator.py
+#, python-brace-format
+msgid ""
+"\n"
+"\n"
+"Aquarium {number} was not processed: its folder already holds the results of another video ({others}):\n"
+"{folder}\n"
+"Two videos with the same group, day and subject would overwrite each other's report there. Give this aquarium its own group, day or subject in the zones, or process the video in parallel mode."
+msgstr ""
+"\n"
+"\n"
+"O aquário {number} não foi processado: a pasta dele já guarda os resultados de outro vídeo ({others}):\n"
+"{folder}\n"
+"Dois vídeos com o mesmo grupo, dia e sujeito sobrescreveriam ali o relatório um do outro. Dê a este aquário um grupo, dia ou sujeito próprio nas zonas, ou processe o vídeo no modo paralelo."
+
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+msgid "Trial aggregation: {error}"
+msgstr "Agregação das tentativas: {error}"
+
+
+#: src/zebtrack/coordinators/sequential_processing_coordinator.py
+#, python-brace-format
+msgid ""
+"\n"
+"\n"
+"Aquarium {number} was not processed: its folder could not be read ({error}):\n"
+"{folder}"
+msgstr ""
+"\n"
+"\n"
+"O aquário {number} não foi processado: a pasta dele não pôde ser lida ({error}):\n"
+"{folder}"
+
+#: src/zebtrack/core/services/trial_view.py
+#, python-brace-format
+msgid "Trial {number}"
+msgstr "Tentativa {number}"
+
+#: src/zebtrack/core/services/trial_view.py
+#, python-brace-format
+msgid "Trials: {done}/{total}"
+msgstr "Tentativas: {done}/{total}"
+
+#: src/zebtrack/ui/components/validation_manager.py
+msgid "trial 1 assumed: no trial was recorded or found"
+msgstr "tentativa 1 presumida: nenhuma tentativa foi registrada ou encontrada"
+
+#: src/zebtrack/ui/components/validation_manager.py
+msgid "another video has the same trial"
+msgstr "outro vídeo tem a mesma tentativa"
+
+#: src/zebtrack/ui/components/project_views/report_tree_builder.py
+msgid "⚠️ Trial warnings"
+msgstr "⚠️ Avisos de tentativa"
+
+#: src/zebtrack/ui/components/project_views/report_tree_builder.py
+#, python-brace-format
+msgid "{count} videos in this trial"
+msgstr "{count} vídeos nesta tentativa"
+
+#: src/zebtrack/ui/components/project_views/report_tree_builder.py
+#, python-brace-format
+msgid "{name}: trial 1 assumed (no trial was recorded or found)"
+msgstr "{name}: tentativa 1 presumida (nenhuma tentativa foi registrada ou encontrada)"
+
+#: src/zebtrack/ui/components/project_views/report_tree_builder.py
+#, python-brace-format
+msgid "{group}, {day}, subject {subject}, {trial}: {count} videos ({names})"
+msgstr "{group}, {day}, sujeito {subject}, {trial}: {count} vídeos ({names})"
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+msgid "Partially recorded"
+msgstr "Parcialmente gravado"
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+#, python-brace-format
+msgid "NOTE — these animals have more than one session and no trial to tell them apart: {animals}. Every session is included; the summary table averages them per animal. Check the 'Sessions included' table."
+msgstr "NOTA — estes animais têm mais de uma sessão e nenhuma tentativa que as distinga: {animals}. Todas as sessões estão incluídas; a tabela-resumo calcula a média delas por animal. Confira a tabela 'Sessões incluídas'."
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+#, python-brace-format
+msgid "NOTE — these animals have not recorded every trial, so their per-animal means cover fewer trials than the others: {animals}."
+msgstr "NOTA — estes animais não gravaram todas as tentativas; por isso as médias por animal deles cobrem menos tentativas que as dos demais: {animals}."
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+#, python-brace-format
+msgid "{animal} ({done} of {total})"
+msgstr "{animal} ({done} de {total})"
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+msgid "A trial recorded in more than one video keeps only its MOST RECENT video: the live capture time, else the live session folder's time, else the file's modification time; a tie goes to the path that sorts last. The replaced videos stay in the consolidated spreadsheet, marked in 'superseded_by', and enter no statistic."
+msgstr "Uma tentativa gravada em mais de um vídeo fica só com o vídeo MAIS RECENTE: o instante de captura ao vivo, senão o horário da pasta da sessão ao vivo, senão a data de modificação do arquivo; um empate fica com o caminho que vem por último na ordem. Os vídeos substituídos continuam na planilha consolidada, marcados em 'superseded_by', e não entram em nenhuma estatística."
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+msgid "Replaced by"
+msgstr "Substituído por"
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+#, python-brace-format
+msgid "Each of these trials has more than one video. The report uses only the most recent one; the others stay in the consolidated spreadsheet, marked in 'superseded_by', and enter no statistic:\n\n{detail}{extra}"
+msgstr "Cada uma destas tentativas tem mais de um vídeo. O relatório usa só o mais recente; os outros continuam na planilha consolidada, marcados em 'superseded_by', e não entram em nenhuma estatística:\n\n{detail}{extra}"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Raw (one row per video)"
+msgstr "Bruto (uma linha por vídeo)"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Per animal × day"
+msgstr "Por animal × dia"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Group × day × trial"
+msgstr "Grupo × dia × tentativa"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Group × day"
+msgstr "Grupo × dia"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Learning curve (by session)"
+msgstr "Curva de aprendizado (por sessão)"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Wide table (one row per animal)"
+msgstr "Tabela larga (uma linha por animal)"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Mean of the trials"
+msgstr "Média das tentativas"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Median of the trials"
+msgstr "Mediana das tentativas"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Best trial"
+msgstr "Melhor tentativa"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "First trial"
+msgstr "Primeira tentativa"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Last trial"
+msgstr "Última tentativa"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Mean"
+msgstr "Média"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "SD"
+msgstr "DP"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "SEM"
+msgstr "EPM"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Median"
+msgstr "Mediana"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "IQR"
+msgstr "IIQ"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Min"
+msgstr "Mín."
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Max"
+msgstr "Máx."
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Confidence interval"
+msgstr "Intervalo de confiança"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "n (animals)"
+msgstr "n (animais)"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+#, python-brace-format
+msgid "  • Levels: {levels}"
+msgstr "  • Níveis: {levels}"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "none"
+msgstr "nenhum"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+#, python-brace-format
+msgid "  • Per-animal statistic: {statistic}"
+msgstr "  • Estatística por animal: {statistic}"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+#, python-brace-format
+msgid "  • Difference last − first trial: {state}"
+msgstr "  • Diferença última − primeira tentativa: {state}"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "yes"
+msgstr "sim"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "no"
+msgstr "não"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+#, python-brace-format
+msgid "  • Group statistics: {statistics}"
+msgstr "  • Estatísticas do grupo: {statistics}"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+#, python-brace-format
+msgid "  • Confidence level: {level}"
+msgstr "  • Nível de confiança: {level}"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Report aggregation"
+msgstr "Agregação dos relatórios"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "This project has trials. Choose which tables the reports include; the statistics count animals, never trials."
+msgstr "Este projeto tem tentativas. Escolha quais tabelas os relatórios incluem; as estatísticas contam animais, nunca tentativas."
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Levels:"
+msgstr "Níveis:"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Per-animal statistic:"
+msgstr "Estatística por animal:"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Difference last − first trial"
+msgstr "Diferença última − primeira tentativa"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Group statistics:"
+msgstr "Estatísticas do grupo:"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Confidence level:"
+msgstr "Nível de confiança:"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Restore defaults"
+msgstr "Restaurar padrões"
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "Choose at least one aggregation level for the reports."
+msgstr "Escolha pelo menos um nível de agregação para os relatórios."
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "⚠ No level chosen: the reports would have no table."
+msgstr "⚠ Nenhum nível escolhido: os relatórios não teriam nenhuma tabela."
+
+#: src/zebtrack/ui/wizard/aggregation_choices.py
+msgid "⚠ No group statistic chosen: the group tables would be empty."
+msgstr "⚠ Nenhuma estatística de grupo escolhida: as tabelas de grupo ficariam vazias."
+
+#: src/zebtrack/ui/wizard/confirmation_step.py
+#: src/zebtrack/ui/wizard/detection_step.py
+msgid "Trials"
+msgstr "Tentativas"
+
+#: src/zebtrack/ui/wizard/confirmation_step.py
+#: src/zebtrack/ui/wizard/detection_step.py
+msgid "🔁 Trials:"
+msgstr "🔁 Tentativas:"
+
+#: src/zebtrack/ui/wizard/confirmation_step.py
+msgid "📊 Report aggregation:"
+msgstr "📊 Agregação dos relatórios:"
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+#: src/zebtrack/ui/wizard/custom_regex_dialog.py
+#: src/zebtrack/ui/wizard/detection_step.py
+msgid "Trial"
+msgstr "Tentativa"
+
+#: src/zebtrack/ui/wizard/custom_regex_dialog.py
+#, python-brace-format
+msgid "✗ Invalid regex - {error}"
+msgstr "✗ Regex inválida - {error}"
+
+#: src/zebtrack/ui/wizard/custom_regex_dialog.py
+#, python-brace-format
+msgid "✓ Found a trial in all {total} video(s)."
+msgstr "✓ Tentativa encontrada em todos os {total} vídeo(s)."
+
+#: src/zebtrack/ui/wizard/custom_regex_dialog.py
+#, python-brace-format
+msgid "✗ No video matches. The pattern is searched on the whole path: anchor it on the extension, e.g. {example}"
+msgstr "✗ Nenhum vídeo corresponde. O padrão é buscado no caminho inteiro: ancore-o na extensão, por ex. {example}"
+
+#: src/zebtrack/ui/wizard/custom_regex_dialog.py
+#, python-brace-format
+msgid "⚠ Found a trial in {matched} of {total} video(s); the others count as trial 1."
+msgstr "⚠ Tentativa encontrada em {matched} de {total} vídeo(s); os demais contam como tentativa 1."
+
+#: src/zebtrack/ui/wizard/custom_regex_dialog.py
+msgid "Trial after a dash"
+msgstr "Tentativa depois de um hífen"
+
+#: src/zebtrack/ui/wizard/custom_regex_dialog.py
+msgid "Trial pattern (optional):"
+msgstr "Padrão da tentativa (opcional):"
+
+#: src/zebtrack/ui/wizard/custom_regex_dialog.py
+#, python-brace-format
+msgid "E.g. {example} - searched on the whole path, so anchor it on the extension. Leave empty if the animals are recorded once a day."
+msgstr "Ex.: {example} - buscado no caminho inteiro, então ancore-o na extensão. Deixe vazio se os animais são gravados uma vez por dia."
+
+#: src/zebtrack/ui/wizard/detection_step.py
+msgid "Trial per file"
+msgstr "Tentativa por arquivo"
+
+#: src/zebtrack/ui/wizard/detection_step.py
+#, python-brace-format
+msgid "{trial} (default)"
+msgstr "{trial} (padrão)"
+
+#: src/zebtrack/ui/wizard/templates.py
+msgid "The template's trial pattern is not a valid regular expression and was dropped: the project will have no trials until you set one in the detection step."
+msgstr "O padrão de tentativa do template não é uma expressão regular válida e foi descartado: o projeto não terá tentativas até você definir um na etapa de detecção."
+
+#: src/zebtrack/ui/wizard/templates.py
+msgid "The template's report aggregation choices could not be read and were dropped: every aggregation level will be on."
+msgstr "As escolhas de agregação dos relatórios do template não puderam ser lidas e foram descartadas: todos os níveis de agregação ficarão ligados."
+
+#: src/zebtrack/ui/wizard/trial_overview.py
+#, python-brace-format
+msgid ", and {count} more"
+msgstr ", e mais {count}"
+
+#: src/zebtrack/ui/wizard/trial_overview.py
+#, python-brace-format
+msgid "⚠ The trial pattern matched no trial in {count} video(s); they count as trial 1:"
+msgstr "⚠ O padrão de tentativa não encontrou tentativa em {count} vídeo(s); eles contam como tentativa 1:"
+
+#: src/zebtrack/ui/wizard/trial_overview.py
+#, python-brace-format
+msgid "⚠ {count} cell(s) hold more than one video. Nothing is renumbered: fix the file names or the trial pattern."
+msgstr "⚠ {count} célula(s) com mais de um vídeo. Nada é renumerado: corrija os nomes dos arquivos ou o padrão de tentativa."
+
+#: src/zebtrack/ui/wizard/trial_overview.py
+#, python-brace-format
+msgid "    • {group} · {day} · {subject} · trial {trial}: {paths}"
+msgstr "    • {group} · {day} · {subject} · tentativa {trial}: {paths}"
+
+#: src/zebtrack/ui/wizard/trial_overview.py
+#, python-brace-format
+msgid "trial {trial}: {count}"
+msgstr "tentativa {trial}: {count}"
+
+#: src/zebtrack/ui/wizard/trial_overview.py
+#, python-brace-format
+msgid "  • Trial pattern: {pattern}"
+msgstr "  • Padrão de tentativa: {pattern}"
+
+#: src/zebtrack/ui/wizard/trial_overview.py
+#, python-brace-format
+msgid "  • Videos by trial — {counts}"
+msgstr "  • Vídeos por tentativa — {counts}"
+
+#: src/zebtrack/ui/wizard/trial_overview.py
+#, python-brace-format
+msgid "  • {group} · {day}: {subjects} subject(s), trials {trials}"
+msgstr "  • {group} · {day}: {subjects} sujeito(s), tentativas {trials}"
+
+#: src/zebtrack/ui/wizard/trial_overview.py
+#, python-brace-format
+msgid "      ⚠ {subject} has only trial(s) {trials}"
+msgstr "      ⚠ {subject} tem apenas a(s) tentativa(s) {trials}"
+
+#: src/zebtrack/ui/wizard/templates.py
+msgid "Some of the template's report aggregation choices were not valid and were replaced by the defaults. Check them in the confirmation step."
+msgstr "Algumas das escolhas de agregação dos relatórios do template não eram válidas e foram substituídas pelos padrões. Confira-as na etapa de confirmação."
+
+#: src/zebtrack/ui/wizard/trial_overview.py
+#, python-brace-format
+msgid "⚠ The trial pattern is not anchored and equals the day or subject number in {count} of {total} video(s): it may be reading those digits. Anchor it on the extension, e.g. {example}"
+msgstr "⚠ O padrão de tentativa não está ancorado e coincide com o número do dia ou do sujeito em {count} de {total} vídeo(s): ele pode estar lendo esses dígitos. Ancore-o na extensão, por ex. {example}"
+
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+msgid "Trials recorded more than once"
+msgstr "Tentativas gravadas mais de uma vez"
+
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+msgid "Each of these trials has more than one video. The report uses only the most recent one; the others stay in the Data sheet, marked in 'superseded_by', and enter no statistic:\n\n{detail}{extra}"
+msgstr "Cada uma destas tentativas tem mais de um vídeo. O relatório usa só o mais recente; os outros continuam na aba Data, marcados em 'superseded_by', e não entram em nenhuma estatística:\n\n{detail}{extra}"
+
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+msgid "Videos left out of the report"
+msgstr "Vídeos deixados de fora do relatório"
+
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+msgid "The report has {included} summaries. These videos have no summary or trajectory, so they are not in it:\n\n{detail}{extra}\n\nGenerate their trajectories and create the report again to include them."
+msgstr "O relatório tem {included} sumários. Estes vídeos não têm sumário nem trajetória, então não estão nele:\n\n{detail}{extra}\n\nGere as trajetórias deles e crie o relatório de novo para incluí-los."
+
+#: src/zebtrack/core/project/asset_manager.py
+#, python-brace-format
+msgid "Nothing was deleted from '{folder}': it could not be read ({error})."
+msgstr "Nada foi apagado de '{folder}': a pasta não pôde ser lida ({error})."
+
+#: src/zebtrack/core/project/asset_manager.py
+#, python-brace-format
+msgid "Not deleted from '{folder}': {files}. The folder is shared with another video's results, and these files cannot be attributed to the video that was removed."
+msgstr "Arquivos não apagados em '{folder}': {files}. A pasta é compartilhada com os resultados de outro vídeo, e não é possível atribuir estes arquivos ao vídeo que foi removido."
+
+#: src/zebtrack/coordinators/multi_aquarium_coordinator.py
+msgid "Results folder not changed"
+msgstr "Pasta de resultados não alterada"
+
+#: src/zebtrack/coordinators/multi_aquarium_coordinator.py
+#, python-brace-format
+msgid "Aquarium {number} of {video} stays in '{old}': the folder '{new}' already holds another video's results ({files}). Nothing was moved or overwritten. The group, subject and day you chose for it were not applied."
+msgstr "O aquário {number} de {video} permanece em '{old}': a pasta '{new}' já guarda os resultados de outro vídeo ({files}). Nada foi movido nem sobrescrito. O grupo, o sujeito e o dia escolhidos para ele não foram aplicados."
+
+#: src/zebtrack/coordinators/multi_aquarium_coordinator.py
+#, python-brace-format
+msgid "Aquarium {number} of {video} stays in '{old}': the folder '{new}' already holds files with the same names ({files}). Nothing was moved or overwritten. The group, subject and day you chose for it were not applied."
+msgstr "O aquário {number} de {video} permanece em '{old}': a pasta '{new}' já guarda arquivos com os mesmos nomes ({files}). Nada foi movido nem sobrescrito. O grupo, o sujeito e o dia escolhidos para ele não foram aplicados."
+
+#: src/zebtrack/coordinators/multi_aquarium_coordinator.py
+#, python-brace-format
+msgid "Aquarium {number} of {video} stays in '{old}': its files could not be moved to '{new}' ({error}). The group, subject and day you chose for it were not applied."
+msgstr "O aquário {number} de {video} permanece em '{old}': não foi possível mover seus arquivos para '{new}' ({error}). O grupo, o sujeito e o dia escolhidos para ele não foram aplicados."
+
+#: src/zebtrack/coordinators/project_lifecycle_coordinator.py
+msgid "Some files were not deleted"
+msgstr "Alguns arquivos não foram apagados"
+
+#: src/zebtrack/coordinators/multi_aquarium_coordinator.py
+#, python-brace-format
+msgid "Aquarium {number} of {video} stays in '{old}': {files} could belong to another video that shares the folder, so nothing was moved. The group, subject and day you chose for it were not applied."
+msgstr "O aquário {number} de {video} permanece em '{old}': {files} pode(m) pertencer a outro vídeo que compartilha a pasta, por isso nada foi movido. O grupo, o sujeito e o dia escolhidos para ele não foram aplicados."
+
+#: src/zebtrack/coordinators/multi_aquarium_coordinator.py
+#, python-brace-format
+msgid "Aquarium {number} of {video}: moving its files to '{new}' failed ({error}) and these could not be put back in '{old}': {files}. They are now in '{new}'; the rest of its files are in '{old}'. Move them back by hand. The group, subject and day you chose for it were not applied."
+msgstr "O aquário {number} de {video}: mover seus arquivos para '{new}' falhou ({error}) e estes não puderam ser devolvidos a '{old}': {files}. Eles estão agora em '{new}'; o restante dos arquivos está em '{old}'. Devolva-os à mão. O grupo, o sujeito e o dia escolhidos para ele não foram aplicados."
+
+#: src/zebtrack/coordinators/multi_aquarium_coordinator.py
+#, python-brace-format
+msgid "A partial copy of {file} was left in '{new}' and can be deleted: the original is intact in '{old}'."
+msgstr "Uma cópia parcial de {file} ficou em '{new}' e pode ser apagada: o original está intacto em '{old}'."
+
+#: src/zebtrack/ui/wizard/trial_overview.py
+#, python-brace-format
+msgid "⚠ {count} video(s) have no group, day or subject detected, so their trials cannot be tied to an animal: they get no duplicate check and the report counts each as its own animal:"
+msgstr "⚠ {count} vídeo(s) sem grupo, dia ou sujeito detectado, então suas tentativas não podem ser ligadas a um animal: eles não têm checagem de duplicatas e o relatório conta cada um como um animal próprio:"
+
+#: src/zebtrack/analysis/protocols/barnes/metrics.py
+msgid "No nose poke in the escape hole was detected before the burrow entry; the encounter is the entry (the rat cannot enter without finding the hole)."
+msgstr "Nenhuma investigação da toca com o focinho foi detectada antes da entrada na toca; o encontro é a entrada (o rato não entra sem achar o buraco)."
+
+#: src/zebtrack/ui/components/behavioral_config_widget.py
+msgid "Barnes Maze Trial"
+msgstr "Tentativa do Labirinto de Barnes"
+
+#: src/zebtrack/ui/components/behavioral_config_widget.py
+msgid "Trial ceiling (s):"
+msgstr "Teto da tentativa (s):"
+
+#: src/zebtrack/ui/components/behavioral_config_widget.py
+#: src/zebtrack/ui/wizard/calibration_step.py
+#, python-brace-format
+msgid "The Barnes trial ceiling must be greater than 0 and at most {maximum} s"
+msgstr "O teto da tentativa de Barnes deve ser maior que 0 e no máximo {maximum} s"
+
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+msgid "Barnes metrics of an older version"
+msgstr "Métricas de Barnes de uma versão anterior"
+
+#: src/zebtrack/analysis/protocols/barnes/metrics.py
+#, python-brace-format
+msgid "The analysis window stops at most {window} s after the start, but the Barnes trial ceiling of this project is {ceiling} s; the Barnes metrics use the shorter, {used} s, for the censoring and the trial span."
+msgstr "A janela de análise termina no máximo {window} s após o início, mas o teto da tentativa de Barnes deste projeto é {ceiling} s; as métricas de Barnes usam o menor, {used} s, para a censura e o intervalo da tentativa."
+
+#: src/zebtrack/analysis/protocols/barnes/metrics.py
+#, python-brace-format
+msgid "The time in the target quadrant ({seconds:.2f} s) came out longer than the trial span ({span:.2f} s); it was capped at the span."
+msgstr "O tempo no quadrante-alvo ({seconds:.2f} s) saiu maior que o intervalo da tentativa ({span:.2f} s); foi limitado ao intervalo."
+
+#: src/zebtrack/analysis/protocols/barnes/metrics.py
+#, python-brace-format
+msgid "The rat was already in {roi} at the trial start (the visit began before START), so the latency of that visit was not measured."
+msgstr "O rato já estava em {roi} no início da tentativa (a visita começou antes do INÍCIO), então a latência dessa visita não foi medida."
+
+#: src/zebtrack/analysis/protocols/barnes/metrics.py
+#, python-brace-format
+msgid "The analysis window stopped {stop:.2f} s after the start, before the end of the Barnes trial ({end:.2f} s: the burrow entry or the ceiling). The trial span, the trial path and the quadrant times end at the window's stop, so target + outside quadrant time is not the lab's measure."
+msgstr "A janela de análise terminou {stop:.2f} s após o início, antes do fim da tentativa de Barnes ({end:.2f} s: a entrada na toca ou o teto). O intervalo da tentativa, a distância percorrida e os tempos de quadrante terminam no fim da janela, então o tempo no quadrante-alvo + fora dele não é a medida do laboratório."
+
+#: src/zebtrack/analysis/protocols/barnes/metrics.py
+msgid "No hole visit was detected in this Barnes trial, only the burrow entry: the first hole, its score, the first-error latency, the attempts to the target and the automatic search strategy were not measured. Check the hole ROIs of this video."
+msgstr "Nenhuma visita a buraco foi detectada nesta tentativa de Barnes, só a entrada na toca: o primeiro buraco, sua pontuação, a latência do primeiro erro, os buracos até o alvo e a estratégia de busca automática não foram medidos. Confira as ROIs dos buracos deste vídeo."
+
+#: src/zebtrack/ui/components/behavioral_config_widget.py
+msgid "A trial ends when the rat enters the escape hole or at this ceiling, whichever comes first; a rat that never enters is censored at it. The project wizard re-applies an unedited Barnes analysis window with this value. Where a window's own ceiling differs, the Barnes metrics use the shorter of the two and the report says so."
+msgstr "Uma tentativa termina quando o rato entra na toca ou neste teto, o que vier primeiro; um rato que nunca entra é censurado nele. O assistente de projeto reaplica com este valor uma janela de análise de Barnes não editada. Quando o teto da própria janela é outro, as métricas de Barnes usam o menor dos dois e o relatório avisa."
+
+#: src/zebtrack/ui/wizard/calibration_step.py
+#, python-brace-format
+msgid "The Barnes analysis window will be re-applied with this ceiling ({field} s)."
+msgstr "A janela de análise de Barnes será reaplicada com este teto ({field} s)."
+
+#: src/zebtrack/ui/wizard/calibration_step.py
+#, python-brace-format
+msgid "The analysis window of this project stops at most {window} s after the start, but the trial ceiling is {field} s. The window is kept as it is; the Barnes metrics will use the shorter, {used} s, and the report will say so. Edit the analysis window in the last step of the wizard to change it."
+msgstr "A janela de análise deste projeto termina no máximo {window} s após o início, mas o teto da tentativa é {field} s. A janela é mantida como está; as métricas de Barnes usarão o menor, {used} s, e o relatório avisará. Edite a janela de análise na última etapa do assistente para mudá-la."
+
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+#, python-brace-format
+msgid "{video} ({path}: its summary could not be read)"
+msgstr "{video} ({path}: não foi possível ler o sumário)"
+
+#: src/zebtrack/ui/dialogs/live_analysis_dialog.py
+msgid "Barnes Trial Ceiling"
+msgstr "Teto da Tentativa de Barnes"
+
+#: src/zebtrack/ui/dialogs/live_analysis_dialog.py
+#, python-brace-format
+msgid "The analysis window stops the session at most {window} s after the start, before the Barnes trial ceiling of {field} s. A live session that stops early cannot be recorded again: the time after {window} s is lost, and the Barnes metrics will use {window} s.\n\nStart anyway?"
+msgstr "A janela de análise encerra a sessão no máximo {window} s após o início, antes do teto da tentativa de Barnes de {field} s. Uma sessão ao vivo encerrada cedo não pode ser gravada de novo: o tempo depois de {window} s se perde, e as métricas de Barnes usarão {window} s.\n\nIniciar mesmo assim?"
+
+#: src/zebtrack/ui/dialogs/live_analysis_dialog.py
+#, python-brace-format
+msgid "The analysis window runs until {window} s after the start, past the Barnes trial ceiling of {field} s: the Barnes metrics will stop at {field} s.\n\nStart anyway?"
+msgstr "A janela de análise vai até {window} s após o início, além do teto da tentativa de Barnes de {field} s: as métricas de Barnes vão parar em {field} s.\n\nIniciar mesmo assim?"
+
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+msgid "Barnes Section Unavailable"
+msgstr "Seção de Barnes indisponível"
+
+#: src/zebtrack/coordinators/live_camera_session_coordinator.py
+#: src/zebtrack/coordinators/recording_session_coordinator.py
+msgid "Every trial is recorded"
+msgstr "Todas as tentativas já foram gravadas"
+
+#: src/zebtrack/core/services/live_trial.py
+#, python-brace-format
+msgid "Every trial of Animal {subject} ({group}, day {day}) is already recorded.\n\nTo record one again, open the block in the Progress grid and use 'Redo trial…' to choose which trial: the new recording replaces that trial's earlier one in the reports."
+msgstr "Todas as tentativas do Animal {subject} ({group}, dia {day}) já foram gravadas.\n\nPara gravar uma de novo, abra o bloco na grade de Progresso e use 'Refazer tentativa…' para escolher qual: a nova gravação substitui a anterior dessa tentativa nos relatórios."
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+msgid "Redo trial"
+msgstr "Refazer tentativa"
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+#, python-brace-format
+msgid "Which trial of Animal {subject} do you want to record again (1-{last})?\nRecorded: {done}.\n\nThe new recording replaces that trial's earlier one in the reports; the earlier one stays on disk."
+msgstr "Qual tentativa do Animal {subject} você quer gravar de novo (1-{last})?\nGravadas: {done}.\n\nA nova gravação substitui a anterior dessa tentativa nos relatórios; a anterior continua no disco."
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+msgid "🔁 Redo trial…"
+msgstr "🔁 Refazer tentativa…"
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+#, python-brace-format
+msgid "▶️ Start Trial {trial}"
+msgstr "▶️ Iniciar Tentativa {trial}"
+
+#: src/zebtrack/ui/dialogs/start_recording_dialog.py
+msgid "Next missing trial"
+msgstr "Próxima tentativa pendente"
+
+#: src/zebtrack/ui/dialogs/start_recording_dialog.py
+msgid "Trial:"
+msgstr "Tentativa:"
+
+#: src/zebtrack/ui/wizard/confirmation_step.py
+#, python-brace-format
+msgid "  • Trials per day: {trials} (one Tentativa_N folder each)"
+msgstr "  • Tentativas por dia: {trials} (uma pasta Tentativa_N cada)"
+
+#: src/zebtrack/ui/wizard/experimental_design_step.py
+msgid "Trials per Day\n\nHow many times each animal is recorded on the same day.\n\n• 1 (default): one recording per animal per day, as usual\n• 3: e.g. three sequential Barnes maze trials\n\nWith more than one, each recording is saved in its own Tentativa_N folder and the reports count animals, not trials."
+msgstr "Tentativas por Dia\n\nQuantas vezes cada animal é gravado no mesmo dia.\n\n• 1 (padrão): uma gravação por animal por dia, como sempre\n• 3: p. ex. três tentativas seguidas no labirinto de Barnes\n\nCom mais de uma, cada gravação fica em sua própria pasta Tentativa_N e os relatórios contam animais, não tentativas."
+
+#: src/zebtrack/ui/wizard/experimental_design_step.py
+msgid "Trials per Day:"
+msgstr "Tentativas por Dia:"
+
+#: src/zebtrack/ui/wizard/experimental_design_step.py
+msgid "trials/animal/day"
+msgstr "tentativas/animal/dia"
+
+#: src/zebtrack/ui/wizard/experimental_design_step.py
+#, python-brace-format
+msgid "📊 Total: {sessions} recordings ({animals} animals x {days} days x {trials} trials)"
+msgstr "📊 Total: {sessions} gravações ({animals} animais x {days} dias x {trials} tentativas)"
+
+#: src/zebtrack/coordinators/live_camera_session_coordinator.py
+#: src/zebtrack/coordinators/recording_session_coordinator.py
+msgid "Recording not started"
+msgstr "Gravação não iniciada"
+
+#: src/zebtrack/coordinators/live_camera_session_coordinator.py
+#: src/zebtrack/coordinators/recording_session_coordinator.py
+msgid "Trials are off for this recording"
+msgstr "Tentativas desligadas nesta gravação"
+
+#: src/zebtrack/core/services/live_trial.py
+msgid "Invalid trial"
+msgstr "Tentativa inválida"
+
+#: src/zebtrack/core/services/live_trial.py
+msgid "Recorded trials could not be read"
+msgstr "Não foi possível ler as tentativas gravadas"
+
+#: src/zebtrack/core/services/live_trial.py
+msgid "This project's 'trials per day' setting is unreadable, so trials are OFF for this recording, but the project already has recorded trial folders (Tentativa_N).\n\nThis session is saved WITHOUT a trial, outside the trial folders. Fix the setting in the project file before recording more trials."
+msgstr "A configuração 'tentativas por dia' deste projeto está ilegível, então as tentativas estão DESLIGADAS nesta gravação, mas o projeto já tem pastas de tentativas gravadas (Tentativa_N).\n\nEsta sessão é salva SEM tentativa, fora das pastas de tentativas. Corrija a configuração no arquivo do projeto antes de gravar mais tentativas."
+
+#: src/zebtrack/core/services/live_trial.py
+#, python-brace-format
+msgid "'{trial}' is not a trial of this project: each animal has trials 1 to {count} per day.\n\nNothing was recorded. Choose a trial between 1 and {count}."
+msgstr "'{trial}' não é uma tentativa deste projeto: cada animal tem as tentativas 1 a {count} por dia.\n\nNada foi gravado. Escolha uma tentativa entre 1 e {count}."
+
+#: src/zebtrack/core/services/live_trial.py
+#, python-brace-format
+msgid "{trial} of Animal {subject} is already recorded.\n\nThe new recording replaces that trial's earlier one in the reports; the earlier one stays on disk.\n\nRecord it again?"
+msgstr "A {trial} do Animal {subject} já está gravada.\n\nA nova gravação substitui a anterior dessa tentativa nos relatórios; a anterior continua no disco.\n\nGravar de novo?"
+
+#: src/zebtrack/core/services/live_trial.py
+#, python-brace-format
+msgid "{trial} (recorded — replaces)"
+msgstr "{trial} (gravada — substitui)"
+
+#: src/zebtrack/core/services/live_trial.py
+#, python-brace-format
+msgid "The folder of {trial} of Animal {subject} could not be prepared ({error}).\n\nNothing was recorded: a trial session is never saved outside its trial folder, where nothing would count it."
+msgstr "Não foi possível preparar a pasta da {trial} do Animal {subject} ({error}).\n\nNada foi gravado: uma sessão de tentativa nunca é salva fora da pasta da sua tentativa, onde nada a contaria."
+
+#: src/zebtrack/core/services/live_trial.py
+#, python-brace-format
+msgid "Recording {trial}…"
+msgstr "Gravando {trial}…"
+
+#: src/zebtrack/core/services/live_trial.py
+#, python-brace-format
+msgid "Could not read which trials of Animal {subject} ({group}, day {day}) are already recorded: part of the project folder is unavailable (for example a OneDrive file that is not on this computer).\n\nNothing was recorded. Choose the trial yourself: open this block in the Progress grid and use 'Redo trial…' on the animal's row, or pick the trial in the recording dialog's trial list. Or make the folder available and try again."
+msgstr "Não foi possível ler quais tentativas do Animal {subject} ({group}, dia {day}) já foram gravadas: parte da pasta do projeto está indisponível (por exemplo, um arquivo do OneDrive que não está neste computador).\n\nNada foi gravado. Escolha você a tentativa: abra este bloco na grade de Progresso e use 'Refazer tentativa…' na linha do animal, ou escolha a tentativa na lista do diálogo de gravação. Ou deixe a pasta disponível e tente de novo."
+
+#: src/zebtrack/core/services/live_trial.py
+#, python-brace-format
+msgid "Could not read whether {trial} of Animal {subject} is already recorded.\n\nIf it is, the new recording replaces that trial's earlier one in the reports; the earlier one stays on disk.\n\nRecord {trial}?"
+msgstr "Não foi possível ler se a {trial} do Animal {subject} já está gravada.\n\nSe estiver, a nova gravação substitui a anterior dessa tentativa nos relatórios; a anterior continua no disco.\n\nGravar a {trial}?"
+
+#: src/zebtrack/core/services/wizard_service.py
+#, python-brace-format
+msgid "The number of trials per day must be a whole number between 1 and {max}"
+msgstr "O número de tentativas por dia deve ser um inteiro entre 1 e {max}"
+
+#: src/zebtrack/ui/wizard/discovery_step.py
+msgid "The template's 'trials per day' is unreadable: this project starts without trials. Set it in the experimental design step if needed."
+msgstr "O 'tentativas por dia' do modelo está ilegível: este projeto começa sem tentativas. Defina-o na etapa de delineamento experimental, se precisar."
+
+#: src/zebtrack/ui/wizard/discovery_step.py
+#, python-brace-format
+msgid "The template asks for {count} trials per day, above the maximum of {max}: set to {max}. Review it in the experimental design step."
+msgstr "O modelo pede {count} tentativas por dia, acima do máximo de {max}: ajustado para {max}. Revise na etapa de delineamento experimental."
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+msgid "Could not read which trials of Animal {subject} are already recorded: part of its folder is unavailable.\n\nWhich trial do you want to record (1-{last})? If it is already recorded, the new recording replaces that trial's earlier one in the reports; the earlier one stays on disk."
+msgstr "Não foi possível ler quais tentativas do Animal {subject} já foram gravadas: parte da pasta dele está indisponível.\n\nQual tentativa você quer gravar (1-{last})? Se ela já estiver gravada, a nova gravação substitui a anterior dessa tentativa nos relatórios; a anterior continua no disco."
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+msgid "Sessions left out of the report"
+msgstr "Sessões fora do relatório"
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+msgid "In the Barnes Maze results per animal each of these sessions is listed on its own line. The Barnes block means and standard errors average each animal's sessions first, so n counts animals and these animals weigh the same as the others; only the strategy table counts trials, and it says how many animals they come from."
+msgstr "Nos resultados do Labirinto de Barnes por animal, cada uma destas sessões aparece em sua própria linha. As médias e os erros-padrão do bloco de Barnes calculam primeiro a média das sessões de cada animal, então o n conta animais e estes animais pesam o mesmo que os demais; só a tabela de estratégias conta tentativas, e ela informa de quantos animais elas vêm."
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+#, python-brace-format
+msgid "The summary of these sessions exists but could not be read, so they are missing from the report (the log has the details):\n\n{detail}{extra}"
+msgstr "O resumo destas sessões existe, mas não pôde ser lido, então elas faltam no relatório (o log tem os detalhes):\n\n{detail}{extra}"
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+#, python-brace-format
+msgid "NOTE — these sessions are missing from this report: their summary exists but could not be read (the log has the details): {sessions}."
+msgstr "NOTA — estas sessões faltam neste relatório: o resumo delas existe, mas não pôde ser lido (o log tem os detalhes): {sessions}."
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+#, python-brace-format
+msgid "{animal} ({file})"
+msgstr "{animal} ({file})"
+
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+#, python-brace-format
+msgid "{animal}, trial {trial} ({file})"
+msgstr "{animal}, tentativa {trial} ({file})"
 
 #~ msgid "Detector parameters updated."
 #~ msgstr "Parâmetros do detector atualizados."
@@ -19128,3 +19891,18 @@ msgstr "🐀 {label}"
 #: src/zebtrack/ui/terminology.py
 msgid "🐾 {label}"
 msgstr "🐾 {label}"
+
+#: src/zebtrack/analysis/protocols/barnes/metrics.py
+#, python-brace-format
+msgid "The head_point visit rule had no heading on {pct:.0f} % of this Barnes trial's frames (the rat had not moved yet, or reappeared after a tracking gap) and judged them by the body centre, which may miss or add nose pokes."
+msgstr "A regra de visita head_point ficou sem direção em {pct:.0f} % dos quadros desta tentativa de Barnes (o rato ainda não tinha se movido, ou reapareceu após uma lacuna de rastreamento) e os julgou pelo centro do corpo, o que pode deixar de contar ou acrescentar investigações com o focinho."
+
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+msgid "Barnes trials of different visit rules"
+msgstr "Tentativas de Barnes com regras de visita diferentes"
+
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+#: src/zebtrack/ui/dialogs/block_detail_dialog.py
+msgid "Barnes trials measured differently"
+msgstr "Tentativas de Barnes medidas de formas diferentes"

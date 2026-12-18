@@ -865,6 +865,34 @@ def test_standardize_roi_columns_does_not_modify_original_dataframe():
     assert "tempo_no_roi2_s" in result.columns
 
 
+def test_standardize_roi_columns_pads_an_english_summary_in_english():
+    """A standardized (English) summary got the Portuguese templates appended as
+    empty duplicates of the columns it already had (INVENTORY B6)."""
+    transformer = DataTransformer()
+    df = pd.DataFrame(
+        {
+            "experiment_id": ["exp1"],
+            "time_in_roi1_s": [10.5],
+            "entries_in_roi1": [3],
+            "latency_censored_roi1": [False],
+        }
+    )
+
+    result = transformer.standardize_roi_columns(df, ["roi1", "roi2"])
+
+    assert [c for c in result.columns if "roi1" in c][:2] == ["time_in_roi1_s", "entries_in_roi1"]
+    assert "tempo_no_roi1_s" not in result.columns
+    assert "entradas_no_roi1" not in result.columns
+    assert not [c for c in result.columns if c.startswith(("tempo_no_", "latencia_para_"))]
+    assert result["entries_in_roi1"].tolist() == [3]
+    # The missing ROI is padded with the same defaults, in the summary's language.
+    assert result["time_in_roi2_s"].isna().all()
+    assert (result["entries_in_roi2"] == 0).all()
+    assert (result["exits_from_roi2"] == 0).all()
+    assert result["latency_to_roi2_s"].isna().all()
+    assert result["latency_censored_roi2"].isna().all()
+
+
 # === New Metric Extraction Tests ===
 
 

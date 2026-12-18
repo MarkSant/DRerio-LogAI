@@ -98,8 +98,9 @@
     "python.testing.pytestEnabled": true,
     "python.testing.unittestEnabled": false,
     "python.testing.pytestArgs": [
-        "--override-ini=addopts=", // Clear pytest.ini addopts (coverage, -n0, etc.)
-        "--no-cov", // Disable coverage for faster discovery & run in Test Explorer
+        "--override-ini=addopts=", // Clear pytest.ini addopts (--cov etc.): normal runs stay coverage-free
+        // NOTE: do NOT add "--no-cov" here. It also switches off the --cov flags that the
+        // Test Explorer "Run with Coverage" profile injects, so that profile produced nothing.
         "-n0", // Sequential in Test Explorer (avoids xdist output buffering issues)
         "--timeout=300", // Required: re-declare since addopts was cleared
         "--timeout-method=thread", // Required: thread-based timeout (safe for Tkinter)

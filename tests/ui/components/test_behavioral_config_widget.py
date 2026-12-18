@@ -1,10 +1,13 @@
 """Tests for BehavioralConfigWidget static helpers."""
 
+from tkinter import ttk
+
 import pytest
 
 from zebtrack.core.services.experiment_profile import AnimalModel, ProtocolId
 from zebtrack.settings import DEFAULT_MAX_PLAUSIBLE_SPEED_CM_S
 from zebtrack.ui.components.behavioral_config_widget import (
+    MAX_TRIAL_CEILING_LIMIT_S,
     BehavioralConfigWidget,
     animal_model_choices,
     protocol_choices,
@@ -350,3 +353,197 @@ class TestProfileRoundTrip:
         built.set_protocol_param("table_diameter_cm", 150.0)
 
         assert built.get_protocol_params() == {}
+
+
+# ---------------------------------------------------------------------------
+# TASK-089 S6: the Barnes trial ceiling (protocol_params["barnes"]["max_trial_s"])
+# ---------------------------------------------------------------------------
+
+
+def _shown(built) -> bool:
+    frame = _need(built._trial_ceiling_frame)
+    return bool(frame.winfo_manager())
+
+
+@pytest.mark.gui
+class TestTrialCeiling:
+    def test_the_field_is_shown_only_for_barnes(self, profile_widget):
+        assert not _shown(profile_widget)
+
+        _pick(profile_widget.protocol_combo, protocol_choices(), "barnes")
+        assert _shown(profile_widget)
+
+        _pick(profile_widget.protocol_combo, protocol_choices(), "generic")
+        assert not _shown(profile_widget)
+
+    def test_a_restored_barnes_profile_shows_it_even_with_the_combos_hidden(self, tkinter_root):
+        built = BehavioralConfigWidget(tkinter_root)
+        built.pack()
+
+        built.set_values({"protocol": "barnes"})
+
+        assert _shown(built)
+        assert built.trial_ceiling_s() == 240.0
+
+    def test_an_untouched_field_adds_no_key(self, tkinter_root):
+        built = BehavioralConfigWidget(tkinter_root)
+        built.set_values({"protocol": "barnes"})
+
+        assert "protocol_params" not in built.get_values()
+        assert built.get_protocol_params() == {}
+
+    def test_a_changed_ceiling_is_written_as_a_protocol_param(self, tkinter_root):
+        built = BehavioralConfigWidget(tkinter_root)
+        built.set_values({"protocol": "barnes"})
+
+        built.trial_ceiling_var.set(180.0)
+
+        assert built.get_values()["protocol_params"] == {"barnes": {"max_trial_s": 180.0}}
+
+    def test_a_saved_ceiling_fills_the_field_and_round_trips(self, tkinter_root):
+        built = BehavioralConfigWidget(tkinter_root)
+
+        built.set_values(
+            {"protocol": "barnes", "protocol_params": {"barnes": {"max_trial_s": 180}}}
+        )
+
+        assert built.trial_ceiling_s() == 180.0
+        assert built.get_protocol_params() == {"max_trial_s": 180}
+
+    def test_going_back_to_the_default_overrides_a_saved_ceiling(self, tkinter_root):
+        built = BehavioralConfigWidget(tkinter_root)
+        built.set_values(
+            {"protocol": "barnes", "protocol_params": {"barnes": {"max_trial_s": 180}}}
+        )
+
+        built.trial_ceiling_var.set(240.0)
+
+        assert built.get_protocol_params() == {"max_trial_s": 240.0}
+
+    def test_leaving_barnes_drops_the_ceiling_and_coming_back_starts_from_the_default(
+        self, profile_widget
+    ):
+        _pick(profile_widget.protocol_combo, protocol_choices(), "barnes")
+        profile_widget.trial_ceiling_var.set(180.0)
+
+        _pick(profile_widget.protocol_combo, protocol_choices(), "generic")
+        assert profile_widget.get_protocol_params() == {}
+        _pick(profile_widget.protocol_combo, protocol_choices(), "barnes")
+
+        assert profile_widget.trial_ceiling_s() == 240.0
+        assert "max_trial_s" not in profile_widget.get_protocol_params()
+
+    def test_a_generic_profile_never_writes_the_ceiling(self, tkinter_root):
+        built = BehavioralConfigWidget(tkinter_root)
+        built.trial_ceiling_var.set(180.0)
+
+        assert built.get_protocol_params() == {}
+        assert built.validate() == (True, [])
+
+    @pytest.mark.parametrize("typed", [0.0, -10.0, MAX_TRIAL_CEILING_LIMIT_S + 1])
+    def test_an_out_of_range_ceiling_is_refused_for_barnes(self, tkinter_root, typed):
+        built = BehavioralConfigWidget(tkinter_root)
+        built.set_values({"protocol": "barnes"})
+        built.trial_ceiling_var.set(typed)
+
+        ok, errors = built.validate()
+
+        assert not ok
+        assert errors == ["The Barnes trial ceiling must be greater than 0 and at most 3600 s"]
+
+    def test_the_limit_itself_is_accepted(self, tkinter_root):
+        built = BehavioralConfigWidget(tkinter_root)
+        built.set_values({"protocol": "barnes"})
+        built.trial_ceiling_var.set(MAX_TRIAL_CEILING_LIMIT_S)
+
+        assert built.validate() == (True, [])
+
+    @pytest.mark.parametrize("typed", ["inf", "nan", "-inf"])
+    def test_a_ceiling_that_is_not_finite_is_no_ceiling(self, tkinter_root, typed):
+        built = BehavioralConfigWidget(tkinter_root)
+        built.set_values({"protocol": "barnes"})
+        _need(built.trial_ceiling_spinbox).delete(0, "end")
+        _need(built.trial_ceiling_spinbox).insert(0, typed)
+
+        assert built.trial_ceiling_s() is None
+        assert not built.validate()[0]
+
+    def test_an_invalid_stored_ceiling_is_said_and_then_overwritten(self, tkinter_root):
+        built = BehavioralConfigWidget(tkinter_root)
+        built.pack()
+
+        built.set_values({"protocol": "barnes", "protocol_params": {"barnes": {"max_trial_s": -5}}})
+
+        assert built.trial_ceiling_s() == 240.0
+        assert built.trial_ceiling_notice_var.get() == (
+            "Invalid Barnes parameter max_trial_s=-5; its default is used."
+        )
+        # The field shows 240: saving writes 240, never keeps the bad value.
+        assert built.get_protocol_params() == {"max_trial_s": 240.0}
+
+    def test_the_notice_is_shown_only_while_it_has_something_to_say(self, tkinter_root):
+        built = BehavioralConfigWidget(tkinter_root)
+        built.pack()
+        built.set_values({"protocol": "barnes"})
+        label = _need(built._trial_ceiling_notice_label)
+        assert label.winfo_manager() == ""
+
+        built.set_trial_ceiling_notice("The window stops sooner.")
+        assert label.winfo_manager() == "pack"
+        assert built.trial_ceiling_notice_var.get() == "The window stops sooner."
+
+        built.set_trial_ceiling_notice("")
+        assert label.winfo_manager() == ""
+
+    def test_another_notice_is_added_to_the_invalid_ceiling_warning(self, tkinter_root):
+        """Round 2: a caller's notice (the wizard's window notice) never replaces the
+        parse warning of a bad stored ceiling; the next set_values() resets it."""
+        built = BehavioralConfigWidget(tkinter_root)
+        built.pack()
+        built.set_values({"protocol": "barnes", "protocol_params": {"barnes": {"max_trial_s": -5}}})
+        warning = "Invalid Barnes parameter max_trial_s=-5; its default is used."
+
+        built.set_trial_ceiling_notice("The window stops sooner.")
+        assert built.trial_ceiling_notice_var.get() == warning + " The window stops sooner."
+
+        built.set_trial_ceiling_notice("")
+        assert built.trial_ceiling_notice_var.get() == warning
+
+        built.set_values(
+            {"protocol": "barnes", "protocol_params": {"barnes": {"max_trial_s": 180}}}
+        )
+        built.set_trial_ceiling_notice("The window stops sooner.")
+        assert built.trial_ceiling_notice_var.get() == "The window stops sooner."
+
+    def test_a_valid_stored_ceiling_has_no_notice(self, tkinter_root):
+        built = BehavioralConfigWidget(tkinter_root)
+
+        built.set_values(
+            {"protocol": "barnes", "protocol_params": {"barnes": {"max_trial_s": 180}}}
+        )
+
+        assert built.trial_ceiling_notice_var.get() == ""
+        assert built.has_stored_trial_ceiling() is True
+        assert built.stored_trial_ceiling_s() == 180.0
+
+    def test_the_help_text_says_where_the_window_follows_the_ceiling(self, tkinter_root):
+        built = BehavioralConfigWidget(tkinter_root)
+
+        texts = [
+            str(child.cget("text"))
+            for child in _need(built._trial_ceiling_frame).winfo_children()
+            if isinstance(child, ttk.Label)
+        ]
+
+        assert any("The project wizard re-applies an unedited Barnes" in t for t in texts)
+        assert not any("The Barnes analysis window follows this value." in t for t in texts)
+
+    def test_unreadable_text_is_no_ceiling(self, tkinter_root):
+        built = BehavioralConfigWidget(tkinter_root)
+        built.set_values({"protocol": "barnes"})
+        _need(built.trial_ceiling_spinbox).delete(0, "end")
+        _need(built.trial_ceiling_spinbox).insert(0, "abc")
+
+        assert built.trial_ceiling_s() is None
+        assert built.get_protocol_params() == {}
+        assert not built.validate()[0]

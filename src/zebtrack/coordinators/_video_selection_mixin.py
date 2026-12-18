@@ -14,7 +14,7 @@ This mixin provides:
 from __future__ import annotations
 
 import os
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -22,9 +22,11 @@ import structlog
 
 from zebtrack.coordinators.processing_types import ValidationResult
 from zebtrack.core.project.project_manager import ProjectManager
+from zebtrack.core.services import trial_policy
 from zebtrack.core.services.project_settings_snapshot import (
     build_project_settings_snapshot,
 )
+from zebtrack.core.video.processing_worker import AQUARIUM_TRIAL_TASK_KEY
 from zebtrack.i18n import _
 from zebtrack.ui.event_bus_v2 import UIEvents
 
@@ -340,6 +342,7 @@ class VideoSelectionMixin:
                         sequential_processing=multi_data.sequential_processing,
                     )
                 video_info["zone_data"] = ZoneManager.multi_aquarium_zone_data_to_dict(multi_data)
+                self._stamp_resolved_trial(video_info)
                 continue
 
             if video_info.get("has_arena") or video_info.get("has_rois"):
@@ -370,6 +373,32 @@ class VideoSelectionMixin:
 
         if zones_updated and self.project_manager.project_path:
             self.project_manager.save_project()
+
+    def _stamp_resolved_trial(self, video_info: dict) -> None:
+        """Stamp a task with the trial its aquarium folders get (TASK-089).
+
+        The parallel worker builds each aquarium's ``Sujeito_*/Tentativa_N`` folder
+        in its own process, without ``project_data``, so it applies only the trial
+        stamped here under ``AQUARIUM_TRIAL_TASK_KEY``. Resolving it in the main
+        process (stored > pattern > ``1``) gives the parallel path the trial the
+        sequential path gets from the resolver, the default ``1`` included. The
+        project's entry is found by PATH, so a bare descriptor (a single
+        selection) gets the stored trial too.
+
+        A project without trials gets no stamp, and one left on the task is
+        removed (CONTRACTS 2.2: no trial whenever trials are off). Neither the
+        entry nor its ``metadata`` is written (read-only migration).
+        """
+        path = video_info.get("path")
+        found = self.project_manager.find_video_entry(path=path) if path else None
+        source = found if isinstance(found, Mapping) else video_info
+        trial = trial_policy.resolve_entry_trial(
+            source, getattr(self.project_manager, "project_data", None)
+        )
+        if trial is None:
+            video_info.pop(AQUARIUM_TRIAL_TASK_KEY, None)
+            return
+        video_info[AQUARIUM_TRIAL_TASK_KEY] = trial
 
     # ------------------------------------------------------------------
     # Settings snapshot
