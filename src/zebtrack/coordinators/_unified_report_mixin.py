@@ -572,28 +572,38 @@ class UnifiedReportMixin:
         )
 
     def _warn_barnes_metrics_versions(self, final_df: pd.DataFrame) -> None:
-        """Tell the user when Barnes trials of metrics version 1 (8.1) are in the report.
+        """Tell the user when the report pools Barnes trials measured differently.
 
-        The Barnes section of the ``.docx`` and the ``barnes_notes`` sheet carry the
-        same note; a generic project, or a Barnes one measured with one version, gets
-        nothing.
+        Trials of metrics version 1 (8.1), or trials of different visit rules
+        (TASK-089 S8). The Barnes section of the ``.docx`` and the ``barnes_notes``
+        sheet carry the same notes; a generic project, or a Barnes one measured with
+        one version and one rule, gets nothing.
         """
         from zebtrack.analysis.reporters.barnes_aggregates import (
             barnes_unavailable_text,
             metrics_version_note,
+            visit_rule_note,
         )
 
-        title = _("Barnes metrics of an older version")
         try:
-            note = metrics_version_note(final_df)
+            version = metrics_version_note(final_df)
+            rule = visit_rule_note(final_df)
         # except Exception justified: a Barnes-only reading must never cost the
         # generic report; the failure is logged and said in place of the note.
         except Exception as error:
             log.error("workflow.unified_report.barnes_note_failed", error=str(error), exc_info=True)
             title = _("Barnes Section Unavailable")
             note = barnes_unavailable_text(error)
-        if note is None:
-            return
+        else:
+            if version is None and rule is None:
+                return
+            if rule is None:
+                title = _("Barnes metrics of an older version")
+            elif version is None:
+                title = _("Barnes trials of different visit rules")
+            else:
+                title = _("Barnes trials measured differently")
+            note = "\n\n".join(text for text in (version, rule) if text is not None)
         self._publish_event(
             UIEvents.UI_SHOW_WARNING,
             payloads.MessagePayload(title=title, message=note),

@@ -187,10 +187,14 @@ its default with a warning; unknown keys are ignored.
 | `max_trial_s` | 240.0 | s, > 0 and finite (`inf`/`nan` fall back with a warning); the UI accepts ≤ 3600 | entry preset (window ceiling), metrics (censoring, trial span) |
 | `default_trial_type` | `training` | `training` / `probe` | metrics |
 | `probe_score_cap` | 10 | ≥ 1 | metrics (`error_score`, every trial since metrics v2) |
-| `visit_min_cover` | 0.3 | (0, 1], fraction of the hole DISK | metrics |
+| `visit_min_cover` | 0.3 | (0, 1], fraction of the hole DISK | metrics (`bbox_cover` only) |
 | `visit_enter_frames` | 2 | processed frames | metrics |
 | `visit_exit_frames` | 3 | processed frames | metrics |
-| `visit_max_speed_cm_s` | `None` | cm/s; `None` = filter off | metrics |
+| `visit_max_speed_cm_s` | `None` | cm/s; `None` = filter off | metrics (both visit rules) |
+| `visit_rule` | `bbox_cover` | `bbox_cover` / `head_point` (TASK-089 S8; not calibrated, no UI) | metrics |
+| `heading_window_s` | 0.5 | s, > 0 and finite: the longest tracking gap the heading survives | metrics (`head_point` only) |
+| `heading_min_displacement_fraction` | 0.25 | (0, 1], finite, of the bbox's shorter side | metrics (`head_point` only) |
+| `poke_min_area_fraction` | 0.6 | (0, 1], finite, of the trial's median bbox area | metrics (`head_point` only) |
 | `entry_min_cover` | 0.5 | (0, 1], fraction of the subject BBOX | entry |
 | `entry_max_visible_fraction` | 0.35 | (0, 1) | entry |
 | `entry_hold_s` | 0.5 | s | entry |
@@ -401,7 +405,36 @@ registration of `BARNES_SPEC` in `registry._builtin_specs()`.
   / area(hole ROI)`. A visit opens after `visit_enter_frames` consecutive frames with cover ≥
   `visit_min_cover` and closes after `visit_exit_frames` consecutive frames below it, both
   back-dated; a frame without a detection counts as below. With `visit_max_speed_cm_s` set, a
-  visit also needs one covered frame below that speed. A visit already open at t0 starts at t0
+  visit also needs one covered frame below that speed.
+  **Visit rule (`visit_rule`, TASK-089 S8, #651).** The above is `bbox_cover`, the default. With
+  `head_point` (`head_point.py`), a frame "covers" a hole when BOTH hold: the HEAD POINT is inside
+  the hole ROI (border included), and the bbox area is ≥ `poke_min_area_fraction` × the median
+  bbox area over `[t0, trial end]` (the whole recording when that span has no detection; a smaller
+  subject is going DOWN a hole, an entry, not a poke). The head point is the bbox border point
+  along the HEADING with the bbox normalised to a square: `(bx + half_w·ux/m, by + half_h·uy/m)`,
+  `m = max(|ux|, |uy|)` — the front edge, which stays on the far short side of an elongated box
+  for an oblique heading (a ray exit would slide back along the flank); the tail trails behind
+  and never becomes the head. The heading is measured from an ANCHOR, the centre where it was
+  last set: once the subject centre is ≥ `heading_min_displacement_fraction` × the bbox's shorter
+  side away from the anchor, the heading becomes `centre − anchor` and the anchor moves there;
+  closer than that it is HELD, so a rat paused at a hole keeps pointing at it and a slow creep
+  still turns it once it has covered the distance. A tracking gap (missed processed frames)
+  longer than `heading_window_s` drops the heading and the anchor; the reappearance point is the
+  new anchor. A bbox that changes shape during a pause moves its centre by half the change: below
+  the threshold the heading holds; above it the heading turns towards the side that grew (a
+  forward stretch keeps it, a large sideways tail swing points it at the tail — the rule's known
+  blind spot). Without a heading the head point is the bbox centre, which may miss or add
+  pokes (a still rat whose body centre sits over a rim hole its head is not in counts a visit,
+  from the trial start or after a gap longer than the window): the share of the span's detections judged that way is `head_point_fallback_fraction`
+  (`protocol_metrics`, tidy `barnes_head_point_fallback_fraction`; `null` under `bbox_cover`),
+  and a share above 20 % (`head_point.FALLBACK_WARN_FRACTION`) adds a translated warning.
+  Debounce, slowdown filter (same `visit_max_speed_cm_s`),
+  unmeasured candidates and `HoleVisit` are shared: metrics, strategy and reports never depend on
+  the rule; `visit_rule` is recorded in `protocol_metrics` and the tidy `barnes_visit_rule`. Both
+  rules are OFFLINE only: the live analysis window never evaluates visits. The default switches
+  only if the calibration against the lab's sheet shows `head_point` is better
+  (`VALIDATION.md` §7).
+  A visit already open at t0 starts at t0
   (`visits_in_trial`); the metrics recognise it (the same ROI has a detected visit that began
   before t0 and had not ended by t0) and never take a latency from it (see Encounter and First
   hole).
@@ -497,7 +530,9 @@ registration of `BARNES_SPEC` in `registry._builtin_specs()`.
 
 ## 7. `report["protocol_metrics"]` for Barnes (status `ok`)
 
-Keys in order: `contract.METRICS_KEYS` (35 keys, metrics v2); visit entries:
+Keys in order: `contract.METRICS_KEYS` (37 keys, metrics v2; `visit_rule` and
+`head_point_fallback_fraction` appended last by TASK-089 S8, no version bump: they change no
+value); visit entries:
 `contract.VISIT_FIELDS`.
 
 ```json
@@ -523,7 +558,8 @@ Keys in order: `contract.METRICS_KEYS` (35 keys, metrics v2); visit entries:
   "strategy_features": {"errors_before_target": 2, "center_crossings": 0,
                         "adjacent_transition_fraction": 1.0, "n_transitions": 2},
   "first_hole_offset": 3, "first_hole_score": 4,
-  "first_error_latency_s": 20.0, "attempts_to_target": 3
+  "first_error_latency_s": 20.0, "attempts_to_target": 3,
+  "visit_rule": "bbox_cover", "head_point_fallback_fraction": null
 }
 ```
 

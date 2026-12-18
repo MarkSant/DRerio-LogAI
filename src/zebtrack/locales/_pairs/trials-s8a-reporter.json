@@ -1,0 +1,5 @@
+{
+  "_comment": "TASK-089 S8 review: the visit-rule note of the Barnes aggregate sections.",
+  "_domain": "reporter",
+  "The Barnes trials of this report were measured with different visit rules: {rules}. The rule decides which hole visits count, so the errors, the first hole, its score and the search strategy of trials measured with different rules are not comparable. Regenerate the individual reports with one rule before comparing them.": "As tentativas de Barnes deste relatório foram medidas com regras de visita diferentes: {rules}. A regra decide quais visitas aos buracos contam, então os erros, o primeiro buraco, sua pontuação e a estratégia de busca de tentativas medidas com regras diferentes não são comparáveis. Gere de novo os relatórios individuais com uma só regra antes de compará-los."
+}

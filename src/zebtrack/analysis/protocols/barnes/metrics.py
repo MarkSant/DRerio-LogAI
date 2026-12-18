@@ -61,6 +61,7 @@ from zebtrack.analysis.protocols.barnes.contract import (
     parse_barnes_video_inputs,
     window_ceiling_s,
 )
+from zebtrack.analysis.protocols.barnes.head_point import FALLBACK_WARN_FRACTION
 from zebtrack.analysis.protocols.barnes.layout import ResolvedLayout, resolve_layout
 from zebtrack.analysis.protocols.barnes.strategy import (
     classify_strategy,
@@ -496,7 +497,7 @@ def compute_barnes_metrics(context: ProtocolContext) -> dict[str, Any]:
         )
 
     trial_type = inputs.trial_type or params.default_trial_type
-    detection = detect_hole_visits(samples, layout.holes, params)
+    detection = detect_hole_visits(samples, layout.holes, params, area_span=(t0, trial_end))
     visits = visits_in_trial(detection.visits, t0, trial_end)
     unmeasured = visits_in_trial(detection.unmeasured, t0, trial_end)
     if unmeasured:
@@ -506,6 +507,15 @@ def compute_barnes_metrics(context: ProtocolContext) -> dict[str, Any]:
                 "slowdown filter (visit_max_speed_cm_s) could not measure the speed around "
                 "them (tracking gaps)."
             ).format(count=len(unmeasured))
+        )
+    fallback = detection.head_point_fallback_fraction
+    if fallback is not None and fallback > FALLBACK_WARN_FRACTION:
+        context.warnings.append(
+            _(
+                "The head_point visit rule had no heading on {pct:.0f} % of this Barnes "
+                "trial's frames (the rat had not moved yet, or reappeared after a tracking "
+                "gap) and judged them by the body centre, which may miss or add nose pokes."
+            ).format(pct=100.0 * fallback)
         )
 
     entry_latency, entry_censored, entry_source = _entry(context, trial_type, t0, params)
@@ -611,6 +621,7 @@ def compute_barnes_metrics(context: ProtocolContext) -> dict[str, Any]:
         encounter_source=encounter_source.value,
         entry_source=entry_source.value,
         strategy=None if strategy is None else strategy.value,
+        visit_rule=params.visit_rule,
     )
     return {
         "status": "ok",
@@ -654,4 +665,6 @@ def compute_barnes_metrics(context: ProtocolContext) -> dict[str, Any]:
         "first_hole_score": first_hole[1],
         "first_error_latency_s": first_hole[2],
         "attempts_to_target": first_hole[3],
+        "visit_rule": params.visit_rule,
+        "head_point_fallback_fraction": fallback,
     }

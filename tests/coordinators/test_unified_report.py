@@ -2284,6 +2284,42 @@ def test_a_report_with_8_1_barnes_trials_warns_the_user(coordinator):
     assert payload.message.endswith("update them: video1.")
 
 
+def _barnes_rule_rows(*rules: Any, versions: tuple[Any, ...] | None = None) -> pd.DataFrame:
+    """Computed Barnes trials by visit rule (``None`` = a summary from before the rule)."""
+    frame = _barnes_rows(*(versions or (2,) * len(rules)))
+    frame["barnes_visit_rule"] = list(rules)
+    return frame
+
+
+def test_a_report_mixing_visit_rules_warns_the_user(coordinator):
+    coordinator._warn_barnes_metrics_versions(_barnes_rule_rows(None, "head_point"))
+
+    (payload,) = _barnes_warnings(coordinator)
+    assert payload.title == "Barnes trials of different visit rules"
+    assert payload.message.startswith(
+        "The Barnes trials of this report were measured with different visit rules: "
+        "bbox_cover (1), head_point (1)."
+    )
+
+
+def test_a_report_mixing_versions_and_rules_says_both(coordinator):
+    rows = _barnes_rule_rows(None, "head_point", "head_point", versions=(None, 2, 2))
+
+    coordinator._warn_barnes_metrics_versions(rows)
+
+    (payload,) = _barnes_warnings(coordinator)
+    assert payload.title == "Barnes trials measured differently"
+    version, rule = payload.message.split("\n\n")
+    assert version.startswith("1 of 3 Barnes trials in this report were measured with version 1")
+    assert rule.startswith("The Barnes trials of this report were measured with different")
+
+
+def test_a_report_of_one_visit_rule_says_nothing(coordinator):
+    coordinator._warn_barnes_metrics_versions(_barnes_rule_rows("head_point", "head_point"))
+
+    assert _barnes_warnings(coordinator) == []
+
+
 def test_a_report_of_current_barnes_trials_says_nothing(coordinator):
     coordinator._warn_barnes_metrics_versions(_barnes_rows(2, 2))
 

@@ -141,6 +141,9 @@ _NON_METRIC: Final = frozenset(
         # The version of the Barnes metrics that measured a trial: a label, never
         # a measurement to average (TASK-089 S6).
         "barnes_metrics_version",
+        # How much of a head_point trial was judged by the body centre: a quality
+        # figure of the measurement, never a behaviour to average (TASK-089 S8).
+        "barnes_head_point_fallback_fraction",
         # Display names (an individual report's Sheet1, read by the block report).
         "Group",
         "Subject",
@@ -150,6 +153,7 @@ _NON_METRIC: Final = frozenset(
         "Experiment ID",
         "Aquarium",
         "Barnes Metrics Version",
+        "Barnes Head-Point Centre Fallback (fraction)",
     }
 )
 _NON_METRIC_PREFIXES: Final = (

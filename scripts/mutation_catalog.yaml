@@ -11187,8 +11187,8 @@ _load_registry()"
         replace: "old = ~(version >= METRICS_VERSION).fillna(False).astype(bool)"
       - id: version-note-counts-replaced
         description: "videos substituidos entram no aviso de versao"
-        find: "    frame = _without_superseded(to_internal_columns(df))\n    if \"barnes_status\" not in frame.columns:\n        return None\n    ok ="
-        replace: "    frame = to_internal_columns(df)\n    if \"barnes_status\" not in frame.columns:\n        return None\n    ok ="
+        find: "    frame = _without_superseded(to_internal_columns(df))\n    if \"barnes_status\" not in frame.columns:\n        return None\n    ok = (frame[\"barnes_status\"].astype(\"string\") == \"ok\").fillna(False).astype(bool)\n    version ="
+        replace: "    frame = to_internal_columns(df)\n    if \"barnes_status\" not in frame.columns:\n        return None\n    ok = (frame[\"barnes_status\"].astype(\"string\") == \"ok\").fillna(False).astype(bool)\n    version ="
       - id: version-note-never-mixed
         description: "um relatorio misto diz que todas as tentativas sao da versao 1"
         find: "    if n_old < n_ok:"
@@ -11286,8 +11286,8 @@ _load_registry()"
         replace: ""
       - id: version-popup-always
         description: "o aviso de versao sai mesmo sem tentativa antiga"
-        find: "            note = barnes_unavailable_text(error)\n        if note is None:\n            return"
-        replace: "            note = barnes_unavailable_text(error)\n        if False:\n            return"
+        find: "            if version is None and rule is None:\n                return\n"
+        replace: ""
       - id: failure-popup-old-title
         description: "o aviso de falha sai com o titulo de versao antiga"
         find: "            title = _(\"Barnes Section Unavailable\")\n"
@@ -11482,8 +11482,8 @@ _load_registry()"
         replace: "            raise"
       - id: silent-version-check-warns
         description: "um bloco sem tentativa da versao 1 ganha aviso de versao"
-        find: "        if note is None:\n            return None\n        return _(\"Barnes metrics of an older version\"), note"
-        replace: "        return _(\"Barnes metrics of an older version\"), note"
+        find: "        if version is None and rule is None:\n            return None\n"
+        replace: ""
       - id: unreadable-not-recorded
         description: "um resumo ilegivel volta a sair so no log"
         find: "        unified_df.attrs[UNREADABLE_SUMMARIES_ATTR] = unreadable\n"
@@ -12107,3 +12107,371 @@ _load_registry()"
         description: "gatilho armado sem barramento se diz explicado"
         find: "                LiveStartOutcome.ARMED_TRIGGER, self.event_bus"
         replace: "                LiveStartOutcome.ARMED_TRIGGER, object()"
+  # --- TASK-089 S8a ---
+  barnes_head_point_rule:
+    source: src/zebtrack/analysis/protocols/barnes/head_point.py
+    tests:
+      - tests/analysis/protocols/barnes/test_barnes_head_point.py
+    mutations:
+      - id: jitter-spins-the-heading
+        description: "sem limiar de deslocamento, o tremor de 1-2 px gira a direcao do rato parado"
+        find: "        if length > 0.0 and length >= min_displacement_fraction * short_side[i]:"
+        replace: "        if length > 0.0:"
+      - id: gap-keeps-stale-heading
+        description: "uma falha de rastreio maior que a janela deixa de apagar a direcao antiga"
+        find: "            held_x = held_y = np.nan\n            anchor_x, anchor_y = float(cx[i]), float(cy[i])\n            continue"
+        replace: "            continue"
+      - id: anchor-never-moves
+        description: "a ancora fica no primeiro ponto: a direcao nunca segue uma virada nem um rastejo de volta"
+        find: "            held_x, held_y = dx / length, dy / length\n            anchor_x, anchor_y = float(cx[i]), float(cy[i])"
+        replace: "            held_x, held_y = dx / length, dy / length"
+      - id: any-gap-drops-the-heading
+        description: "uma falha curta (menor que a janela) tambem apaga a direcao"
+        find: "        if samples.missing_before[i] > 0 and t[i] - t[i - 1] > heading_window_s:"
+        replace: "        if samples.missing_before[i] > 0:"
+      - id: no-gap-drops-the-heading
+        description: "a janela deixa de limitar a falha que a direcao atravessa"
+        find: "        if samples.missing_before[i] > 0 and t[i] - t[i - 1] > heading_window_s:"
+        replace: "        if False:"
+      - id: head-slides-along-the-flank
+        description: "a cabeca volta a ser a saida do raio: num rumo obliquo ela escorrega pelo flanco"
+        find: "    m = np.maximum(np.abs(ux), np.abs(uy))"
+        replace: "    m = np.hypot(ux, uy)"
+      - id: head-at-the-centre-with-a-heading
+        description: "a cabeca fica no centro mesmo com direcao conhecida"
+        find: "    hx = np.where(known, bx + half_w * np.where(known, ux, 0.0) / scale, bx)"
+        replace: "    hx = bx"
+      - id: size-gate-gone-in-covers
+        description: "o rato encolhido num buraco (entrada) volta a contar como cutucada"
+        find: "        return np.asarray(inside, dtype=bool) & self.area_ok"
+        replace: "        return np.asarray(inside, dtype=bool)"
+      - id: size-gate-always-passes
+        description: "a area minima deixa de ser comparada com a mediana"
+        find: "    return np.asarray(area >= fraction * median, dtype=bool)"
+        replace: "    return np.ones(len(area), dtype=bool)"
+      - id: median-ignores-the-trial-span
+        description: "a mediana da area sai da gravacao inteira mesmo com o intervalo da tentativa"
+        find: "    reference = area[in_span] if in_span.any() else area"
+        replace: "    reference = area"
+      - id: fallback-over-the-whole-recording
+        description: "a fracao de fallback conta a gravacao inteira, nao o intervalo da tentativa"
+        find: "int((in_span & ~has_heading).sum()) / counted"
+        replace: "int((~has_heading).sum()) / counted"
+      - id: fallback-zero-without-samples
+        description: "um intervalo sem amostras diz 0 % de fallback em vez de nao medido"
+        find: "    fallback = None if counted == 0 else"
+        replace: "    fallback = 0.0 if counted == 0 else"
+  barnes_head_point_dispatch:
+    source: src/zebtrack/analysis/protocols/barnes/visits.py
+    tests:
+      - tests/analysis/protocols/barnes/test_barnes_head_point.py
+    mutations:
+      - id: head-point-never-dispatched
+        description: "visit_rule=head_point roda o bbox_cover em silencio"
+        find: '    if params.visit_rule == "head_point":'
+        replace: "    if False:"
+  barnes_head_point_metrics:
+    source: src/zebtrack/analysis/protocols/barnes/metrics.py
+    tests:
+      - tests/analysis/protocols/barnes/test_barnes_head_point.py
+    mutations:
+      - id: rule-not-recorded
+        description: "protocol_metrics grava bbox_cover mesmo quando o head_point rodou"
+        find: '        "visit_rule": params.visit_rule,'
+        replace: '        "visit_rule": "bbox_cover",'
+      - id: size-median-from-the-whole-recording
+        description: "as metricas deixam de passar o intervalo da tentativa para a mediana da area"
+        find: "    detection = detect_hole_visits(samples, layout.holes, params, area_span=(t0, trial_end))"
+        replace: "    detection = detect_hole_visits(samples, layout.holes, params)"
+  barnes_validation_head_point:
+    source: scripts/barnes_validation.py
+    tests:
+      - tests/scripts/test_barnes_validation.py
+    mutations:
+      - id: rule-candidates-not-pruned
+        description: "o bbox_cover vira um candidato por combinacao de parametros que ele ignora"
+        find: "        if rule is not None and rule != _HEAD_POINT_RULE:"
+        replace: "        if False:"
+      - id: rule-candidates-duplicated
+        description: "candidatos repetidos deixam de ser removidos"
+        find: "        if candidate not in pruned:"
+        replace: "        if True:"
+      - id: head-point-group-judged-on-nothing
+        description: "o grupo head_point deixa de ser julgado pelas metricas de visita"
+        find: '    if group in ("visits", HEAD_POINT_GROUP):'
+        replace: '    if group == "visits":'
+      - id: rule-change-free-in-tie-break
+        description: "trocar a regra ou ligar um filtro nao custa nada no desempate"
+        find: "        elif value != base:"
+        replace: "        elif False:"
+      - id: set-values-not-suggested
+        description: "o bloco sugerido esquece os valores do --set, que o projeto nao tem"
+        find: "    suggested = {**dict(starting_overrides or {}), **changed}"
+        replace: "    suggested = dict(changed)"
+      - id: set-values-override-the-search
+        description: "o --set vence o valor que a busca escolheu no bloco sugerido"
+        find: "    suggested = {**dict(starting_overrides or {}), **changed}"
+        replace: "    suggested = {**changed, **dict(starting_overrides or {})}"
+      - id: loso-on-a-single-animal
+        description: "o loso aceita um unico animal de calibracao (nada para treinar)"
+        find: "    if len(animals) < 2:"
+        replace: "    if len(animals) < 1:"
+      - id: loso-trains-on-the-held-out-animal
+        description: "a dobra treina tambem no animal que ela deixa de fora"
+        find: "        train = sorted(i for i in calibration_cases if i not in set(held))"
+        replace: "        train = sorted(calibration_cases)"
+      - id: loso-searches-everything
+        description: "a busca da dobra ve todos os animais de calibracao"
+        find: "        fold_current, fold_groups = search(train, log=False)"
+        replace: "        fold_current, fold_groups = search(calibration_cases, log=False)"
+      - id: loso-scores-the-defaults
+        description: "o animal deixado de fora e pontuado com os padroes, nao com a escolha da dobra"
+        find: "            params_of[i] = {**defaults, **fold_current}"
+        replace: "            params_of[i] = dict(defaults)"
+      - id: cv-never-runs
+        description: "--cv loso nao faz nada"
+        find: '        if cv == "loso"'
+        replace: '        if cv == "none"'
+      - id: unknown-cv-accepted
+        description: "um modo --cv desconhecido passa em silencio"
+        find: "    if cv not in CV_MODES:"
+        replace: "    if False:"
+      - id: metrics-without-rule-blank
+        description: "metricas antigas sem visit_rule viram regra em branco, nao bbox_cover"
+        find: '        visit_rule=metrics.get("visit_rule", LEGACY_VISIT_RULE),'
+        replace: '        visit_rule=metrics.get("visit_rule"),'
+      - id: unified-without-rule-blank
+        description: "um relatorio unificado anterior a regra fica com a regra em branco"
+        find: '        if not present and canonical == "visit_rule":'
+        replace: "        if False:"
+      - id: mixed-rules-not-warned
+        description: "linhas com regras misturadas deixam de ser avisadas"
+        find: "    if len(known) > 1:"
+        replace: "    if False:"
+      - id: recompute-notes-without-rule
+        description: "o recompute deixa de dizer qual regra mediu as linhas"
+        find: "                    *visit_rule_notes(app),\n"
+        replace: ""
+      - id: starting-values-unchecked
+        description: "um --set invalido no calibrate entra na base sem ser validado"
+        find: "        if not overrides:\n            return\n        self._check_overrides(overrides)\n        self._base_params.update(overrides)"
+        replace: "        if not overrides:\n            return\n        self._base_params.update(overrides)"
+      - id: calibrate-set-ignored
+        description: "o --set do calibrate nao chega ao recomputer"
+        find: "                recomputer.add_starting_values(starting)"
+        replace: "                pass"
+      - id: cli-cv-dropped
+        description: "o --cv da linha de comando nao chega ao calibrate"
+        find: "                    cv=args.cv,"
+        replace: '                    cv="none",'
+      - id: cv-section-not-rendered
+        description: "o relatorio nao mostra a validacao cruzada"
+        find: '    lines += _render_cv(cal.get("cv") or {})'
+        replace: "    lines += []"
+      - id: no-test-message-ignores-cv
+        description: "sem animal de teste, o relatorio diz que nada foi avaliado mesmo com o loso"
+        find: '    if not cal["held_out_cases"] and cv_evaluated(cal.get("cv") or {}):'
+        replace: "    if False:"
+      - id: stderr-warns-despite-cv
+        description: "o aviso de nenhum video separado aparece mesmo com o loso"
+        find: "            if not outcome.held_out_cases and not cv_evaluated(outcome.cv):"
+        replace: "            if not outcome.held_out_cases:"
+  barnes_head_point_review_r1_dispatch:
+    source: src/zebtrack/analysis/protocols/barnes/visits.py
+    tests:
+      - tests/analysis/protocols/barnes/test_barnes_head_point.py
+    mutations:
+      - id: fallback-share-dropped
+        description: "a deteccao de visitas perde a fracao de fallback do head_point"
+        find: "        fallback = frames.fallback_fraction"
+        replace: "        fallback = None"
+  barnes_head_point_review_r1_metrics:
+    source: src/zebtrack/analysis/protocols/barnes/metrics.py
+    tests:
+      - tests/analysis/protocols/barnes/test_barnes_head_point.py
+    mutations:
+      - id: fallback-not-recorded
+        description: "protocol_metrics nao grava a fracao de fallback do head_point"
+        find: '        "head_point_fallback_fraction": fallback,'
+        replace: '        "head_point_fallback_fraction": None,'
+      - id: fallback-warned-at-the-threshold
+        description: "exatamente 20 % de fallback ja gera aviso (o limiar e estrito)"
+        find: "    if fallback is not None and fallback > FALLBACK_WARN_FRACTION:"
+        replace: "    if fallback is not None and fallback >= FALLBACK_WARN_FRACTION:"
+      - id: fallback-never-warned
+        description: "um head_point julgado pelo centro em boa parte da tentativa nao avisa"
+        find: "    if fallback is not None and fallback > FALLBACK_WARN_FRACTION:"
+        replace: "    if False:"
+  barnes_head_point_review_r1_contract:
+    source: src/zebtrack/analysis/protocols/barnes/contract.py
+    tests:
+      - tests/analysis/protocols/barnes/test_barnes_contract.py
+    mutations:
+      - id: displacement-fraction-default-moved
+        description: "o limiar padrao de deslocamento da direcao muda sem calibracao"
+        find: "        default=0.25, gt=0.0, le=1.0, allow_inf_nan=False"
+        replace: "        default=0.1, gt=0.0, le=1.0, allow_inf_nan=False"
+      - id: displacement-fraction-above-one
+        description: "um limiar maior que o lado menor da bbox passa (a direcao nunca muda)"
+        find: "        default=0.25, gt=0.0, le=1.0, allow_inf_nan=False"
+        replace: "        default=0.25, gt=0.0, allow_inf_nan=False"
+  barnes_visit_rule_note:
+    source: src/zebtrack/analysis/reporters/barnes_aggregates.py
+    tests:
+      - tests/analysis/reporters/test_barnes_aggregates.py
+    mutations:
+      - id: blank-rule-is-its-own-rule
+        description: "uma regra em branco vira uma regra a parte em vez de bbox_cover"
+        find: "            lambda value: str(value).strip() if _present(value) else LEGACY_VISIT_RULE"
+        replace: "            lambda value: str(value).strip() if _present(value) else \"blank\""
+      - id: failed-trials-counted
+        description: "tentativas nao calculadas entram na contagem das regras"
+        find: "    counts = rules[ok].value_counts()"
+        replace: "    counts = rules.value_counts()"
+      - id: one-rule-warned
+        description: "um relatorio de uma so regra tambem recebe o aviso"
+        find: "    if len(counts) < 2:"
+        replace: "    if len(counts) < 1:"
+      - id: rule-note-not-in-the-sections
+        description: "a nota de regras nao chega a secao Barnes nem a aba barnes_notes"
+        find: '        notes.append(("visit_rule", rule_note))'
+        replace: "        pass"
+  barnes_visit_rule_popups:
+    source: src/zebtrack/coordinators/_unified_report_mixin.py
+    tests:
+      - tests/coordinators/test_unified_report.py
+    mutations:
+      - id: rule-note-not-shown
+        description: "o popup do relatorio unificado ignora as regras misturadas"
+        find: "            rule = visit_rule_note(final_df)"
+        replace: "            rule = None"
+      - id: both-notes-keep-the-version-title
+        description: "com versao antiga E regras misturadas o titulo fala so da versao"
+        find: '                title = _("Barnes trials measured differently")'
+        replace: '                title = _("Barnes metrics of an older version")'
+  barnes_trial_aggregates_fallback:
+    source: src/zebtrack/analysis/reporters/trial_aggregates.py
+    tests:
+      - tests/analysis/reporters/test_trial_aggregates.py
+    mutations:
+      - id: fallback-share-averaged
+        description: "a fracao de fallback do head_point vira metrica media por sessao"
+        find: "        \"barnes_head_point_fallback_fraction\",\n"
+        replace: ""
+  barnes_validation_review_r1:
+    source: scripts/barnes_validation.py
+    tests:
+      - tests/scripts/test_barnes_validation.py
+    mutations:
+      - id: app-missing-never-counted
+        description: "count_block deixa de contar o que o laboratorio mediu e o app deixou em branco"
+        find: '        "app_missing": int((np.isfinite(lab_values) & ~np.isfinite(app_values)).sum()),'
+        replace: '        "app_missing": 0,'
+      - id: unmeasured-term-dropped
+        description: "a perda volta a premiar a regra que deixa tentativas sem medida"
+        find: '            values["unmeasured_trials"] = unmeasured[0] / unmeasured[1]'
+        replace: "            pass"
+      - id: unmeasured-term-is-a-count
+        description: "o termo volta a ser uma contagem: uma tentativa perdida entre centenas veta o candidato"
+        find: '            values["unmeasured_trials"] = unmeasured[0] / unmeasured[1]'
+        replace: '            values["unmeasured_trials"] = float(unmeasured[0])'
+      - id: unmeasured-eps-too-wide
+        description: "um eps largo demais deixa vencer quem perde uma tentativa em dez"
+        find: '    "unmeasured_trials": 0.03,'
+        replace: '    "unmeasured_trials": 0.5,'
+      - id: unmeasured-term-on-nothing-checked
+        description: "uma planilha sem nada conferido vira um termo zerado (uma nota perfeita)"
+        find: "        if unmeasured is not None and unmeasured[1]:"
+        replace: "        if unmeasured is not None:"
+      - id: censored-encounter-not-checked
+        description: "o encontro censurado pelo laboratorio (celula vazia) deixa de contar como medido"
+        find: "                lab_known = lab_known | _as_flags(table[\"lab_encounter_censored\"])"
+        replace: "                pass"
+      - id: lab-blank-counts-as-unmeasured
+        description: "um valor que o laboratorio tambem deixou vazio conta como tentativa sem medida"
+        find: "            blank_any |= lab_known & ~app_known"
+        replace: "            blank_any |= ~app_known"
+      - id: checked-only-the-blank-trials
+        description: "o n do termo conta so as tentativas em branco"
+        find: "        checked.update(int(r) for r in rows[lab_any])"
+        replace: "        checked.update(int(r) for r in rows[blank_any])"
+      - id: probe-sheet-ignored
+        description: "a planilha de probe deixa de entrar na contagem das tentativas"
+        find: "        for lab_column, app_column in columns:\n            if lab_column not in table.columns:\n                continue"
+        replace: "        for lab_column, app_column in columns:\n            if lab_column not in table.columns or name == \"probe\":\n                continue"
+      - id: visit-trials-not-recorded
+        description: "o resumo deixa de registrar as tentativas sem medida (o termo some da perda)"
+        find: '        summary["visit_trials"] = trials'
+        replace: "        pass"
+      - id: unmeasured-read-swapped
+        description: "o termo le a contagem e o n trocados"
+        find: '    return int(block.get("unmeasured", 0)), int(block["checked"])'
+        replace: '    return int(block["checked"]), int(block.get("unmeasured", 0))'
+      - id: unmeasured-n-is-the-count
+        description: "o n do termo de tentativas sem medida mostra a contagem, nao o conferido"
+        find: "            counts[name] = 0 if unmeasured is None else unmeasured[1]"
+        replace: "            counts[name] = 0 if unmeasured is None else unmeasured[0]"
+      - id: verdict-without-n
+        description: "o veredito perde o n de cada metrica"
+        find: '            "default_n": group_counts(group, default),'
+        replace: '            "default_n": {},'
+      - id: verdict-table-without-n
+        description: "a tabela do veredito nao mostra o n"
+        find: '            json.dumps(info.get("default_n", {})),'
+        replace: '            json.dumps({}),'
+      - id: bbox-cover-loses-the-filter
+        description: "o bbox_cover volta a ser um candidato sem o filtro de velocidade"
+        find: "                **{k: candidate[k] for k in _RULE_SHARED_KEYS if k in candidate},"
+        replace: ""
+      - id: blank-rule-not-filled
+        description: "uma linha calculada com regra em branco fica sem regra"
+        find: '        app.loc[blank_rule, "visit_rule"] = LEGACY_VISIT_RULE'
+        replace: "        pass"
+      - id: blank-rule-filled-on-failed-rows
+        description: "uma linha que o app nao calculou ganha bbox_cover"
+        find: '    blank_rule = (app["status"] == "ok") & app["visit_rule"].isna()'
+        replace: '    blank_rule = app["visit_rule"].isna()'
+      - id: failed-rows-are-unknown
+        description: "linhas nao calculadas viram regra desconhecida"
+        find: '    measured = status.map(lambda v: _is_missing(v) or str(v) == "ok").astype(bool)'
+        replace: "    measured = status.map(lambda v: True).astype(bool)"
+      - id: unknown-rule-not-warned
+        description: "linhas sem regra deixam de ser avisadas"
+        find: "    unknown = int(counts.get(UNKNOWN_VISIT_RULE, 0))\n    if unknown:"
+        replace: "    unknown = int(counts.get(UNKNOWN_VISIT_RULE, 0))\n    if False:"
+      - id: fold-skips-not-counted
+        description: "a dobra que pulou um grupo some da contagem das escolhas"
+        find: "            labels.setdefault(key, SKIPPED_CHOICE)"
+        replace: "            pass"
+      - id: fold-skipped-params-lost
+        description: "a dobra nao registra os parametros que ficaram nos padroes"
+        find: '                "skipped_params": [k for g in skipped for k in group_keys.get(g, ())],'
+        replace: '                "skipped_params": [],'
+      - id: fold-skips-not-rendered
+        description: "o relatorio e a aba cv_folds nao dizem quais grupos a dobra pulou"
+        find: '    return "; ".join(f"{group}: {reason}" for group, reason in skipped.items()) or "-"'
+        replace: '    return "-"'
+      - id: cv-counts-as-evaluated-when-it-ran
+        description: "o loso que nao avaliou nada silencia o aviso de nada avaliado"
+        find: '    return any(info.get("evaluated") for info in (cv.get("verdict") or {}).values())'
+        replace: "    return bool(cv)"
+      - id: cv-nothing-not-said
+        description: "o relatorio nao diz que a validacao cruzada nao avaliou nada"
+        find: "    if not cv_evaluated(cv):"
+        replace: "    if False:"
+      - id: stderr-silent-when-cv-ran
+        description: "o console volta a calar quando o loso rodou, mesmo sem avaliar nada"
+        find: "            if not outcome.held_out_cases and not cv_evaluated(outcome.cv):"
+        replace: "            if not outcome.held_out_cases and not outcome.cv:"
+      - id: loso-folds-not-checked-early
+        description: "o loso com um so animal de calibracao nao e recusado"
+        find: '    cv_folds = loso_folds(identities, calibration_cases) if cv == "loso" else []'
+        replace: "    cv_folds: list[Any] = []"
+      - id: fallback-note-threshold-inclusive
+        description: "a nota conta 20 % de fallback como acima do limiar"
+        find: "    above = int((shares > FALLBACK_WARN_FRACTION).sum())"
+        replace: "    above = int((shares >= FALLBACK_WARN_FRACTION).sum())"
+      - id: fallback-not-read-from-metrics
+        description: "a tabela do app perde a fracao de fallback das metricas"
+        find: '    "head_point_fallback_fraction": ("head_point_fallback_fraction",),'
+        replace: '    "head_point_fallback_fraction": ("missing_key",),'

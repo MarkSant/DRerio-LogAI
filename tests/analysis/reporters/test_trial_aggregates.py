@@ -670,6 +670,32 @@ def test_the_word_section_is_absent_without_trials() -> None:
     assert document.tables == []
 
 
+def test_the_head_point_fallback_share_is_never_averaged():
+    """TASK-089 S8 review: a quality figure of the measurement, not a behaviour."""
+    from tests.analysis.reporters.barnes_report_builders import tidy_row
+
+    from zebtrack.analysis.data_transformer import DataTransformer
+
+    df = pd.DataFrame(
+        [
+            tidy_row("CTL", "Dia_1", "1", trial=1, visit_rule="head_point", fallback=0.1),
+            tidy_row("CTL", "Dia_1", "1", trial=2, visit_rule="head_point", fallback=0.3),
+            tidy_row("CTL", "Dia_1", "2", trial=1, visit_rule="head_point", fallback=0.2),
+        ]
+    )
+
+    aggregates = _aggregate(df)
+    shown = DataTransformer().prepare_for_display(df)
+
+    assert "barnes_head_point_fallback_fraction" not in aggregates.metrics
+    assert "barnes_encounter_latency_s" in aggregates.metrics
+    column = "Barnes Head-Point Centre Fallback (fraction)"
+    assert column in shown.columns
+    assert column not in ta.trial_metric_columns(
+        shown, ta.FrameColumns(group="Group", subject="Subject", day="Day", trial="Trial")
+    )
+
+
 def test_the_barnes_metrics_version_is_never_averaged_in_a_barnes_trials_project():
     """TASK-089 S6 round 1: the version is a label of the trial, not a measurement."""
     from tests.analysis.reporters.barnes_report_builders import tidy_row

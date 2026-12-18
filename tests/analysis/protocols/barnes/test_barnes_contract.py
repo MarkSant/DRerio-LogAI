@@ -231,6 +231,11 @@ def test_params_defaults_are_the_protocol_values():
     assert params.visit_enter_frames == 2
     assert params.visit_exit_frames == 3
     assert params.visit_max_speed_cm_s is None
+    # TASK-089 S8: head_point exists, uncalibrated; the default stays bbox_cover.
+    assert params.visit_rule == "bbox_cover"
+    assert params.heading_window_s == 0.5
+    assert params.heading_min_displacement_fraction == 0.25
+    assert params.poke_min_area_fraction == 0.6
     assert params.entry_min_cover == 0.5
     assert params.entry_max_visible_fraction == 0.35
     assert params.entry_hold_s == 0.5
@@ -255,6 +260,26 @@ def test_parse_params_keeps_valid_values():
     assert warnings == ()
 
 
+def test_the_head_point_rule_and_its_parameters_are_kept():
+    raw = {
+        "visit_rule": "head_point",
+        "heading_window_s": 1.5,
+        "heading_min_displacement_fraction": 1,
+        "poke_min_area_fraction": 1,
+    }
+
+    params, warnings = c.parse_barnes_params(raw)
+
+    assert (
+        params.visit_rule,
+        params.heading_window_s,
+        params.heading_min_displacement_fraction,
+        params.poke_min_area_fraction,
+    ) == ("head_point", 1.5, 1.0, 1.0)
+    assert warnings == ()
+    assert c.VISIT_RULES == ("bbox_cover", "head_point")
+
+
 def test_parse_params_ignores_unknown_keys():
     params, warnings = c.parse_barnes_params({"future_knob": 1})
 
@@ -274,6 +299,18 @@ def test_parse_params_ignores_unknown_keys():
         ("max_trial_s", float("inf")),
         ("max_trial_s", "inf"),
         ("max_trial_s", float("nan")),
+        ("visit_rule", "nose_tip"),
+        ("visit_rule", "HEAD_POINT"),
+        ("heading_window_s", 0),
+        ("heading_window_s", float("inf")),
+        ("heading_window_s", "nan"),
+        ("heading_min_displacement_fraction", 0),
+        ("heading_min_displacement_fraction", 1.01),
+        ("heading_min_displacement_fraction", float("inf")),
+        ("heading_min_displacement_fraction", "nan"),
+        ("poke_min_area_fraction", 0),
+        ("poke_min_area_fraction", 1.01),
+        ("poke_min_area_fraction", float("nan")),
     ],
 )
 def test_a_bad_field_falls_back_to_its_default_with_a_warning(field, value):
@@ -444,14 +481,16 @@ def test_layout_validation():
 
 def test_metrics_keys_start_with_the_shared_protocol_shape():
     assert c.METRICS_KEYS[:4] == ("status", "protocol", "version", "reason")
-    assert len(c.METRICS_KEYS) == len(set(c.METRICS_KEYS)) == 35
+    assert len(c.METRICS_KEYS) == len(set(c.METRICS_KEYS)) == 37
     assert "trial_span_undetected_s" in c.METRICS_KEYS
     assert not [key for key in c.METRICS_KEYS if key.startswith("probe_")]
-    assert c.METRICS_KEYS[-4:] == (
+    assert c.METRICS_KEYS[-6:] == (
         "first_hole_offset",
         "first_hole_score",
         "first_error_latency_s",
         "attempts_to_target",
+        "visit_rule",  # TASK-089 S8: appended last, so every older key keeps its place
+        "head_point_fallback_fraction",  # S8 review: after it, for the same reason
     )
 
 
@@ -478,7 +517,10 @@ def test_tidy_columns_for_twenty_holes():
     assert columns[1] == "barnes_metrics_version"
     assert columns[2] == "barnes_trial_type"
     assert columns[-11:] == tuple(f"barnes_visits_d{d:02d}" for d in range(11))
-    assert len(columns) == 29 + 11
+    assert len(columns) == 31 + 11
+    # TASK-089 S8: the rule that decided the visits, then the head_point centre
+    # fallback share, the last scalar columns.
+    assert columns[-13:-11] == ("barnes_visit_rule", "barnes_head_point_fallback_fraction")
     assert "barnes_trial_span_undetected_s" in columns
     assert not [column for column in columns if column.startswith("barnes_probe_")]
     for column in (

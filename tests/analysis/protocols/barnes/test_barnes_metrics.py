@@ -136,6 +136,8 @@ def test_direct_trial_with_an_entry_reads_like_the_protocol():
         "first_hole_score": 1,
         "first_error_latency_s": None,
         "attempts_to_target": 1,
+        "visit_rule": "bbox_cover",
+        "head_point_fallback_fraction": None,
     }
     assert tuple(result["visit_sequence"][0]) == VISIT_FIELDS
     assert warnings == []

@@ -1973,6 +1973,32 @@ def test_a_block_with_version_1_barnes_trials_has_a_version_warning(tmp_path):
     assert message.startswith("1 of 2 Barnes trials in this report were measured with version 1")
 
 
+def test_a_block_mixing_visit_rules_has_a_rule_warning(tmp_path):
+    from tests.analysis.reporters.barnes_report_builders import tidy_row
+
+    dialog = _build_partial_report_dialog(tmp_path)
+    unified = pd.DataFrame(
+        [
+            tidy_row("Controle", "Dia_1", "1"),
+            tidy_row("Controle", "Dia_1", "2", visit_rule="head_point"),
+        ]
+    ).rename(columns={"group_id": "grupo", "day": "dia"})
+
+    warning = dialog._barnes_version_warning(unified)
+
+    assert warning is not None
+    title, message = warning
+    assert title == "Barnes trials of different visit rules"
+    assert "bbox_cover (1), head_point (1)" in message
+    with_v1 = pd.concat(
+        [unified, pd.DataFrame([{**unified.iloc[0].to_dict(), "barnes_metrics_version": None}])]
+    )
+    both = dialog._barnes_version_warning(with_v1)
+    assert both is not None
+    assert both[0] == "Barnes trials measured differently"
+    assert both[1].count("\n\n") == 1
+
+
 def test_a_generic_block_has_no_version_warning(tmp_path):
     dialog = _lab_block(tmp_path, trials=True)
 

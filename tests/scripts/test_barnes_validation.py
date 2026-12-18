@@ -1128,13 +1128,20 @@ def test_the_default_grid_only_names_calibratable_parameters_and_contains_the_de
     defaults = BarnesParams().model_dump()
     calibratable = {p for group in bv.PARAM_GROUPS.values() for p in group}
 
-    assert set(bv.DEFAULT_GRID) == calibratable
+    # heading_window_s only bounds the tracking gaps a head_point heading survives (review
+    # round 1): calibratable through --set or a --grid file, not in the default grid.
+    assert set(bv.DEFAULT_GRID) == calibratable - {"heading_window_s"}
     for key, values in bv.DEFAULT_GRID.items():
-        assert any(math.isclose(v, defaults[key]) for v in values), key
+        if isinstance(defaults[key], float | int):
+            assert any(math.isclose(v, defaults[key]) for v in values if v is not None), key
+        else:  # the visit rule, a filter that is off (None)
+            assert defaults[key] in values, key
     sizes = {
-        g: len(bv.grid_candidates(bv.DEFAULT_GRID, keys)) for g, keys in bv.PARAM_GROUPS.items()
+        g: len(bv.group_candidates(g, bv.DEFAULT_GRID, keys)) for g, keys in bv.PARAM_GROUPS.items()
     }
-    assert sizes == {"visits": 36, "entry": 81, "strategy": 81}
+    # head_point: 3 displacement fractions x 3 size fractions x 2 speed filters, plus
+    # bbox_cover with and without the speed filter (review round 1)
+    assert sizes == {"visits": 36, "head_point": 20, "entry": 81, "strategy": 81}
 
 
 def test_relative_loss_is_one_at_the_reference_and_below_one_when_better():
@@ -1156,8 +1163,14 @@ def test_group_losses_read_the_metrics_each_group_governs():
     entry = bv.group_losses("entry", summary)
     strategy = bv.group_losses("strategy", summary)
 
-    assert set(visits) == {"mad_encounter", "encounter_censoring_mismatch", "mad_primary_errors"}
+    assert set(visits) == {
+        "mad_encounter",
+        "encounter_censoring_mismatch",
+        "mad_primary_errors",
+        "unmeasured_trials",
+    }
     assert visits["encounter_censoring_mismatch"] == 0.0
+    assert visits["unmeasured_trials"] == 0.0
     assert set(entry) == {"mad_entry", "entry_censoring_mismatch"}
     assert entry["entry_censoring_mismatch"] == 1.0
     assert strategy == {"strategy_disagreement": pytest.approx(1 - 1 / 2)}
@@ -1240,7 +1253,10 @@ def test_calibration_finds_the_threshold_that_matches_the_lab_and_reports_held_o
     assert set(outcome.calibration_cases).isdisjoint(outcome.held_out_cases)
     assert len(outcome.calibration_cases) + len(outcome.held_out_cases) == 8
     verdict = outcome.held_out_verdict["visits"]
-    assert verdict["improves"] is True and verdict["relative_loss"] < 0.5
+    # MAD 3 -> 0 and errors MAD 1 -> 0; censoring and unmeasured stay 0 (ratio 1 each).
+    assert verdict["improves"] is True and verdict["relative_loss"] == pytest.approx(
+        ((0.5 / 3.5) + 1.0 + (0.05 / 1.05) + 1.0) / 4
+    )
     # the held-out defaults really are worse than the calibrated ones
     held_default = outcome.held_out_default["latencies"]["encounter"]["observed"]["mad"]
     held_new = outcome.held_out_calibrated["latencies"]["encounter"]["observed"]["mad"]
@@ -3915,3 +3931,1120 @@ def test_a_bare_latency_is_read_as_the_encounter_into_the_long_table(tmp_path):
 
     assert wide.table["encounter_latency_s"].tolist() == [10.0]
     assert wide.table["entry_latency_s"].tolist() == [20.0]
+
+
+# === TASK-089 S8a: the visit rule in the tool, the head_point grid group, --cv loso ===========
+
+
+def test_set_accepts_the_visit_rule_and_its_parameters():
+    parsed = bv._parse_overrides(
+        ["visit_rule=head_point", "heading_window_s=0.4", "poke_min_area_fraction=0.5"]
+    )
+
+    assert parsed == {
+        "visit_rule": "head_point",
+        "heading_window_s": 0.4,
+        "poke_min_area_fraction": 0.5,
+    }
+
+
+def test_cli_recompute_runs_head_point_and_records_the_rule(tmp_path, results_root, capsys):
+    project = tmp_path / "project_config.json"
+    project.write_text(json.dumps(PROJECT), encoding="utf-8")
+
+    def recompute(*sets: str) -> pd.DataFrame:
+        out = tmp_path / f"out_{len(sets)}"
+        args = ["recompute", "--results-root", str(results_root), "--project", str(project)]
+        for item in sets:
+            args += ["--set", item]
+        assert bv.run([*args, "--out", str(out)]) == 0
+        return pd.read_excel(out / "comparison.xlsx", sheet_name="app_results")
+
+    default = recompute()
+    head = recompute("visit_rule=head_point", "heading_window_s=0.3", "poke_min_area_fraction=0.5")
+
+    assert default["visit_rule"].tolist() == ["bbox_cover"]
+    assert head["visit_rule"].tolist() == ["head_point"]
+    # The scripted rat parks its bbox CENTRE on +3 (bbox_cover's picture of a poke): its head is
+    # 10 px further on, on the hole's rim, so head_point does not count the decoy. The real
+    # analysis ran each rule.
+    assert default["primary_errors"].tolist() == [1]
+    assert head["primary_errors"].tolist() == [0]
+    text = (tmp_path / "out_3" / "report.md").read_text(encoding="utf-8")
+    assert "Visit rule of the app rows: head_point (1)." in text
+
+
+@pytest.mark.parametrize(
+    "bad", ["visit_rule=nose_tip", "heading_window_s=0", "poke_min_area_fraction=1.5"]
+)
+def test_cli_recompute_refuses_a_visit_rule_value_the_contract_rejects(
+    tmp_path, results_root, capsys, bad
+):
+    code = bv.run(
+        [
+            "recompute",
+            "--results-root",
+            str(results_root),
+            "--set",
+            bad,
+            "--out",
+            str(tmp_path / "out"),
+        ]
+    )
+
+    assert code == 2
+    assert "invalid BarnesParams override" in capsys.readouterr().err
+
+
+def test_metrics_row_reads_the_visit_rule_and_older_metrics_are_bbox_cover():
+    ok = {"status": "ok", "visit_rule": "head_point"}
+
+    assert bv.metrics_row(ok)["visit_rule"] == "head_point"
+    assert bv.metrics_row({"status": "ok"})["visit_rule"] == bv.LEGACY_VISIT_RULE == "bbox_cover"
+    assert bv.metrics_row({"status": "unavailable", "reason": "x"})["visit_rule"] is None
+
+
+def test_a_unified_report_without_the_rule_column_was_bbox_cover(tmp_path):
+    old = tmp_path / "unified_summary_20260101_000000_000000.parquet"
+    _unified_frame().to_parquet(old)
+    new = tmp_path / "unified_summary_20260102_000000_000000.parquet"
+    _unified_frame().assign(barnes_visit_rule=["head_point", "head_point"]).to_parquet(new)
+
+    old_app, old_notes = bv.read_unified(old)
+    new_app, new_notes = bv.read_unified(new)
+
+    assert old_app["visit_rule"].tolist() == ["bbox_cover", "bbox_cover"]
+    assert any("before the visit rule" in note for note in old_notes)
+    assert not any("visit_rule blank" in note for note in old_notes)
+    assert new_app["visit_rule"].tolist() == ["head_point", "head_point"]
+    assert not any("visit rule" in note for note in new_notes)
+
+
+def test_visit_rule_notes_name_the_rule_and_warn_when_rows_mix_rules():
+    app = app_frame(
+        {"subject": "1", "visit_rule": "bbox_cover"},
+        {"subject": "2", "visit_rule": "head_point"},
+        {"subject": "3", "visit_rule": "head_point"},
+    )
+
+    assert bv.visit_rule_notes(app, [1, 2]) == ["Visit rule of the app rows: head_point (2)."]
+    mixed = bv.visit_rule_notes(app)
+    assert len(mixed) == 1 and mixed[0].startswith("WARNING: the app rows mix visit rules")
+    assert "bbox_cover (1), head_point (2)" in mixed[0]
+    assert bv.visit_rule_notes(app.iloc[0:0]) == []
+
+
+# --- the head_point grid group ----------------------------------------------------------------
+
+
+def test_the_head_point_group_keeps_one_candidate_per_other_rule():
+    keys = bv.PARAM_GROUPS["head_point"]
+    grid: dict[str, list[Any]] = {
+        "visit_rule": ["bbox_cover", "head_point"],
+        "heading_window_s": [0.3, 0.5],
+        "poke_min_area_fraction": [0.6],
+    }
+
+    candidates = bv.group_candidates("head_point", grid, keys)
+
+    # the bbox_cover combinations of head_point-only values are one candidate, first
+    assert candidates == [
+        {"visit_rule": "bbox_cover"},
+        {"visit_rule": "head_point", "heading_window_s": 0.3, "poke_min_area_fraction": 0.6},
+        {"visit_rule": "head_point", "heading_window_s": 0.5, "poke_min_area_fraction": 0.6},
+    ]
+    # other groups are the plain Cartesian product
+    visits = bv.group_candidates(
+        "visits", {"visit_min_cover": [0.2, 0.3]}, bv.PARAM_GROUPS["visits"]
+    )
+    assert visits == [{"visit_min_cover": 0.2}, {"visit_min_cover": 0.3}]
+
+
+def test_a_rule_change_or_a_filter_switched_on_costs_one_in_the_tie_break():
+    current = {"visit_rule": "bbox_cover", "visit_max_speed_cm_s": None, "heading_window_s": 0.5}
+
+    assert bv._distance_to_defaults({"visit_rule": "bbox_cover"}, current) == 0.0
+    assert bv._distance_to_defaults({"visit_rule": "head_point"}, current) == 1.0
+    assert bv._distance_to_defaults({"visit_max_speed_cm_s": 5.0}, current) == 1.0
+    assert bv._distance_to_defaults({"heading_window_s": 1.0}, current) == pytest.approx(1.0)
+    assert bv._distance_to_defaults({"heading_window_s": 0.5}, current) == 0.0
+
+
+def test_the_head_point_group_is_judged_on_the_visit_metrics():
+    summary = _full_result().summary
+
+    assert bv.group_losses("head_point", summary) == bv.group_losses("visits", summary)
+
+
+class RuleRunner(FakeRunner):
+    """App numbers right only with ``head_point`` at ``heading_window_s`` 1.0 (when sensitive)."""
+
+    @property
+    def base_params(self) -> dict[str, Any]:
+        return {
+            **super().base_params,
+            "visit_rule": "bbox_cover",
+            "heading_window_s": 0.5,
+            "poke_min_area_fraction": 0.6,
+            "visit_max_speed_cm_s": None,
+        }
+
+    def run_case(self, index: int, overrides: Any = None) -> dict[str, Any]:
+        params = {**self.base_params, **dict(overrides or {})}
+        right = params["visit_rule"] == "head_point" and params["heading_window_s"] == 1.0
+        row = super().run_case(index, {"visit_min_cover": 0.4 if right else 0.3})
+        self.calls[-1] = (index, params)
+        row["visit_rule"] = params["visit_rule"]
+        return row
+
+
+HEAD_GRID: dict[str, list[Any]] = {
+    "visit_rule": ["bbox_cover", "head_point"],
+    "heading_window_s": [0.5, 1.0],
+    "poke_min_area_fraction": [0.6],
+}
+
+
+def test_calibration_can_choose_head_point_and_suggests_the_rule():
+    outcome = bv.calibrate(
+        RuleRunner(), _fake_lab(), bv.MatchSpec(), grid=HEAD_GRID, seed=3, calibration_fraction=0.5
+    )
+
+    assert outcome.groups["head_point"]["status"] == "searched"
+    assert outcome.groups["head_point"]["candidates"] == 3
+    assert outcome.chosen["visit_rule"] == "head_point"
+    assert outcome.suggested_block == {
+        "protocol_params": {"barnes": {"visit_rule": "head_point", "heading_window_s": 1.0}}
+    }
+    assert outcome.held_out_verdict["head_point"]["improves"] is True
+
+
+def test_without_evidence_the_head_point_group_keeps_bbox_cover():
+    outcome = bv.calibrate(
+        RuleRunner(sensitive=False),
+        _fake_lab(),
+        bv.MatchSpec(),
+        grid=HEAD_GRID,
+        seed=3,
+        calibration_fraction=0.5,
+    )
+
+    assert outcome.chosen == {"visit_rule": "bbox_cover"}
+    assert outcome.suggested_block == {"protocol_params": {"barnes": {}}}
+
+
+def test_starting_values_are_listed_in_the_suggested_block_at_their_final_value():
+    runner = RuleRunner(sensitive=False)
+    kept = bv.calibrate(
+        runner,
+        _fake_lab(),
+        bv.MatchSpec(),
+        grid={"visit_min_cover": [0.3]},
+        seed=3,
+        calibration_fraction=0.5,
+        starting_overrides={"visit_rule": "head_point"},
+    )
+
+    # the project does not have it: the block must carry it although the search kept it
+    assert kept.suggested_block == {"protocol_params": {"barnes": {"visit_rule": "head_point"}}}
+    overruled = bv.calibrate(
+        RuleRunner(),
+        _fake_lab(),
+        bv.MatchSpec(),
+        grid=HEAD_GRID,
+        seed=3,
+        calibration_fraction=0.5,
+        starting_overrides={"heading_window_s": 0.5},
+    )
+    assert overruled.suggested_block["protocol_params"]["barnes"]["heading_window_s"] == 1.0
+
+
+def test_the_recomputer_validates_starting_values_before_using_them(results_root):
+    cases, _ = bv.discover_cases(results_root)
+    with bv.Recomputer(cases, project_data=PROJECT) as recomputer:
+        with pytest.raises(bv.ValidationInputError, match="invalid BarnesParams override"):
+            recomputer.add_starting_values({"visit_rule": "tail_tip"})
+        recomputer.add_starting_values({})
+        assert recomputer.base_params["visit_rule"] == "bbox_cover"
+        recomputer.add_starting_values({"visit_rule": "head_point"})
+        assert recomputer.base_params["visit_rule"] == "head_point"
+
+
+# --- leave-one-subject-out cross-validation ---------------------------------------------------
+
+
+def test_loso_folds_hold_out_each_animal_once_with_all_its_trials():
+    identities = _fifteen_by_three()
+    calibration = [i for i in identities.index if int(identities.loc[i, "subject"]) <= 10]
+
+    folds = bv.loso_folds(identities, calibration)
+
+    assert len(folds) == 10
+    held_all = [i for _animal, held, _train in folds for i in held]
+    assert sorted(held_all) == sorted(calibration)  # every video held out exactly once
+    for animal, held, train in folds:
+        assert len(held) == 3  # the animal's three trials leave together
+        assert {identities.loc[i, "subject"] for i in held} == {animal[1]}
+        assert set(held).isdisjoint(train)
+        assert sorted([*held, *train]) == sorted(calibration)
+    with pytest.raises(bv.ValidationInputError, match="at least 2 calibration animals"):
+        bv.loso_folds(identities, [0, 1, 2])
+
+
+def test_cross_validation_never_shows_a_fold_its_held_out_animal(monkeypatch):
+    seen: list[tuple[list[int], list[int]]] = []
+    real_search = bv._search_groups
+    real_evaluate = bv.evaluate
+    active: list[list[int]] = []
+
+    def spy_search(cases, **kwargs):
+        active.append(list(cases))
+        try:
+            return real_search(cases, **kwargs)
+        finally:
+            active.pop()
+
+    def spy_evaluate(lab_tables, app, matches, *, only_app_rows=None):
+        if active:
+            seen.append((list(active[-1]), sorted(only_app_rows or [])))
+        return real_evaluate(lab_tables, app, matches, only_app_rows=only_app_rows)
+
+    monkeypatch.setattr(bv, "_search_groups", spy_search)
+    monkeypatch.setattr(bv, "evaluate", spy_evaluate)
+
+    outcome = bv.calibrate(FakeRunner(), _fake_lab(), bv.MatchSpec(), grid=GRID, seed=3, cv="loso")
+
+    folds = outcome.cv["folds"]
+    assert len(folds) == len(outcome.calibration_cases)  # one video per animal here
+    for fold in folds:
+        held = set(fold["held_out_videos"])
+        train = fold["train_videos"]
+        assert held.isdisjoint(train)
+        evaluated = [rows for cases, rows in seen if cases == train]
+        assert evaluated, "the fold's search evaluated nothing"
+        assert all(held.isdisjoint(rows) for rows in evaluated)
+    # the test set is outside the cross-validation altogether
+    every_fold_video = {i for f in folds for i in [*f["held_out_videos"], *f["train_videos"]]}
+    assert every_fold_video == set(outcome.calibration_cases)
+    assert every_fold_video.isdisjoint(outcome.held_out_cases)
+
+
+def test_cross_validation_pools_the_held_out_rows_of_every_fold():
+    outcome = bv.calibrate(FakeRunner(), _fake_lab(), bv.MatchSpec(), grid=GRID, seed=3, cv="loso")
+
+    cv = outcome.cv
+    assert cv["mode"] == "loso"
+    assert all(fold["chosen"] == {"visit_min_cover": 0.4} for fold in cv["folds"])
+    assert cv["choice_counts"] == {"visit_min_cover": {"0.4": len(cv["folds"])}}
+    pooled = cv["pooled_cv"]["latencies"]["encounter"]["observed"]
+    default = cv["pooled_default"]["latencies"]["encounter"]["observed"]
+    assert pooled["n"] == default["n"] == len(outcome.calibration_cases)
+    assert default["mad"] == pytest.approx(3.0) and pooled["mad"] == pytest.approx(0.0)
+    assert cv["verdict"]["visits"]["improves"] is True
+    # without --cv nothing of the sort is computed
+    plain = bv.calibrate(FakeRunner(), _fake_lab(), bv.MatchSpec(), grid=GRID, seed=3)
+    assert plain.cv == {}
+
+
+class SplitRunner(FakeRunner):
+    """Two animals whose app numbers are right only at 0.5; the others at 0.4."""
+
+    ODD = frozenset({"1", "3"})
+
+    def run_case(self, index: int, overrides: Any = None) -> dict[str, Any]:
+        params = {**self.base_params, **dict(overrides or {})}
+        truth = 0.5 if str(index) in self.ODD else 0.4
+        row = super().run_case(
+            index, {"visit_min_cover": 0.4 if params["visit_min_cover"] == truth else 0.3}
+        )
+        self.calls[-1] = (index, params)
+        return row
+
+
+def test_a_held_out_animal_is_scored_with_the_choice_made_without_it():
+    runner = SplitRunner()
+    outcome = bv.calibrate(
+        runner,
+        _fake_lab(),
+        bv.MatchSpec(),
+        grid={"visit_min_cover": [0.4, 0.5]},
+        split_spec=bv.SplitSpec(test_subjects=0, validation_subjects=0, seed=1),
+        cv="loso",
+    )
+
+    chosen = {f["held_out"]["subject"]: f["chosen"]["visit_min_cover"] for f in outcome.cv["folds"]}
+    # 8 animals, 2 of them want 0.5: every fold's majority wants 0.4, so each odd animal is
+    # scored at 0.4 - wrong for it - and the pooled held-out score shows the cost
+    assert set(chosen.values()) == {0.4}
+    pooled = outcome.cv["pooled_cv"]["latencies"]["encounter"]["observed"]
+    assert pooled["mad"] == pytest.approx(3.0 * 2 / 8)
+
+
+def test_cross_validation_keeps_the_validation_set_sealed():
+    runner = FakeRunner()
+
+    outcome = bv.calibrate(
+        runner,
+        _fake_lab(),
+        bv.MatchSpec(),
+        grid=GRID,
+        split_spec=bv.SplitSpec(test_subjects=2, validation_subjects=1, seed=4),
+        cv="loso",
+    )
+
+    assert len(outcome.validation_cases) == 1 and outcome.validation_revealed is False
+    assert {c for c, _ in runner.calls}.isdisjoint(outcome.validation_cases)
+    every_fold_video = {i for f in outcome.cv["folds"] for i in f["held_out_videos"]}
+    assert every_fold_video == set(outcome.calibration_cases)
+    assert len(outcome.cv["folds"]) == 5
+
+
+def test_an_unknown_cv_mode_is_refused():
+    with pytest.raises(bv.ValidationInputError, match="unknown --cv mode"):
+        bv.calibrate(FakeRunner(), _fake_lab(), bv.MatchSpec(), grid=GRID, cv="kfold")
+
+
+def test_the_report_and_workbook_show_the_cross_validation(tmp_path):
+    outcome = bv.calibrate(FakeRunner(), _fake_lab(), bv.MatchSpec(), grid=GRID, seed=3, cv="loso")
+    result = bv.ValidationResult(summary=outcome.held_out_calibrated, pair_tables={})
+
+    paths = bv.write_outputs(tmp_path, result, title="C", calibration=outcome)
+
+    text = paths["report"].read_text(encoding="utf-8")
+    assert "Leave-one-animal-out cross-validation" in text
+    assert "cross-validated" in text and "Choices per fold" in text
+    assert '{"0.4": 4}' in text
+    with pd.ExcelFile(paths["workbook"]) as workbook:
+        assert "cv_folds" in workbook.sheet_names
+        folds = workbook.parse("cv_folds")
+    assert len(folds) == 4 and set(folds["held_out_videos"]) == {1}
+    plain = bv.calibrate(FakeRunner(), _fake_lab(), bv.MatchSpec(), grid=GRID, seed=3)
+    plain_paths = bv.write_outputs(tmp_path / "plain", result, title="C", calibration=plain)
+    assert "Leave-one-animal-out" not in plain_paths["report"].read_text(encoding="utf-8")
+
+
+def test_the_cli_passes_cv_and_starting_values_to_calibrate(tmp_path, results_root, monkeypatch):
+    mapping = _write_lab_files(tmp_path)
+    project = tmp_path / "project_config.json"
+    project.write_text(json.dumps(PROJECT), encoding="utf-8")
+    captured: dict[str, Any] = {}
+    outcome = bv.calibrate(FakeRunner(), _fake_lab(), bv.MatchSpec(), grid=GRID, seed=3)
+
+    def fake_calibrate(recomputer, *_a, **kwargs):
+        captured.update(kwargs, base=recomputer.base_params)
+        return outcome
+
+    monkeypatch.setattr(bv, "calibrate", fake_calibrate)
+    base = [
+        "calibrate",
+        "--mapping",
+        str(mapping),
+        "--results-root",
+        str(results_root),
+        "--project",
+        str(project),
+        "--out",
+        str(tmp_path / "out"),
+    ]
+
+    assert bv.run([*base, "--cv", "loso", "--set", "visit_rule=head_point"]) == 0
+    assert captured["cv"] == "loso"
+    assert captured["starting_overrides"] == {"visit_rule": "head_point"}
+    assert captured["base"]["visit_rule"] == "head_point"
+    captured.clear()
+    assert bv.run(base) == 0
+    assert captured["cv"] == "none" and captured["starting_overrides"] == {}
+    with pytest.raises(SystemExit):
+        bv.run([*base, "--cv", "kfold"])
+
+
+def test_with_cross_validation_and_no_test_animal_the_report_points_at_the_cv(tmp_path):
+    runner = FakeRunner()
+    outcome = bv.calibrate(
+        runner,
+        _fake_lab(),
+        bv.MatchSpec(),
+        grid=GRID,
+        split_spec=bv.SplitSpec(test_subjects=0, validation_subjects=3, seed=1),
+        cv="loso",
+    )
+    result = bv.ValidationResult(summary=outcome.held_out_calibrated, pair_tables={})
+
+    text = bv.write_outputs(tmp_path, result, title="C", calibration=outcome)["report"].read_text(
+        encoding="utf-8"
+    )
+
+    assert outcome.held_out_cases == [] and len(outcome.cv["folds"]) == 5
+    assert "the leave-one-animal-out cross-validation below is the held-out evaluation" in text
+    assert "NOTHING was evaluated" not in text
+    assert {c for c, _ in runner.calls}.isdisjoint(outcome.validation_cases)
+
+
+def test_the_cli_does_not_warn_of_no_held_out_videos_when_cross_validation_ran(
+    tmp_path, results_root, capsys, monkeypatch
+):
+    mapping = _write_lab_files(tmp_path)
+    outcome = bv.calibrate(
+        FakeRunner(),
+        _fake_lab(),
+        bv.MatchSpec(),
+        grid=GRID,
+        split_spec=bv.SplitSpec(test_subjects=0, validation_subjects=3, seed=1),
+        cv="loso",
+    )
+    monkeypatch.setattr(bv, "calibrate", lambda *a, **k: outcome)
+    args = ["calibrate", "--mapping", str(mapping), "--results-root", str(results_root)]
+
+    assert bv.run([*args, "--out", str(tmp_path / "out")]) == 0
+    assert "no held-out videos" not in capsys.readouterr().err
+
+
+# === TASK-089 S8 review, round 1 ==============================================================
+
+# --- item 5: the loss never rewards measuring less --------------------------------------------
+
+
+def test_count_block_reports_the_pairs_the_app_left_blank():
+    block = bv.count_block([1.0, math.nan, 3.0, math.nan, 5.0], [1.0, 2.0, 3.0, math.nan, math.nan])
+
+    # The lab measured 3 of them; the app left one of those blank. A pair the lab did not
+    # measure is never "unmeasured by the app".
+    assert block["n"] == 2
+    assert block["app_missing"] == 1
+    assert bv.count_block([], [])["app_missing"] == 0
+
+
+def _visit_pair_tables() -> dict[str, pd.DataFrame]:
+    """Trials 0-4 in the latency sheet, 0-2 and 9 in the probe sheet (app rows = trials)."""
+    nan = math.nan
+    latencies = pd.DataFrame(
+        {
+            "lab_index": range(5),
+            "app_index": [0, 1, 2, 3, 4],
+            # trial 3: censored by the lab with a blank cell -> still measured
+            "lab_encounter_latency_s": [10.0, 20.0, 30.0, nan, nan],
+            "lab_encounter_censored": [False, False, False, True, False],
+            # the app writes its ceiling into a censored latency
+            "app_encounter_latency_s": [11.0, nan, 31.0, 180.0, nan],
+            "lab_primary_errors": [1.0, 2.0, 3.0, nan, nan],
+            "app_primary_errors": [1.0, nan, 3.0, 1.0, nan],
+        }
+    )
+    probe = pd.DataFrame(
+        {
+            "lab_index": range(4),
+            "app_index": [0, 1, 2, 9],
+            "lab_first_hole_score": [0.0, 1.0, 2.0, 1.0],
+            "app_first_hole_score": [nan, nan, 2.0, 1.0],
+            "lab_attempts": [1.0, 2.0, nan, 1.0],
+            "app_attempts_to_target": [nan, nan, nan, 1.0],
+            "lab_first_error_latency_s": [5.0, 6.0, nan, nan],
+            "app_first_error_latency_s": [nan, nan, 4.0, nan],
+        }
+    )
+    return {"latencies": latencies, "probe": probe}
+
+
+def test_unmeasured_trials_are_distinct_trials_not_blank_cells():
+    counts = bv.visit_trial_counts(_visit_pair_tables())
+
+    # Trial 1 blanks 6 cells (encounter, errors, score, attempts, first error) and trial 0
+    # 3 probe cells: two trials, not nine values. Trial 3 is checked through its censored
+    # encounter; trial 4 has no lab value at all and is not checked; trial 2's blank app
+    # attempts do not count (the lab left them blank too). Trial 9 is in the probe sheet only.
+    assert counts == {"checked": 5, "unmeasured": 2, "rate": pytest.approx(2 / 5)}
+    summary = {"visit_trials": counts}
+    assert bv._unmeasured(summary) == (2, 5)
+    assert bv.group_losses("visits", summary)["unmeasured_trials"] == pytest.approx(0.4)
+    assert bv.group_losses("head_point", summary)["unmeasured_trials"] == pytest.approx(0.4)
+    assert "unmeasured_trials" not in bv.group_losses("entry", summary)
+    assert bv.group_counts("visits", summary) == {"unmeasured_trials": 5}
+    # No visit-driven metric anywhere: no term, and nothing checked is no term either (an
+    # empty sheet is not a perfect score).
+    assert bv.visit_trial_counts({"spatial": pd.DataFrame({"app_index": [0]})}) is None
+    assert bv._unmeasured({"latencies": {}}) is None
+    empty = {"visit_trials": {"checked": 0, "unmeasured": 0, "rate": math.nan}}
+    assert "unmeasured_trials" not in bv.group_losses("visits", empty)
+
+
+def test_evaluate_records_the_visit_trials():
+    lab = {
+        "latencies": lab_frame(
+            {"group": "A", "day": "1", "subject": "1", "primary_errors": 2},
+            {"group": "A", "day": "1", "subject": "2", "primary_errors": 2},
+        )
+    }
+    app = app_frame(
+        {"status": "ok", "group": "A", "day": "1", "subject": "1", "primary_errors": 2},
+        {"status": "ok", "group": "A", "day": "1", "subject": "2", "primary_errors": None},
+    )
+
+    summary = bv.evaluate(lab, app, bv.match_all(lab, app, bv.MatchSpec())).summary
+
+    assert summary["visit_trials"] == {"checked": 2, "unmeasured": 1, "rate": 0.5}
+    # The report sections are per sheet; the entry is read by the loss, not rendered as one.
+    assert "## Sheet: visit_trials" not in bv.render_markdown(summary, title="t")
+
+
+def _loss_case(n: int, *, enc_off: float, err_off: float, blank: int) -> dict[str, float]:
+    """``group_losses`` of a corpus of ``n`` trials evaluated like a real run: the app is
+    ``enc_off`` s late on every encounter, ``err_off`` of the error counts are one too many,
+    and the first ``blank`` trials found no real visit (encounter and errors blank)."""
+    lab_rows = [
+        {
+            "group": "GC",
+            "day": "1",
+            "subject": str(i),
+            "encounter_latency_s": 10.0 + i,
+            "encounter_censored": False,
+            "primary_errors": 2,
+        }
+        for i in range(n)
+    ]
+    app_rows = [
+        {
+            "status": "ok",
+            "group": "GC",
+            "day": "1",
+            "subject": str(i),
+            "encounter_latency_s": None if i < blank else 10.0 + i + enc_off,
+            "encounter_censored": False,
+            "primary_errors": None if i < blank else 2 + (1 if i < err_off * n else 0),
+        }
+        for i in range(n)
+    ]
+    lab = {"latencies": lab_frame(*lab_rows)}
+    app = app_frame(*app_rows)
+    summary = bv.evaluate(lab, app, bv.match_all(lab, app, bv.MatchSpec())).summary
+    return bv.group_losses("head_point", summary)
+
+
+def test_one_lost_trial_among_many_does_not_outweigh_clearly_better_metrics():
+    start = _loss_case(200, enc_off=3.0, err_off=1.0, blank=0)
+    assert start["unmeasured_trials"] == 0.0
+
+    # Every other metric 30 % better, one trial of 200 lost: counted per cell with eps 0.5
+    # this scored 1.009 and was rejected.
+    better = _loss_case(200, enc_off=2.1, err_off=0.7, blank=1)
+    assert better["unmeasured_trials"] == pytest.approx(1 / 200)
+    assert bv.relative_loss(better, start) < 0.95
+    # Every other metric halved, two trials lost (1.098 before).
+    halved = _loss_case(200, enc_off=1.5, err_off=0.5, blank=2)
+    assert bv.relative_loss(halved, start) < 0.9
+    # The term itself: one trial of 200 costs (1/200 + 0.03) / 0.03 on its own.
+    assert (better["unmeasured_trials"] + bv._LOSS_EPS["unmeasured_trials"]) / (
+        start["unmeasured_trials"] + bv._LOSS_EPS["unmeasured_trials"]
+    ) == pytest.approx(1 + 1 / (200 * 0.03))
+
+
+def test_leaving_a_large_share_of_trials_unmeasured_still_loses():
+    start = _loss_case(200, enc_off=3.0, err_off=1.0, blank=0)
+
+    # The others halved, but one trial in ten found no real visit: the term is (0.1 + 0.03) /
+    # 0.03 = 4.3 and the candidate loses; the same with a third of the trials blank.
+    tenth = _loss_case(200, enc_off=1.5, err_off=0.5, blank=20)
+    third = _loss_case(200, enc_off=0.0, err_off=0.0, blank=67)
+    assert bv.relative_loss(tenth, start) > 1.0
+    assert bv.relative_loss(third, start) > 1.0
+    # The rate scales with the corpus: the same 20 trials in 2000 are a cheap 1 %.
+    assert (
+        bv.relative_loss(
+            _loss_case(2000, enc_off=1.5, err_off=0.5, blank=20),
+            _loss_case(2000, enc_off=3.0, err_off=1.0, blank=0),
+        )
+        < 1.0
+    )
+
+
+class StrictRunner(FakeRunner):
+    """``head_point`` finds no real visit in the odd animals' trials (their errors and the
+    encounter go blank) and is exact on the others; ``bbox_cover`` is off by the same amount
+    everywhere. Judged only on the trials it measured, head_point would look perfect."""
+
+    @property
+    def base_params(self) -> dict[str, Any]:
+        return {**super().base_params, "visit_rule": "bbox_cover"}
+
+    def run_case(self, index: int, overrides: Any = None) -> dict[str, Any]:
+        params = {**self.base_params, **dict(overrides or {})}
+        head = params["visit_rule"] == "head_point"
+        row = super().run_case(index, {"visit_min_cover": 0.4 if head else 0.3})
+        self.calls[-1] = (index, params)
+        row["visit_rule"] = params["visit_rule"]
+        if head and index % 2 == 1:
+            row.update(encounter_latency_s=None, primary_errors=None)
+        return row
+
+
+def test_a_rule_that_leaves_trials_unmeasured_never_wins_for_it():
+    outcome = bv.calibrate(
+        StrictRunner(),
+        _fake_lab(),
+        bv.MatchSpec(),
+        grid={"visit_rule": ["bbox_cover", "head_point"]},
+        seed=3,
+        calibration_fraction=0.5,
+    )
+
+    head = next(
+        t for t in outcome.groups["head_point"]["top"] if t["params"]["visit_rule"] == "head_point"
+    )
+    # On the trials head_point measured it is exact, but it found no real visit in two of the
+    # four calibration trials: (0.5 + 0.03) / (0 + 0.03) = 17.7 for that term.
+    assert head["metrics"]["mad_encounter"] == 0.0
+    assert head["metrics"]["unmeasured_trials"] == 0.5
+    assert head["relative_loss"] > 1.0
+    assert outcome.chosen["visit_rule"] == "bbox_cover"
+
+
+def test_the_verdicts_show_the_n_of_every_metric(tmp_path):
+    outcome = bv.calibrate(
+        FakeRunner(), _fake_lab(), bv.MatchSpec(), grid=GRID, seed=3, calibration_fraction=0.5
+    )
+
+    verdict = outcome.held_out_verdict["visits"]
+    held = len(outcome.held_out_cases)
+    assert verdict["default_n"] == {
+        "mad_encounter": held,
+        "encounter_censoring_mismatch": held,
+        "mad_primary_errors": held,
+        "unmeasured_trials": held,  # trials, not cells (encounter + errors of one video = 1)
+    }
+    assert verdict["calibrated_n"] == verdict["default_n"]
+    result = bv.ValidationResult(summary=outcome.held_out_calibrated, pair_tables={})
+    text = bv.write_outputs(tmp_path, result, title="C", calibration=outcome)["report"].read_text(
+        encoding="utf-8"
+    )
+    assert "| n (defaults) |" in text and "| n (calibrated) |" in text
+    # Each n sits right after its own side's metrics, in both columns.
+    row = (
+        f"| visits | {json.dumps(verdict['default_metrics'])} | {json.dumps(verdict['default_n'])} "
+        f"| {json.dumps(verdict['calibrated_metrics'])} | {json.dumps(verdict['calibrated_n'])} |"
+    )
+    assert row in text
+
+
+def test_group_counts_read_the_n_of_each_loss_metric():
+    summary = {
+        "latencies": {
+            "encounter": {"observed": {"n": 5, "mad": 1.0}, "censoring": {"n": 6}},
+            "entry": {
+                "observed": {"n": 4, "mad": 1.0},
+                "censoring": {"n": 7, "app_only_censored": 1},
+            },
+            "primary_errors": {"n": 3, "mad": 0.5, "app_missing": 1},
+        },
+        "probe": {"first_error_latency": {"agreement": {"n": 2, "mad": 1.0}, "missing": {}}},
+        "strategy": {"strategy": {"kappa": {"n": 9, "observed_agreement": 0.5}}},
+        "visit_trials": {"checked": 4, "unmeasured": 1, "rate": 0.25},
+    }
+
+    assert bv.group_counts("visits", summary) == {
+        "mad_encounter": 5,
+        "encounter_censoring_mismatch": 6,
+        "mad_primary_errors": 3,
+        "mad_first_error": 2,
+        "unmeasured_trials": 4,
+    }
+    assert bv.group_counts("entry", summary) == {"mad_entry": 4, "entry_censoring_mismatch": 7}
+    assert bv.group_counts("strategy", summary) == {"strategy_disagreement": 9}
+
+
+# --- item 6: bbox_cover is tried with the slowdown filter too ---------------------------------
+
+
+def test_the_head_point_group_tries_bbox_cover_with_and_without_the_filter():
+    candidates = bv.group_candidates("head_point", bv.DEFAULT_GRID, bv.PARAM_GROUPS["head_point"])
+
+    cover = [c for c in candidates if c["visit_rule"] == "bbox_cover"]
+    assert cover == [
+        {"visit_rule": "bbox_cover", "visit_max_speed_cm_s": None},
+        {"visit_rule": "bbox_cover", "visit_max_speed_cm_s": 5.0},
+    ]
+    assert len(candidates) == 20
+    assert {"visit_rule", "heading_min_displacement_fraction"} <= set(candidates[-1])
+
+
+class SpeedRunner(FakeRunner):
+    """App numbers right whenever the slowdown filter is on, whatever the rule."""
+
+    @property
+    def base_params(self) -> dict[str, Any]:
+        return {
+            **super().base_params,
+            "visit_rule": "bbox_cover",
+            "poke_min_area_fraction": 0.6,
+            "visit_max_speed_cm_s": None,
+        }
+
+    def run_case(self, index: int, overrides: Any = None) -> dict[str, Any]:
+        params = {**self.base_params, **dict(overrides or {})}
+        right = params["visit_max_speed_cm_s"] == 5.0
+        row = super().run_case(index, {"visit_min_cover": 0.4 if right else 0.3})
+        self.calls[-1] = (index, params)
+        row["visit_rule"] = params["visit_rule"]
+        return row
+
+
+def test_a_gain_from_the_filter_alone_is_not_credited_to_the_rule():
+    outcome = bv.calibrate(
+        SpeedRunner(),
+        _fake_lab(),
+        bv.MatchSpec(),
+        grid={
+            "visit_rule": ["bbox_cover", "head_point"],
+            "poke_min_area_fraction": [0.6],
+            "visit_max_speed_cm_s": [None, 5.0],
+        },
+        seed=3,
+        calibration_fraction=0.5,
+    )
+
+    # bbox_cover + filter ties head_point + filter and moves less: it wins.
+    assert outcome.chosen == {"visit_rule": "bbox_cover", "visit_max_speed_cm_s": 5.0}
+    assert outcome.suggested_block == {"protocol_params": {"barnes": {"visit_max_speed_cm_s": 5.0}}}
+
+
+# --- item 7: blank rules in a unified report ----------------------------------------------------
+
+
+def test_a_blank_rule_on_a_computed_row_reads_as_bbox_cover_and_is_counted(tmp_path):
+    frame = pd.concat([_unified_frame(), _unified_frame().iloc[[0]]], ignore_index=True)
+    frame["barnes_visit_rule"] = ["head_point", None, None]
+    path = tmp_path / "unified_summary_20260103_000000_000000.parquet"
+    frame.to_parquet(path)
+
+    app, notes = bv.read_unified(path)
+
+    # row 1 could not be computed: it has no rule to report
+    assert app["visit_rule"].tolist() == ["head_point", None, "bbox_cover"]
+    assert any(
+        "1 computed row(s) have a blank visit rule" in note and "read as bbox_cover" in note
+        for note in notes
+    )
+    mixed = bv.visit_rule_notes(app)
+    assert len(mixed) == 1 and "bbox_cover (1), head_point (1)" in mixed[0]
+
+
+def test_rows_with_no_rule_are_unknown_and_warned():
+    app = app_frame(
+        {"subject": "1", "status": "ok", "visit_rule": "head_point"},
+        {"subject": "2", "status": None, "visit_rule": None},
+        {"subject": "3", "status": "unavailable:no_rois", "visit_rule": None},
+    )
+
+    notes = bv.visit_rule_notes(app)
+
+    # the uncomputed row carries no metric: it is no rule's
+    assert notes == [
+        "WARNING: 1 app row(s) have no visit rule, so the rule that measured them is unknown "
+        "(head_point (1), unknown (1)). Recompute them, or read a report that records the rule."
+    ]
+    both = bv.visit_rule_notes(
+        pd.concat(
+            [app, app_frame({"subject": "4", "status": "ok", "visit_rule": "bbox_cover"})]
+        ).reset_index(drop=True)
+    )
+    assert [n.split(":")[0] for n in both] == ["WARNING", "WARNING"]
+    assert bv.visit_rule_notes(app, [2]) == []
+
+
+# --- item 4: the head_point fallback share in the tool ----------------------------------------
+
+
+def test_the_fallback_share_is_an_app_column_and_a_note():
+    assert (
+        bv.metrics_row({"status": "ok", "head_point_fallback_fraction": 0.25})[
+            "head_point_fallback_fraction"
+        ]
+        == 0.25
+    )
+    assert bv.metrics_row({"status": "ok"})["head_point_fallback_fraction"] is None
+    assert bv.UNIFIED_COLUMNS["head_point_fallback_fraction"] == (
+        "barnes_head_point_fallback_fraction",
+    )
+    app = app_frame(
+        {"subject": "1", "head_point_fallback_fraction": 0.1},
+        {"subject": "2", "head_point_fallback_fraction": 0.3},
+        {"subject": "3", "head_point_fallback_fraction": 0.2},
+        {"subject": "4"},
+    )
+
+    assert bv.fallback_notes(app) == [
+        "head_point centre fallback over 3 row(s): median 20%, max 30%; 1 row(s) above 20% "
+        "(those frames may miss or add nose pokes; see app_head_point_fallback_fraction in the "
+        "pairs)."
+    ]
+    assert bv.fallback_notes(app, [3]) == []
+    assert bv.fallback_notes(app.drop(columns="head_point_fallback_fraction")) == []
+
+
+# --- item 8: LOSO folds that skip a group --------------------------------------------------------
+
+
+class StrategyRunner(FakeRunner):
+    """FakeRunner plus an automatic strategy, so the strategy group has something to judge."""
+
+    @property
+    def base_params(self) -> dict[str, Any]:
+        return {**super().base_params, "strategy_direct_max_errors": 2}
+
+    def run_case(self, index: int, overrides: Any = None) -> dict[str, Any]:
+        params = {**self.base_params, **dict(overrides or {})}
+        row = super().run_case(index, {"visit_min_cover": params["visit_min_cover"]})
+        self.calls[-1] = (index, params)
+        row["strategy_auto"] = "serial" if params["strategy_direct_max_errors"] == 2 else "direct"
+        return row
+
+
+def _strategy_lab_of_one_animal() -> dict[str, pd.DataFrame]:
+    """The latencies of every animal, a strategy for subject 0 only."""
+    lab = _fake_lab()
+    lab["strategy"] = lab_frame({"group": "A", "day": "1", "subject": "0", "strategy": "serial"})
+    return lab
+
+
+def test_a_fold_that_skips_a_group_says_so_and_counts_it(tmp_path):
+    outcome = bv.calibrate(
+        StrategyRunner(),
+        _strategy_lab_of_one_animal(),
+        bv.MatchSpec(),
+        grid={"visit_min_cover": [0.3, 0.4], "strategy_direct_max_errors": [2, 3]},
+        split_spec=bv.SplitSpec(test_subjects=0, validation_subjects=0, seed=1),
+        cv="loso",
+    )
+
+    folds = {f["held_out"]["subject"]: f for f in outcome.cv["folds"]}
+    reason = "the lab sheets have no data this group is judged on"
+    # Without subject 0 the training animals have no strategy pair: the group is skipped and
+    # subject 0 is scored at the default strategy thresholds. (The lab has no entry latency
+    # at all: entry is skipped in every fold, with nothing of its own in the grid.)
+    assert folds["0"]["skipped"] == {"entry": reason, "strategy": reason}
+    assert folds["0"]["skipped_params"] == ["strategy_direct_max_errors"]
+    assert folds["0"]["chosen"] == {"visit_min_cover": 0.4}
+    assert all(f["skipped"] == {"entry": reason} for s, f in folds.items() if s != "0")
+    assert all(f["skipped_params"] == [] for s, f in folds.items() if s != "0")
+    assert outcome.cv["choice_counts"]["strategy_direct_max_errors"] == {
+        "2": 7,
+        bv.SKIPPED_CHOICE: 1,
+    }
+    result = bv.ValidationResult(summary=outcome.held_out_calibrated, pair_tables={})
+    paths = bv.write_outputs(tmp_path, result, title="C", calibration=outcome)
+    text = paths["report"].read_text(encoding="utf-8")
+    both = f"entry: {reason}; strategy: {reason}"
+    assert f"| a / 0 | 1 | {json.dumps(folds['0']['chosen'])} | {both} |" in text
+    assert '"skipped (defaults)": 1' in text
+    with pd.ExcelFile(paths["workbook"]) as workbook:
+        sheet = workbook.parse("cv_folds")
+    assert sorted(sheet["skipped"].tolist()) == [f"entry: {reason}"] * 7 + [both]
+
+
+def _not_evaluated(outcome: bv.CalibrationOutcome) -> bv.CalibrationOutcome:
+    for info in outcome.cv["verdict"].values():
+        info.update(evaluated=False, improves=None, relative_loss=math.nan)
+    return outcome
+
+
+def test_a_cross_validation_that_evaluated_nothing_still_warns(
+    tmp_path, results_root, capsys, monkeypatch
+):
+    mapping = _write_lab_files(tmp_path)
+    outcome = _not_evaluated(
+        bv.calibrate(
+            FakeRunner(),
+            _fake_lab(),
+            bv.MatchSpec(),
+            grid=GRID,
+            split_spec=bv.SplitSpec(test_subjects=0, validation_subjects=3, seed=1),
+            cv="loso",
+        )
+    )
+    monkeypatch.setattr(bv, "calibrate", lambda *a, **k: outcome)
+    args = ["calibrate", "--mapping", str(mapping), "--results-root", str(results_root)]
+
+    assert bv.run([*args, "--out", str(tmp_path / "out")]) == 0
+
+    assert "no held-out videos; nothing was evaluated" in capsys.readouterr().err
+    text = (tmp_path / "out" / "report.md").read_text(encoding="utf-8")
+    assert "the cross-validation evaluated NOTHING" in text
+    assert "NOTHING was evaluated" in text
+    assert "is the held-out evaluation of this run" not in text
+    assert bv.cv_evaluated({}) is False
+
+
+def test_one_calibration_animal_is_refused_before_any_search():
+    runner = FakeRunner()
+
+    with pytest.raises(bv.ValidationInputError, match="at least 2 calibration animals"):
+        bv.calibrate(
+            runner,
+            _fake_lab(),
+            bv.MatchSpec(),
+            grid=GRID,
+            split_spec=bv.SplitSpec(test_subjects=4, validation_subjects=3, seed=1),
+            cv="loso",
+        )
+
+    assert runner.calls == []
+
+
+# --- item 10: both recipes of VALIDATION §7 run with the tool ---------------------------------
+
+
+class CorpusRunner(FakeRunner):
+    """15 animals x 3 trials (the lab's corpus shape); right only with ``head_point``."""
+
+    @property
+    def base_params(self) -> dict[str, Any]:
+        return {**super().base_params, "visit_rule": "bbox_cover"}
+
+    def identity_table(self) -> pd.DataFrame:
+        return _fifteen_by_three()
+
+    def run_case(self, index: int, overrides: Any = None) -> dict[str, Any]:
+        params = {**self.base_params, **dict(overrides or {})}
+        self.calls.append((index, params))
+        identity = _fifteen_by_three().loc[index]
+        off = 0.0 if params["visit_rule"] == "head_point" else 3.0
+        row: dict[str, Any] = {c: None for c in bv.APP_COLUMNS}
+        row.update(
+            status="ok",
+            group="GC",
+            day="1",
+            subject=identity["subject"],
+            trial=identity["trial"],
+            encounter_latency_s=10.0 + index + off,
+            encounter_censored=False,
+            primary_errors=2 + (1 if off else 0),
+            t_start_s=1.0,
+            visit_rule=params["visit_rule"],
+        )
+        return row
+
+
+def _corpus_lab() -> dict[str, pd.DataFrame]:
+    rows = [
+        {
+            "group": "GC",
+            "day": "1",
+            "subject": str(identity["subject"]),
+            "trial": str(identity["trial"]),
+            "encounter_latency_s": 10.0 + index,
+            "encounter_censored": False,
+            "primary_errors": 2,
+        }
+        for index, identity in _fifteen_by_three().iterrows()
+    ]
+    return {"latencies": lab_frame(*rows)}
+
+
+_RULE_GRID: dict[str, list[Any]] = {"visit_rule": ["bbox_cover", "head_point"]}
+
+
+def test_the_decided_split_runs_the_head_point_calibration(tmp_path):
+    runner = CorpusRunner()
+    spec = bv.SplitSpec(test_subjects=1, validation_subjects=1, seed=1)
+    match = bv.MatchSpec(keys=("group", "day", "subject", "trial"))
+
+    outcome = bv.calibrate(
+        runner, _corpus_lab(), match, grid=_RULE_GRID, split_spec=spec, cv="loso"
+    )
+
+    # §7.1: 13 / 1 / 1 animals = 39 / 3 / 3 videos; the validation animal never analysed.
+    assert (len(outcome.calibration_cases), len(outcome.held_out_cases)) == (39, 3)
+    assert len(outcome.validation_cases) == 3 and outcome.validation_revealed is False
+    assert {c for c, _ in runner.calls}.isdisjoint(outcome.validation_cases)
+    assert len(outcome.cv["folds"]) == 13
+    assert outcome.chosen["visit_rule"] == "head_point"
+    assert outcome.held_out_verdict["head_point"]["improves"] is True
+    # step 6 / §7.4: the same animals again from split.json, then the one reveal
+    again = bv.calibrate(
+        CorpusRunner(),
+        _corpus_lab(),
+        match,
+        grid=_RULE_GRID,
+        split_spec=bv.SplitSpec(from_file=outcome.split),
+        reveal_validation=True,
+    )
+    assert again.validation_cases == outcome.validation_cases and again.validation_revealed
+    assert again.validation_verdict["head_point"]["improves"] is True
+
+
+def test_the_alternative_recipe_runs_with_the_cross_validation_as_its_held_out(tmp_path):
+    runner = CorpusRunner()
+    match = bv.MatchSpec(keys=("group", "day", "subject", "trial"))
+
+    outcome = bv.calibrate(
+        runner,
+        _corpus_lab(),
+        match,
+        grid=_RULE_GRID,
+        split_spec=bv.SplitSpec(test_subjects=0, validation_subjects=5, seed=1),
+        cv="loso",
+    )
+
+    # §7.5: 10 animals cross-validated, 5 sealed, no test animal.
+    assert (len(outcome.calibration_cases), len(outcome.held_out_cases)) == (30, 0)
+    assert len(outcome.validation_cases) == 15
+    assert {c for c, _ in runner.calls}.isdisjoint(outcome.validation_cases)
+    assert len(outcome.cv["folds"]) == 10
+    assert outcome.cv["choice_counts"]["visit_rule"] == {'"head_point"': 10}
+    assert bv.cv_evaluated(outcome.cv)
+    result = bv.ValidationResult(summary=outcome.held_out_calibrated, pair_tables={})
+    text = bv.write_outputs(tmp_path, result, title="C", calibration=outcome)["report"].read_text(
+        encoding="utf-8"
+    )
+    assert "is the held-out evaluation of this run" in text
+
+
+@pytest.mark.parametrize(
+    ("recipe", "cv", "sets"),
+    [
+        (
+            ["--split-by", "subject", "--test-subjects", "1", "--validation-subjects", "1"],
+            "none",
+            (1, 1),
+        ),
+        (["--split-file", "SPLIT", "--reveal-validation", "--cv", "loso"], "loso", None),
+        (
+            [
+                "--split-by",
+                "subject",
+                "--test-subjects",
+                "0",
+                "--validation-subjects",
+                "5",
+                "--cv",
+                "loso",
+            ],
+            "loso",
+            (0, 5),
+        ),
+    ],
+)
+def test_the_recipes_command_lines_parse(tmp_path, recipe, cv, sets):
+    split = tmp_path / "split.json"
+    outcome = bv.calibrate(
+        CorpusRunner(),
+        _corpus_lab(),
+        bv.MatchSpec(keys=("group", "day", "subject", "trial")),
+        grid=_RULE_GRID,
+        split_spec=bv.SplitSpec(test_subjects=1, validation_subjects=1, seed=1),
+    )
+    split.write_text(json.dumps(bv.jsonable(outcome.split)), encoding="utf-8")
+    argv = [
+        "calibrate",
+        *("--mapping", "m.yaml", "--results-root", "r", "--seed", "1"),
+        *("--censor-at", "180", "--grid", "g.yaml", "--out", "o"),
+        *[str(split) if item == "SPLIT" else item for item in recipe],
+    ]
+
+    args = bv._build_parser().parse_args(argv)
+    spec = bv._split_spec_from(args)
+
+    assert (args.mode, args.cv, args.censor_at) == ("calibrate", cv, 180.0)
+    assert spec is not None
+    if sets is None:
+        assert spec.from_file == bv.jsonable(outcome.split) and args.reveal_validation
+    else:
+        assert (spec.test_subjects, spec.validation_subjects, spec.seed) == (*sets, 1)
