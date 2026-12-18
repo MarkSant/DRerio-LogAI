@@ -44,6 +44,7 @@ Runs in CI's default job (``integration`` marker only, ~1 min).
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 from pathlib import Path
@@ -56,6 +57,7 @@ import pandas as pd
 import pytest
 
 from tests.helpers.characterization import (
+    VIDEO_HASH_MARK,
     assert_matches_golden,
     diff_snapshots,
     normalize_value,
@@ -857,6 +859,21 @@ def test_volatile_entry_fields_are_masked_but_kept() -> None:
         "timestamp": "<volatile>",
         "metadata": {"processed_at": "<volatile>"},
     }
+
+
+def test_video_hash_is_checked_against_the_file_then_masked(tmp_path: Path) -> None:
+    """The encoded video differs per platform, so only "hash of its own file" is pinned."""
+    video = tmp_path / "v.mp4"
+    video.write_bytes(b"not really a video")
+    right = hashlib.sha256(b"not really a video").hexdigest()
+    entry = {"path": str(video), "sha256": right}
+    assert snapshot_entry(entry, tmp_path)["sha256"] == VIDEO_HASH_MARK
+    wrong = {"path": str(video), "sha256": "0" * 64}
+    assert snapshot_entry(wrong, tmp_path)["sha256"] == "0" * 64
+    missing = {"path": str(tmp_path / "gone.mp4"), "sha256": right}
+    assert snapshot_entry(missing, tmp_path)["sha256"] == right
+    no_path = {"sha256": right}
+    assert snapshot_entry(no_path, tmp_path)["sha256"] == right
 
 
 def test_snapshots_keep_column_order(tmp_path: Path) -> None:

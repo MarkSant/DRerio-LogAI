@@ -38,7 +38,7 @@
    "trajectory": null
   },
   "path": "<ROOT>/videos/DUAL_01.mp4",
-  "sha256": "dc17fe55f8e7015a7caa6af1af8f88dac9f251e3b73a81e64d71df467893ec47",
+  "sha256": "<sha256 of path>",
   "status": "processed",
   "zones_finalized": false
  },

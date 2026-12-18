@@ -20,6 +20,8 @@ Volatile, and therefore normalised
   turned into ``/``;
 * wall-clock stamps: ``20261214_101530`` (+ ``_123456`` micro) -> ``<TS>``,
   ISO date-times -> ``<DATETIME>``;
+* a video entry's ``sha256``, once checked against the file at its ``path``
+  (:data:`VIDEO_HASH_MARK`): the encoded bytes differ between platforms;
 * floats, rounded to :data:`FLOAT_DIGITS` decimals before they are stored and
   compared with a tolerance (:data:`REL_TOL` / :data:`ABS_TOL`): the last bits
   of a float64 are not a behavioural contract.
@@ -38,6 +40,7 @@ renamed scenario cannot turn the net off.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -255,13 +258,52 @@ def snapshot_docx(path: Path, root: Path | None = None) -> list[list[str]]:
     return headings
 
 
+#: What a video entry's ``sha256`` becomes in a snapshot when it IS the hash of the
+#: file at the entry's ``path``. The scenarios write their videos with OpenCV, whose
+#: encoder output differs byte for byte between platforms (the Windows goldens did
+#: not match Linux CI), so the hash value itself is not a behavioural contract. That
+#: the entry stores the hash of ITS OWN file is: a wrong hash stays raw and fails.
+VIDEO_HASH_MARK = "<sha256 of path>"
+
+
+def _file_sha256(path: Path) -> str | None:
+    try:
+        digest = hashlib.sha256()
+        with path.open("rb") as handle:
+            for chunk in iter(lambda: handle.read(1 << 16), b""):
+                digest.update(chunk)
+    except OSError:
+        return None
+    return digest.hexdigest()
+
+
+def _mask_video_hash(entry: Mapping[str, Any]) -> Any:
+    """``VIDEO_HASH_MARK`` when ``entry["sha256"]`` is the hash of ``entry["path"]``."""
+    value = entry.get("sha256")
+    path = entry.get("path")
+    if isinstance(value, str) and isinstance(path, str) and path:
+        if _file_sha256(Path(path)) == value:
+            return VIDEO_HASH_MARK
+    return value
+
+
 def snapshot_entry(entry: Mapping[str, Any], root: Path | None) -> dict[str, Any]:
-    """A project entry / config with volatile keys masked and paths relativised."""
+    """A project entry / config with volatile keys masked and paths relativised.
+
+    A video entry's ``sha256`` is checked against the bytes of its ``path`` and then
+    masked (:data:`VIDEO_HASH_MARK`); see the constant for why.
+    """
 
     def _walk(value: Any) -> Any:
         if isinstance(value, Mapping):
             return {
-                str(k): ("<volatile>" if str(k) in VOLATILE_KEYS else _walk(v))
+                str(k): (
+                    "<volatile>"
+                    if str(k) in VOLATILE_KEYS
+                    else _mask_video_hash(value)
+                    if str(k) == "sha256" and "path" in value
+                    else _walk(v)
+                )
                 for k, v in value.items()
             }
         if isinstance(value, list | tuple):

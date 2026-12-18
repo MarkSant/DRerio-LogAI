@@ -22,7 +22,7 @@
    },
    "path": "<ROOT>/videos/Dia_1/CTRL_1.mp4",
    "results_dir": "<ROOT>/project/Grupo_CTRL/Dia_01/Sujeito_01",
-   "sha256": "0c4f41eb0f1712ba7f80e84d82361891f3ff19ef4b4e705d3c45f900524baf0e",
+   "sha256": "<sha256 of path>",
    "status": "processed",
    "zones_finalized": false
   },
@@ -56,7 +56,7 @@
    },
    "path": "<ROOT>/videos/Dia_1/CTRL_2.mp4",
    "results_dir": "<ROOT>/project/Grupo_CTRL/Dia_01/Sujeito_02",
-   "sha256": "0c4f41eb0f1712ba7f80e84d82361891f3ff19ef4b4e705d3c45f900524baf0e",
+   "sha256": "<sha256 of path>",
    "status": "processed",
    "zones_finalized": false
   },
@@ -90,7 +90,7 @@
    },
    "path": "<ROOT>/videos/Dia_1/CBD_1/CBD_1.mp4",
    "results_dir": "<ROOT>/project/Grupo_CBD/Dia_01/Sujeito_01",
-   "sha256": "0c4f41eb0f1712ba7f80e84d82361891f3ff19ef4b4e705d3c45f900524baf0e",
+   "sha256": "<sha256 of path>",
    "status": "processed",
    "zones_finalized": false
   },
@@ -124,7 +124,7 @@
    },
    "path": "<ROOT>/videos/Dia_2/CBD_1/CBD_1.mp4",
    "results_dir": "<ROOT>/project/Grupo_CBD/Dia_02/Sujeito_01",
-   "sha256": "0c4f41eb0f1712ba7f80e84d82361891f3ff19ef4b4e705d3c45f900524baf0e",
+   "sha256": "<sha256 of path>",
    "status": "processed",
    "zones_finalized": false
   },
