@@ -105,7 +105,7 @@ project that declares no trials produces byte-identical output to today's.
 | S5 | **Live** (Opus, high) | S1, S4 | `ExperimentalDesignData.trials_per_day`; Progress grid Day × Group × Subject × Trial with the next trial suggested; `start_live_project_session(..., trial=)` on BOTH start paths (external-trigger gate intact); folder `…/Tentativa_N/live_<ts>/`; live e2e with trials |
 | S6 | **Barnes metrics v2** (Opus, high) | S0 (metrics), S3 (aggregates) | Findings table; `METRICS_VERSION = 2`; `max_trial_s` in `behavioral_config_widget` and the wizard, the window preset re-applied when it changes |
 | S7 | **Barnes validation tooling** (Sonnet, high) | S0 | `barnes_validation.py import-wide` (wide lab sheet → long sheets); `calibrate --split-by subject --test-subjects 1 --validation-subjects 1 --seed`; baseline of today's rule on the 45 videos, recorded in `docs/tasks/v8.1/barnes/VALIDATION.md` |
-| S8 | **`head_point` nose poke + calibration** (Opus, high) | S6, S7 | New rule next to the old one (`visit_rule`); 39/3/3 calibration; the default switches only if the test animal improves and the validation animal does not contradict it |
+| S8 | **`head_point` nose poke + calibration** (Opus, high) | S6, S7 | Split in two. **S8a** (done 2026-12-18): the rule next to the old one (`visit_rule`, default unchanged), the tool's `--set`, `head_point` grid group and `calibrate --cv loso`, an unmeasured-trials loss term. **S8b** (after the user processes the 45 videos): the calibration on the 39/3/3 split on record (VALIDATION.md §7.4; §7.5 keeps the hub's 10-LOSO/5 alternative); the default switches only if the test animal improves and the validation animal does not contradict it |
 | S9 | **Hub integration** | all | i18n, CHANGELOG, TEST_MAP, coverage, wiki, `CLAUDE.md` ("Trial" section), mutation catalogue, milestone PRs |
 
 Possible parallelism: S7 right after S0; S2 / S3 / S4 in parallel after S1 (disjoint files);
@@ -135,10 +135,13 @@ Without declared trials, only today's tables come out (Part I §1).
   the validation script. "Probe" stays the declared trial type (no escape box).
 - `strategy_direct_max_errors` 3 → 2; the encounter is filled from the entry when missing (with a
   warning); `trial_path_length_cm`; `outside_quadrant_time_s`.
-- `head_point`: heading = displacement of the centre over `heading_window_s`, kept through
-  pauses; head = the bbox's front edge along that heading (the tail trails behind). A visit needs
-  the head in the hole disk, ≥ 1 paused frame (`visit_max_speed_cm_s`) and area ≥
-  `poke_min_area_fraction` × median (below that it is an entry). `bbox_cover` stays available.
+- `head_point` (as built in S8a): heading = the centre's displacement from where the heading was
+  last set, once it reaches `heading_min_displacement_fraction` × the bbox's short side (held
+  through pauses; a gap longer than `heading_window_s` drops it); head = the bbox's front edge along
+  that heading (box-normalised exit, so an oblique heading still lands on the front edge). A visit
+  needs the head in the hole disk, ≥ 1 paused frame (`visit_max_speed_cm_s`) and area ≥
+  `poke_min_area_fraction` × the trial's median (below that it is an entry). `bbox_cover` stays
+  available and stays the default.
 - Contracts touched: Barnes `CONTRACTS.md` §3.2, §3.3, §6, §7.
 
 ## Critical files (detailed ownership in `CONTRACTS.md`)

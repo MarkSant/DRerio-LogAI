@@ -599,6 +599,14 @@ publish `REPORT_GENERATE` with `report_type="unified"` and a `report_scope`
   translated "Barnes section unavailable" line and a popup with that title, and the generic
   exports are still written. A summary that exists but cannot be read is named in the
   user-visible "missing" warning (unified and partial).
+- **Barnes visit rule (TASK-089 S8a):** `BarnesParams.visit_rule` (`bbox_cover`, the default,
+  or `head_point`) is recorded per trial in `protocol_metrics["visit_rule"]` and the tidy column
+  `barnes_visit_rule`. `head_point_fallback_fraction` / `barnes_head_point_fallback_fraction`
+  is the share of the trial span without a heading (None under `bbox_cover`). The note from
+  `barnes_aggregates.visit_rule_note()` joins the metrics-version note in `aggregate_notes`, in
+  the unified popup and in the block popup. When both notes apply, the popup is titled
+  "Barnes trials measured differently". A blank rule on a v2 row reads as `bbox_cover`. Visits
+  are offline only: the live analysis window never evaluates them.
 - **UI access buttons:** `ProcessingReportsWidget._open_latest_unified_file` and
   `_update_button_states` scan `unified_reports/` recursively (both subfolders +
   legacy root); open-latest prefers the newest `latest_unified_run.json` artifact,

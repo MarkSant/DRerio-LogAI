@@ -427,6 +427,16 @@ timestamp, frame, track_id, x1, y1, x2, y2, confidence,
     os relatórios individuais atualiza.
   - **Falhas:** uma falha só do Barnes vira a linha "Barnes section unavailable" e nunca derruba as
     exportações genéricas.
+- **Regra de visita (TASK-089 S8a, #651):** `BarnesParams.visit_rule` decide o que é uma
+  investigação de buraco.
+  - **`bbox_cover`** (padrão): a caixa do sujeito cobre o disco do buraco, então o rabo também
+    conta. Fica byte a byte igual.
+  - **`head_point`** (ainda não calibrada): o ponto da cabeça é a borda da frente da caixa,
+    tomada na direção medida desde a última âncora.
+  - **Registro:** a regra usada sai em `barnes_visit_rule`. Agregados que misturam regras avisam
+    (`visit_rule_note`).
+  - **Só offline:** o ao vivo nunca avalia visitas.
+  - **Novo padrão:** só pela calibração da S8b, num PR próprio.
 - **Vocabulário por animal só na EXIBIÇÃO** (`ui/terminology.term`): frase inteira por animal,
   nunca substantivo traduzido interpolado (gênero em português). Chaves `aquarium_*`, pastas,
   colunas e cabeçalhos exportados do `.xlsx` nunca mudam (ADR-012).

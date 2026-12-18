@@ -164,6 +164,29 @@ zebrafish-em-aquário. Plano e contratos em `docs/tasks/v8.1/barnes/`; decisão 
     `n_trials` continua o total do bloco e `n_animals` é nova.
   - **Relatórios com métricas da versão anterior:** avisam quais métricas mudaram de definição.
     Regerar os relatórios individuais os atualiza.
+- **Barnes: regra de visita `head_point`, ainda não calibrada** (TASK-089, S8a, #651). O padrão
+  continua `bbox_cover`, e a saída dele não muda.
+  - **A regra:** em vez de perguntar quanto a caixa do rato cobre o buraco, ela olha onde está a
+    cabeça. A cabeça é a borda da frente da caixa no sentido do movimento, então o rabo passando ao
+    lado não conta como investigação.
+  - **Configuração:** a regra se escolhe em `BarnesParams.visit_rule`. Ela tem três parâmetros:
+    `heading_min_displacement_fraction`, `heading_window_s` e `poke_min_area_fraction`.
+  - **Novas colunas:** `barnes_visit_rule` diz qual regra mediu a tentativa;
+    `barnes_head_point_fallback_fraction` é a fração do intervalo sem direção de movimento, com
+    aviso acima de 20 %.
+  - **Aviso nos agregados:** os relatórios parcial e unificado avisam quando misturam tentativas
+    medidas por regras diferentes.
+  - **Quando vira padrão:** só se a calibração contra a planilha do laboratório mostrar que
+    concorda melhor.
+- `scripts/barnes_validation.py` (TASK-089, S8a) para a calibração da regra de visita:
+  - `--set` também vale no `calibrate`;
+  - o grupo de grade `head_point` testa as duas regras com e sem o filtro de velocidade;
+  - `calibrate --cv loso` faz validação cruzada deixando um animal de fora;
+  - a perda penaliza um candidato que deixa tentativas sem medida, e as tabelas mostram o n de
+    cada métrica.
+
+  O `VALIDATION.md` mantém a divisão registrada (39/3/3 por animal) e uma alternativa
+  (10 animais em LOSO, 5 separados).
 
 ### Fixed
 

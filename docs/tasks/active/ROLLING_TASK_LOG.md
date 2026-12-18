@@ -10,8 +10,8 @@ This document tracks all major agent interventions, technical debt resolutions, 
 
 __ID:__ TASK-089
 __Agent:__ Claude Code (Opus 5.5) — hub + sub-sessões em worktrees
-__Status:__ In Progress 🔄 (S0, S1, S7, S2, S3, S1b mesclados em 2026-12-15 e S4 em 2026-12-16, S5 e S6 em 2026-12-17: M1–M4 completos no hub; S8a, S9 e o PR
-único para a `main` a seguir; calibração da S8 depois dos 45 vídeos)
+__Status:__ In Progress 🔄 (S0, S1, S7, S2, S3, S1b mesclados em 2026-12-15 e S4 em 2026-12-16, S5 e S6 em 2026-12-17, S8a em 2026-12-18: M1–M4 completos no hub; fim da S9 e o PR
+único para a `main` a seguir; calibração (S8b) depois dos 45 vídeos)
 __Branch:__ hub `claude/barnes-maze-protocol-audit-b66457` (a partir de `main`, 64f44211); cada
 sessão trabalha na sua própria branch, mesclada pelo hub com aprovação do usuário.
 __Description:__
@@ -68,6 +68,14 @@ __Progresso:__
   (nunca além do STOP da janela), teto efetivo e editável, visita aberta no START sem latência,
   nada inventado sem visita real, agregados com n = animais, aviso de versões misturadas, seções
   Barnes protegidas. Quatro rodadas de revisão (incluindo a parte C no diálogo do bloco).
+- S8a ✅ (2026-12-18): regra de visita `head_point` ao lado de `bbox_cover` (padrão inalterado,
+  saída idêntica; o golden ganha só `barnes_visit_rule` e `barnes_head_point_fallback_fraction`),
+  direção pela âncora, borda frontal normalizada, aviso de mistura de regras nos agregados;
+  ferramenta de validação com `--set`, grupo `head_point` justo com `bbox_cover`, `--cv loso` e
+  termo de perda por tentativas sem medida. A S8b (calibração) espera o usuário processar os 45
+  vídeos; a divisão registrada é 39/3/3, com a alternativa 10-LOSO/5 em VALIDATION §7.5.
+- S9 parte 1 (2026-12-17, `40a61165`): guia do usuário (tentativas, Barnes v2), seção "Tentativa"
+  no CLAUDE.md, domínio `trials` no mapa de impacto, guia do assistente.
 
 ### [2026-12-02] Nightly "Flaky Tests Detected" with no test run (#749)
 
