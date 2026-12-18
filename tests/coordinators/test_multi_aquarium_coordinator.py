@@ -581,12 +581,20 @@ class TestRelocationIntoSharedFolders:
         ]
         assert not old_dir.exists()
 
-    def test_the_same_folder_spelled_differently_is_not_a_move(self, coordinator, tmp_path):
+    @pytest.mark.parametrize("respelled_side", ["resolved", "stored"])
+    def test_the_same_folder_spelled_differently_is_not_a_move(
+        self, coordinator, tmp_path, respelled_side
+    ):
+        """Either path may arrive un-normalised. The stored side is the one that
+        tells a raw comparison apart on Linux, where ``normcase`` changes nothing."""
         old_dir = self._folder(tmp_path, "Grupo_G", "Dia_01", "Sujeito_S")
         (old_dir / "3_CoordMovimento_A_aq1.parquet").write_text("A")
         respelled = old_dir / ".." / old_dir.name
-        entry = self._entry(old_dir)
-        self._setup(coordinator, tmp_path, respelled)
+        stored, resolved = (
+            (old_dir, respelled) if respelled_side == "resolved" else (respelled, old_dir)
+        )
+        entry = self._entry(stored)
+        self._setup(coordinator, tmp_path, resolved)
 
         with patch.object(coordinator, "_publish_event") as publish:
             coordinator._relocate_multi_aquarium_folders(
