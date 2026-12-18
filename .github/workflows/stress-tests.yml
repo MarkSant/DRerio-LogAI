@@ -438,8 +438,8 @@ jobs:
       # (-m "") and starts one private Xvfb per worker itself, so four workers
       # never share a display (#724). Without Xvfb a gui block exits 2.
       - name: Install system dependencies
-        env:
-          DEBIAN_FRONTEND: noninteractive
+        # Shared installer (#749): it passes DEBIAN_FRONTEND itself. ONE env: per step;
+        # a second one made GitHub reject this whole file (no nightly from 2026-12-05).
         env:
           APT_BUDGET_S: '1200'
         run: bash .github/scripts/install_apt_packages.sh xvfb ffmpeg libavcodec-extra

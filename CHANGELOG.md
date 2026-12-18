@@ -190,6 +190,11 @@ zebrafish-em-aquário. Plano e contratos em `docs/tasks/v8.1/barnes/`; decisão 
 
 ### Fixed
 
+- **Os testes noturnos voltam a rodar.** O #752 deixou duas chaves `env:` num passo do
+  `stress-tests.yml`. O GitHub recusa um workflow com chave repetida, então nenhuma execução
+  agendada rodou de 05/12 a 18/12 e nenhuma issue foi aberta; o único rastro era uma execução sem
+  jobs ("workflow file issue") a cada push. O PyYAML fica com o último valor e não acusava nada.
+  Um teste novo carrega todos os workflows com um leitor que recusa chave repetida.
 - **Barnes: o relatório unificado e o individual dão a mesma resposta para a mesma tentativa.**
   O sumário que alimenta o unificado e o parcial retificava a arena com a homografia de quatro
   cantos sempre que havia tamanho de tanque. Os cantos vêm do `cv2.minAreaRect`, e uma mesa

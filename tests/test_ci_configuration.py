@@ -7,8 +7,11 @@ Tests to validate CI/CD pipeline configuration including:
 """
 
 import time
+from pathlib import Path
 
 import pytest
+
+_WORKFLOWS_DIR = Path(__file__).parent.parent / ".github" / "workflows"
 
 
 def test_timeout_configuration():
@@ -138,3 +141,47 @@ def test_poetry_has_pytest_timeout():
 
     # Check for pytest-timeout in dev dependencies
     assert "pytest-timeout" in content, "pyproject.toml missing pytest-timeout dependency"
+
+
+def _strict_yaml_loader():
+    """A SafeLoader that refuses a mapping key written twice, as GitHub Actions does."""
+    import yaml
+
+    class StrictLoader(yaml.SafeLoader):
+        pass
+
+    def construct_mapping(loader, node, deep=False):
+        seen: dict[object, int] = {}
+        for key_node, _ in node.value:
+            key = loader.construct_object(key_node, deep=deep)
+            line = key_node.start_mark.line + 1
+            if key in seen:
+                raise ValueError(
+                    f"duplicate key {key!r} at line {line} (first at line {seen[key]})"
+                )
+            seen[key] = line
+        return yaml.SafeLoader.construct_mapping(loader, node, deep)
+
+    StrictLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, construct_mapping)
+    return StrictLoader
+
+
+@pytest.mark.parametrize("workflow", sorted(p.name for p in _WORKFLOWS_DIR.glob("*.yml")))
+def test_workflow_has_no_duplicate_keys(workflow):
+    """GitHub rejects a workflow with a key written twice in one mapping, silently.
+
+    PyYAML keeps the last value, so nothing local noticed: a second ``env:`` in one
+    step of stress-tests.yml (PR #752) stopped every nightly run from 2026-12-05,
+    and the only trace was a zero-job "workflow file issue" run per push (#753).
+    """
+    import yaml
+
+    text = (_WORKFLOWS_DIR / workflow).read_text(encoding="utf-8")
+    yaml.load(text, Loader=_strict_yaml_loader())
+
+
+def test_the_strict_loader_refuses_a_repeated_key():
+    import yaml
+
+    with pytest.raises(ValueError, match="duplicate key 'env' at line 3"):
+        yaml.load("step:\n  env: {A: 1}\n  env: {B: 2}\n", Loader=_strict_yaml_loader())
