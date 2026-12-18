@@ -364,10 +364,13 @@ table); pass `--project` (or at least `--table-diameter-cm`) for real data.
 
 **Check the tool against the app first.** Run `recompute --window project` with no `--set` on the
 same project and compare it with `validate` on that project's unified report: the two should agree.
-(The unified summary is computed in the calibration's warped space when the project uses a
-perspective homography, so small differences are expected then; without one they should be
-identical.) A larger gap means a pixel space, window or trial-type input differs — find out why
-before trusting any calibration.
+For a round table they must be identical: the unified report's summary is computed in the
+individual report's arena-local space for any arena that is not a quadrilateral, and a summary
+written before that rule is regenerated the next time the unified report is generated
+(`docs/reference/COORDINATE_SYSTEMS.md` § 3.3). Only a quadrilateral arena with a tank size keeps
+the four-corner homography in the summary, so small differences are expected there. A larger gap
+means a pixel space, window or trial-type input differs — find out why before trusting any
+calibration.
 
 ### 3.3 `calibrate` — search the thresholds, hold some videos out
 

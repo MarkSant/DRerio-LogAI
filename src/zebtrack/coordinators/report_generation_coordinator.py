@@ -13,6 +13,7 @@ from __future__ import annotations
 import math
 import os
 import re
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -30,6 +31,11 @@ from zebtrack.analysis.analysis_window_service import (
 from zebtrack.analysis.protocols import protocol_inputs_of_entry
 from zebtrack.analysis.roi import ROI
 from zebtrack.analysis.roi_builder import build_roi_from_polygon, build_rois_from_zone_polygons
+from zebtrack.analysis.summary_space import (
+    record_summary_space,
+    summary_in_arena_local_space,
+    summary_space_outdated,
+)
 from zebtrack.analysis.time_base import (
     SOURCE_LEDGER,
     TimeBase,
@@ -91,6 +97,10 @@ def record_summary_units(target: dict, *, calibration: object | None, label: obj
     names (INVENTORY B2). The mark travels with the entry, not as a new summary
     column, so the unified report can warn without changing any schema; a
     calibrated summary removes it, which keeps a calibrated project unchanged.
+
+    ``calibration`` is what put the summary in cm: the homography's
+    ``Calibration``, or the tank size of an arena-local summary
+    (``summary_space``). ``None`` means pixel units.
     """
     if calibration is None:
         target[SUMMARY_UNITS_KEY] = "px"
@@ -103,6 +113,25 @@ def _entry_metadata(entry: object) -> dict | None:
     """The video entry's ``metadata`` dict, when it has one."""
     meta = entry.get("metadata") if isinstance(entry, dict) else None
     return meta if isinstance(meta, dict) else None
+
+
+@dataclass(frozen=True)
+class _LocalSummarySpace:
+    """A summary's inputs in the individual report's space (``summary_space``).
+
+    ``tank`` is the tank size that put the distances in cm, ``None`` when the
+    summary stays in pixels (``record_summary_units``).
+    """
+
+    trajectory: pd.DataFrame
+    pixelcm_x: float
+    pixelcm_y: float
+    arena: list[tuple[float, float]]
+    video_height_px: int
+    rois: list[ROI]
+    colors: dict
+    offset: tuple[float, float]
+    tank: tuple[float, float] | None
 
 
 class ReportGenerationCoordinator(BaseCoordinator, UnifiedReportMixin):
@@ -887,19 +916,47 @@ class ReportGenerationCoordinator(BaseCoordinator, UnifiedReportMixin):
         df, time_base = self._resolve_report_time_base(df, traj_path, fallback_fps=settings_fps)
 
         calib = self.project_manager.project_data.get("calibration", {})
-        px_x, px_y, poly_warped, video_h, rois, colors, cal = self._prepare_summary_geometry(
-            aq_zone.polygon,
-            aq_zone.roi_polygons,
-            aq_zone.roi_names,
-            aq_zone.roi_colors,
-            calib,
-            metadata=_entry_metadata(video),
-        )
-        record_summary_units(
-            video["multi_aquarium_outputs"][str(aq_id)],
-            calibration=cal,
-            label=f"{exp_id}_aq{aq_id + 1}",
-        )
+        aq_output = video["multi_aquarium_outputs"][str(aq_id)]
+        arena_local = summary_in_arena_local_space(aq_zone.polygon)
+        local_offset: tuple[float, float] = (0.0, 0.0)
+        if arena_local:
+            # Not a quadrilateral: the individual report's space, as its
+            # ``_process_single_aquarium_in_multi`` builds it (no px/cm override).
+            local = self._prepare_summary_local_space(
+                df,
+                list(aq_zone.polygon),
+                list(aq_zone.roi_polygons),
+                list(aq_zone.roi_names),
+                list(aq_zone.roi_colors),
+                calib,
+                metadata=_entry_metadata(video),
+            )
+            df, px_x, px_y = local.trajectory, local.pixelcm_x, local.pixelcm_y
+            poly_warped, video_h, rois, colors = (
+                local.arena,
+                local.video_height_px,
+                local.rois,
+                local.colors,
+            )
+            cal, local_offset, units_source = None, local.offset, local.tank
+            window_rois = rois
+        else:
+            px_x, px_y, poly_warped, video_h, rois, colors, cal = self._prepare_summary_geometry(
+                aq_zone.polygon,
+                aq_zone.roi_polygons,
+                aq_zone.roi_names,
+                aq_zone.roi_colors,
+                calib,
+                metadata=_entry_metadata(video),
+            )
+            units_source = cal
+            # Raw pixels on both sides: the context warps the trajectory itself.
+            window_rois = build_rois_from_zone_polygons(
+                [[(float(x), float(y)) for x, y in p] for p in aq_zone.roi_polygons],
+                list(aq_zone.roi_names),
+            )
+        record_summary_units(aq_output, calibration=units_source, label=f"{exp_id}_aq{aq_id + 1}")
+        record_summary_space(aq_output, arena_local=arena_local)
 
         aq_meta = {
             "experiment_id": f"{exp_id}_aq{aq_id + 1}",
@@ -920,18 +977,17 @@ class ReportGenerationCoordinator(BaseCoordinator, UnifiedReportMixin):
                 self.project_manager.project_data
             ).get("behavioral_config", {})
 
-        # Raw pixels on both sides: the context warps the trajectory itself.
+        # ``df`` and ``window_rois`` share one space: raw pixels (the context warps
+        # the trajectory itself) or the arena-local pair the analysis receives.
         window = self._resolve_window(
             traj_path,
             df,
-            build_rois_from_zone_polygons(
-                [[(float(x), float(y)) for x, y in p] for p in aq_zone.roi_polygons],
-                list(aq_zone.roi_names),
-            ),
+            window_rois,
             time_base=time_base,
             entry=video,
             aquarium_id=aq_id,
             pixelcm=(px_x, px_y),
+            local_offset=local_offset,
         )
 
         ctx = ReporterContext(
@@ -1002,16 +1058,54 @@ class ReportGenerationCoordinator(BaseCoordinator, UnifiedReportMixin):
         try:
             zone_data = self._resolve_summary_zone_data(path, res_dir)
             calib = self.project_manager.project_data.get("calibration", {}) or {}
-            px_x, px_y, poly_warped, video_h, rois, colors, cal = self._prepare_summary_geometry(
-                list(zone_data.polygon or []),
-                list(zone_data.roi_polygons),
-                list(zone_data.roi_names),
-                list(zone_data.roi_colors),
-                calib,
-                metadata=_entry_metadata(video),
-            )
+            arena = list(zone_data.polygon or [])
+            arena_local = summary_in_arena_local_space(arena)
+            local_offset: tuple[float, float] = (0.0, 0.0)
+            if arena_local:
+                # Not a quadrilateral: the individual report's space, as its
+                # ``_generate_standard_report`` builds it (px/cm override included).
+                local = self._prepare_summary_local_space(
+                    df,
+                    arena,
+                    list(zone_data.roi_polygons),
+                    list(zone_data.roi_names),
+                    list(zone_data.roi_colors),
+                    calib,
+                    metadata=_entry_metadata(video),
+                    pixelcm_override=(
+                        float(calib.get("pixel_per_cm_x", 1.0)),
+                        float(calib.get("pixel_per_cm_y", 1.0)),
+                    ),
+                )
+                df, px_x, px_y = local.trajectory, local.pixelcm_x, local.pixelcm_y
+                poly_warped, video_h, rois, colors = (
+                    local.arena,
+                    local.video_height_px,
+                    local.rois,
+                    local.colors,
+                )
+                cal, local_offset, units_source = None, local.offset, local.tank
+                window_rois = rois
+            else:
+                px_x, px_y, poly_warped, video_h, rois, colors, cal = (
+                    self._prepare_summary_geometry(
+                        arena,
+                        list(zone_data.roi_polygons),
+                        list(zone_data.roi_names),
+                        list(zone_data.roi_colors),
+                        calib,
+                        metadata=_entry_metadata(video),
+                    )
+                )
+                units_source = cal
+                # Raw pixels on both sides: the context warps the trajectory itself.
+                window_rois = build_rois_from_zone_polygons(
+                    [[(float(x), float(y)) for x, y in p] for p in zone_data.roi_polygons],
+                    list(zone_data.roi_names),
+                )
             if isinstance(video, dict):
-                record_summary_units(video, calibration=cal, label=exp_id)
+                record_summary_units(video, calibration=units_source, label=exp_id)
+                record_summary_space(video, arena_local=arena_local)
 
             meta = dict(
                 self.project_manager.get_metadata_for_experiment(exp_id, video_path=str(path)) or {}
@@ -1041,13 +1135,11 @@ class ReportGenerationCoordinator(BaseCoordinator, UnifiedReportMixin):
             window = self._resolve_window(
                 traj_path,
                 df,
-                build_rois_from_zone_polygons(
-                    [[(float(x), float(y)) for x, y in p] for p in zone_data.roi_polygons],
-                    list(zone_data.roi_names),
-                ),
+                window_rois,
                 time_base=time_base,
                 entry=video,
                 pixelcm=(px_x, px_y),
+                local_offset=local_offset,
             )
 
             ctx = ReporterContext(
@@ -1061,9 +1153,10 @@ class ReportGenerationCoordinator(BaseCoordinator, UnifiedReportMixin):
                 fps=self._report_fps(time_base, settings_fps),
                 roi_colors=colors,
                 video_path=str(path),
-                # Arena and ROIs above went through the homography; the context
-                # warps the trajectory with the SAME one (#640), as the
-                # multi-aquarium summary always did.
+                # With the homography, arena and ROIs above went through it and the
+                # context warps the trajectory with the SAME one (#640), as the
+                # multi-aquarium summary always did. Arena-local: ``None``, the
+                # trajectory is already in the arena's space.
                 calibration=cal,
                 behavioral_config=behavioral_config,
                 settings_obj=settings,
@@ -1510,3 +1603,103 @@ class ReportGenerationCoordinator(BaseCoordinator, UnifiedReportMixin):
             for i in range(len(r_colors))
         }
         return px_x, px_y, poly_warped, video_h, rois, colors, cal
+
+    def _prepare_summary_local_space(
+        self,
+        trajectory: pd.DataFrame,
+        poly: list,
+        r_polys: list,
+        r_names: list,
+        r_colors: list,
+        calib: dict,
+        *,
+        metadata: dict | None = None,
+        pixelcm_override: tuple[float, float] = (1.0, 1.0),
+    ) -> _LocalSummarySpace:
+        """A non-quadrilateral arena's summary inputs, in the individual report's space.
+
+        The same steps as ``_generate_standard_report`` and
+        ``_process_single_aquarium_in_multi``: the arena's bounding box sets the
+        offset, ROIs and trajectory are shifted by it (the trajectory clipped to
+        the box), and px/cm is that box over the tank size (``_resolve_pixel_cm``,
+        with the standard report's ``pixel_per_cm_*`` override as
+        ``pixelcm_override``). No homography: ``summary_space`` says why. The ROI
+        name fallback stays the summary's own (``ROI <n>``), the one the unified
+        report's columns are built from.
+        """
+        off_x, off_y, loc_w, loc_h = self._compute_local_space_geometry(poly, 1, 1)
+        offset = (float(off_x), float(off_y))
+        arena = [(float(x) - offset[0], float(y) - offset[1]) for x, y in poly]
+
+        rois: list[ROI] = []
+        for i, r_poly in enumerate(r_polys):
+            name = r_names[i] if i < len(r_names) else f"ROI {i + 1}"
+            roi = build_roi_from_polygon(
+                name, [(float(x) - offset[0], float(y) - offset[1]) for x, y in r_poly]
+            )
+            if roi is not None:
+                rois.append(roi)
+        colors = {
+            (r_names[i] if i < len(r_names) else f"ROI {i + 1}"): r_colors[i]
+            for i in range(len(r_colors))
+        }
+
+        local_df = self._normalize_df_to_local_space(trajectory, off_x, off_y, loc_w, loc_h)
+        px_x, px_y = self._resolve_pixel_cm(metadata or {}, calib, loc_w, loc_h, *pixelcm_override)
+        log.info(
+            "report_generation.summary.arena_local_space",
+            arena_vertices=len(poly),
+            offset=offset,
+            pixelcm=(px_x, px_y),
+        )
+        return _LocalSummarySpace(
+            trajectory=local_df,
+            pixelcm_x=px_x,
+            pixelcm_y=px_y,
+            arena=arena,
+            video_height_px=int(loc_h),
+            rois=rois,
+            colors=colors,
+            offset=offset,
+            tank=self._tank_size_cm(calib, metadata),
+        )
+
+    def _summary_space_outdated(self, entry: dict, path: Path | str) -> bool:
+        """``entry``'s summary on disk was computed in another space than the rule's.
+
+        Asked by the unified report before it reuses a summary: one written before
+        ``summary_space`` existed carries no mark, and a non-quadrilateral arena
+        then needs it regenerated, or the report would keep the homography numbers
+        the individual report disagrees with. The arena is looked up as the summary
+        itself looks it up, without its side effects. A lookup that fails keeps the
+        summary on disk, as before this check existed.
+        """
+        try:
+            outputs = entry.get("multi_aquarium_outputs")
+            if outputs:
+                multi = self.project_manager.get_multi_aquarium_zone_data(path)
+                aquariums = {
+                    getattr(aq, "id", None): aq for aq in (getattr(multi, "aquariums", None) or [])
+                }
+                for aq_id_str, out in outputs.items():
+                    aquarium = aquariums.get(int(aq_id_str))
+                    if aquarium is not None and summary_space_outdated(out, aquarium.polygon):
+                        return True
+                return False
+
+            res_dir = resolve_entry_results_dir(
+                str(path),
+                entry,
+                experiment_id=os.path.splitext(os.path.basename(path))[0],
+                resolve_results_directory_fn=self.project_manager.resolve_results_directory,
+            )
+            zone_data = self._resolve_summary_zone_data(path, str(res_dir))
+            polygon = list(zone_data.polygon or []) if zone_data is not None else []
+            return summary_space_outdated(entry, polygon)
+        # except Exception justified: a staleness probe over project and disk zone
+        # readers must never cost the unified report; the summary on disk is kept.
+        except Exception:
+            log.warning(
+                "report_generation.summary_space.probe_failed", video=str(path), exc_info=True
+            )
+            return False
