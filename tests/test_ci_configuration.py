@@ -6,6 +6,7 @@ Tests to validate CI/CD pipeline configuration including:
 - Slow test timeout handling
 """
 
+import sys
 import time
 from pathlib import Path
 
@@ -185,3 +186,119 @@ def test_the_strict_loader_refuses_a_repeated_key():
 
     with pytest.raises(ValueError, match="duplicate key 'env' at line 3"):
         yaml.load("step:\n  env: {A: 1}\n  env: {B: 2}\n", Loader=_strict_yaml_loader())
+
+
+def _nightly_jobs() -> dict:
+    import yaml
+
+    text = (_WORKFLOWS_DIR / "stress-tests.yml").read_text(encoding="utf-8")
+    return yaml.safe_load(text)["jobs"]
+
+
+def test_the_catalogue_shards_cover_the_whole_catalogue():
+    """Shard K of N runs one slice; only shards 1..N together run every block (#759).
+
+    N is ``strategy.job-total``, so a matrix of ``[1, 3]`` would run slices 1 and 3
+    of 2 -- one of them refused by the runner, the other one never run.
+    """
+    job = _nightly_jobs()["mutation-catalogue"]
+    shards = job["strategy"]["matrix"]["shard"]
+    run = next(step["run"] for step in job["steps"] if step.get("id") == "catalogue-run")
+
+    assert shards == list(range(1, len(shards) + 1))
+    assert "--all --shard ${{ matrix.shard }}/${{ strategy.job-total }}" in run
+    assert job["strategy"]["fail-fast"] is False
+
+
+def test_every_nightly_poetry_install_tries_again_after_a_dropped_connection():
+    """One broken connection to PyPI cost a whole nightly job (#760)."""
+    import re
+
+    bare = [
+        f"{name}: {step.get('name')}"
+        for name, job in _nightly_jobs().items()
+        for step in job.get("steps", [])
+        if re.search(r"(^|\n)\s*poetry install\b", step.get("run", ""))
+    ]
+
+    assert bare == [], "use bash .github/scripts/poetry_install.sh"
+
+
+def _poetry_install_script(tmp_path: Path, *, succeed_on: int, attempts: str = "3"):
+    """Run the retry script against a fake ``poetry`` that fails until ``succeed_on``."""
+    import os
+    import shutil
+    import subprocess
+
+    bash = shutil.which("bash")
+    if bash is None:
+        pytest.skip("needs bash")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake = bin_dir / "poetry"
+    fake.write_bytes(
+        b"#!/usr/bin/env bash\n"
+        b'n=$(( $(cat "$CALLS" 2>/dev/null || echo 0) + 1 ))\n'
+        b'echo "$n" > "$CALLS"\n'
+        b'echo "$*" >> "$ARGS_LOG"\n'
+        b'[ "$n" -ge "$SUCCEED_ON" ] && exit 0 || exit 7\n'
+    )
+    fake.chmod(0o755)
+    env = {
+        **os.environ,
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+        "CALLS": str(tmp_path / "calls"),
+        "ARGS_LOG": str(tmp_path / "args"),
+        "SUCCEED_ON": str(succeed_on),
+        "POETRY_INSTALL_ATTEMPTS": attempts,
+        "POETRY_INSTALL_PAUSE_S": "0",
+    }
+    script = Path(__file__).parent.parent / ".github" / "scripts" / "poetry_install.sh"
+    result = subprocess.run(
+        [bash, str(script), "--with", "dev"], env=env, capture_output=True, text=True, timeout=60
+    )
+    args_log = tmp_path / "args"
+    calls = args_log.read_text().splitlines() if args_log.exists() else []
+    return result, calls
+
+
+_POSIX_ONLY = pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="the script runs on the Linux runner; Windows' bash may be WSL's",
+)
+
+
+@_POSIX_ONLY
+def test_poetry_install_script_tries_again_until_it_succeeds(tmp_path):
+    result, calls = _poetry_install_script(tmp_path, succeed_on=3)
+
+    assert result.returncode == 0
+    assert calls == ["install --no-interaction --with dev"] * 3
+    assert result.stdout.count("::warning::poetry install failed (exit 7)") == 2
+
+
+@_POSIX_ONLY
+def test_poetry_install_script_stops_after_its_attempts_with_the_last_exit(tmp_path):
+    result, calls = _poetry_install_script(tmp_path, succeed_on=99, attempts="2")
+
+    assert result.returncode == 7
+    assert len(calls) == 2
+    assert "::error::poetry install failed 2 times; the last exit was 7" in result.stderr
+
+
+@_POSIX_ONLY
+def test_poetry_install_script_succeeds_once_without_a_warning(tmp_path):
+    result, calls = _poetry_install_script(tmp_path, succeed_on=1)
+
+    assert result.returncode == 0
+    assert len(calls) == 1
+    assert "::warning::" not in result.stdout
+
+
+@_POSIX_ONLY
+@pytest.mark.parametrize("attempts", ["0", "-1", "abc", "2x"])
+def test_poetry_install_script_refuses_a_bad_attempt_count(tmp_path, attempts):
+    result, calls = _poetry_install_script(tmp_path, succeed_on=1, attempts=attempts)
+
+    assert result.returncode == 2
+    assert calls == []

@@ -157,7 +157,7 @@ correct behaviour until the data is already wrong.
 | When | Command | Blocking |
 | --- | --- | --- |
 | Every PR and every push to `main` — step of the `test (ubuntu-latest, core)` job | `--changed-since HEAD^ --jobs 4` | **yes** |
-| Nightly, `mutation-catalogue` job in `stress-tests.yml` | `--all --jobs 4 --json` | yes, opens an issue |
+| Nightly, `mutation-catalogue` job in `stress-tests.yml`, one job per shard | `--all --shard K/N --jobs 4 --json` | yes, opens an issue |
 
 `--changed-since REF` keeps only the modules whose **source or test files** the diff touches. The
 reason is arithmetic: each mutation is a fresh pytest process, and in this repository a fresh
@@ -257,7 +257,36 @@ Pace measured on that run (`--jobs 4`, 4 vCPUs): the step started at 02:11:30 an
 | Job `timeout-minutes` | 120 (≈ 1.5× headroom, room for ~700 more mutations) |
 | Run step `timeout-minutes` | 105, so a timeout FAILS the step and the artifact and issue steps still run |
 
-Beyond ~2 h, shard the job with a matrix over `--module` blocks instead of raising the limit again.
+Beyond ~2 h, shard the job instead of raising the limit again. That is what happened next.
+
+### Sharded nightly (#759)
+
+The catalogue kept growing with v8.1 and the trial dimension, and from 2026-12-19 the single job
+hit its 105-minute step limit every night. Run 52660123318 (2026-12-30) had 469 of 482 blocks
+done, with 2167 mutants KILLED and **no survivor**, when it was stopped. As in #736, that was a
+missing verdict, not a hole in the tests.
+
+Pace measured on that run: 2167 mutants plus 469 baselines, i.e. 2636 pytest runs, in 105 min, so
+**~2.4 s per pytest run** at `--jobs 4`.
+
+`--shard K/N` (only with `--all`) runs the K-th of N disjoint slices of the catalogue. Walking the
+catalogue in order, each block goes to the slice with the fewest pytest runs so far (its mutations
+plus its baseline), the lowest slice on a tie. Every block lands in exactly one slice, and the
+split depends only on the catalogue, so the N jobs agree on it without talking to each other. The
+job is a matrix over `shard: [1, 2]` with `fail-fast: false`, and N is `strategy.job-total`.
+
+| | Value |
+| --- | --- |
+| Catalogue | 482 blocks, 2263 mutations = 2745 pytest runs |
+| Whole catalogue in one job | 2745 x 2.4 s ~= 110 min |
+| Each of 2 shards | ~1372 runs ~= 55 min |
+| Setup (apt, poetry, torch) | ~= 3 min |
+| Run step `timeout-minutes` | 85 (~1.5x headroom, room for ~1500 more mutations over both shards) |
+| Job `timeout-minutes` | 100 |
+
+When a shard nears its limit, add a number to `shard:`; nothing else changes. The report artifact
+is `mutation-catalogue-report-<K>`, and both shards file into the same issue, whose body names the
+shard.
 
 The failure issue now says which case it is: **"Did Not Finish - timeout or cancelled"** when the
 job was cancelled or no report was written (no verdict, nothing about survivors), and

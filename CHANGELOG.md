@@ -201,6 +201,17 @@ zebrafish-em-aquário. Plano e contratos em `docs/tasks/v8.1/barnes/`; decisão 
 
 ### Fixed
 
+- **O noturno volta a ficar verde: três falhas que apareceram quando ele voltou a rodar.**
+  - *Teste (#758).* `test_next_trial_suggests_the_smallest_missing` tinha um iterador na lista
+    de parâmetros. O noturno roda cada teste 3 vezes com o mesmo objeto, então a 1ª rodada o
+    esgotava e a 2ª via um iterador vazio. A regra `next_trial` estava certa; o iterador agora é
+    criado dentro do teste.
+  - *Catálogo de mutação (#759).* Com 482 blocos ele passou do limite de 105 min do job
+    (parou em 469, sem sobrevivente). `scripts/mutation_check.py --all --shard K/N` divide o
+    catálogo em fatias disjuntas e equilibradas, e o noturno roda duas, lado a lado.
+  - *Instalação (#760).* Uma conexão com o PyPI que caiu no meio do `poetry install` custou um
+    job inteiro. `.github/scripts/poetry_install.sh` tenta de novo (3 vezes, 30 s de pausa) em
+    todos os jobs do noturno.
 - **Os testes noturnos voltam a rodar.** O #752 deixou duas chaves `env:` num passo do
   `stress-tests.yml`. O GitHub recusa um workflow com chave repetida, então nenhuma execução
   agendada rodou de 05/12 a 18/12 e nenhuma issue foi aberta; o único rastro era uma execução sem
