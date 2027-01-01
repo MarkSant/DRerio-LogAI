@@ -580,6 +580,7 @@ class LiveCameraSessionCoordinator(BaseCoordinator):
                     day=str(day_value or no_day_label()),
                     subject=str(subject_value or not_reported_label()),
                     profile=str(metadata.get("profile") or live_profile_display_default()),
+                    trial=live_trial.session_trial(metadata),
                 )
 
         if self.root is not None:
@@ -868,12 +869,17 @@ class LiveCameraSessionCoordinator(BaseCoordinator):
         group: Any = None,
         day: Any = None,
         subject: Any = None,
+        trial: int | None = None,
     ) -> None:
         """Publish analysis metadata for live sessions.
 
         Preference order:
         1. Active video entry metadata (when available)
         2. Session metadata passed by the live start flow
+
+        ``trial`` is the one the start already resolved, never the active video's:
+        that video may be an earlier trial, and resolving again after the session
+        started would suggest the NEXT trial (``note_trial_started``).
         """
         if self.event_bus is None:
             return
@@ -916,6 +922,8 @@ class LiveCameraSessionCoordinator(BaseCoordinator):
                 if normalized_profile
                 else self._resolve_live_analysis_profile_name(metadata)
             )
+
+        trial_policy.set_trial({"metadata": metadata}, trial)
 
         metadata.setdefault("experiment_id", experiment_id)
         metadata.setdefault("camera_index", camera_index)
@@ -2778,6 +2786,7 @@ class LiveCameraSessionCoordinator(BaseCoordinator):
             group=group,
             day=f"Dia_{day}",
             subject=subject,
+            trial=trial,
         )
         self._publish_live_task_status(
             experiment_id=experiment_id,
@@ -2850,6 +2859,7 @@ class LiveCameraSessionCoordinator(BaseCoordinator):
                 group=group,
                 day=f"Dia_{day}",
                 subject=subject,
+                trial=trial,
             )
             # The trial being recorded is in the status line before the data is at
             # stake (TASK-089 S5): a suggested trial was never typed by the user.

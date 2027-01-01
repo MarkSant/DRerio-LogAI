@@ -116,6 +116,9 @@ zebrafish-em-aquário. Plano e contratos em `docs/tasks/v8.1/barnes/`; decisão 
   validação fora de todos os modos até `--reveal-validation`; o pareamento é por
   (grupo, animal, dia, tentativa), nunca pela ordem das linhas; lê os nomes de métricas Barnes
   v2 e 8.1. Passo a passo para processar e validar em `VALIDATION.md` §7.
+- **Tentativa na aba Análise de Vídeo:** num projeto com tentativas, a linha de Grupo, Dia e
+  Indivíduo mostra também "Tentativa: N", no pré-gravado e ao vivo. Sem tentativas a linha é a
+  de sempre.
 
 ### Changed
 

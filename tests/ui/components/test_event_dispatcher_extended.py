@@ -697,3 +697,56 @@ class TestLiveMetadataProbeFailures:
         failed = [e for e in logs if e["event"] == "event_dispatcher.live_coordinator_probe.failed"]
         assert [e["error"] for e in failed] == ["coord down"]
         assert failed[0]["log_level"] == "debug"
+
+
+class TestTrialInTheWidgetFallbacks:
+    """Without the analysis controller both fallbacks write the widget themselves."""
+
+    def _gui(self):
+        root = MagicMock()
+        root.after.side_effect = lambda _delay, callback: callback()
+        gui = MagicMock()
+        # An auto-attribute ``subscribe`` would make the dispatcher take this for a bus.
+        del gui.subscribe
+        gui.root = root
+        gui.analysis_view_controller = None
+        gui.analysis_display_widget = MagicMock()
+        gui.controller = SimpleNamespace(state_manager=None, live_camera_session_coordinator=None)
+        return gui
+
+    def test_the_backup_handler_passes_the_trial(self):
+        gui = self._gui()
+        dispatcher = EventDispatcher(cast(Any, gui))
+        dispatcher.subscribe_to_ui_events()
+        handlers = [
+            args[1]
+            for args, _kwargs in gui.event_bus.subscribe.call_args_list
+            if args and args[0] == UIEvents.UI_UPDATE_ANALYSIS_METADATA
+        ]
+
+        for handler in handlers:
+            handler(payloads.AnalysisMetadataPayload(metadata={"subject": "1", "trial": 2}))
+
+        kwargs = gui.analysis_display_widget.set_metadata.call_args.kwargs
+        assert (kwargs["subject"], kwargs["trial"]) == ("1", 2)
+
+    @pytest.mark.parametrize(("metadata", "trial"), [({"trial": 3}, 3), ({"subject": "1"}, None)])
+    def test_the_replay_to_a_late_widget_passes_the_trial(self, metadata, trial):
+        gui = self._gui()
+        dispatcher = EventDispatcher(cast(Any, gui))
+        dispatcher._pending_analysis_metadata = {"metadata": metadata}
+
+        dispatcher.drain_pending_to_widget()
+
+        assert gui.analysis_display_widget.set_metadata.call_args.kwargs["trial"] == trial
+
+    def test_a_new_live_session_without_a_trial_drops_the_last_one(self):
+        gui = self._gui()
+        gui.controller.live_camera_session_coordinator = SimpleNamespace(
+            _pending_live_context=None, is_live_session_active=lambda: True
+        )
+        dispatcher = EventDispatcher(cast(Any, gui))
+        dispatcher._normalize_analysis_metadata({"subject": "1", "trial": 2})
+
+        assert dispatcher._normalize_analysis_metadata({"profile": "x"})["trial"] == 2
+        assert "trial" not in dispatcher._normalize_analysis_metadata({"experiment_id": "live_2"})

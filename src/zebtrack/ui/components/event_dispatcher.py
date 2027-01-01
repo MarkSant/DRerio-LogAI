@@ -13,8 +13,10 @@ from typing import TYPE_CHECKING, Any, cast
 
 import structlog
 
+from zebtrack.core.services import live_trial
 from zebtrack.i18n import _
 from zebtrack.ui import payloads as payloads
+from zebtrack.ui.components.analysis_view_controller import merge_live_metadata
 from zebtrack.ui.event_bus_v2 import Event, EventBusV2, UIEvents
 from zebtrack.ui.sentinels import no_day_label, no_group_label, not_reported_label
 from zebtrack.ui.terminology import animal_model_of
@@ -187,10 +189,7 @@ class EventDispatcher:
         candidate = dict(metadata) if isinstance(metadata, dict) else {}
 
         if self._is_live_metadata_context():
-            merged = dict(self._last_analysis_metadata)
-            for key, value in candidate.items():
-                if value not in (None, "", "None"):
-                    merged[key] = value
+            merged = merge_live_metadata(self._last_analysis_metadata, candidate)
             if self._has_meaningful_analysis_metadata(merged):
                 self._last_analysis_metadata = dict(merged)
                 return merged
@@ -592,6 +591,7 @@ class EventDispatcher:
                             group=str(group),
                             day=str(day),
                             subject=str(subject),
+                            trial=live_trial.session_trial(payload_metadata),
                         )
                     profile = payload_metadata.get("profile") or "default"
                     if hasattr(widget, "set_profile"):
@@ -884,6 +884,7 @@ class EventDispatcher:
                             or metadata.get("subject_id")
                             or not_reported_label()
                         ),
+                        trial=live_trial.session_trial(metadata),
                     )
                 log.info(
                     "event_dispatcher.drain.analysis_metadata_applied",

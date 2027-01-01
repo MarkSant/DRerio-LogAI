@@ -256,3 +256,67 @@ def test_update_arduino_ui_delegates_to_dashboard():
     synchronizer._update_arduino_ui(True)
 
     dashboard.update_status.assert_called_once_with(True, None)
+
+
+def test_the_trial_joins_the_line_only_when_there_is_one():
+    widget = SimpleNamespace(group_var=Mock(), day_var=Mock(), subject_var=Mock(), set_trial=Mock())
+    gui = SimpleNamespace(analysis_display_widget=widget, analysis_metadata_var=Mock())
+    synchronizer = StateSynchronizer(gui)
+
+    synchronizer._apply_analysis_metadata_strings("G1", "D2", "S3", 2)
+    gui.analysis_metadata_var.set.assert_called_with(
+        "Group: G1 | Day: D2 | Individual: S3 | Trial: 2"
+    )
+    widget.set_trial.assert_called_with(2)
+
+    synchronizer._apply_analysis_metadata_strings("G1", "D2", "S3")
+    gui.analysis_metadata_var.set.assert_called_with("Group: G1 | Day: D2 | Individual: S3")
+    widget.set_trial.assert_called_with(None)
+
+
+def _mode_gui(project_data, *, live):
+    gui = _make_gui()
+    gui.analysis_metadata_var = Mock()
+    entry = {"path": "GC1-1.mp4", "metadata": {"group": "GC", "day": 1, "subject": 1}, "trial": 1}
+    gui.controller = SimpleNamespace(
+        project_manager=SimpleNamespace(
+            get_active_zone_video=lambda: "GC1-1.mp4",
+            find_video_entry=lambda path: entry,
+            project_data=project_data,
+        ),
+        state_manager=SimpleNamespace(
+            get_processing_state=lambda: SimpleNamespace(is_live_session_active=live)
+        ),
+    )
+    return gui
+
+
+def test_the_mode_update_keeps_the_trial_of_the_active_video():
+    gui = _mode_gui({"trials_per_day": 3}, live=False)
+
+    StateSynchronizer(gui).update_processing_mode({"mode": "SINGLE_SUBJECT"})
+
+    gui.analysis_metadata_var.set.assert_called_once_with(
+        "Group: GC | Day: 1 | Individual: 1 | Trial: 1"
+    )
+
+
+def test_the_mode_update_shows_no_trial_in_a_project_without_trials():
+    gui = _mode_gui({}, live=False)
+
+    StateSynchronizer(gui).update_processing_mode({"mode": "SINGLE_SUBJECT"})
+
+    gui.analysis_metadata_var.set.assert_called_once_with("Group: GC | Day: 1 | Individual: 1")
+
+
+def test_the_mode_update_of_a_live_session_keeps_the_published_trial():
+    """The active video is trial 1; the session being recorded published trial 2."""
+    gui = _mode_gui({"trials_per_day": 3}, live=True)
+    synchronizer = StateSynchronizer(gui)
+    synchronizer._apply_analysis_metadata_strings("GC", "1", "1", 2)
+
+    synchronizer.update_processing_mode({"mode": "SINGLE_SUBJECT"})
+
+    gui.analysis_metadata_var.set.assert_called_with(
+        "Group: GC | Day: 1 | Individual: 1 | Trial: 2"
+    )

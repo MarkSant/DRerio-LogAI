@@ -12955,3 +12955,107 @@ _load_registry()"
         description: "sem identidade, uma nota v2 manda regerar os videos da versao 1"
         find: "    elif has_v1 and not has_v2:"
         replace: "    elif True:"
+  analysis_line_trial_progress_notifier:
+    source: src/zebtrack/core/video/progress_notifier.py
+    tests:
+      - tests/core/test_video_processing_service_helpers.py
+    mutations:
+      - id: unknown-video-gets-trial-one
+        description: "um video fora do projeto aparece como tentativa 1"
+        find: "resolve_entry_trial(entry, project_data) if entry else None"
+        replace: "resolve_entry_trial(entry, project_data)"
+      - id: stored-trial-shown-without-trials
+        description: "projeto sem tentativas mostra a tentativa que sobrou no entry"
+        find: '            {"metadata": combined},'
+        replace: '            {"metadata": dict(combined)},'
+  analysis_line_trial_progress_tracking:
+    source: src/zebtrack/coordinators/progress_tracking_coordinator.py
+    tests:
+      - tests/coordinators/test_progress_tracking_coordinator.py
+    mutations:
+      - id: trial-not-published
+        description: "a troca de video publica a linha sem a tentativa"
+        find: '            {"metadata": combined},'
+        replace: '            {"metadata": dict(combined)},'
+      - id: unknown-video-gets-trial-one
+        description: "um video sem entry aparece como tentativa 1"
+        find: "resolve_entry_trial(entry, project_data) if entry else None"
+        replace: "resolve_entry_trial(entry, project_data)"
+  analysis_line_trial_live:
+    source: src/zebtrack/coordinators/live_camera_session_coordinator.py
+    tests:
+      - tests/coordinators/test_live_camera_session_coordinator.py
+    mutations:
+      - id: active-video-trial-wins
+        description: "ao vivo, a linha mostra a tentativa do video ativo, nao a gravada"
+        find: '        trial_policy.set_trial({"metadata": metadata}, trial)'
+        replace: "        pass"
+      - id: widget-fallback-without-trial
+        description: "sem controller, a linha ao vivo perde a tentativa"
+        find: "                    trial=live_trial.session_trial(metadata),"
+        replace: "                    trial=None,"
+  analysis_line_trial_synchronizer:
+    source: src/zebtrack/ui/components/state_synchronizer.py
+    tests:
+      - tests/ui/components/test_state_synchronizer.py
+    mutations:
+      - id: live-trial-replaced-by-active-video
+        description: "o modo de rastreamento troca a tentativa ao vivo pela do video ativo"
+        find: "                        self._displayed_trial\n                        if self._is_live_session_active()"
+        replace: "                        self._displayed_trial\n                        if False"
+      - id: widget-not-told
+        description: "o rotulo da tentativa nao e atualizado"
+        find: "                set_trial(trial)"
+        replace: "                pass"
+  analysis_line_trial_merge:
+    source: src/zebtrack/ui/components/analysis_view_controller.py
+    tests:
+      - tests/ui/components/test_analysis_view_controller_live.py
+    mutations:
+      - id: last-sessions-trial-kept
+        description: "uma sessao sem tentativa herda a da sessao anterior"
+        find: '        trial_policy.set_trial({"metadata": merged}, live_trial.session_trial(candidate))'
+        replace: "        pass"
+      - id: partial-payload-clears-trial
+        description: "um payload parcial apaga a tentativa da sessao"
+        find: "    if any(candidate.get(key) not in"
+        replace: "    if True or any(candidate.get(key) not in"
+  analysis_line_trial_dispatcher:
+    source: src/zebtrack/ui/components/event_dispatcher.py
+    tests:
+      - tests/ui/components/test_event_dispatcher_extended.py
+    mutations:
+      - id: backup-without-trial
+        description: "o caminho reserva escreve a linha sem a tentativa"
+        find: "                            trial=live_trial.session_trial(payload_metadata),"
+        replace: "                            trial=None,"
+      - id: replay-without-trial
+        description: "o replay para um widget tardio perde a tentativa"
+        find: "                        trial=live_trial.session_trial(metadata),"
+        replace: "                        trial=None,"
+  analysis_line_trial_widget:
+    source: src/zebtrack/ui/components/analysis_display.py
+    tests:
+      - tests/ui/components/test_analysis_display.py
+    mutations:
+      - id: trial-label-never-hidden
+        description: "o rotulo da tentativa continua na tela sem tentativa"
+        find: "            self.trial_label.pack_forget()"
+        replace: "            pass"
+      - id: trial-label-never-shown
+        description: "o rotulo da tentativa nunca aparece"
+        find: '            self.trial_label.pack(side="left", padx=(12, 0))'
+        replace: "            pass"
+  analysis_line_trial_video_selected:
+    source: src/zebtrack/ui/builders/analysis_widgets.py
+    tests:
+      - tests/ui/builders/test_analysis_widgets.py
+    mutations:
+      - id: selected-trial-not-resolved
+        description: "selecionar um video mostra a tentativa guardada mesmo sem tentativas"
+        find: '                    {"metadata": metadata},'
+        replace: '                    {"metadata": dict(metadata)},'
+      - id: unknown-video-gets-trial-one
+        description: "um video desconhecido aparece como tentativa 1"
+        find: "resolve_entry_trial(entry, pm.project_data) if entry else None"
+        replace: "resolve_entry_trial(entry, pm.project_data)"

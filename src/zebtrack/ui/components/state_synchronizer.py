@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 import structlog
 
+from zebtrack.core.services import trial_policy
 from zebtrack.core.video.processing_mode import ProcessingMode
 from zebtrack.i18n import _
 from zebtrack.ui.sentinels import (
@@ -47,6 +48,8 @@ class StateSynchronizer:
         self.gui = gui
         self._dialog_manager = dialog_manager
         self._state_manager = state_manager
+        # The trial on the metadata line; None when it shows none.
+        self._displayed_trial: int | None = None
 
     @property
     def dialog_manager(self) -> DialogManager:
@@ -444,11 +447,21 @@ class StateSynchronizer:
         group: str,
         day: str,
         subject: str,
+        trial: int | None = None,
     ) -> None:
-        """Apply analysis metadata strings to UI variables."""
-        combined = _("Group: {group} | Day: {day} | Individual: {subject}").format(
-            group=group, day=day, subject=subject
-        )
+        """Apply analysis metadata strings to UI variables.
+
+        ``trial=None`` (a project without trials) leaves the line without a trial.
+        """
+        self._displayed_trial = trial
+        if trial is None:
+            combined = _("Group: {group} | Day: {day} | Individual: {subject}").format(
+                group=group, day=day, subject=subject
+            )
+        else:
+            combined = _(
+                "Group: {group} | Day: {day} | Individual: {subject} | Trial: {trial}"
+            ).format(group=group, day=day, subject=subject, trial=trial)
 
         if getattr(self.gui, "analysis_metadata_var", None) is not None:
             self.gui.analysis_metadata_var.set(combined)
@@ -462,6 +475,9 @@ class StateSynchronizer:
                 analysis_widget.day_var.set(_("Day: {value}").format(value=day))
             if getattr(analysis_widget, "subject_var", None) is not None:
                 analysis_widget.subject_var.set(_("Individual: {value}").format(value=subject))
+            set_trial = getattr(analysis_widget, "set_trial", None)
+            if set_trial is not None:
+                set_trial(trial)
         else:
             # Fallback to gui-level variables (legacy support)
             if getattr(self.gui, "analysis_group_var", None) is not None:
@@ -738,6 +754,7 @@ class StateSynchronizer:
             active_video = pm.get_active_zone_video()
 
             combined_metadata: dict = {}
+            trial: int | None = None
             if active_video:
                 entry = pm.find_video_entry(path=active_video)
                 if entry:
@@ -746,6 +763,13 @@ class StateSynchronizer:
                         value = entry.get(key)
                         if value not in (None, "") and key not in combined_metadata:
                             combined_metadata[key] = value
+                    # A live session's trial is the one it published: the active
+                    # video may be an earlier trial of the same animal.
+                    trial = (
+                        self._displayed_trial
+                        if self._is_live_session_active()
+                        else trial_policy.resolve_entry_trial(entry, pm.project_data)
+                    )
 
             # 2. Update UI variables only when metadata exists.
             #    This avoids overwriting values that were already published by
@@ -759,7 +783,7 @@ class StateSynchronizer:
                 day_str = str(day) if day not in (None, "") else no_day_label()
                 subject_str = str(subject) if subject not in (None, "") else not_reported_label()
 
-                self._apply_analysis_metadata_strings(group_str, day_str, subject_str)
+                self._apply_analysis_metadata_strings(group_str, day_str, subject_str, trial)
 
     def update_analysis_task_status(
         self,

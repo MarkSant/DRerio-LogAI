@@ -19911,3 +19911,13 @@ msgstr "Tentativas de Barnes medidas de formas diferentes"
 #, python-brace-format
 msgid "The recording stopped {end:.1f} s after the start, before the trial ceiling ({ceiling:g} s), with the rat still at the escape hole: the burrow entry is taken from the rat's arrival at the hole, {entry:.2f} s after the start (the lab stops the recording when the rat goes in). Check this video."
 msgstr "A gravação parou {end:.1f} s após o início, antes do teto da tentativa ({ceiling:g} s), com o rato ainda junto à toca: a entrada na toca foi datada pela chegada do rato ao buraco, {entry:.2f} s após o início (o laboratório para a gravação quando o rato entra). Confira este vídeo."
+
+#: src/zebtrack/ui/components/analysis_display.py
+#, python-brace-format
+msgid "Trial: {value}"
+msgstr "Tentativa: {value}"
+
+#: src/zebtrack/ui/components/state_synchronizer.py
+#, python-brace-format
+msgid "Group: {group} | Day: {day} | Individual: {subject} | Trial: {trial}"
+msgstr "Grupo: {group} | Dia: {day} | Indivíduo: {subject} | Tentativa: {trial}"

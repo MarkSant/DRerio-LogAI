@@ -592,3 +592,23 @@ class TestComposeAnalysisViewMetadata:
         assert self._compose(service, analysis_profile=["not", "a", "dict"]) == {
             "experiment_id": "E1"
         }
+
+    def test_a_project_with_trials_carries_the_trial_of_the_path(self):
+        pattern = {"custom_regex_patterns": {"trial_pattern": r"-(\d+)\.\w+$"}}
+        service = _notifier(entry={"path": "/GC1-3.mp4", "metadata": {"subject": 1}})
+        service.project_manager.project_data = {"_wizard_metadata": pattern}
+
+        assert self._compose(service, video_path="/GC1-3.mp4")["trial"] == 3
+
+    def test_an_unknown_video_of_a_project_with_trials_has_none(self):
+        pattern = {"custom_regex_patterns": {"trial_pattern": r"-(\d+)\.\w+$"}}
+        service = _notifier(entry=None)
+        service.project_manager.project_data = {"_wizard_metadata": pattern}
+
+        assert self._compose(service, video_path="/GC1-2.mp4") == {"experiment_id": "E1"}
+
+    def test_a_trial_left_on_the_entry_is_not_shown_without_trials(self):
+        service = _notifier(entry={"path": "/v.mp4", "metadata": {"trial": 4}, "trial": 4})
+        service.project_manager.project_data = {}
+
+        assert "trial" not in self._compose(service)

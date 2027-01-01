@@ -125,6 +125,24 @@ class TestAnalysisDisplayWidget:
         # Profile should not change
         assert "Analysis configuration:" in widget.profile_var.get()
 
+    def test_the_trial_is_beside_the_subject_only_when_there_is_one(self, widget):
+        assert widget.trial_label.winfo_manager() == ""
+
+        widget.set_metadata(group="GC", day="1", subject="1", trial=2)
+        assert widget.trial_var.get() == "Trial: 2"
+        assert widget.trial_label.winfo_manager() == "pack"
+        assert widget.trial_label.master is widget.subject_label.master
+
+        widget.set_metadata(group="GC", day="1", subject="1")
+        assert widget.trial_var.get() == ""
+        assert widget.trial_label.winfo_manager() == ""
+
+    def test_reset_to_defaults_clears_the_trial(self, widget):
+        widget.set_trial(3)
+        widget.reset_to_defaults()
+        assert widget.trial_var.get() == ""
+        assert widget.trial_label.winfo_manager() == ""
+
     def test_set_tracking_mode(self, widget):
         """Test set_tracking_mode updates tracking mode label."""
         widget.set_tracking_mode("Single-subject")

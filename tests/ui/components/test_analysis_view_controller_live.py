@@ -5,7 +5,10 @@ import pytest
 from structlog.testing import capture_logs
 
 from zebtrack.core.video.processing_mode import ProcessingMode
-from zebtrack.ui.components.analysis_view_controller import AnalysisViewController
+from zebtrack.ui.components.analysis_view_controller import (
+    AnalysisViewController,
+    merge_live_metadata,
+)
 
 
 def _make_gui(*, is_live_session_active: bool, coordinator_live_active: bool = False):
@@ -108,8 +111,8 @@ def test_update_analysis_metadata_preserves_last_live_values_on_partial_payload(
     controller.update_analysis_metadata(metadata={"profile": "custom"})
 
     assert gui.state_synchronizer._apply_analysis_metadata_strings.call_args_list == [
-        call("Controle", "Dia 2", "02"),
-        call("Controle", "Dia 2", "02"),
+        call("Controle", "Dia 2", "02", None),
+        call("Controle", "Dia 2", "02", None),
     ]
     gui.analysis_profile_var.set.assert_called_with("Analysis configuration: custom")
 
@@ -134,8 +137,8 @@ def test_update_analysis_metadata_keeps_non_live_empty_payload_as_defaults():
     controller.update_analysis_metadata(metadata={})
 
     assert gui.state_synchronizer._apply_analysis_metadata_strings.call_args_list == [
-        call("Controle", "Dia 2", "02"),
-        call("Sem Grupo", "Sem Dia", "Não informado"),
+        call("Controle", "Dia 2", "02", None),
+        call("Sem Grupo", "Sem Dia", "Não informado", None),
     ]
 
 
@@ -194,3 +197,29 @@ def test_failing_coordinator_probe_is_logged_and_means_not_live():
     failed = [e for e in logs if e["event"] == "analysis_view.live_coordinator_probe.failed"]
     assert [e["error"] for e in failed] == ["coord down"]
     assert failed[0]["log_level"] == "debug"
+
+
+@pytest.mark.parametrize("identity", ["subject", "subject_id", "experiment_id"])
+def test_a_live_payload_that_names_its_session_also_decides_the_trial(identity):
+    previous = {"group": "GC", "subject": "1", "trial": 3}
+
+    # A partial payload says nothing about the trial: the last one stays.
+    assert merge_live_metadata(previous, {"profile": "x", identity: ""})["trial"] == 3
+    # A new session without a trial must not inherit it; one with a trial brings its own.
+    assert "trial" not in merge_live_metadata(previous, {identity: "2"})
+    assert merge_live_metadata(previous, {identity: "2", "trial": 1})["trial"] == 1
+    assert merge_live_metadata(previous, {identity: "2"})["group"] == "GC"
+    assert previous["trial"] == 3
+
+
+def test_the_controller_hands_the_trial_to_the_line():
+    gui = _make_gui(is_live_session_active=False)
+    gui.validation_manager.resolve_group_display.return_value = "GC"
+    gui.validation_manager.resolve_day_display.return_value = "1"
+    gui.validation_manager.resolve_subject_display.return_value = "01"
+
+    AnalysisViewController(gui).update_analysis_metadata(metadata={"subject": "1", "trial": 2})
+
+    gui.state_synchronizer._apply_analysis_metadata_strings.assert_called_once_with(
+        "GC", "1", "01", 2
+    )

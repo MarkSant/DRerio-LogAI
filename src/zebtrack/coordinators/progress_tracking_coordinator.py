@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any
 import structlog
 
 from zebtrack.coordinators.base_coordinator import BaseCoordinator
+from zebtrack.core.services import trial_policy
 from zebtrack.i18n import _
 from zebtrack.ui import payloads
 from zebtrack.ui.event_bus_v2 import UIEvents
@@ -329,6 +330,14 @@ class ProgressTrackingCoordinator(BaseCoordinator):
                     combined.setdefault("subject", int(subjects_per_group))
                 except (TypeError, ValueError):
                     pass
+
+        # The trial to SHOW: absent unless the project has trials (ADR-015), even when
+        # the entry still stores one. A video the project does not know has none: the
+        # default trial 1 would be a trial nobody declared.
+        trial_policy.set_trial(
+            {"metadata": combined},
+            trial_policy.resolve_entry_trial(entry, project_data) if entry else None,
+        )
 
         log.info(
             "publish_analysis_metadata.fallback_result",

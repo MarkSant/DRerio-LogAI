@@ -71,6 +71,8 @@ class AnalysisDisplayWidget(BaseWidget):
         self.subject_var = StringVar(
             master=stringvar_master, value=_("Individual: {value}").format(value="--")
         )
+        # Empty, and its label hidden, unless the project has trials (set_trial).
+        self.trial_var = StringVar(master=stringvar_master, value="")
         self.profile_var = StringVar(
             master=stringvar_master,
             value=_("Analysis configuration: {value}").format(value="default"),
@@ -97,6 +99,7 @@ class AnalysisDisplayWidget(BaseWidget):
         self.group_label: ttk.Label | None = None
         self.day_label: ttk.Label | None = None
         self.subject_label: ttk.Label | None = None
+        self.trial_label: ttk.Label | None = None
         self.profile_label: ttk.Label | None = None
         self.profile_help_label: Label | None = None
         self.tracking_mode_label: ttk.Label | None = None
@@ -148,8 +151,12 @@ class AnalysisDisplayWidget(BaseWidget):
         self.day_label = ttk.Label(info_frame, textvariable=self.day_var)
         self.day_label.grid(row=1, column=1, sticky="w", padx=(0, 12))
 
-        self.subject_label = ttk.Label(info_frame, textvariable=self.subject_var)
-        self.subject_label.grid(row=1, column=2, sticky="w", padx=(0, 12))
+        subject_frame = ttk.Frame(info_frame)
+        subject_frame.grid(row=1, column=2, sticky="w", padx=(0, 12))
+        self.subject_label = ttk.Label(subject_frame, textvariable=self.subject_var)
+        self.subject_label.pack(side="left")
+        # Packed beside the subject only while there is a trial to show (set_trial).
+        self.trial_label = ttk.Label(subject_frame, textvariable=self.trial_var)
 
         profile_frame = ttk.Frame(info_frame)
         profile_frame.grid(row=1, column=3, sticky="w")
@@ -300,7 +307,14 @@ class AnalysisDisplayWidget(BaseWidget):
         """Update the task description."""
         self.task_var.set(task)
 
-    def set_metadata(self, group: str, day: str, subject: str, profile: str | None = None) -> None:
+    def set_metadata(
+        self,
+        group: str,
+        day: str,
+        subject: str,
+        profile: str | None = None,
+        trial: int | None = None,
+    ) -> None:
         """
         Update the metadata display.
 
@@ -309,12 +323,24 @@ class AnalysisDisplayWidget(BaseWidget):
             day: Day identifier
             subject: Subject identifier
             profile: Optional profile name
+            trial: Trial number; ``None`` (a project without trials) shows none
         """
         self.group_var.set(_("Group: {value}").format(value=group))
         self.day_var.set(_("Day: {value}").format(value=day))
         self.subject_var.set(_("Individual: {value}").format(value=subject))
         if profile:
             self.profile_var.set(_("Analysis configuration: {value}").format(value=profile))
+        self.set_trial(trial)
+
+    def set_trial(self, trial: int | None) -> None:
+        """Show ``Trial: N`` beside the subject; ``None`` leaves the line without it."""
+        self.trial_var.set("" if trial is None else _("Trial: {value}").format(value=trial))
+        if self.trial_label is None:
+            return
+        if trial is None:
+            self.trial_label.pack_forget()
+        else:
+            self.trial_label.pack(side="left", padx=(12, 0))
 
     def set_tracking_mode(self, mode: str) -> None:
         """Update the tracking mode display."""

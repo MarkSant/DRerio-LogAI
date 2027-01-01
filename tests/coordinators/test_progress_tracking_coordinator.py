@@ -615,3 +615,32 @@ class TestPublishAnalysisMetadata:
         coordinator._video_processing_coordinator = vpc
         coordinator._publish_analysis_metadata_for_video("/path/video.mp4")
         coordinator.event_bus.publish.assert_called()
+
+    @staticmethod
+    def _published(coordinator, entry, project_data):
+        vpc = MagicMock()
+        vpc.project_manager.find_video_entry.return_value = entry
+        vpc.project_manager.project_data = project_data
+        coordinator._video_processing_coordinator = vpc
+        coordinator._publish_analysis_metadata_for_video("/path/GC1-2.mp4")
+        return coordinator.event_bus.publish.call_args.args[0].data.metadata
+
+    def test_the_trial_comes_from_the_pattern_when_not_stored(self, coordinator):
+        project = {
+            "_wizard_metadata": {"custom_regex_patterns": {"trial_pattern": r"-(\d+)\.\w+$"}}
+        }
+        entry = {"path": "/path/GC1-2.mp4", "metadata": {"subject": "1"}}
+
+        metadata = self._published(coordinator, entry, project)
+        assert (metadata["subject"], metadata["trial"]) == ("1", 2)
+
+    def test_an_unknown_video_has_no_trial(self, coordinator):
+        project = {"trials_per_day": 3, "last_selected_group": "GC"}
+
+        metadata = self._published(coordinator, None, project)
+        assert metadata == {"group": "GC", "group_display_name": "GC"}
+
+    def test_without_trials_a_stored_trial_is_not_published(self, coordinator):
+        entry = {"path": "/path/v.mp4", "metadata": {"subject": "1", "trial": 2}, "trial": 2}
+
+        assert self._published(coordinator, entry, {}) == {"subject": "1"}

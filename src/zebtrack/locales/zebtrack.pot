@@ -15223,3 +15223,13 @@ msgstr ""
 #, python-brace-format
 msgid "The recording stopped {end:.1f} s after the start, before the trial ceiling ({ceiling:g} s), with the rat still at the escape hole: the burrow entry is taken from the rat's arrival at the hole, {entry:.2f} s after the start (the lab stops the recording when the rat goes in). Check this video."
 msgstr ""
+
+#: src/zebtrack/ui/components/analysis_display.py
+#, python-brace-format
+msgid "Trial: {value}"
+msgstr ""
+
+#: src/zebtrack/ui/components/state_synchronizer.py
+#, python-brace-format
+msgid "Group: {group} | Day: {day} | Individual: {subject} | Trial: {trial}"
+msgstr ""

@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from zebtrack.settings import Settings
     from zebtrack.ui.event_bus_v2 import EventBusV2
 
+from zebtrack.core.services import trial_policy
 from zebtrack.i18n import _
 from zebtrack.ui.event_bus_v2 import Event, UIEvents
 from zebtrack.ui.payloads import (
@@ -356,6 +357,15 @@ class ProgressNotifierMixin:
                 if value in (None, ""):
                     continue
                 combined.setdefault(target_key, value)
+
+        # The trial to SHOW: absent unless the project has trials (ADR-015), even when
+        # the entry still stores one. A video the project does not know has none: the
+        # default trial 1 would be a trial nobody declared.
+        project_data = getattr(self.project_manager, "project_data", None)
+        trial_policy.set_trial(
+            {"metadata": combined},
+            trial_policy.resolve_entry_trial(entry, project_data) if entry else None,
+        )
 
         combined.setdefault("experiment_id", experiment_id)
 

@@ -968,6 +968,7 @@ def test_publish_live_analysis_metadata_applies_directly_to_view(test_settings):
         day="Day 1",
         subject="1",
         profile="project default (default)",
+        trial=None,
     )
 
 
@@ -1020,6 +1021,7 @@ def test_service_stop_callback_finalizes_live_analysis_view(test_settings):
         day="Dia_1",
         subject="1",
         profile="project default (default)",
+        trial=None,
     )
     view.hide_progress_bar.assert_called_once()
     # Finalization must hide the progress bar, never re-show it. Re-showing it
