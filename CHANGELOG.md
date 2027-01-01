@@ -221,6 +221,21 @@ zebrafish-em-aquário. Plano e contratos em `docs/tasks/v8.1/barnes/`; decisão 
   ponto que o seaborn (o animal sozinho no grupo continua na linha central), e o gerador global,
   que é o `reproducibility.seed` do usuário, nunca é ressemeado. As figuras de uma sessão ao vivo
   ainda mudam quando muda o relógio da captura, porque esse relógio é dado gravado.
+- **Os tempos dos relatórios dos testes ao vivo não dependem mais da execução.** A câmera roteirizada dos
+  testes ponta a ponta e de caracterização (`tests/helpers/live_flow.py`) carimbava cada quadro
+  com o `perf_counter` real, e todo tempo que um relatório ao vivo mostra (velocidade máxima,
+  velocidade angular, duração) é medido nesse carimbo, pelo `6_FrameLedger` e pelo `t_event_s` do
+  `3c`. Duas execuções do mesmo código diferiam em 47 das 305 figuras, todas das cinco pastas ao
+  vivo. A câmera agora carimba um relógio roteirizado: cada quadro avança exatamente 1/fps, a
+  origem do `perf_counter` é fixa e a do relógio de parede é o `time()` real do primeiro quadro de
+  cada sessão. O par perf/parede do ledger continua descrevendo o mesmo instante, e as tentativas
+  continuam datadas na ordem em que rodaram. Nenhum relógio de produção mudou: o `timestamp` do
+  `3_CoordMovimento` segue sendo relógio de processamento, que os relatórios não leem depois que o
+  ledger reajusta a trajetória. Sobra uma diferença que não é de relógio: a thread de
+  processamento desenha as zonas no MESMO array que a thread de vídeo grava, e o MP4 sai com parte
+  das linhas ou sem elas conforme o escalonamento. As figuras desenhadas sobre o primeiro quadro do
+  vídeo (o mapa de referência das ROIs e as que usam o mesmo fundo) mudam quando esse quadro é
+  atingido: 0 das 305 figuras diferiram num par de execuções, 3 noutro.
 - **Os testes noturnos voltam a rodar.** O #752 deixou duas chaves `env:` num passo do
   `stress-tests.yml`. O GitHub recusa um workflow com chave repetida, então nenhuma execução
   agendada rodou de 05/12 a 18/12 e nenhuma issue foi aberta; o único rastro era uma execução sem

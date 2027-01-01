@@ -43,10 +43,16 @@ import pandas as pd
 import pytest
 
 from tests.helpers.flow_e2e import flow_settings, make_zone
-from tests.helpers.live_flow import build_live_rig, drive_live_session
+from tests.helpers.live_flow import (
+    CAMERA_FPS,
+    SCRIPTED_T0_PERF,
+    build_live_rig,
+    drive_live_session,
+)
 from tests.helpers.prerecorded_pipeline import ARENA_POLYGON, ROI_LEFT, TRAJECTORY_COLUMNS, WIDTH
 from zebtrack.core.project.project_manager import ProjectManager
 from zebtrack.core.services import trial_policy
+from zebtrack.io.object_sidecar import HEARTBEAT_CLASS_ID, read_object_sidecar
 
 pytestmark = pytest.mark.integration
 
@@ -148,6 +154,38 @@ def test_the_anchor_describes_this_session(adhoc_run: dict) -> None:
     assert anchor["base_name"] == _base(adhoc_run)
     assert anchor["rows"] == FRAMES
     assert anchor["camera_frames_skipped"] == 0
+
+
+def test_the_capture_clock_reaching_the_reports_is_the_scripted_one(adhoc_run: dict) -> None:
+    """The ledger and the ``3c`` heartbeat carry the camera's scripted clock.
+
+    Every time a live report shows is measured on these instants. Stamped with
+    the real ``perf_counter`` they carried the run's thread scheduling, and two
+    runs on identical code drew different report figures.
+    """
+    session: Path = adhoc_run["session"]
+    base = _base(adhoc_run)
+    anchor_file = session / f"6_FrameLedger_{base}_anchor.json"
+    anchor = json.loads(anchor_file.read_text(encoding="utf-8"))
+    ledger = pd.read_parquet(session / f"6_FrameLedger_{base}.parquet")
+    ledger = ledger.sort_values("pipeline_frame")
+    # Pipeline frame N is the camera's frame N - 1: it is N - 1 periods after t0.
+    expected = [(frame - 1) / CAMERA_FPS for frame in ledger["pipeline_frame"]]
+
+    assert anchor["t0_perf"] == SCRIPTED_T0_PERF
+    perf_offsets = (ledger["t_capture_perf"] - anchor["t0_perf"]).tolist()
+    assert perf_offsets == pytest.approx(expected, abs=1e-9)
+    # One instant on two clocks: the wall clock advances by the same offsets.
+    wall_offsets = (ledger["t_capture_wall"] - anchor["t0_wall"]).tolist()
+    assert wall_offsets == pytest.approx(expected, abs=1e-6)
+
+    objects = read_object_sidecar(session / f"3c_Objetos_{base}.parquet")
+    assert objects is not None
+    beats = objects[objects["class_id"] == HEARTBEAT_CLASS_ID].sort_values("frame")
+    assert len(beats) == FRAMES
+    assert beats["t_event_s"].tolist() == pytest.approx(
+        [(frame - 1) / CAMERA_FPS for frame in beats["frame"]], abs=1e-9
+    )
 
 
 def test_trajectory_keeps_the_immutable_schema(adhoc_run: dict) -> None:

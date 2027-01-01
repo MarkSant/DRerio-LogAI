@@ -11,7 +11,7 @@ and the model are replaced:
 * the CAMERA: ``zebtrack.io.camera.Camera`` (imported inside
   ``_setup_camera``) becomes :class:`ScriptedCamera`, which hands out exactly
   ``frames`` synthetic frames through ``read_next_frame`` once the test opens
-  its gate, with real ``perf_counter``/``time`` stamps;
+  its gate, stamped by a scripted capture clock (see below);
 * the MODEL: ``DETECTOR_PLUGINS["YOLO (Ultralytics)"]`` becomes
   ``GoldenDeterministicPlugin``, and the weight registry answers with one fake
   ``.pt`` path (``DetectorService.initialize_detector`` itself runs);
@@ -21,6 +21,17 @@ Why the gate: frames handed out before the recorder opens would be legal
 (``not_recording`` rows) but would make the frame count depend on thread
 scheduling. Opening the gate after ``start_*`` returns makes "frames fed" an
 input of the test.
+
+Why a scripted capture clock: every time a live report shows (speeds, angular
+velocity, durations, the analysis window) is measured on the capture instants
+the camera stamps, through the ``6_FrameLedger`` retiming and the ``3c``
+heartbeat's ``t_event_s``. Stamped with the real ``perf_counter``, those
+instants carried the thread scheduling of the run, and two runs on identical
+code gave different report figures. The camera is the one place the pipeline
+takes its capture clock from, so the script stamps the clock there and no
+production clock is patched. ``3_CoordMovimento.timestamp`` stays a real
+PROCESSING clock; the reports never read it once the ledger has re-timed the
+trajectory.
 """
 
 from __future__ import annotations
@@ -54,14 +65,23 @@ from zebtrack.ui.event_bus_v2 import EventBusV2
 
 __all__ = [
     "CAMERA_FPS",
+    "SCRIPTED_T0_PERF",
+    "CameraScript",
     "LiveRig",
     "ScriptedCamera",
     "build_live_rig",
     "drive_live_session",
 ]
 
-#: The scripted camera's frame rate (it really paces at this rate).
+#: The scripted camera's frame rate. It really paces at this rate, and its
+#: capture clock advances by exactly ``1 / CAMERA_FPS`` per frame.
 CAMERA_FPS = 25.0
+
+#: ``perf_counter`` instant of every scripted session's first frame. A constant,
+#: not the real ``perf_counter``: reports read ``t_capture_perf - t0_perf``, and
+#: the rounding of that difference depends on the origin's magnitude, so a real
+#: origin would still move the last bits of the times from run to run.
+SCRIPTED_T0_PERF = 1000.0
 
 
 @dataclass
@@ -73,6 +93,25 @@ class CameraScript:
     delivered: int = 0
     done: threading.Event = field(default_factory=threading.Event)
     opened: int = 0
+    #: Real ``time()`` of frame 0 of the current run, once it has been handed out.
+    t0_wall: float | None = None
+
+    def capture_instant(self, index: int) -> tuple[float, float]:
+        """``(t_perf, t_wall)`` of the ``index``-th frame of this run (0-based).
+
+        Both clocks advance by exactly ``index / CAMERA_FPS`` from their
+        origin, so the ledger's perf/wall pair still describes one instant on
+        two clocks. The wall origin is the real ``time()`` of frame 0, taken
+        again whenever a run restarts at frame 0 (a rig re-armed for its next
+        session): ``video_recency`` orders a cell's trials by ``t0_wall``, and
+        ``_check_camera_disconnect`` measures the gap since the last frame
+        against the real ``time()``. Only that wall date changes between runs,
+        and no report reads it.
+        """
+        if index == 0 or self.t0_wall is None:
+            self.t0_wall = time.time()
+        offset = index / CAMERA_FPS
+        return SCRIPTED_T0_PERF + offset, self.t0_wall + offset
 
 
 def _draw(index: int) -> np.ndarray:
@@ -115,12 +154,14 @@ class ScriptedCamera:
             time.sleep(timeout)
             return None
         time.sleep(1.0 / CAMERA_FPS)
-        frame = _draw(script.delivered)
+        index = script.delivered
+        frame = _draw(index)
+        t_perf, t_wall = script.capture_instant(index)
         script.delivered += 1
         self._seq += 1
         if script.delivered >= script.frames:
             script.done.set()
-        return CapturedFrame(frame, self._seq, time.perf_counter(), time.time())
+        return CapturedFrame(frame, self._seq, t_perf, t_wall)
 
     def release(self) -> None:
         return None
