@@ -796,6 +796,13 @@ map as a sidecar — the `3_CoordMovimento` schema stays **immutable**.
   queued_for_analysis, frame)`. `_unpack_video_item` tolerates the legacy bare
   frame (no ledger row is produced for it). `frame_queue` is unchanged:
   `(frame_count, frame, capture_perf)`.
+- **Frame ownership (2027-01):** the two queues never share an array.
+  `video_queue` carries the capture loop's own frame (`Camera` hands out a copy;
+  the `get_frame()` fallback is copied in `_read_camera_frame`), and `frame_queue`
+  a second copy: the one `_draw_zone_overlay` draws the zones on, the preview
+  window labels, and the canvas draws on. While both queues shared one copy,
+  the zone lines reached the MP4 on whichever frames the drawing beat the
+  video thread's encode.
 - **One cadence, one rule (#637, #638):** a frame is analysed iff
   `processing_interval_resolver.is_analysis_frame(index, N, offset)`, where
   `index` counts from 0 at the source's first frame — the pre-recorded worker's

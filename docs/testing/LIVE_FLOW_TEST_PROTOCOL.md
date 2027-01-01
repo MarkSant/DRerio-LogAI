@@ -64,9 +64,9 @@ fluxo (coordenadores, worker, `LiveCameraService`, pós-análise) e trocam só o
 hardware: câmera roteirizada, plugin determinístico, processo do worker rodando
 em processo (`tests/helpers/flow_e2e.py`, `tests/helpers/live_flow.py`). A câmera
 roteirizada carimba um relógio de captura roteirizado (cada quadro avança exatamente
-1/fps), então os tempos dos relatórios ao vivo, e as figuras que dependem deles, saem
-iguais a cada execução; o `timestamp` do `3_CoordMovimento` continua sendo relógio de
-processamento.
+1/fps), e o vídeo gravado não recebe as linhas das zonas, então as figuras dos relatórios
+ao vivo saem byte a byte iguais a cada execução; o `timestamp` do `3_CoordMovimento`
+continua sendo relógio de processamento.
 Rodam no job padrão do CI. Os `xfail(strict=True)` marcados `A8-00N` são defeitos
 conhecidos: quando um deles passar, o `strict` reprova e o marcador deve sair
 junto com a correção. Detalhes em `docs/audits/2026-11_A8_flows.md`.

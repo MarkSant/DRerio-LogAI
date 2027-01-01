@@ -39,6 +39,7 @@ from pathlib import Path
 from typing import Any
 
 import cv2
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -132,6 +133,31 @@ def test_the_session_video_has_every_captured_frame(adhoc_run: dict) -> None:
         assert int(capture.get(cv2.CAP_PROP_FRAME_WIDTH)) == WIDTH
     finally:
         capture.release()
+
+
+def test_the_session_video_is_raw_with_no_zone_line_burned_in(adhoc_run: dict) -> None:
+    """The scripted frames are black with a white square: no pixel has colour.
+
+    The processing thread draws coloured zone lines on the frames it shows.
+    When it shared one array with the video writer, some of those lines landed
+    in the MP4, a different set on every run. Clean frames stay at a few units
+    of chroma after encoding; a zone line reaches ~255.
+    """
+    capture = cv2.VideoCapture(str(adhoc_run["session"] / f"{_base(adhoc_run)}.mp4"))
+    chroma: list[int] = []
+    try:
+        while True:
+            ok, frame = capture.read()
+            if not ok:
+                break
+            pixels = frame.astype(np.int16)
+            chroma.append(int((pixels.max(axis=2) - pixels.min(axis=2)).max()))
+    finally:
+        capture.release()
+
+    assert len(chroma) == FRAMES
+    coloured = [index for index, value in enumerate(chroma) if value > 30]
+    assert coloured == [], f"frames with colour (zone overlay in the video): {coloured}"
 
 
 def test_the_ledger_has_one_row_per_captured_frame(adhoc_run: dict) -> None:

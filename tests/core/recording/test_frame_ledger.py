@@ -672,6 +672,61 @@ def test_a_source_without_read_next_frame_is_stamped_and_paced_here(tmp_path):
     assert read.t_perf >= before
 
 
+def test_drawing_on_the_analysis_frames_never_reaches_the_video(tmp_path):
+    """The processing thread draws the zones on the frame it is handed.
+
+    The preview window labels it, and the UI canvas draws on what it receives.
+    When the capture loop put ONE copy on both queues, whatever had been drawn
+    when the video thread encoded the frame went into the MP4: none, part or
+    all of the zone lines, frame by frame, depending on thread scheduling. The
+    video writer now owns its array, so drawing on every analysis frame, at any
+    moment, changes nothing it holds.
+    """
+    harness = _PipelineHarness(tmp_path, n_frames=6)
+    _run_pipeline(harness)
+    analysed = []
+    while not harness.frame_queue.empty():
+        analysed.append(harness.frame_queue.get_nowait()[1])
+    written = cast(_FakeRecorder, harness.recorder).written
+
+    assert len(analysed) == len(written) == 6
+    for frame in analysed:
+        frame[...] = (255, 0, 0)  # a zone line, as far as the video can tell
+    assert all(np.array_equal(frame, FRAME) for frame in written)
+
+
+class _RefillingCamera:
+    """A source that refills ONE buffer on every ``get_frame()``, like ``cap.read(buf)``."""
+
+    _camera_index = 0
+
+    def __init__(self, n_frames: int, exit_event: threading.Event) -> None:
+        self._n = n_frames
+        self._served = 0
+        self._exit = exit_event
+        self._buffer = FRAME.copy()
+
+    def get_frame(self):
+        if self._served >= self._n:
+            self._exit.set()
+            return False, None
+        self._served += 1
+        self._buffer[...] = self._served
+        return True, self._buffer
+
+
+def test_each_video_frame_keeps_its_own_pixels_from_a_source_that_reuses_its_buffer(tmp_path):
+    """The video writer gets the capture loop's array as is, so the ``get_frame()``
+    fallback must hand over a copy: a refilled buffer would turn every queued
+    video frame into the last one read."""
+    harness = _PipelineHarness(tmp_path, n_frames=5)
+    harness.camera = cast(Any, _RefillingCamera(5, harness.exit_event))
+    _run_pipeline(harness)
+    written = cast(_FakeRecorder, harness.recorder).written
+
+    assert [int(frame[0, 0, 0]) for frame in written] == [1, 2, 3, 4, 5]
+
+
 def test_a_new_session_restarts_the_camera_cursor(tmp_path):
     """A new ``Camera`` numbers its reads from 1 again; the previous session's
     cursor would make ``read_next_frame`` wait forever for a "newer" frame."""
