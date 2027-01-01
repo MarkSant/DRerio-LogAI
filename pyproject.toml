@@ -33,13 +33,11 @@ ultralytics = ">=8.3.179,<8.4.0"
 pyyaml = "^6.0.2"
 pydantic = "^2.11.7"
 structlog = "^25.4.0"
-# Pillow >=12.3.0 fixes PYSEC-2026-2253/2254/2255/2256/2257 (pip-audit CI gate).
-# (12.2.0 previously covered the earlier CVE-2026-40192/42308/42309/42310/42311 set.)
-# The 13.0.0 fixes (CVE-2026-1123xx/1128xx/1129xx) are out of reach: every
-# ttkbootstrap release, 2.2.3 included, requires pillow<13, and forcing 13
-# makes the resolver fall back to ttkbootstrap 1.12.1. Those CVEs are listed
-# in scripts/pip_audit_ignores.txt until ttkbootstrap lifts the cap.
-Pillow = ">=12.3.0"
+# Pillow >=13.0.0 fixes the CVE-2026-1123xx/1128xx/1129xx set (pip-audit CI gate),
+# on top of PYSEC-2026-2253..2257 (12.3.0) and CVE-2026-40192/42308..42311 (12.2.0).
+# It needs ttkbootstrap >=2.2.4: every earlier release, the whole 1.x line
+# included, requires pillow<13.
+Pillow = ">=13.0.0"
 # urllib3 >=2.8.0 fixes PYSEC-2026-4175/4176/4177 (pip-audit CI gate).
 # (2.7.0 previously covered PYSEC-2026-141/142.)
 urllib3 = ">=2.8.0"
@@ -61,7 +59,10 @@ seaborn = "^0.13.2"
 python-docx = "^1.1.2"
 docxtpl = "^0.16.7"
 openpyxl = "^3.1.5"
-ttkbootstrap = "^1.10.1"
+# ttkbootstrap 2 no longer themes stock tkinter widgets on import and renamed
+# its theme catalogue; zebtrack.ui.ttkbootstrap_compat restores the 1.x
+# behaviour the UI relies on. 2.2.4 is the first release allowing Pillow 13.
+ttkbootstrap = "^2.2.12"
 tomli = "^2.0.1"
 # Pin setuptools < 81 to prevent pkg_resources removal (docxcompose dependency)
 # docxcompose (used by docxtpl for Word reports) still uses deprecated pkg_resources
