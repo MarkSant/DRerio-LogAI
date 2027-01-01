@@ -1629,7 +1629,8 @@ class AnalysisWindowPanel(ttk.Frame):
             return False
 
         project_data = self._project_data()
-        previous = project_data.get(PROJECT_KEY)
+        # A project that never had a window has no key: a rollback must not add one.
+        previous = {k: project_data[k] for k in (PROJECT_KEY,) if k in project_data}
         store_window_spec(project_data, spec)
         try:
             if self._session_only:
@@ -1642,7 +1643,8 @@ class AnalysisWindowPanel(ttk.Frame):
         # except Exception justified: disk/serialization errors must not crash the
         # UI; the in-memory value is rolled back so memory and disk agree.
         except Exception as exc:
-            project_data[PROJECT_KEY] = previous
+            project_data.pop(PROJECT_KEY, None)
+            project_data.update(previous)
             log.error("analysis_window_panel.save_failed", error=str(exc), exc_info=True)
             self._set_status(_("Error while saving: {error}").format(error=exc), error=True)
             return False

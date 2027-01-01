@@ -1078,6 +1078,16 @@ class TestAnalysisWindowPanel:
         bus.publish.assert_not_called()
         assert "disk full" in panel._status.cget("text")  # type: ignore[union-attr]
 
+    def test_a_failed_write_adds_no_key_to_a_project_without_a_window(
+        self, tkinter_root: Any
+    ) -> None:
+        data: dict[str, Any] = {}
+        panel, pm, _bus = self._panel(tkinter_root, data)
+        pm.save_project.side_effect = OSError("disk full")
+
+        assert panel.save() is False
+        assert data == {}
+
     def test_clearing_saves_none(self, tkinter_root: Any) -> None:
         data = {PROJECT_KEY: _fixture_spec().model_dump(mode="json", by_alias=True)}
         panel, _pm, bus = self._panel(tkinter_root, data)

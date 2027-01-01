@@ -13120,3 +13120,7 @@ _load_registry()"
         description: "a janela refeita nao e anunciada"
         find: "        self._publish_changed(self._stored_spec)"
         replace: "        pass"
+      - id: rollback-adds-a-key
+        description: "um save que falha cria a chave da janela num projeto sem janela"
+        find: "            project_data.update(previous)"
+        replace: "            project_data[PROJECT_KEY] = previous.get(PROJECT_KEY)"
