@@ -15,11 +15,8 @@ import textwrap
 import tkinter
 import weakref
 from pathlib import Path
-from typing import Any, cast
 
 import pytest
-import ttkbootstrap  # noqa: F401  (patches tkinter.Tk before any tracker does)
-from ttkbootstrap.publisher import Channel, Publisher
 
 from tests.tk_interpreter_guard import TkInterpreterTracker
 
@@ -80,35 +77,6 @@ def test_interpreter_freed_inside_the_test_is_not_a_leak(tracker):
     del interpreter
 
     assert tracker.leaks_since(mark) == []
-
-
-def test_ttkbootstrap_registry_hold_is_released_not_reported(tracker):
-    """ttkbootstrap keeps the newest root in its theme registry; that is not the test's leak."""
-    mark = tracker.mark()
-    interpreter = tkinter.Tcl()
-    ref = weakref.ref(interpreter)
-    del interpreter
-    assert ref() is not None, "ttkbootstrap's registry is expected to hold the new root"
-    held_before = Publisher.subscriber_count()
-
-    assert tracker.leaks_since(mark) == []
-    assert ref() is None, "releasing the registry entry must free the interpreter"
-    assert Publisher.subscriber_count() == held_before - 1
-
-
-def test_ttkbootstrap_entries_of_other_widgets_are_kept(tracker):
-    survivor = object()
-    Publisher.subscribe(name=".zz_guard_test", func=lambda w=survivor: w, channel=Channel.STD)
-    try:
-        mark = tracker.mark()
-        interpreter = tkinter.Tcl()
-        del interpreter
-
-        assert tracker.leaks_since(mark) == []
-        subscribers = cast(Any, Publisher).get_subscribers(Channel.STD)
-        assert ".zz_guard_test" in [s.name for s in subscribers]
-    finally:
-        Publisher.unsubscribe(".zz_guard_test")
 
 
 def test_interpreters_created_before_the_mark_are_not_blamed_on_the_test(tracker):

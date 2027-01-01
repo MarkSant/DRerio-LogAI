@@ -14,14 +14,9 @@ from tkinter import (
     messagebox,
     ttk,
 )
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 import structlog
-
-try:
-    import ttkbootstrap as ttkb
-except ImportError:  # pragma: no cover - optional dependency fallback
-    ttkb = cast(Any, None)
 
 # Import custom modules
 from zebtrack.core.exceptions import ValidationError, ZebTrackError
@@ -33,7 +28,7 @@ from zebtrack.core.services.roi_rule_resolver import (
 from zebtrack.core.services.zone_context_service import ZoneContextService
 from zebtrack.core.video.processing_mode import ProcessingMode
 from zebtrack.i18n import _
-from zebtrack.ui import payloads
+from zebtrack.ui import payloads, ttkbootstrap_compat
 from zebtrack.ui.builders import ButtonFactory, PanelBuilder, ZoneControlBuilder
 from zebtrack.ui.components import (
     AnalysisDisplayWidget,
@@ -617,8 +612,13 @@ class ApplicationGUI:
         return current if current is not None else default
 
     def _initialize_theme(self) -> None:
-        """Apply a modern ttkbootstrap theme if the library is available."""
-        if ttkb is None:
+        """Apply a modern ttkbootstrap theme if the library is available.
+
+        The style comes from :func:`ttkbootstrap_compat.create_style`, which
+        also restores the ttkbootstrap 1.x defaults (themed stock widgets,
+        ``primary`` buttons) the whole UI was designed against.
+        """
+        if ttkbootstrap_compat.ttkb is None:
             log.debug("ui.theme.bootstrap_missing")
             return
 
@@ -628,35 +628,7 @@ class ApplicationGUI:
         theme_name = preferred_theme or "cosmo"
 
         try:
-            # Resolving version for logging
-            getattr(ttkb, "__version__", "unknown")
-            try:
-                from importlib.metadata import PackageNotFoundError
-                from importlib.metadata import version as _pkg_version
-
-                try:
-                    _pkg_version("ttkbootstrap")
-                except PackageNotFoundError:
-                    log.debug("gui.ttkbootstrap_version.not_found")
-            except ImportError:
-                log.debug("gui.ttkbootstrap_version_check.suppressed", exc_info=True)
-
-            try:
-                self._ttkbootstrap_style = ttkb.Style(theme=theme_name)
-            except TypeError:
-                # Older versions might require master or behave differently
-                try:
-                    self._ttkbootstrap_style = ttkb.Style(  # type: ignore[call-arg]
-                        theme=theme_name,
-                        master=self.root,
-                    )
-                except Exception as e:
-                    log.warning(
-                        "ui.theme.bootstrap_failed_internal",
-                        theme=theme_name,
-                        error=str(e),
-                    )
-                    raise e  # Re-raise to be caught by outer block
+            self._ttkbootstrap_style = ttkbootstrap_compat.create_style(theme_name)
 
             # Configure theme usage and root background
             active_theme = self._ttkbootstrap_style.theme_use()
@@ -666,7 +638,11 @@ class ApplicationGUI:
             if frame_bg:
                 self.root.configure(background=frame_bg)
 
-            log.debug("ui.theme.bootstrap_applied", theme=active_theme)
+            log.debug(
+                "ui.theme.bootstrap_applied",
+                theme=active_theme,
+                ttkbootstrap_version=getattr(ttkbootstrap_compat.ttkb, "__version__", "unknown"),
+            )
 
         except (TclError, TypeError, RuntimeError):
             log.error(
