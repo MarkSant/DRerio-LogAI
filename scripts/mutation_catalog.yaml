@@ -12955,3 +12955,96 @@ _load_registry()"
         description: "sem identidade, uma nota v2 manda regerar os videos da versao 1"
         find: "    elif has_v1 and not has_v2:"
         replace: "    elif True:"
+  barnes_validation_annotations:
+    source: scripts/barnes_validation.py
+    tests:
+      - tests/scripts/test_barnes_validation.py
+    mutations:
+      - id: held-out-read
+        description: "a anotacao passa a ler tambem os animais guardados"
+        find: '    return sorted([*split.calibration, *split.test])'
+        replace: '    return sorted([*split.calibration, *split.test, *split.validation])'
+      - id: held-out-named-in-the-error
+        description: "o erro de nome repetido volta a citar um animal guardado"
+        find: '        elif permitted.intersection(hits):'
+        replace: '        else:'
+      - id: recompute-notes-of-every-video
+        description: "o relatorio herda as notas de antes, que falam de todos os videos"
+        find: '*recomputer.notes[already_said:]]'
+        replace: '*recomputer.notes]'
+      - id: pts-not-checked
+        description: "um PTS de outro quadro passa sem aviso"
+        find: '        if not abs(given - expected) < half_frame:'
+        replace: '        if abs(given - expected) > 1e9:'
+      - id: annotated-clock-kept
+        description: "o evento fica no relogio do MATLAB em vez do batimento"
+        find: '        times.append(expected)'
+        replace: '        times.append(given)'
+      - id: poke-after-entry-allowed
+        description: "uma cutucada depois da entrada deixa de ser erro"
+        find: '        if (pokes > entries.iloc[0]).any():'
+        replace: '        if False:'
+      - id: short-stillness-allowed
+        description: "uma imobilidade menor que 1 s deixa de ser erro"
+        find: '        if time - opened < MIN_STILL_S:'
+        replace: '        if time - opened < 0:'
+      - id: hidden-point-with-coordinates
+        description: "um ponto nao visivel com coordenada (chute) e aceito"
+        find: '        elif not visible and not (_is_missing(row.x_px) and _is_missing(row.y_px)):'
+        replace: '        elif False:'
+      - id: encounter-ignores-the-hole
+        description: "qualquer cutucada vira encontro com a toca"
+        find: '        target = pokes.loc[pokes["hole"] == 0, "pts_s"]'
+        replace: '        target = pokes["pts_s"]'
+      - id: no-poke-no-encounter
+        description: "uma entrada sem cutucada deixa de ser o encontro"
+        find: '        encounter = float(target.iloc[0]) if len(target) else entry'
+        replace: '        encounter = float(target.iloc[0]) if len(target) else math.inf'
+      - id: ceiling-not-applied
+        description: "o que o anotador viu depois do teto conta"
+        find: '        inside = events[events["pts_s"] - t0 < ceiling_s - _CENSOR_TOLERANCE_S]'
+        replace: '        inside = events'
+      - id: bias-per-trial
+        description: "o intervalo volta a tratar tentativas como animais"
+        find: '    values = pd.Series(np.asarray(diff, dtype=float)).groupby(list(animals)).mean().dropna()'
+        replace: '    values = pd.Series(np.asarray(diff, dtype=float)).dropna()'
+      - id: bootstrap-per-row
+        description: "o bootstrap sorteia linhas em vez de animais"
+        find: '    totals = table.dropna().groupby("a")[["n", "d"]].sum()'
+        replace: '    totals = table.dropna()[["n", "d"]]'
+      - id: interval-from-few-animals
+        description: "com menos de 5 animais ainda sai um intervalo"
+        find: '    if count >= _BOOTSTRAP_MIN_ANIMALS:'
+        replace: '    if count >= 2:'
+      - id: path-across-bouts
+        description: "o caminho entre duas imobilidades conta como parado"
+        find: '    use = (group[1:] == group[:-1]) & (group[1:] >= 0)'
+        replace: '    use = (group[1:] >= 0)'
+      - id: path-across-a-gap
+        description: "o salto sobre um buraco de deteccao conta como caminho"
+        find: ' & (dt <= max_gap_s) & np.isfinite(step)'
+        replace: ' & np.isfinite(step)'
+      - id: gap-counted-as-observed
+        description: "os segundos sem deteccao entram como se fossem vistos"
+        find: '    weight = np.where(weight > gap, frame_s, weight)'
+        replace: '    pass'
+      - id: freezing-outside-the-trial
+        description: "os segundos fora da tentativa entram na sensibilidade"
+        find: '        row[name] = float(weight[inside & chosen].sum())'
+        replace: '        row[name] = float(weight[chosen].sum())'
+      - id: hidden-body-used
+        description: "um corpo nao visivel entra no deslocamento"
+        find: '    body = points[(points["point"] == "body") & points["visible"].astype(bool)]'
+        replace: '    body = points[(points["point"] == "body")]'
+      - id: sensitivity-over-the-tool
+        description: "a sensibilidade divide pelo que a ferramenta marcou"
+        find: '            "sensitivity": ratio(table["tp_s"], human),'
+        replace: '            "sensitivity": ratio(table["tp_s"], tool),'
+      - id: series-in-the-wrong-box-corner
+        description: "o centro da caixa vira a borda esquerda"
+        find: '                "box_x_px": ((boxes["x1"] + boxes["x2"]) / 2.0).to_numpy(dtype=float),'
+        replace: '                "box_x_px": boxes["x1"].to_numpy(dtype=float),'
+      - id: dotted-name-loses-its-tail
+        description: "o nome com ponto volta a perder o final na copia conferida"
+        find: '        hits = positions.get(fold(video)) or ('
+        replace: '        hits = None or ('

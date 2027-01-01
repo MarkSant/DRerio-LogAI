@@ -116,6 +116,11 @@ zebrafish-em-aquário. Plano e contratos em `docs/tasks/v8.1/barnes/`; decisão 
   validação fora de todos os modos até `--reveal-validation`; o pareamento é por
   (grupo, animal, dia, tentativa), nunca pela ordem das linhas; lê os nomes de métricas Barnes
   v2 e 8.1. Passo a passo para processar e validar em `VALIDATION.md` §7.
+- `scripts/barnes_validation.py import-annotations` e `compare-annotations` (#651): conferem uma
+  anotação manual (eventos e pontos do corpo) contra os resultados do app e comparam planilha,
+  anotador e ferramenta nas mesmas tentativas; medem também a distância que a caixa soma e o
+  congelamento que ela esconde com o rato parado. Protocolo em `VALIDATION.md` §8; ainda sem
+  resultados.
 
 ### Changed
 

@@ -1070,3 +1070,123 @@ target-quadrant time by 2–4 s.
 change, and regenerating the individual reports updates them. The stored window does not change:
 the rule reads `BarnesParams`, so "Σ Exportar Sumários" on the videos, then the unified report, is
 enough.
+
+## 8. Manual annotation: a second rater, and the box while the rat is still (#651)
+
+Status: **protocol and tools ready, no annotation yet**. This section holds no result. The numbers
+below describe the design and the checks of the tools; the answers come with `compare-annotations`.
+
+### 8.1 The two questions
+
+1. **Is the tool as close to a human as two humans are to each other?** Sections 7.6 and 7.7
+   measure the tool against the lab's sheet, one rater. A second person scores the same events in
+   the same videos; the annotator-lab difference is then the noise the tool is held to. The target
+   is that noise, **not zero**. The lab's sheet is rater 1 and is never corrected.
+2. **How much distance does the box invent, and how much freezing does it hide?** The tool follows
+   the centre of the detection box, and the box includes the tail. A rat that stands still and
+   moves its tail moves the centre (#651). Rodent distance, speed and freezing were never compared
+   with a human; until they are, they are **not validated**.
+
+### 8.2 The videos
+
+12 videos of 11 animals (25 min of video), chosen by stratum from the calibration and test animals:
+
+| Stratum | Videos | Why |
+|---|---|---|
+| Entry at a recording cut | 4 | the newest rule (§7.7), all the trials it decides |
+| Largest tool-lab disagreement | 3 | encounter, entry or first hole: who is right? |
+| Censored at the ceiling | 3 | long trials, most of the stillness |
+| Controls | 2 | small disagreement: does the annotator agree with the lab at all? |
+
+Six of them (6 animals) also get body points: two stretches of 30 s each, one mostly still with a
+moving tail and one walking, one frame in five, 720 frames and three points per frame.
+
+The stretches come from how still the **edges** of the box are, not from the tool's own freezing:
+choosing by the output under test would select the cases where it works. The selection script and
+the list are private; the annotator receives the order only, shuffled, **without** stratum, reason,
+tool result or which stretch is the still one.
+
+### 8.3 What is annotated
+
+**Level A, the whole video.** One row per event in
+`video, event, frame_idx, pts_s, hole, note`:
+
+| Event | The frame to mark |
+|---|---|
+| `start` | the first frame with the rat free and visible on the table |
+| `poke` | the first frame with the nose over the hole; `hole` is relative to the `toca` (0), clockwise positive |
+| `entry` | the first frame with the four paws in the `toca` |
+| `still_start`, `still_end` | the first frame without trunk or paw movement, and the first with movement again; only when it lasts 1 s or more. Tail, whiskers and head do not count as movement |
+
+**Level B, the sampled frames.** One row per point in
+`video, frame_idx, pts_s, point, x_px, y_px, visible, annotator`: `nose`, `body` (on the back,
+midway between the shoulder blades and the tail base, tail excluded) and `tail_base`. A point that
+cannot be seen is `visible = 0` with no coordinates, never a guess.
+
+Frames count from 0 in reading order and coordinates are OpenCV's (`x = x_MATLAB - 1`). The time is
+the one of the container, read per frame: the recordings have a variable rate, so `frame / fps` is
+never used.
+
+**Same frame on both sides.** Frame *N* of the annotator (MATLAB) was compared with frame *N* of
+the app (the `3c_Objetos` heartbeat) and of OpenCV in the 12 videos: the times differ by 0.00 ms at
+every common frame. MATLAB reads one extra frame at the very end of each file; the annotator drops
+it and refuses any other difference. `import-annotations` checks it again on every row.
+
+### 8.4 Running it
+
+```bash
+python scripts/barnes_validation.py import-annotations \
+    --events <annotator>/eventos.csv --points <annotator>/pontos.csv --annotator <name> \
+    --results-root <project> --split-file <split.json> --out <checked>
+python scripts/barnes_validation.py compare-annotations \
+    --annotations <checked> --mapping lab_mapping.yaml --results-root <project> \
+    --project <project>/project_config.json --window project --censor-at 180 \
+    --split-file <split.json> --out <comparison>
+```
+
+* **`import-annotations`** checks the CSVs and writes a clean copy. It stops with the line number
+  of every problem: an unknown event or point, a frame the app did not process, a time that is not
+  that frame's, a hole the layout does not have, zero or two starts, a poke after the entry, an
+  immobility left open or under 1 s, a hidden point with coordinates.
+* **`compare-annotations`** re-runs the analysis (never the detection) of the annotated videos and
+  writes `report.md`, `comparison.xlsx` and `summary.json`. The results are only read.
+* **`--split-file` is required in both**, and there is no option to reveal the validation animals:
+  rows of any animal outside calibration and test are dropped before any check, without a message.
+
+### 8.5 What is computed
+
+**Raters.** Three comparisons over the same trials: annotator - lab, tool - lab and tool -
+annotator. Each has the statistics of §4: Bland-Altman and ICC(2,1) where both observed the event,
+censoring agreement and kappa apart, and the first-hole score. The annotator is scored by the
+app's rules (the encounter is the first poke in the `toca`, or the entry when there was none), with
+the same ceiling on the three sides.
+
+**The box.**
+
+| Measure | From | Reads as |
+|---|---|---|
+| Distance added per minute of stillness | level A | the tool's path, as reported and from the raw box, while the annotator saw no movement |
+| The same from the clicked body centre | level B | the clicking noise on the same frames: the floor a better point could reach |
+| Box centre - body centre while still | level B | the offset (median, 95th percentile) and its wobble; only the wobble adds distance |
+| Path while moving, box / body | level B | whether the box also inflates walking |
+| Freezing sensitivity and specificity | level A | share of still (moving) **seconds** the tool called freezing (not freezing), inside the trial |
+
+Seconds without a detection are left out of the last row and reported.
+
+**n is the number of animals.** Frames and seconds of one rat are not independent. Every ratio is
+pooled over the videos with a 95 % interval from a bootstrap that resamples animals (none under 5
+animals), plus the median and range over the animals. The latency bias has an interval with one
+mean per animal.
+
+### 8.6 What it will not tell
+
+* The videos were chosen for being difficult. The figures describe those strata; they are **not**
+  the error rate of all trials, and the stillness of level B is enriched in tail movement.
+* 11 animals, 6 in level B: the intervals will be wide. An ICC or a kappa on so few trials is a
+  description, not a proof.
+* The lab's sheet has no immobility, so #651 rests on one person. Repeating one or two videos
+  measures how much that person varies.
+* The annotator marks the first frame of a poke; the lab timed by eye. Part of the human-human
+  difference is that definition.
+* The tool's freezing threshold is provisional. Changing it, or the tracked point, is the next
+  phase and needs these data first.

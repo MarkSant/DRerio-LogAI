@@ -1445,11 +1445,18 @@ def _write_objects(path: Path, script: RatScript, trajectory: pd.DataFrame) -> N
 
 
 def _write_case(
-    root: Path, *, group="A", day="1", subject="1", base="rat1", objects: bool = True
+    root: Path,
+    *,
+    group="A",
+    day="1",
+    subject="1",
+    base="rat1",
+    objects: bool = True,
+    script: RatScript | None = None,
 ) -> Path:
     folder = root / f"Grupo_{group}" / f"Dia_{day}" / f"Sujeito_{subject}"
     folder.mkdir(parents=True)
-    script = _script()
+    script = script or _script()
     trajectory = script.frame(with_center_columns=True)
     trajectory.to_parquet(folder / f"3_CoordMovimento_{base}.parquet")
     pd.DataFrame(TABLE.arena(), columns=["x", "y"]).to_parquet(
@@ -5057,3 +5064,563 @@ def test_the_recipes_command_lines_parse(tmp_path, recipe, cv, sets):
         assert spec.from_file == bv.jsonable(outcome.split) and args.reveal_validation
     else:
         assert (spec.test_subjects, spec.validation_subjects, spec.seed) == (*sets, 1)
+
+
+# --- manual annotation: import, second rater, #651 ----------------------------------------------
+
+
+def _still_script() -> RatScript:
+    """Centre 1 s, hole +3, three seconds still there, the target, then in (10 fps)."""
+    script = RatScript(TABLE.center).stay(1.0).move(TABLE.hole_xy(3), 1.0).stay(3.0)
+    return script.move(TABLE.hole_xy(0), 1.0).stay(0.6).vanish(4.0)
+
+
+#: (event, frame, hole): what a careful human writes about :func:`_still_script`.
+_HUMAN_EVENTS = (
+    ("start", 10, ""),
+    ("poke", 18, 3),
+    ("still_start", 20, ""),
+    ("still_end", 50, ""),
+    ("poke", 58, 0),
+    ("entry", 66, ""),
+)
+
+
+def _event_rows(video: str, events=_HUMAN_EVENTS) -> list[dict[str, Any]]:
+    return [
+        {
+            "video": video,
+            "event": event,
+            "frame_idx": frame,
+            "pts_s": frame / FPS,
+            "hole": hole,
+            "note": "",
+        }
+        for event, frame, hole in events
+    ]
+
+
+def _point_rows(video: str, script: RatScript, annotator: str = "ann1") -> list[dict[str, Any]]:
+    """Three points every 5th frame of a still and of a walking stretch."""
+    centre = script.frame(with_center_columns=True).set_index("frame")
+    rows = []
+    for frame in (20, 25, 30, 35, 40, 45, 50, 55, 60):
+        x, y = centre.loc[frame, "x_center_px"], centre.loc[frame, "y_center_px"]
+        for point, dx in (("nose", 9.0), ("body", 2.0), ("tail_base", -5.0)):
+            hidden = point == "nose" and frame == 30
+            rows.append(
+                {
+                    "video": video,
+                    "frame_idx": frame,
+                    "pts_s": frame / FPS,
+                    "point": point,
+                    "x_px": "" if hidden else x + dx,
+                    "y_px": "" if hidden else y,
+                    "visible": 0 if hidden else 1,
+                    "annotator": annotator,
+                }
+            )
+    return rows
+
+
+class _AnnotationWorld:
+    """Results, lab sheet and split of four rats; rat 4 is the held-out one."""
+
+    def __init__(self, tmp_path: Path) -> None:
+        self.tmp = tmp_path
+        self.root = tmp_path / "r"
+        for n in (1, 2, 3, 4):
+            _write_case(self.root, subject=str(n), base=f"rat{n}", script=_still_script())
+        _, self.mapping, self.split = _four_animal_setup(tmp_path)
+        self.events = [row for n in (1, 2, 3) for row in _event_rows(f"rat{n}")]
+        self.points = _point_rows("rat1", _still_script())
+        self.project = tmp_path / "project_config.json"
+        self.project.write_text(json.dumps(PROJECT), encoding="utf-8")
+
+    def run_import(self, out: str = "checked") -> int:
+        events, points = self.tmp / "eventos.csv", self.tmp / "pontos.csv"
+        pd.DataFrame(self.events).to_csv(events, index=False)
+        pd.DataFrame(self.points).to_csv(points, index=False)
+        return bv.run(
+            [
+                "import-annotations",
+                *["--events", str(events), "--points", str(points), "--annotator", "ann1"],
+                *["--results-root", str(self.root), "--split-file", str(self.split)],
+                *["--out", str(self.tmp / out)],
+            ]
+        )
+
+    def run_compare(self) -> int:
+        return bv.run(
+            [
+                "compare-annotations",
+                *["--annotations", str(self.tmp / "checked"), "--mapping", str(self.mapping)],
+                *["--results-root", str(self.root), "--project", str(self.project)],
+                *["--split-file", str(self.split), "--out", str(self.tmp / "compared")],
+            ]
+        )
+
+
+@pytest.fixture
+def annotated(tmp_path):
+    return _AnnotationWorld(tmp_path)
+
+
+def _all_text(folder: Path) -> str:
+    """Every cell and every line the commands wrote, as one text."""
+    parts = [p.read_text(encoding="utf-8") for p in folder.iterdir() if p.suffix != ".xlsx"]
+    for book in folder.glob("*.xlsx"):
+        parts += [t.to_csv() for t in pd.read_excel(book, sheet_name=None).values()]
+    return "\n".join(parts)
+
+
+def test_import_writes_a_checked_copy_without_the_held_out_animal_and_says_nothing_of_it(
+    annotated, capsys
+):
+    annotated.events += _event_rows("rat4")
+    annotated.events[-1]["frame_idx"] = "oops"  # not even an error may name it
+    before = _tree_digest(annotated.root)
+
+    assert annotated.run_import() == 0
+
+    said = capsys.readouterr()
+    out = annotated.tmp / "checked"
+    assert "rat4" not in said.out + said.err + _all_text(out)
+    events = pd.read_csv(out / "events.csv")
+    assert list(events.columns) == list(bv.ANNOTATION_EVENT_COLUMNS)
+    assert events["video"].value_counts().to_dict() == {"rat1": 6, "rat2": 6, "rat3": 6}
+    points = pd.read_csv(out / "points.csv")
+    assert list(points.columns) == list(bv.ANNOTATION_POINT_COLUMNS)
+    assert len(points) == 27 and int((points["visible"] == 0).sum()) == 1
+    assert _tree_digest(annotated.root) == before
+
+
+def test_import_needs_the_split_file(annotated):
+    with pytest.raises(SystemExit):
+        bv.run(["import-annotations", "--events", "e", "--annotator", "a", "--results-root", "r"])
+    parser = bv._build_parser()
+    for command in ("import-annotations", "compare-annotations"):
+        with pytest.raises(SystemExit):
+            parser.parse_args([command, "--reveal-validation"])
+
+
+def _change(rows: list[dict[str, Any]], index: int, **values: Any) -> None:
+    rows[index] = {**rows[index], **values}
+
+
+@pytest.mark.parametrize(
+    ("index", "values", "message"),
+    [
+        (0, {"video": "other"}, "line 2: no results for the video 'other'"),
+        (1, {"event": "sniff"}, "line 3 (rat1): unknown event 'sniff'"),
+        (1, {"frame_idx": "18.5"}, "line 3 (rat1): frame_idx '18.5' is not a whole number"),
+        (5, {"frame_idx": 107, "pts_s": 10.7}, "did not process frame 107 (it has 0..106)"),
+        (1, {"pts_s": 1.86}, "pts_s '1.86' of frame 18, but the app dates it 1.800 s"),
+        (1, {"pts_s": ""}, "the two did not count the same frames"),
+        (1, {"hole": ""}, "is not in the layout"),
+        (1, {"hole": 11}, "hole '11' is not in the layout"),
+        (0, {"hole": 3}, "only a 'poke' has a hole"),
+        (0, {"event": "poke", "hole": 2}, "rat1: 0 'start' events, expected exactly one"),
+        (0, {"frame_idx": 19, "pts_s": 1.9}, "rat1: an event comes before the 'start'"),
+        (4, {"event": "entry", "hole": ""}, "rat1: 2 'entry' events, expected at most one"),
+        (4, {"frame_idx": 70, "pts_s": 7.0}, "rat1: a 'poke' comes after the 'entry'"),
+        (3, {"frame_idx": 29, "pts_s": 2.9}, "the immobility at 2.0 s lasts under 1 s"),
+        (3, {"event": "still_start"}, "'still_start'/'still_end' out of order near 5.0 s"),
+        (2, {"event": "still_end"}, "'still_start'/'still_end' out of order near 2.0 s"),
+        (3, {"event": "poke", "hole": 5}, "the 'still_start' at 2.0 s has no 'still_end'"),
+        (4, {"frame_idx": 18, "pts_s": 1.8}, "line 6: 'poke' repeated at the same frame"),
+    ],
+)
+def test_import_explains_what_is_wrong_with_an_event(annotated, capsys, index, values, message):
+    _change(annotated.events, index, **values)
+
+    assert annotated.run_import() == 2
+
+    assert message in capsys.readouterr().err
+    assert not (annotated.tmp / "checked").exists()
+
+
+@pytest.mark.parametrize(
+    ("index", "values", "message"),
+    [
+        (0, {"point": "ear"}, "line 2 (rat1): unknown point 'ear'"),
+        (0, {"annotator": "someone"}, "annotator 'someone', expected 'ann1'"),
+        (0, {"visible": "maybe"}, "visible must be 1 or 0, got 'maybe'"),
+        (0, {"x_px": ""}, "a visible point needs coordinates inside the image"),
+        (0, {"y_px": -3}, "a visible point needs coordinates inside the image"),
+        (0, {"visible": 0}, "a point that is not visible has coordinates (never guess)"),
+        (1, {"point": "nose"}, "line 3: 'nose' repeated at the same frame"),
+        (0, {"pts_s": 2.3}, "the two did not count the same frames"),
+        (0, {"video": "rat2"}, None),
+    ],
+)
+def test_import_explains_what_is_wrong_with_a_point(annotated, capsys, index, values, message):
+    _change(annotated.points, index, **values)
+
+    code = annotated.run_import()
+
+    said = capsys.readouterr()
+    if message is None:  # a frame with one point out of three is work in progress, not an error
+        assert code == 0 and "2 of 10 annotated frame(s) lack one or two points" in said.out
+    else:
+        assert code == 2 and message in said.err
+
+
+def test_import_lists_every_problem_up_to_a_limit(annotated, capsys):
+    for row in annotated.events:
+        row["pts_s"] = 99
+
+    assert annotated.run_import() == 2
+
+    said = capsys.readouterr().err
+    assert "events: 18 problem(s)" in said and "... and 3 more" in said
+
+
+def test_import_refuses_points_without_events_missing_columns_and_shared_names(annotated, capsys):
+    events = annotated.events
+    annotated.events = [e for e in events if e["video"] != "rat1"]
+    assert annotated.run_import() == 2
+    assert "['rat1'] have points but no events" in capsys.readouterr().err
+
+    annotated.events = [{k: v for k, v in e.items() if k != "hole"} for e in events]
+    assert annotated.run_import() == 2
+    assert "eventos.csv: missing column(s) ['hole']" in capsys.readouterr().err
+
+    annotated.events = events
+    _write_case(annotated.root, subject="1", day="2", base="rat1", script=_still_script())
+    assert annotated.run_import() == 2
+    assert "'rat1' names 2 videos of the results" in capsys.readouterr().err
+
+
+def test_an_annotation_cannot_be_dated_without_the_heartbeat(annotated, capsys):
+    next(annotated.root.rglob("3c_Objetos_rat1.parquet")).unlink()
+
+    assert annotated.run_import() == 2
+    assert "rat1: no readable 3c_Objetos sidecar" in capsys.readouterr().err
+
+
+def _annotation(events: list[tuple[str, float, float]]) -> Any:
+    table = pd.DataFrame(events, columns=["event", "pts_s", "hole"])
+    return bv.Annotation("a", table.assign(case=0), pd.DataFrame(), {0: pd.Series(dtype=float)}, [])
+
+
+def test_annotated_trials_follow_the_protocol_rules():
+    nan = math.nan
+    events = [
+        ("start", 2.0, nan),
+        ("poke", 5.0, -4.0),
+        ("poke", 9.0, 0.0),
+        ("poke", 20.0, 7.0),
+        ("entry", 42.0, nan),
+    ]
+
+    row = bv.annotated_trials(_annotation(events), 180.0).loc[0]
+
+    assert row["t_start_s"] == 2.0
+    assert row["encounter_latency_s"] == 7.0 and not row["encounter_censored"]
+    assert row["entry_latency_s"] == 40.0 and not row["entry_censored"]
+    assert row["first_hole_score"] == 5.0
+    assert (row["primary_errors"], row["total_errors"]) == (1.0, 2.0)
+
+    # the same trial under a 30 s ceiling: what came later did not happen
+    row = bv.annotated_trials(_annotation(events), 30.0).loc[0]
+    assert row["encounter_latency_s"] == 7.0 and not row["encounter_censored"]
+    assert row["entry_latency_s"] == 30.0 and row["entry_censored"]
+    assert row["total_errors"] == 2.0
+
+    # an entry nobody saw as a poke is the encounter too, at the nearest hole
+    row = bv.annotated_trials(_annotation([events[0], events[-1]]), 180.0).loc[0]
+    assert row["encounter_latency_s"] == 40.0 and not row["encounter_censored"]
+    assert row["first_hole_score"] == 1.0
+
+    # nothing at all: both censored, and no score is invented
+    row = bv.annotated_trials(_annotation(events[:1]), 180.0).loc[0]
+    assert row["encounter_censored"] and row["entry_censored"]
+    assert row["encounter_latency_s"] == 180.0 and math.isnan(row["first_hole_score"])
+
+
+def test_lab_trials_reads_each_sheet_and_leaves_what_it_does_not_have_blank():
+    sheets = {
+        "latencies": lab_frame(
+            {"entry_latency_s": 30.0, "entry_censored": False, "primary_errors": 2.0},
+            {"entry_latency_s": 50.0, "entry_censored": False, "primary_errors": 4.0},
+        ),
+        "probe": lab_frame({"first_hole_score": 7.0}),
+    }
+    matches = {
+        "latencies": bv.MatchResult([(0, 5), (1, 8)], [], [], []),
+        "probe": bv.MatchResult([(0, 8)], [], [], []),
+    }
+
+    table = bv.lab_trials(sheets, matches, [5])
+
+    assert table.index.tolist() == [5]  # case 8 was not annotated
+    assert (table.at[5, "entry_latency_s"], table.at[5, "primary_errors"]) == (30.0, 2.0)
+    assert pd.isna(table.at[5, "first_hole_score"]) and pd.isna(table.at[5, "total_errors"])
+    assert bv.lab_trials(sheets, matches, [8]).at[8, "first_hole_score"] == 7.0
+
+
+def test_animal_bias_counts_animals_not_trials():
+    # rat a: mean 2 over three trials; rat b: 4 -> bias 3, sd sqrt(2), t(0.975, 1) = 12.7062
+    block = bv.animal_bias([1.0, 2.0, 3.0, 4.0, math.nan], ["a", "a", "a", "b", "c"])
+
+    assert block["n_animals"] == 2 and block["bias"] == pytest.approx(3.0)
+    assert block["bias_ci_upper"] - 3.0 == pytest.approx(12.7062, abs=1e-3)
+    assert 3.0 - block["bias_ci_lower"] == pytest.approx(12.7062, abs=1e-3)
+    assert math.isnan(bv.animal_bias([1.0], ["a"])["bias_ci_lower"])
+
+
+def test_cluster_ratio_pools_and_resamples_animals():
+    few = bv.cluster_ratio([1, 3, 2, 9], [2, 2, 4, 0], ["a", "a", "b", "c"])
+    # a: 4/4, b: 2/4; c has no denominator
+    assert few["n_animals"] == 2 and few["value"] == pytest.approx(0.75)
+    assert (few["animal_min"], few["animal_median"], few["animal_max"]) == (0.5, 0.75, 1.0)
+    assert math.isnan(few["ci_lower"]) and math.isnan(few["ci_upper"])
+
+    names = list("abcde")
+    same = bv.cluster_ratio([2.0] * 5, [4.0] * 5, names)
+    assert (same["ci_lower"], same["ci_upper"]) == (0.5, 0.5)
+    spread = bv.cluster_ratio([0, 1, 2, 3, 4], [4.0] * 5, names)
+    assert spread["ci_lower"] < spread["value"] < spread["ci_upper"]
+    assert spread == bv.cluster_ratio([0, 1, 2, 3, 4], [4.0] * 5, names)
+    # five trials of ONE rat are one observation
+    assert bv.cluster_ratio([0, 1, 2, 3, 4], [4.0] * 5, ["a"] * 5)["n_animals"] == 1
+
+    nothing = bv.cluster_ratio([1.0], [0.0], ["a"])
+    assert nothing["n_animals"] == 0 and math.isnan(nothing["value"])
+
+
+def _tail_series() -> pd.DataFrame:
+    """10 s at 10 fps, scale 2 px/cm: the box centre swings 4 px in x while 2 s <= t < 6 s."""
+    frame = np.arange(100)
+    swing = np.where((frame >= 20) & (frame < 60), 4.0 * (frame % 2), 0.0)
+    box_x = 100.0 + swing + np.where(frame >= 60, (frame - 60) * 2.0, 0.0)
+    return pd.DataFrame(
+        {
+            "frame": frame,
+            "t_s": frame / 10.0,
+            "box_x_px": box_x,
+            "box_y_px": 50.0,
+            "x_cm": box_x / 4.0,  # half the raw path survives the tool's smoothing
+            "y_cm": 25.0,
+            "freezing": (frame >= 30) & (frame < 70),
+        }
+    )
+
+
+def _still_events(*spans: tuple[float, float]) -> pd.DataFrame:
+    rows = [(e, t) for a, b in spans for e, t in (("still_start", a), ("still_end", b))]
+    return pd.DataFrame(rows, columns=["event", "pts_s"])
+
+
+_NO_POINTS = pd.DataFrame(columns=["frame_idx", "point", "x_px", "y_px", "visible"])
+
+
+def test_stillness_measures_the_path_the_box_adds_and_the_seconds_of_freezing():
+    row = bv.stillness_row(
+        _tail_series(),
+        _still_events((2.0, 6.0)),
+        _NO_POINTS,
+        pixel_per_cm=(2.0, 2.0),
+        trial_s=(1.0, 9.0),
+    )
+
+    # 40 frames inside [2, 6): 39 steps of 4 px = 2 cm raw, 1 cm as reported, over 3.9 s
+    assert row["still_raw_path_cm"] == pytest.approx(78.0)
+    assert row["still_path_cm"] == pytest.approx(39.0)
+    assert row["still_min"] == pytest.approx(3.9 / 60)
+    # the tool froze 3-7 s, the human 2-6 s, the trial is 1-9 s
+    seconds = [row[k] for k in ("tp_s", "fn_s", "fp_s", "tn_s", "undetected_s")]
+    assert seconds == pytest.approx([3.0, 1.0, 1.0, 3.0, 0.0], abs=1e-9)
+    assert row["offset_frames"] == 0 and math.isnan(row["still_offset_median_cm"])
+
+
+def test_stillness_keeps_two_immobilities_and_a_detection_gap_apart():
+    series = _tail_series().drop(index=range(35, 45)).reset_index(drop=True)
+
+    row = bv.stillness_row(
+        series,
+        _still_events((2.0, 4.8), (4.8, 6.0)),
+        _NO_POINTS,
+        pixel_per_cm=(2.0, 2.0),
+        trial_s=(2.0, 6.0),
+    )
+
+    # steps: 20-34 (14), 45-47 (2) and 48-59 (11); never across the gap nor between bouts
+    assert row["still_raw_path_cm"] == pytest.approx(27 * 2.0)
+    assert row["still_min"] == pytest.approx(2.7 / 60)
+    assert row["undetected_s"] == pytest.approx(1.0)
+    assert row["tp_s"] + row["fn_s"] == pytest.approx(3.0)
+
+
+def test_stillness_compares_the_box_with_the_clicked_body_on_the_same_frames():
+    clicks = pd.DataFrame(
+        {
+            "frame_idx": [20, 25, 30, 35, 60, 65, 70, 75],
+            "point": "body",
+            "x_px": [99.0, 99.0, 99.0, 99.0, 100.0, 110.0, 120.0, 130.0],
+            "y_px": 50.0,
+            "visible": [True] * 7 + [False],
+        }
+    )
+    others = clicks.assign(point="nose", x_px=0.0)
+
+    row = bv.stillness_row(
+        _tail_series(),
+        _still_events((2.0, 6.0)),
+        pd.concat([clicks, others]),
+        pixel_per_cm=(2.0, 2.0),
+        trial_s=(1.0, 9.0),
+    )
+
+    assert (row["offset_frames"], row["still_offset_frames"]) == (7, 4)
+    # offsets 1, 5, 1, 5 px = 0.5, 2.5 cm; around their mean 1.5: 1 cm
+    assert row["still_offset_median_cm"] == pytest.approx(1.5)
+    assert row["still_offset_p95_cm"] == pytest.approx(2.5)
+    assert row["still_offset_wobble_cm"] == pytest.approx(1.0)
+    assert row["box_still_path_cm"] == pytest.approx(6.0) and row["body_still_path_cm"] == 0.0
+    assert row["sampled_still_min"] == pytest.approx(1.5 / 60)
+    assert row["box_moving_path_cm"] == pytest.approx(10.0)
+    assert row["body_moving_path_cm"] == pytest.approx(10.0)
+
+
+def test_compare_stillness_weighs_seconds_and_counts_animals():
+    table = pd.DataFrame(
+        {
+            "still_path_cm": [30.0, 10.0],
+            "still_raw_path_cm": [60.0, 20.0],
+            "still_min": [1.0, 1.0],
+            "tp_s": [30.0, 60.0],
+            "fn_s": [30.0, 0.0],
+            "fp_s": [10.0, 0.0],
+            "tn_s": [30.0, 60.0],
+            "undetected_s": [2.0, 3.0],
+            "still_offset_frames": [10.0, 0.0],
+            "still_offset_median_cm": [1.0, math.nan],
+            "still_offset_p95_cm": [2.0, math.nan],
+            "still_offset_wobble_cm": [0.5, math.nan],
+            "box_still_path_cm": [12.0, 0.0],
+            "body_still_path_cm": [3.0, 0.0],
+            "sampled_still_min": [0.5, 0.0],
+            "box_moving_path_cm": [110.0, 0.0],
+            "body_moving_path_cm": [100.0, 0.0],
+        }
+    )
+
+    block = bv.compare_stillness(table, ["a", "b"])
+
+    added = block["spurious_cm_per_min"]
+    assert added["reported"]["value"] == 20.0 and added["raw_box"]["value"] == 40.0
+    assert added["sampled_box"]["value"] == 24.0 and added["sampled_body_clicks"]["value"] == 6.0
+    assert added["sampled_box"]["n_animals"] == 1
+    assert block["moving_path_box_over_body"]["value"] == pytest.approx(1.1)
+    freezing = block["freezing"]
+    assert freezing["sensitivity"]["value"] == 0.75
+    assert freezing["specificity"]["value"] == 0.9
+    assert freezing["undetected_s"] == 5.0
+    # tool - annotator, per trial: 40 - 60 and 60 - 60
+    assert freezing["total_s"]["bland_altman"]["bias"] == -10.0
+    assert freezing["total_s"]["by_animal"]["n_animals"] == 2
+    assert block["offset_still_cm"]["median"]["n_animals"] == 1
+
+
+def test_compare_annotations_end_to_end_with_the_real_analysis(annotated, capsys):
+    before = _tree_digest(annotated.root)
+    assert annotated.run_import() == 0
+    assert annotated.run_compare() == 0, capsys.readouterr().err
+    capsys.readouterr()
+
+    out = annotated.tmp / "compared"
+    summary = json.loads((out / "summary.json").read_text(encoding="utf-8"))["summary"]
+    assert _tree_digest(annotated.root) == before
+    for pair in ("annotator_vs_lab", "tool_vs_lab", "tool_vs_annotator"):
+        assert (summary[pair]["n_trials"], summary[pair]["n_animals"]) == (3, 3)
+    trials = pd.read_excel(out / "comparison.xlsx", sheet_name="trials")
+    assert sorted(trials["experiment_id"]) == ["rat1", "rat2", "rat3"]
+    # the annotator's 4.8 s encounter and 5.6 s entry, counted from the frame-10 START
+    assert trials["annotator_encounter_latency_s"].tolist() == pytest.approx([4.8] * 3)
+    assert trials["annotator_entry_latency_s"].tolist() == pytest.approx([5.6] * 3)
+    lab = dict(zip(trials["experiment_id"], trials["lab_encounter_latency_s"], strict=True))
+    human = summary["annotator_vs_lab"]["encounter"]["observed"]["bland_altman"]
+    assert human["n"] == 3
+    assert human["bias"] == pytest.approx(4.8 - sum(lab.values()) / 3)
+    # the tool saw the same rat: same first hole, encounter within a second
+    against = summary["tool_vs_annotator"]
+    assert against["first_hole_score"]["exact_agreement"] == 1.0
+    assert abs(against["encounter"]["observed"]["bland_altman"]["bias"]) < 1.0
+    still = summary["stillness"]
+    assert still["still_minutes"] == pytest.approx(3 * 2.9 / 60)
+    # the smoothing blurs a third of a second at each end of the three still seconds
+    assert still["freezing"]["sensitivity"]["value"] == pytest.approx(0.8, abs=0.05)
+    assert still["freezing"]["specificity"]["value"] > 0.8
+    assert still["spurious_cm_per_min"]["sampled_box"]["value"] == pytest.approx(0.0, abs=1e-6)
+    assert still["offset_still_cm"]["frames"] == 6
+    assert still["moving_path_box_over_body"]["value"] == pytest.approx(1.0)
+    report = (out / "report.md").read_text(encoding="utf-8")
+    assert "Annotator - lab (human noise)" in report and "## Immobility (#651)" in report
+    assert "rat4" not in _all_text(out)
+
+
+def test_compare_annotations_drops_a_held_out_animal_that_reached_the_checked_folder(annotated):
+    assert annotated.run_import() == 0
+    checked = annotated.tmp / "checked" / "events.csv"
+    extra = pd.DataFrame(_event_rows("rat4"))
+    pd.concat([pd.read_csv(checked), extra]).to_csv(checked, index=False)
+
+    assert annotated.run_compare() == 0
+
+    assert "rat4" not in _all_text(annotated.tmp / "compared")
+
+
+def test_compare_annotations_needs_an_imported_folder_and_a_latency_sheet(annotated, capsys):
+    (annotated.tmp / "checked").mkdir()
+    assert annotated.run_compare() == 2
+    assert "is not the output of import-annotations" in capsys.readouterr().err
+
+    body = yaml.safe_load(annotated.mapping.read_text(encoding="utf-8"))
+    body["sheets"] = {
+        "probe": {
+            "file": body["sheets"]["latencies"]["file"],
+            "columns": {"subject": "s", "first_hole_score": "e"},
+        }
+    }
+    annotated.mapping.write_text(yaml.safe_dump(body), encoding="utf-8")
+    assert annotated.run_compare() == 2
+    assert "needs the mapping's 'latencies' sheet" in capsys.readouterr().err
+
+
+def test_level_a_alone_goes_through_both_commands(annotated, capsys):
+    events = annotated.tmp / "eventos.csv"
+    pd.DataFrame(annotated.events).to_csv(events, index=False)
+    code = bv.run(
+        [
+            "import-annotations",
+            *["--events", str(events), "--annotator", "ann1"],
+            *["--results-root", str(annotated.root), "--split-file", str(annotated.split)],
+            *["--out", str(annotated.tmp / "checked")],
+        ]
+    )
+
+    assert code == 0, capsys.readouterr().err
+    assert annotated.run_compare() == 0, capsys.readouterr().err
+    summary = json.loads((annotated.tmp / "compared" / "summary.json").read_text(encoding="utf-8"))
+    still = summary["summary"]["stillness"]
+    assert still["spurious_cm_per_min"]["reported"]["n_animals"] == 3
+    assert still["spurious_cm_per_min"]["sampled_box"]["n_animals"] == 0
+    assert still["offset_still_cm"]["frames"] == 0
+
+
+@pytest.mark.parametrize("video", ["rat.1.mp4", "rat.1", "C:/videos/Rat.1.MP4"])
+def test_a_video_name_with_a_dot_is_found_with_and_without_its_extension(video):
+    case = bv.CaseFiles(
+        base="rat.1",
+        trajectory=Path("x"),
+        arena=None,
+        rois=None,
+        group="a",
+        day="1",
+        subject="1",
+    )
+    rows = pd.DataFrame({"line": [2], "video": [video]})
+
+    assert bv._keep_annotatable(rows, "events", [case], [0])["case"].tolist() == [0]
