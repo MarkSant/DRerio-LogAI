@@ -47,7 +47,7 @@ jobs:
       # argument parsing -- "unrecognized arguments: --count" -- before collecting a
       # single test, and continue-on-error painted the job green every night.
       - name: Install dependencies
-        run: poetry install --no-interaction
+        run: bash .github/scripts/poetry_install.sh
 
       - name: Build wizard template archive
         run: poetry run python scripts/build_templates.py
@@ -146,7 +146,7 @@ jobs:
 
       - name: Install dependencies + memray
         run: |
-          poetry install --no-interaction
+          bash .github/scripts/poetry_install.sh
           poetry run pip install memray pytest-memray
 
       - name: Build wizard template archive
@@ -272,7 +272,7 @@ jobs:
         run: bash .github/scripts/install_apt_packages.sh xvfb ffmpeg libavcodec-extra
 
       - name: Install dependencies
-        run: poetry install --no-interaction
+        run: bash .github/scripts/poetry_install.sh
 
       - name: Build wizard template archive
         run: poetry run python scripts/build_templates.py
@@ -374,7 +374,7 @@ jobs:
           echo "$HOME/.local/bin" >> $GITHUB_PATH
 
       - name: Install dependencies
-        run: poetry install --no-interaction
+        run: bash .github/scripts/poetry_install.sh
 
       - name: Install mutmut
         run: poetry run pip install mutmut
@@ -408,19 +408,26 @@ jobs:
   # (70 blocks, ~390 pytest processes at ~8 s each on this runner) would not
   # fit in the job limit. Each mutant runs in a private copy of the tree.
   mutation-catalogue:
-    name: Curated Mutation Catalogue (--all)
+    name: Curated Mutation Catalogue (--all, shard ${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-latest
-    # Timing (#736). Run 45740487197 (2026-11-26) had 970 mutants KILLED when the
-    # old 45-minute limit cancelled it: the step began at 02:11:30 and the last
-    # verdict printed at 02:54, ~43 min => ~2.65 s per mutant at --jobs 4,
-    # baselines included. The catalogue now has 1470 mutations:
-    #   1470 x 2.65 s ~= 65 min, plus ~12 min of setup (apt, poetry, torch) ~= 77 min.
-    # 120 minutes leaves ~1.5x headroom, i.e. room for ~700 more mutations, and
-    # stays near the ~2 h a single nightly job should take: past that, shard by
-    # block with `--module` instead of raising this again.
-    # The run step has its own limit (105 min) so that hitting it FAILS the step
-    # instead of cancelling the job: the report upload and the issue step still run.
-    timeout-minutes: 120
+    # Sharded (#759). One job outgrew its limit: run 52660123318 (2026-12-30) had
+    # 469 of 482 blocks done -- 2167 mutants KILLED, 0 survivors, 2636 pytest runs
+    # with the baselines -- when the 105-minute step limit stopped it, i.e. ~2.4 s
+    # per pytest run at --jobs 4. The catalogue then held 482 blocks and 2263
+    # mutations = 2745 runs ~= 110 min, so it is split with --shard K/N: each job
+    # runs a disjoint slice of ~1370 runs (the runner balances them) ~= 55 min,
+    # plus ~3 min of setup (apt, poetry, torch).
+    # The run step's 85 minutes leave ~1.5x headroom, room for ~1500 more mutations
+    # across both shards. When a shard nears it, add a number to `shard:` below
+    # (N is strategy.job-total, so nothing else changes) instead of raising this.
+    # The run step has its own limit so that hitting it FAILS the step instead of
+    # cancelling the job: the report upload and the issue step still run.
+    timeout-minutes: 100
+    strategy:
+      # Each shard is its own verdict: one red shard must not cancel the other.
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
 
     steps:
       - name: Checkout code
@@ -450,7 +457,7 @@ jobs:
           echo "$HOME/.local/bin" >> $GITHUB_PATH
 
       - name: Install dependencies
-        run: poetry install --no-interaction
+        run: bash .github/scripts/poetry_install.sh
 
       - name: Build wizard template archive
         run: poetry run python scripts/build_templates.py
@@ -460,16 +467,17 @@ jobs:
 
       - name: Run the curated mutation catalogue
         id: catalogue-run
-        timeout-minutes: 105
+        timeout-minutes: 85
         run: |
           poetry run python scripts/mutation_check.py \
-            --all --jobs 4 --json mutation-catalogue.json
+            --all --shard ${{ matrix.shard }}/${{ strategy.job-total }} \
+            --jobs 4 --json mutation-catalogue.json
 
       - name: Upload mutation catalogue report
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: mutation-catalogue-report
+          name: mutation-catalogue-report-${{ matrix.shard }}
           path: mutation-catalogue.json
 
       - name: Create issue on failure
@@ -481,6 +489,8 @@ jobs:
         env:
           JOB_STATUS: ${{ job.status }}
           SUITE_OUTCOME: ${{ steps.catalogue-run.outcome }}
+          SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+          REPORT_ARTIFACT: mutation-catalogue-report-${{ matrix.shard }}
         with:
           script: |
             const fs = require('fs');
@@ -491,8 +501,11 @@ jobs:
             const finished = fs.existsSync('mutation-catalogue.json');
             const incomplete = process.env.JOB_STATUS === 'cancelled' || !finished;
             const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            // The title stays the same for every shard, so a night where both go red
+            // comments on one issue; the body says which shard it was.
             const header = `## Curated mutation catalogue\n\n` +
                            `**Workflow:** ${context.workflow}\n` +
+                           `**Shard:** ${process.env.SHARD}\n` +
                            `**Run:** ${context.runNumber}\n` +
                            `**Commit:** ${context.sha}\n\n`;
             const body = incomplete
@@ -506,7 +519,7 @@ jobs:
                 `A mutation survived, or the run could not be trusted (exit 1 or 2). Each ` +
                 `survivor is a missing test: add the test, never delete the mutation ` +
                 `(docs/testing/MUTATION_BASELINE.md).\n\n` +
-                `The per-mutation verdicts are in the \`mutation-catalogue-report\` artifact.\n\n` +
+                `The per-mutation verdicts are in the \`${process.env.REPORT_ARTIFACT}\` artifact.\n\n` +
                 `[View workflow run](${runUrl})`;
             await fileNightlyIssue({
               github, context, core,

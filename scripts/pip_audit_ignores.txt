@@ -46,12 +46,12 @@ PYSEC-2026-3447
 # PYSEC-2026-3447 above; build tool, not exposed at app runtime.
 GHSA-xmj3-9gf7-h52w
 
-# CVE-2026-137940 (GHSA-rr9w-vmjp-9cg9): Pillow ImageMath, integer
-# overflow on INT32_MIN / -1. No Pillow release fixes it yet: it affects
-# 13.0.0 as it affected 12.3.0. The app never calls ImageMath (no use in
-# src/zebtrack), and Pillow here only decodes the app's own bundled icons
-# and frames from the researcher's own videos, never images from an
-# untrusted source. Drop this ignore as soon as Pillow publishes a fixed
-# release within ``Pillow >= 13``. Added with the user's approval on
-# 2027-01-01.
+# CVE-2026-137940 (GHSA-rr9w-vmjp-9cg9): Pillow ImageMath crashes the
+# interpreter on INT32_MIN divided (or taken modulo) by -1. No Pillow
+# release fixes it: it affects 13.0.0 as it affected 12.3.0, so it is the
+# one Pillow advisory the upgrade to 13 does not clear. The app never calls
+# ImageMath (no ImageMath, lambda_eval or unsafe_eval anywhere in src/),
+# and Pillow only decodes the bundled icons and frames from the
+# researcher's own videos. Drop this ignore once Pillow publishes a fixed
+# release.
 CVE-2026-137940

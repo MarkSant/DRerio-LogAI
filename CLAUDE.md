@@ -656,7 +656,7 @@ use it for latency or to date an event. See
 failing assertion proves the line is CHECKED. Run
 `poetry run python scripts/mutation_check.py --changed-since origin/main` — a surviving mutation is
 a missing test. CI runs exactly that (as `--changed-since HEAD^`) and it **blocks**; the full
-`--all` catalogue runs nightly in `stress-tests.yml`.
+`--all` catalogue runs nightly in `stress-tests.yml`, split into parallel jobs by `--shard K/N`.
 Baseline in [`docs/testing/MUTATION_BASELINE.md`](docs/testing/MUTATION_BASELINE.md).
 An edit to `scripts/mutation_catalog.yaml` selects **only the blocks it added or changed**
 (compared with the catalogue at the merge base), not the whole catalogue; append your blocks
