@@ -13133,3 +13133,20 @@ _load_registry()"
         description: "um video desconhecido aparece como tentativa 1"
         find: "resolve_entry_trial(entry, pm.project_data) if entry else None"
         replace: "resolve_entry_trial(entry, pm.project_data)"
+  progress_tracking_batch_end:
+    source: src/zebtrack/coordinators/progress_tracking_coordinator.py
+    tests:
+      - tests/coordinators/test_progress_tracking_coordinator.py
+    mutations:
+      - id: batch-counts-one-video
+        description: "o resumo do lote conta uma conclusao e nao os videos terminados"
+        find: 'batch["completed"] = max(0, batch["total"] - batch["failed"] - batch["skipped"])'
+        replace: 'batch["completed"] += 1'
+      - id: cancelled-batch-shows-a-summary
+        description: "um lote cancelado mostra o resumo de lote terminado"
+        find: "            if success:\n                self._show_batch_summary(final_ctx)"
+        replace: "            if True:\n                self._show_batch_summary(final_ctx)"
+      - id: delayed-stop-hides-the-new-run
+        description: "o fechamento atrasado esconde a execucao que comecou depois"
+        find: "if self.state_manager.get_processing_state().is_processing is True:"
+        replace: "if False:"

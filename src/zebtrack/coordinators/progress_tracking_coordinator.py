@@ -576,7 +576,18 @@ class ProgressTrackingCoordinator(BaseCoordinator):
             self.ui_coordinator.set_status(self.view, _("Finalizing..."))
         # Small delay so user sees 100% before the bar disappears
         if self.root:
-            self.root.after(500, self._update_ui_for_processing_stop)
+            self.root.after(500, self._stop_view_unless_restarted)
+
+    def _stop_view_unless_restarted(self) -> None:
+        """Close the finished run's view, unless a new run took it in the meantime.
+
+        The pause above is long enough for another run to start; closing then
+        would hide that run's frames for good (``analysis_active`` stays off).
+        """
+        if self.state_manager.get_processing_state().is_processing is True:
+            log.info("processing_coordinator.delayed_stop_skipped", reason="new_run_active")
+            return
+        self._update_ui_for_processing_stop()
 
     def _on_processing_complete(self, result_data: dict) -> None:
         """Handle processing completion for a single video or batch.
@@ -613,21 +624,16 @@ class ProgressTrackingCoordinator(BaseCoordinator):
         if self.view and self.root:
             self.root.after(0, lambda: self._finalize_progress_and_stop())
 
-        # Handle batch context
-        if self._is_batch_processing():
+        # Handle batch context. One worker runs every video of the batch and
+        # completes ONCE, so this is its end whatever the count: each video that
+        # reported no error was finished. ``success`` is False only on a cancel.
+        batch = self._batch_context
+        if batch is not None:
             if success:
-                self._update_batch_context(completed=True)
-            else:
-                self._update_batch_context(failed=True)
-
-            # Check if batch is complete
-            ctx = self._batch_context
-            if ctx:
-                total = ctx.get("total", 0)
-                done = ctx["completed"] + ctx["failed"] + ctx["skipped"]
-                if done >= total and total > 0:
-                    final_ctx = self._finalize_batch_context()
-                    self._show_batch_summary(final_ctx)
+                batch["completed"] = max(0, batch["total"] - batch["failed"] - batch["skipped"])
+            final_ctx = self._finalize_batch_context()
+            if success:
+                self._show_batch_summary(final_ctx)
         else:
             # Single video completion
             if success:

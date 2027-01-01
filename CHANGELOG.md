@@ -418,6 +418,10 @@ zebrafish-em-aquário. Plano e contratos em `docs/tasks/v8.1/barnes/`; decisão 
   adiantado (medido em sintético: 2,1 s e cerca de 75 quadros; agora menos de 0,1 s e quadro
   0). Os relatórios saem em ordem numa thread própria, o lote só termina quando todos estão
   escritos, e o primeiro quadro de cada vídeo chega sempre à tela.
+- **Fim do lote pré-gravado:** um lote de dois ou mais vídeos terminava sem o resumo, e o
+  estado de lote ficava aberto e calava a mensagem de conclusão do próximo vídeo único. O
+  fechamento da aba, 0,5 s depois do fim, também não esconde mais uma execução que começou
+  nesse intervalo.
 
 ### Removed
 

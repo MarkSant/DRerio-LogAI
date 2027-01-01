@@ -9,6 +9,7 @@ from unittest.mock import MagicMock, Mock
 import pytest
 
 from zebtrack.coordinators.progress_tracking_coordinator import ProgressTrackingCoordinator
+from zebtrack.ui.event_bus_v2 import UIEvents
 
 
 @pytest.fixture
@@ -331,6 +332,58 @@ class TestProcessingComplete:
         )
         # Batch context finalized
         assert coordinator._batch_context is None
+
+    @staticmethod
+    def _messages(coordinator, event_type):
+        events = [call.args[0] for call in coordinator.event_bus.publish.call_args_list]
+        return [event.data for event in events if event.type is event_type]
+
+    def test_one_worker_run_closes_a_batch_of_several_videos(self, coordinator):
+        """One worker runs the whole batch and completes ONCE, whatever its size.
+
+        The summary used to wait for one completion per video: with two or more it
+        never came, and the open context silenced the next single run.
+        """
+        coordinator._init_batch_context(3)
+        coordinator._on_processing_error({"error": "broken file"})
+
+        coordinator._on_processing_complete({"videos_to_process": [{}, {}, {}], "success": True})
+
+        assert coordinator._is_batch_processing() is False
+        (summary,) = self._messages(coordinator, UIEvents.UI_SHOW_WARNING)
+        assert "Finished: 2" in summary.message
+        assert "Failures: 1" in summary.message
+        assert "broken file" in summary.message
+
+    def test_a_cancelled_batch_closes_without_a_summary(self, coordinator):
+        coordinator._init_batch_context(3)
+
+        coordinator._on_processing_complete({"videos_to_process": [{}, {}, {}], "success": False})
+
+        assert coordinator._is_batch_processing() is False
+        assert self._messages(coordinator, UIEvents.UI_SHOW_WARNING) == []
+        assert self._messages(coordinator, UIEvents.UI_SHOW_INFO) == []
+
+    def test_the_delayed_stop_leaves_a_run_started_meanwhile_alone(self, coordinator):
+        """The view closes 500 ms after the end; a new run may already be on screen."""
+        coordinator._finalize_progress_and_stop()
+        ((_delay, delayed_stop), _kwargs) = coordinator.root.after.call_args
+        coordinator.state_manager.get_processing_state.return_value.is_processing = True
+
+        delayed_stop()
+
+        coordinator.ui_coordinator.update_view.assert_not_called()
+
+    def test_the_delayed_stop_closes_the_view_of_a_finished_run(self, coordinator):
+        coordinator._finalize_progress_and_stop()
+        ((_delay, delayed_stop), _kwargs) = coordinator.root.after.call_args
+        coordinator.state_manager.get_processing_state.return_value.is_processing = False
+
+        delayed_stop()
+
+        coordinator.ui_coordinator.update_view.assert_called_once_with(
+            coordinator.view, "stop_analysis_view_mode"
+        )
 
     def test_on_completed_callback(self, coordinator):
         cb = Mock()
