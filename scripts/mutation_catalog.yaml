@@ -11122,9 +11122,9 @@ _load_registry()"
         find: "strategy_direct_max_errors: int = Field(default=2, ge=0)"
         replace: "strategy_direct_max_errors: int = Field(default=3, ge=0)"
       - id: metrics-version-not-bumped
-        description: "versao das metricas volta a 1"
-        find: "METRICS_VERSION: Final = 2"
-        replace: "METRICS_VERSION: Final = 1"
+        description: "versao das metricas volta a 2 (sem a entrada pelo corte)"
+        find: "METRICS_VERSION: Final = 3"
+        replace: "METRICS_VERSION: Final = 2"
       - id: infinite-max-trial-accepted
         description: "um max_trial_s inf ou nan salvo e aceito"
         find: "max_trial_s: float = Field(default=240.0, gt=0.0, allow_inf_nan=False)"
@@ -11217,9 +11217,9 @@ _load_registry()"
         find: "    frame = _without_superseded(to_internal_columns(df))\n    if \"barnes_status\" not in frame.columns:\n        return None\n    ok = (frame[\"barnes_status\"].astype(\"string\") == \"ok\").fillna(False).astype(bool)\n    version ="
         replace: "    frame = to_internal_columns(df)\n    if \"barnes_status\" not in frame.columns:\n        return None\n    ok = (frame[\"barnes_status\"].astype(\"string\") == \"ok\").fillna(False).astype(bool)\n    version ="
       - id: version-note-never-mixed
-        description: "um relatorio misto diz que todas as tentativas sao da versao 1"
-        find: "    if n_old < n_ok:"
-        replace: "    if n_old <= 0:"
+        description: "um relatorio misto diz que todas as tentativas sao de versao antiga"
+        find: "    some = n_old < n_ok"
+        replace: "    some = n_old <= 0"
       - id: version-note-not-in-workbook
         description: "a planilha barnes_notes deixa de ser escrita"
         find: "    if notes:\n        tables[VERSION_NOTES_SHEET]"
@@ -12832,3 +12832,126 @@ _load_registry()"
         description: "o animal sozinho no grupo deixa de ficar na linha central"
         find: 'if len(jittered) < 2:'
         replace: 'if len(jittered) < 1:'
+
+# --- Barnes metrics v3: entry at a recording cut (VALIDATION.md 7.7) ---
+  barnes_entry_at_cut_metrics:
+    source: src/zebtrack/analysis/protocols/barnes/metrics.py
+    tests:
+      - tests/analysis/protocols/barnes/test_barnes_metrics.py
+    mutations:
+      - id: cut-ignores-the-switch
+        description: "entry_at_cut=False nao desliga a entrada pelo corte"
+        find: "        not params.entry_at_cut\n        or trial_type is TrialType.PROBE"
+        replace: "        False\n        or trial_type is TrialType.PROBE"
+      - id: cut-in-a-probe
+        description: "um probe tem a tentativa encerrada na chegada a toca"
+        find: "        or trial_type is TrialType.PROBE\n        or window is None\n        or window.stop is None\n        or window.stop.reason != STOP_REASON_END_OF_STREAM"
+        replace: "        or window is None\n        or window.stop is None\n        or window.stop.reason != STOP_REASON_END_OF_STREAM"
+      - id: cut-at-any-stop
+        description: "uma janela que parou no teto tambem vira entrada pelo corte"
+        find: "        or window.stop.reason != STOP_REASON_END_OF_STREAM\n"
+        replace: ""
+      - id: cut-without-an-entry-rule
+        description: "uma janela sem regra de entrada (v1) ganha entrada pelo corte"
+        find: "        or not _spec_has_kind(window.spec, _BURROW_ENTRY_NODE_KIND)\n    ):\n        return None\n    end_t"
+        replace: "    ):\n        return None\n    end_t"
+      - id: cut-at-the-ceiling
+        description: "uma gravacao que chegou ao teto vira entrada pelo corte"
+        find: "    if end_t >= t0 + params.max_trial_s - _TIME_TOL_S:\n        return None"
+        replace: "    if False:\n        return None"
+      - id: reach-from-the-toca-size
+        description: "o alcance sai do tamanho da toca desenhada, nao da mediana dos buracos"
+        find: "    hole_area = float(np.median([hole.area_px for hole in layout.holes]))"
+        replace: "    hole_area = target.area_px"
+      - id: vanished-rat-is-a-cut
+        description: "um rato sumido ha mais de entry_absent_s ainda vira entrada pelo corte"
+        find: "    if t_s.size == 0 or end_t - float(t_s[-1]) >= params.entry_absent_s:"
+        replace: "    if t_s.size == 0:"
+      - id: reach-is-one-radius
+        description: "o alcance ignora entry_cut_max_distance"
+        find: "    reach = params.entry_cut_max_distance * math.sqrt(hole_area / math.pi)"
+        replace: "    reach = math.sqrt(hole_area / math.pi)"
+      - id: last-sample-not-at-the-hole
+        description: "um rato longe da toca no ultimo quadro vira entrada pelo corte"
+        find: "    if not bool(near[-1]):\n        return None"
+        replace: "    if False:\n        return None"
+      - id: gap-does-not-break-the-stay
+        description: "uma falha de rastreamento nao reinicia a permanencia junto a toca"
+        find: "    breaks = np.flatnonzero(~near[:-1] | (np.diff(t_s) > gap_threshold_s))"
+        replace: "    breaks = np.flatnonzero(~near[:-1])"
+      - id: stay-from-the-first-detection
+        description: "uma permanencia desde a primeira deteccao ganha chegada"
+        find: "    if first == 0:\n        return None\n    return float(t_s[first])"
+        replace: "    return float(t_s[first])"
+      - id: dated-at-the-last-detection
+        description: "a entrada pelo corte e datada no ultimo quadro, nao na chegada"
+        find: "    return float(t_s[first])"
+        replace: "    return float(t_s[-1])"
+      - id: trial-not-ended-at-the-arrival
+        description: "a tentativa continua depois da chegada e conta a cutucada posterior"
+        find: "        trial_end = min(trial_end, cut_t)"
+        replace: "        pass"
+      - id: cut-entry-dropped
+        description: "a entrada pelo corte vira censura no teto"
+        find: "    if cut_t is not None and window is not None and window.stop is not None:"
+        replace: "    if False:"
+      - id: cut-entry-silent
+        description: "a entrada pelo corte deixa de ser avisada"
+        find: "            recording_end_s=float(window.stop.t_s) - t0,\n        )\n        context.warnings.append("
+        replace: "            recording_end_s=float(window.stop.t_s) - t0,\n        )\n        list("
+      - id: cut-entry-not-an-entry-time
+        description: "a entrada pelo corte nao fecha o intervalo nem vira o encontro"
+        find: "        entry_source in (EntrySource.WINDOW, EntrySource.RECORDING_CUT)"
+        replace: "        entry_source in (EntrySource.WINDOW,)"
+  barnes_entry_at_cut_contract:
+    source: src/zebtrack/analysis/protocols/barnes/contract.py
+    tests:
+      - tests/analysis/protocols/barnes/test_barnes_contract.py
+      - tests/analysis/protocols/barnes/test_barnes_metrics.py
+    mutations:
+      - id: cut-off-by-default
+        description: "a entrada pelo corte nasce desligada"
+        find: "    entry_at_cut: bool = True"
+        replace: "    entry_at_cut: bool = False"
+      - id: cut-reach-default-moved
+        description: "o alcance padrao muda sem validacao (3 raios pegaria trilhas do teto)"
+        find: "    entry_cut_max_distance: float = Field(default=2.0, gt=0.0, allow_inf_nan=False)"
+        replace: "    entry_cut_max_distance: float = Field(default=3.0, gt=0.0, allow_inf_nan=False)"
+      - id: cut-token-renamed
+        description: "o token persistido recording_cut muda"
+        find: '    RECORDING_CUT = "recording_cut"'
+        replace: '    RECORDING_CUT = "cut"'
+  barnes_entry_at_cut_reports:
+    source: src/zebtrack/analysis/reporters/barnes_section.py
+    tests:
+      - tests/analysis/reporters/test_barnes_individual_report.py
+    mutations:
+      - id: cut-entry-unmarked-in-word
+        description: "o docx mostra a entrada pelo corte como uma entrada comum"
+        find: '    if source == "recording_cut":'
+        replace: "    if False:"
+  barnes_entry_at_cut_version_note:
+    source: src/zebtrack/analysis/reporters/barnes_aggregates.py
+    tests:
+      - tests/analysis/reporters/test_barnes_aggregates.py
+    mutations:
+      - id: v2-read-as-v1
+        description: "uma tentativa v2 vira v1 na nota de versoes"
+        find: "    version_one = old & ~(version >= 2).fillna(False).astype(bool)"
+        replace: "    version_one = old"
+      - id: v1-differences-for-v2
+        description: "a nota de uma tentativa v2 repete as diferencas da v1"
+        find: "    if has_v1:\n        parts.append("
+        replace: "    if True:\n        parts.append("
+      - id: cut-change-not-named
+        description: "a nota de versoes nao diz que a entrada pelo corte mudou"
+        find: "            \"In a trial of an older version, a recording that stopped before the ceiling \""
+        replace: "            \"\""
+      - id: v2-only-says-mixed
+        description: "uma nota so com v2 diz que ha v1 e v2"
+        find: "    if has_v2 and not has_v1:"
+        replace: "    if False:"
+      - id: older-version-says-version-one
+        description: "sem identidade, uma nota v2 manda regerar os videos da versao 1"
+        find: "    elif has_v1 and not has_v2:"
+        replace: "    elif True:"

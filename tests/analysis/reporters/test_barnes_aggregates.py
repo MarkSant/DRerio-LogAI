@@ -750,12 +750,93 @@ def test_a_report_of_version_one_only_says_so_too():
     assert note.startswith("The Barnes trials of this report were measured with version 1")
 
 
-def test_a_version_two_report_has_no_version_note():
+def test_a_current_version_report_has_no_version_note():
     df = _frame(tidy_row("CTL", "Dia_1", "1"), _probe_row("2", probe_score=3))
 
     assert metrics_version_note(df) is None
     assert VERSION_NOTES_SHEET not in barnes_sheets(df)
     assert metrics_version_note(pd.DataFrame({"group_id": ["A"]})) is None
+
+
+def _v2(row: dict) -> dict:
+    """``row`` as metrics version 2 wrote it: no entry at a recording cut."""
+    return {**row, "barnes_metrics_version": 2}
+
+
+CUT_CHANGE = (
+    "In a trial of an older version, a recording that stopped before the ceiling with the rat "
+    "still at the escape hole is censored at the ceiling; version 3 counts it as an entry, "
+    "dated at the rat's arrival at the hole (entry source 'recording_cut')"
+)
+
+
+def test_a_report_with_version_two_trials_names_only_the_cut_change():
+    df = _frame(_v2(tidy_row("CTL", "Dia_1", "1")), tidy_row("CTL", "Dia_1", "2"))
+
+    note = metrics_version_note(df)
+
+    assert note is not None
+    assert note.startswith(
+        "1 of 2 Barnes trials in this report were measured with version 2 of the Barnes "
+        "metrics, the others with version 3."
+    )
+    assert CUT_CHANGE in note
+    # Version 2 already had everything version 1 lacked: that list is not repeated.
+    assert "version-1 trial" not in note
+    assert note.endswith("update them: CTL / Dia_1 / 1.")
+
+
+def test_a_report_of_version_two_only_says_so_too():
+    note = metrics_version_note(_frame(_v2(tidy_row("CTL", "Dia_1", "1"))))
+
+    assert note is not None
+    assert note.startswith(
+        "The Barnes trials of this report were measured with version 2 of the Barnes "
+        "metrics; this version computes version 3."
+    )
+
+
+def test_a_report_mixing_versions_one_and_two_names_both_changes():
+    v1 = legacy_v1_row(tidy_row("CTL", "Dia_1", "1"))
+    v2 = _v2(tidy_row("CTL", "Dia_1", "2"))
+
+    some = metrics_version_note(_frame(v1, v2, tidy_row("CTL", "Dia_1", "3")))
+    every = metrics_version_note(_frame(v1, v2))
+
+    assert some is not None and every is not None
+    assert some.startswith(
+        "2 of 3 Barnes trials in this report were measured with versions 1 (DRerio 8.1) "
+        "and 2 of the Barnes metrics, the others with version 3."
+    )
+    assert every.startswith(
+        "The Barnes trials of this report were measured with versions 1 (DRerio 8.1) and 2 "
+        "of the Barnes metrics; this version computes version 3."
+    )
+    for note in (some, every):
+        assert "These metrics of a version-1 trial differ from version 3" in note
+        assert CUT_CHANGE in note
+
+
+def test_a_version_one_note_names_the_cut_change_too():
+    note = metrics_version_note(_frame(legacy_v1_row(tidy_row("CTL", "Dia_1", "1"))))
+
+    assert note is not None
+    assert CUT_CHANGE in note
+
+
+def test_a_version_two_note_without_any_identity_says_older_version():
+    row = _v2(tidy_row("CTL", "Dia_1", "1"))
+    for column in ("group_id", "day", "subject", "experiment_id"):
+        row.pop(column)
+
+    note = metrics_version_note(_frame(row))
+
+    assert note is not None
+    assert note.endswith(
+        "Regenerate the individual reports of the older-version videos to update them; this "
+        "report cannot name them (their summaries have no group, day, subject or "
+        "experiment id)."
+    )
 
 
 def test_only_computed_trials_count_for_the_version_note():

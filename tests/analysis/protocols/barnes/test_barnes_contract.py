@@ -19,8 +19,9 @@ def test_persisted_tokens_are_frozen():
     assert c.HOLE_ROI_PREFIX == "buraco_"
     assert c.LAYOUT_METADATA_KEY == "barnes_layout"
     assert c.LAYOUT_SCHEMA_VERSION == 1
-    assert c.METRICS_VERSION == 2
+    assert c.METRICS_VERSION == 3
     assert c.STOP_REASON_BURROW_ENTRY == "burrow_entry"
+    assert c.STOP_REASON_END_OF_STREAM == "end_of_stream"
     assert c.ASSISTANT_ID == "barnes_layout"
     assert c.EXCEL_VISITS_SHEET == "barnes_visits"
     assert [t.value for t in c.TrialType] == ["training", "probe"]
@@ -29,6 +30,7 @@ def test_persisted_tokens_are_frozen():
     assert [s.value for s in c.StartSource] == ["window", "recording"]
     assert [s.value for s in c.EntrySource] == [
         "window",
+        "recording_cut",
         "censored",
         "unavailable",
         "not_applicable",

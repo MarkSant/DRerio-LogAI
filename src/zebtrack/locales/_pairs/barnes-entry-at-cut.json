@@ -1,0 +1,5 @@
+{
+  "_comment": "Barnes metrics v3 (entry at a recording cut, VALIDATION.md §7.7): the warning of a trial whose entry is taken from the end of the recording.",
+  "_domain": "zebtrack",
+  "The recording stopped {end:.1f} s after the start, before the trial ceiling ({ceiling:g} s), with the rat still at the escape hole: the burrow entry is taken from the rat's arrival at the hole, {entry:.2f} s after the start (the lab stops the recording when the rat goes in). Check this video.": "A gravação parou {end:.1f} s após o início, antes do teto da tentativa ({ceiling:g} s), com o rato ainda junto à toca: a entrada na toca foi datada pela chegada do rato ao buraco, {entry:.2f} s após o início (o laboratório para a gravação quando o rato entra). Confira este vídeo."
+}

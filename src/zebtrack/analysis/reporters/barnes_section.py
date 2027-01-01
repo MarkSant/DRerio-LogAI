@@ -113,7 +113,13 @@ def _entry_text(metrics: Mapping[str, Any]) -> str:
         return _("Not applicable (probe trial: there is no escape box)")
     if source == "unavailable":
         return _("Not measured (the analysis window has no burrow-entry rule)")
-    return _latency(metrics.get("entry_latency_s"), metrics.get("entry_censored"))
+    latency = _latency(metrics.get("entry_latency_s"), metrics.get("entry_censored"))
+    if source == "recording_cut":
+        # Metrics v3: the recording stopped with the rat at the hole, before the ceiling.
+        return _(
+            "{latency} (from the end of the recording: it stopped with the rat at the escape hole)"
+        ).format(latency=latency)
+    return latency
 
 
 def _strategy_text(metrics: Mapping[str, Any]) -> str:

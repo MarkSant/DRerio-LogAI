@@ -14,6 +14,7 @@ from typing import Any
 
 import pandas as pd
 import pytest
+from shapely.geometry import Point
 from tests.analysis.protocols.barnes.barnes_builders import (
     V1_SPEC,
     V2_SPEC,
@@ -25,9 +26,10 @@ from tests.analysis.protocols.barnes.barnes_builders import (
 )
 
 from zebtrack.analysis.analysis_window_service import WindowResolution
-from zebtrack.analysis.protocols.barnes.contract import METRICS_KEYS, VISIT_FIELDS
+from zebtrack.analysis.protocols.barnes.contract import METRICS_KEYS, METRICS_VERSION, VISIT_FIELDS
 from zebtrack.analysis.protocols.barnes.metrics import compute_barnes_metrics
 from zebtrack.analysis.protocols.registry import compute_protocol_metrics
+from zebtrack.analysis.roi import ROI
 
 TABLE = BarnesTable(n_holes=20)
 
@@ -84,7 +86,7 @@ def test_direct_trial_with_an_entry_reads_like_the_protocol():
     assert result == {
         "status": "ok",
         "protocol": "barnes",
-        "version": 2,
+        "version": METRICS_VERSION,
         "reason": None,
         "trial_type": "training",
         "n_holes": 20,
@@ -590,7 +592,12 @@ def test_without_the_quadrant_roi_the_quadrant_metrics_are_none():
 
 
 def _unavailable(reason: str) -> dict[str, Any]:
-    return {"status": "unavailable", "protocol": "barnes", "version": 2, "reason": reason}
+    return {
+        "status": "unavailable",
+        "protocol": "barnes",
+        "version": METRICS_VERSION,
+        "reason": reason,
+    }
 
 
 def test_no_rois_is_refused():
@@ -1314,3 +1321,177 @@ def test_lines_that_are_not_a_ceiling_are_not_read_as_one(stop):
 
     assert SOONER_WARNING not in warnings
     assert not [w for w in warnings if w.startswith("The analysis window stops")]
+
+
+# --- entry at a recording cut (metrics v3, VALIDATION.md §7.7) ----------------------
+
+#: 15 px east of the escape hole: 1.5 hole radii (10 px), the box over a fifth of
+#: the disk, too little for a nose poke (``visit_min_cover`` 0.3).
+BESIDE_TOCA = (TABLE.hole_xy(0)[0] + 15.0, TABLE.hole_xy(0)[1])
+#: 25 px east: 2.5 hole radii, past the default ``entry_cut_max_distance`` (2.0).
+NEAR_TOCA = (TABLE.hole_xy(0)[0] + 25.0, TABLE.hole_xy(0)[1])
+
+
+def cut_at(xy: tuple[float, float] = BESIDE_TOCA, *, stay_s: float = 1.5) -> RatScript:
+    """A poke at +1, then the rat beside ``xy`` from t = 2.7 s (1.7 s after START)."""
+    return rat(1).move(xy, 0.1).stay(stay_s)
+
+
+def ended(script: RatScript, *, reason: str = "end_of_stream", spec=V2_SPEC) -> WindowResolution:
+    return window(1.0, script.t, reason=reason, spec=spec)
+
+
+def cut_warning(end_s: float, entry_s: float, ceiling: str = "240") -> str:
+    return (
+        f"The recording stopped {end_s:.1f} s after the start, before the trial ceiling "
+        f"({ceiling} s), with the rat still at the escape hole: the burrow entry is taken "
+        f"from the rat's arrival at the hole, {entry_s:.2f} s after the start (the lab "
+        "stops the recording when the rat goes in). Check this video."
+    )
+
+
+def test_a_recording_cut_with_the_rat_at_the_hole_is_an_entry():
+    script = cut_at()
+
+    result, warnings = run(script, window=ended(script))
+
+    assert result["entry_source"] == "recording_cut"
+    assert result["entry_censored"] is False
+    # Dated at the rat's arrival beside the hole, not at the end of the recording.
+    assert result["entry_latency_s"] == pytest.approx(1.7)
+    # The trial ends at that entry, as it ends at a window entry.
+    assert result["trial_span_s"] == pytest.approx(1.7)
+    assert result["entry_path_length_cm"] == pytest.approx(result["trial_path_length_cm"])
+    assert offsets(result) == [1]
+    # No poke in the escape hole before it: the entry is the encounter.
+    assert (result["encounter_source"], result["encounter_censored"]) == ("entry", False)
+    assert result["encounter_latency_s"] == pytest.approx(1.7)
+    assert cut_warning(3.2, 1.7) in warnings
+    assert ENTRY_WARNING in warnings
+
+
+def test_a_poke_after_the_arrival_is_past_the_entry():
+    """The trial ends at the arrival: a poke of the escape hole after it is not counted."""
+    script = cut_at(stay_s=0.5).move(TABLE.hole_xy(0), 0.1).stay(1.0)
+
+    result, _warnings = run(script, window=ended(script))
+
+    assert result["entry_source"] == "recording_cut"
+    assert result["entry_latency_s"] == pytest.approx(1.7)
+    assert offsets(result) == [1]
+    assert result["encounter_source"] == "entry"
+    assert result["encounter_latency_s"] == pytest.approx(1.7)
+
+
+def test_entry_at_cut_off_keeps_the_v2_censoring():
+    script = cut_at()
+
+    result, warnings = run(script, window=ended(script), params={"entry_at_cut": False})
+
+    assert (result["entry_source"], result["entry_censored"]) == ("censored", True)
+    assert result["entry_latency_s"] == 240.0
+    assert result["trial_span_s"] == pytest.approx(script.t - 1.0)
+    assert not [w for w in warnings if w.startswith("The recording stopped")]
+
+
+def test_a_rat_away_from_the_hole_at_the_cut_is_censored():
+    script = cut_at(NEAR_TOCA)
+
+    result, _warnings = run(script, window=ended(script))
+    wider, _more = run(script, window=ended(script), params={"entry_cut_max_distance": 3.0})
+
+    assert (result["entry_source"], result["entry_latency_s"]) == ("censored", 240.0)
+    assert wider["entry_source"] == "recording_cut"
+    assert wider["entry_latency_s"] == pytest.approx(1.7)
+
+
+def test_an_oversized_toca_does_not_stretch_the_reach():
+    """The reach is in HOLE radii (the median hole ROI), never the toca's own size."""
+    script = cut_at(NEAR_TOCA)
+    big_toca = ROI("toca", Point(TABLE.hole_xy(0)).buffer(60.0), coordinate_space="px")
+
+    result, _warnings = run(
+        script, TABLE.rois(omit={"toca"}, extra=[big_toca]), window=ended(script)
+    )
+
+    assert result["entry_source"] == "censored"
+
+
+def test_a_recording_that_reached_the_ceiling_is_censored():
+    script = cut_at()  # ends 3.2 s after START
+
+    at_ceiling, _warnings = run(script, window=ended(script), params={"max_trial_s": 3.0})
+    before, _more = run(script, window=ended(script), params={"max_trial_s": 3.3})
+
+    assert (at_ceiling["entry_source"], at_ceiling["entry_latency_s"]) == ("censored", 3.0)
+    assert before["entry_source"] == "recording_cut"
+    assert before["entry_latency_s"] == pytest.approx(1.7)
+
+
+def test_only_a_recording_that_ended_is_a_cut():
+    script = cut_at()
+
+    ceiling, _warnings = run(script, window=ended(script, reason="delay"))
+    no_entry_rule, _more = run(script, window=ended(script, spec=V1_SPEC))
+
+    assert ceiling["entry_source"] == "censored"
+    assert no_entry_rule["entry_source"] == "unavailable"
+
+
+def test_a_probe_trial_has_no_cut_entry():
+    # A probe has no escape box: the rat may poke the target after reaching it, and
+    # that poke is part of the trial.
+    script = cut_at(stay_s=0.5).move(TABLE.hole_xy(0), 0.1).stay(1.0)
+
+    result, _warnings = run(script, window=ended(script), inputs={"trial_type": "probe"})
+
+    assert result["entry_source"] == "not_applicable"
+    assert result["trial_span_s"] == pytest.approx(script.t - 1.0)
+    assert offsets(result) == [1, 0]
+
+
+def test_a_rat_gone_for_entry_absent_s_before_the_cut_is_not_a_cut():
+    """Longer than ``entry_absent_s``, the rat vanished: the window's own rule decides."""
+    short = cut_at(stay_s=0.5).vanish(2.0)
+    long = cut_at(stay_s=0.5).vanish(3.5)
+
+    seen_late, _warnings = run(short, window=ended(short))
+    gone, _more = run(long, window=ended(long))
+    patient, _again = run(long, window=ended(long), params={"entry_absent_s": 4.0})
+
+    assert seen_late["entry_source"] == "recording_cut"
+    assert seen_late["entry_latency_s"] == pytest.approx(1.7)
+    assert gone["entry_source"] == "censored"
+    assert patient["entry_source"] == "recording_cut"
+
+
+def test_a_rat_beside_the_hole_since_the_first_detection_has_no_arrival():
+    script = RatScript(BESIDE_TOCA).stay(3.0)
+
+    result, _warnings = run(script, window=ended(script))
+
+    assert (result["entry_source"], result["entry_censored"]) == ("censored", True)
+
+
+def test_a_tracking_gap_starts_a_new_stay_at_the_hole():
+    script = cut_at(stay_s=1.0).vanish(1.0).stay(0.5)
+
+    split, _warnings = run(script, window=ended(script), gap_threshold_s=0.5)
+    whole, _more = run(script, window=ended(script))
+
+    # The rat may have left unseen during the 1.1 s gap: its arrival is after it.
+    assert split["entry_latency_s"] == pytest.approx(3.8)
+    assert whole["entry_latency_s"] == pytest.approx(1.7)
+
+
+def test_a_poke_in_the_escape_hole_before_the_cut_stays_the_encounter():
+    script = rat(0, 2).move(BESIDE_TOCA, 0.1).stay(1.5)
+
+    result, _warnings = run(script, window=ended(script))
+
+    # toca -> +2 passes over +1 on the rim.
+    assert offsets(result) == [0, 1, 2]
+    assert result["encounter_source"] == "visit"
+    assert result["encounter_latency_s"] == pytest.approx(1.0)
+    assert result["entry_source"] == "recording_cut"
+    assert result["entry_latency_s"] == pytest.approx(script.t - 1.0 - 1.5)

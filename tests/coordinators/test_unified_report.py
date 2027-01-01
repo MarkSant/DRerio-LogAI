@@ -17,6 +17,7 @@ from unittest.mock import MagicMock, Mock, patch
 import pandas as pd
 import pytest
 
+from zebtrack.analysis.protocols.barnes.contract import METRICS_VERSION
 from zebtrack.analysis.summary_window import SUMMARY_WINDOW_KEY
 from zebtrack.coordinators._unified_report_mixin import _aquarium_sort_key
 from zebtrack.coordinators.report_generation_coordinator import ReportGenerationCoordinator
@@ -2306,7 +2307,7 @@ def _barnes_warnings(coordinator) -> list[Any]:
 
 
 def test_a_report_with_8_1_barnes_trials_warns_the_user(coordinator):
-    coordinator._warn_barnes_metrics_versions(_barnes_rows(None, 2))
+    coordinator._warn_barnes_metrics_versions(_barnes_rows(None, METRICS_VERSION))
 
     (payload,) = _barnes_warnings(coordinator)
     assert payload.title == "Barnes metrics of an older version"
@@ -2318,7 +2319,7 @@ def test_a_report_with_8_1_barnes_trials_warns_the_user(coordinator):
 
 def _barnes_rule_rows(*rules: Any, versions: tuple[Any, ...] | None = None) -> pd.DataFrame:
     """Computed Barnes trials by visit rule (``None`` = a summary from before the rule)."""
-    frame = _barnes_rows(*(versions or (2,) * len(rules)))
+    frame = _barnes_rows(*(versions or (METRICS_VERSION,) * len(rules)))
     frame["barnes_visit_rule"] = list(rules)
     return frame
 
@@ -2335,7 +2336,9 @@ def test_a_report_mixing_visit_rules_warns_the_user(coordinator):
 
 
 def test_a_report_mixing_versions_and_rules_says_both(coordinator):
-    rows = _barnes_rule_rows(None, "head_point", "head_point", versions=(None, 2, 2))
+    rows = _barnes_rule_rows(
+        None, "head_point", "head_point", versions=(None, METRICS_VERSION, METRICS_VERSION)
+    )
 
     coordinator._warn_barnes_metrics_versions(rows)
 
@@ -2353,7 +2356,7 @@ def test_a_report_of_one_visit_rule_says_nothing(coordinator):
 
 
 def test_a_report_of_current_barnes_trials_says_nothing(coordinator):
-    coordinator._warn_barnes_metrics_versions(_barnes_rows(2, 2))
+    coordinator._warn_barnes_metrics_versions(_barnes_rows(METRICS_VERSION, METRICS_VERSION))
 
     assert _barnes_warnings(coordinator) == []
 

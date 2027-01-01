@@ -596,10 +596,11 @@ class UnifiedReportMixin:
     def _warn_barnes_metrics_versions(self, final_df: pd.DataFrame) -> None:
         """Tell the user when the report pools Barnes trials measured differently.
 
-        Trials of metrics version 1 (8.1), or trials of different visit rules
-        (TASK-089 S8). The Barnes section of the ``.docx`` and the ``barnes_notes``
-        sheet carry the same notes; a generic project, or a Barnes one measured with
-        one version and one rule, gets nothing.
+        Trials of an older metrics version (1, from 8.1, or 2, without the entry at a
+        recording cut), or trials of different visit rules (TASK-089 S8). The Barnes
+        section of the ``.docx`` and the ``barnes_notes`` sheet carry the same notes; a
+        generic project, or a Barnes one measured with one version and one rule, gets
+        nothing.
         """
         from zebtrack.analysis.reporters.barnes_aggregates import (
             barnes_unavailable_text,

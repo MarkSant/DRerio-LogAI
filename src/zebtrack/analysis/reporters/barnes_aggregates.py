@@ -612,13 +612,14 @@ def metrics_version_note(
     subject_col: str | None = None,
     trial_col: str = TRIAL_COLUMN,
 ) -> str | None:
-    """The warning for a report holding Barnes trials of metrics version 1, or ``None``.
+    """The warning for a report holding Barnes trials of an older metrics version, or ``None``.
 
     Version 1 (DRerio 8.1) is any computed trial whose summary has no
-    ``barnes_metrics_version`` (8.1 wrote none) or an older one. Pooling it with
-    version 2 is never silent: the note names every metric whose version-1 value
-    differs or is missing, the videos (by group / day / subject / trial; the
-    experiment id only when the frame has no identity) and how to update them.
+    ``barnes_metrics_version`` (8.1 wrote none) or one below 2; version 2 lacks the
+    entry at a recording cut (metrics v3). Pooling either with the current version is
+    never silent: the note names every metric whose older value differs or is missing,
+    the videos (by group / day / subject / trial; the experiment id only when the frame
+    has no identity) and how to update them.
     """
     frame = _without_superseded(to_internal_columns(df))
     if "barnes_status" not in frame.columns:
@@ -628,6 +629,8 @@ def metrics_version_note(
     old = ok & ~(version >= METRICS_VERSION).fillna(False).astype(bool)
     if not old.any():
         return None
+    version_one = old & ~(version >= 2).fillna(False).astype(bool)
+    has_v1, has_v2 = bool(version_one.any()), bool((old & ~version_one).any())
     identity = (group_col, day_col, _subject_column(frame, subject_col))
     experiment = next((c for c in _EXPERIMENT_COLUMNS if c in frame.columns), None)
     videos: list[str] = []
@@ -639,43 +642,93 @@ def metrics_version_note(
             videos.append(label)
     log.warning("barnes_aggregates.metrics_version_old", old=int(old.sum()), total=int(ok.sum()))
     n_old, n_ok = int(old.sum()), int(ok.sum())
-    if n_old < n_ok:
-        which = _(
-            "{old} of {total} Barnes trials in this report were measured with version 1 "
-            "of the Barnes metrics (DRerio 8.1), the others with version {version}."
-        ).format(old=n_old, total=n_ok, version=METRICS_VERSION)
-    else:
-        which = _(
-            "The Barnes trials of this report were measured with version 1 of the Barnes "
-            "metrics (DRerio 8.1); this version computes version {version}."
+    parts = [_which_versions_text(n_old, n_ok, has_v1=has_v1, has_v2=has_v2)]
+    if has_v1:
+        parts.append(
+            _(
+                "These metrics of a version-1 trial differ from version {version} or are "
+                "missing: the encounter latency and the distance to the encounter (when the "
+                "nose poke was not detected, version 1 censored the latency at the ceiling "
+                "and left the distance empty; now the burrow entry stands in for the poke, "
+                "and both are empty only when the rat was already in the escape hole at the "
+                "start); the primary errors (counted up to that encounter); the search "
+                "strategy ('direct' allowed 3 errors, now 2); the time in the target "
+                "quadrant (measured over the analysis window, now over the trial span); the "
+                "first hole, its score, the first-error latency and the attempts to the "
+                "target (probe trials only in version 1); and the trial span, the distance "
+                "over it, the time outside the target quadrant and the undetected time, "
+                "which version 1 does not have, so their n is smaller."
+            ).format(version=METRICS_VERSION)
+        )
+    parts.append(
+        _(
+            "In a trial of an older version, a recording that stopped before the ceiling "
+            "with the rat still at the escape hole is censored at the ceiling; version "
+            "{version} counts it as an entry, dated at the rat's arrival at the hole "
+            "(entry source 'recording_cut'), so its entry latency, trial span, and the "
+            "distance and quadrant times over the span differ."
         ).format(version=METRICS_VERSION)
-    differences = _(
-        "These metrics of a version-1 trial differ from version {version} or are "
-        "missing: the encounter latency and the distance to the encounter (when the nose "
-        "poke was not detected, version 1 censored the latency at the ceiling and left the "
-        "distance empty; now the burrow entry stands in for the poke, and both are empty "
-        "only when the rat was already in the escape hole at the start); the primary "
-        "errors (counted up to that encounter); the search strategy ('direct' allowed 3 "
-        "errors, now 2); the time in the target quadrant (measured over the analysis "
-        "window, now over the trial span); the first hole, its score, the first-error "
-        "latency and the attempts to the target (probe trials only in version 1); and "
-        "the trial span, the distance over it, the time outside the target quadrant and "
-        "the undetected time, which version 1 does not have, so their n is smaller."
-    ).format(version=METRICS_VERSION)
+    )
     if videos:
         listed = ", ".join(videos[:_MAX_LISTED_VIDEOS])
         if len(videos) > _MAX_LISTED_VIDEOS:
             listed += f" (+{len(videos) - _MAX_LISTED_VIDEOS})"
-        update = _(
-            "Regenerate the individual reports of these videos to update them: {videos}."
-        ).format(videos=listed)
-    else:
-        update = _(
-            "Regenerate the individual reports of the version-1 videos to update them; "
-            "this report cannot name them (their summaries have no group, day, subject "
-            "or experiment id)."
+        parts.append(
+            _("Regenerate the individual reports of these videos to update them: {videos}.").format(
+                videos=listed
+            )
         )
-    return " ".join((which, differences, update))
+    elif has_v1 and not has_v2:
+        parts.append(
+            _(
+                "Regenerate the individual reports of the version-1 videos to update them; "
+                "this report cannot name them (their summaries have no group, day, subject "
+                "or experiment id)."
+            )
+        )
+    else:
+        parts.append(
+            _(
+                "Regenerate the individual reports of the older-version videos to update "
+                "them; this report cannot name them (their summaries have no group, day, "
+                "subject or experiment id)."
+            )
+        )
+    return " ".join(parts)
+
+
+def _which_versions_text(n_old: int, n_ok: int, *, has_v1: bool, has_v2: bool) -> str:
+    """The note's first sentence: how many trials are older, and of which version."""
+    some = n_old < n_ok
+    if has_v1 and not has_v2:
+        if some:
+            return _(
+                "{old} of {total} Barnes trials in this report were measured with version 1 "
+                "of the Barnes metrics (DRerio 8.1), the others with version {version}."
+            ).format(old=n_old, total=n_ok, version=METRICS_VERSION)
+        return _(
+            "The Barnes trials of this report were measured with version 1 of the Barnes "
+            "metrics (DRerio 8.1); this version computes version {version}."
+        ).format(version=METRICS_VERSION)
+    if has_v2 and not has_v1:
+        if some:
+            return _(
+                "{old} of {total} Barnes trials in this report were measured with version 2 "
+                "of the Barnes metrics, the others with version {version}."
+            ).format(old=n_old, total=n_ok, version=METRICS_VERSION)
+        return _(
+            "The Barnes trials of this report were measured with version 2 of the Barnes "
+            "metrics; this version computes version {version}."
+        ).format(version=METRICS_VERSION)
+    if some:
+        return _(
+            "{old} of {total} Barnes trials in this report were measured with versions 1 "
+            "(DRerio 8.1) and 2 of the Barnes metrics, the others with version {version}."
+        ).format(old=n_old, total=n_ok, version=METRICS_VERSION)
+    return _(
+        "The Barnes trials of this report were measured with versions 1 (DRerio 8.1) and 2 "
+        "of the Barnes metrics; this version computes version {version}."
+    ).format(version=METRICS_VERSION)
 
 
 def visit_rule_note(df: pd.DataFrame) -> str | None:
