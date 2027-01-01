@@ -554,6 +554,118 @@ class TestTheFormOfAnOpenProject(_ConfigForm):
         builder.on_save_global_config_from_widget(values)
         gui.dialog_manager.show_error.assert_not_called()
 
+    def test_the_form_shows_the_projects_values(self):
+        builder, gui, _settings = self._builder(deepcopy(self.PROJECT))
+
+        builder.reload_config_editor_values_widget()
+
+        form = self._form(gui)
+        assert form["trajectory_smoothing"] == {"window_length": 11, "polyorder": 2}
+        assert form["roi_inclusion_rule"] == "centroid_in_on_buffered_roi"
+        assert form["roi_buffer_radius_value"] == 2.5
+        assert form["roi_min_bbox_overlap_ratio"] == 0.35
+        assert form["roi_bbox_overlap_basis"] == "max"
+        video = form["video_processing"]
+        assert (video["processing_interval"], video["display_interval"]) == (4, 6)
+        assert video["processing_offset"] == 2
+
+    def test_saving_another_field_keeps_the_projects_analysis(self):
+        data = deepcopy(self.PROJECT)
+        builder, gui, _settings = self._builder(data)
+
+        self._submit(builder, gui, video_processing={"fps": 25})
+
+        assert data["analysis_parameters"] == self.PROJECT["analysis_parameters"]
+        assert data["roi_settings"] == self.PROJECT["roi_settings"]
+        assert data["analysis_offset_frames"] == 2
+
+    def test_only_what_was_edited_reaches_the_session_settings(self):
+        builder, gui, settings = self._builder(deepcopy(self.PROJECT))
+        before = settings.model_dump()
+
+        self._submit(
+            builder, gui, video_processing={"fps": 25}, recorder={"flush_row_threshold": 77}
+        )
+
+        after = settings.model_dump()
+        assert after["video_processing"].pop("fps") == 25
+        assert after["recorder"].pop("flush_row_threshold") == 77
+        before["video_processing"].pop("fps")
+        before["recorder"].pop("flush_row_threshold")
+        assert after == before
+
+    def test_an_edited_offset_is_stored_where_the_project_runs_read_it(self):
+        data = {"analysis_interval_frames": 4}
+        builder, gui, _settings = self._builder(data)
+
+        self._submit(builder, gui, video_processing={"processing_offset": 3})
+
+        assert data["analysis_offset_frames"] == 3
+
+    def test_an_untouched_offset_adds_no_key(self):
+        data: dict[str, Any] = {"analysis_interval_frames": 4}
+        builder, gui, _settings = self._builder(data)
+
+        self._submit(builder, gui, video_processing={"fps": 25})
+
+        assert "analysis_offset_frames" not in data
+
+    def test_an_ad_hoc_run_does_not_reach_the_project_form(self):
+        """Dialogs of single runs write into the shared Settings; the baseline is clean."""
+        builder, gui, settings = self._builder({})
+        gui.controller.processing_coordinator.settings_baseline = load_pristine_settings()
+        expected = settings.trajectory_smoothing.window_length
+        settings.trajectory_smoothing.window_length = expected + 8
+
+        builder.reload_config_editor_values_widget()
+
+        assert self._form(gui)["trajectory_smoothing"]["window_length"] == expected
+
+    def test_an_edit_the_session_cannot_take_is_saved_in_the_project_only(self):
+        """Interval 2 fits the project's offset 0, never the session's offset 5."""
+        data: dict[str, Any] = {"analysis_interval_frames": 4, "analysis_offset_frames": 0}
+        builder, gui, settings = self._builder(data)
+        settings.video_processing.processing_interval = 10
+        settings.video_processing.processing_offset = 5
+
+        self._submit(
+            builder,
+            gui,
+            video_processing={"processing_interval": 2},
+            recorder={"flush_row_threshold": 77},
+        )
+
+        assert data["analysis_interval_frames"] == 2
+        assert settings.video_processing.processing_interval == 10
+        assert settings.recorder.flush_row_threshold == 77
+
+    def test_a_session_offset_above_the_projects_interval_is_shown_as_the_run_uses_it(self):
+        """Interval 2 against the session's offset 5: runs use 1, so the form shows 1."""
+        builder, gui, settings = self._builder({"analysis_interval_frames": 2})
+        settings.video_processing.processing_interval = 10
+        settings.video_processing.processing_offset = 5
+
+        builder.reload_config_editor_values_widget()
+
+        form = self._form(gui)
+        assert form["video_processing"]["processing_interval"] == 2
+        assert form["video_processing"]["processing_offset"] == 1
+        assert settings.video_processing.processing_offset == 5
+
+    def test_a_failed_save_leaves_the_session_settings_alone(self):
+        builder, gui, settings = self._builder(deepcopy(self.PROJECT))
+        gui.controller.project_manager.save_project.side_effect = ProjectInvalidError("disk full")
+        before = settings.model_dump()
+        builder.reload_config_editor_values_widget()
+        values = self._form(gui)
+        values.pop(PROFILE_VALUES_KEY)
+        values["video_processing"]["fps"] = 25
+
+        builder.on_save_global_config_from_widget(values)
+
+        gui.dialog_manager.show_error.assert_called_once()
+        assert settings.model_dump() == before
+
     @pytest.mark.parametrize("project_path", ["C:/proj", None])
     def test_saving_never_turns_the_mask_recording_off(self, project_path, tmp_path, monkeypatch):
         """The reload left "Save Masks" out: the box showed off, and a save stored it."""

@@ -13063,10 +13063,34 @@ _load_registry()"
     tests:
       - tests/ui/builders/test_analysis_widgets.py
     mutations:
+      - id: form-shows-the-session
+        description: "com projeto aberto o formulario mostra (e grava) os valores da sessao"
+        find: "        current = self._form_settings(self._settings)"
+        replace: "        current = self._settings"
+      - id: save-starts-from-the-session
+        description: "salvar troca os limiares do projeto que o formulario nao mostra"
+        find: "            self._form_settings(self._settings).model_dump(), update_payload"
+        replace: "            self._settings.model_dump(), update_payload"
+      - id: project-values-leak
+        description: "salvar leva os valores do projeto para a sessao"
+        find: "        edited = _changed_values(self._form_settings(shared).model_dump(), validated.model_dump())"
+        replace: "        edited = validated.model_dump()"
+      - id: ad-hoc-run-reaches-the-form
+        description: "uma analise avulsa contamina o formulario do projeto"
+        find: "            baseline if isinstance(baseline, Settings) else None,"
+        replace: "            None,"
+      - id: offset-not-stored
+        description: "o offset editado nao chega onde o projeto o le"
+        find: "            if \"processing_offset\" in edited.get(\"video_processing\", {}):"
+        replace: "            if False:"
       - id: masks-turned-off
         description: "salvar desliga a gravacao de mascaras"
         find: "current, (\"recorder\", \"persist_masks\"), False"
         replace: "current, (\"recorder\", \"no_such_field\"), False"
+      - id: session-edit-lost
+        description: "o que so a sessao guarda (fps, gravador) deixa de valer"
+        find: "            _adopt_settings(shared, session_settings_with(shared, edited))"
+        replace: "            pass"
       - id: cut-config-file
         description: "uma escrita pela metade corta o config.local.yaml"
         find: "with open(partial_path, \"w\", encoding=\"utf-8\")"

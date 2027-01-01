@@ -28,6 +28,7 @@ from zebtrack.core.services.experiment_profile import (
     resolve_experiment_profile,
     set_protocol_param,
 )
+from zebtrack.core.services.project_settings_snapshot import build_project_settings_snapshot
 from zebtrack.core.services.roi_rule_resolver import (
     DEFAULT_BBOX_OVERLAP_BASIS,
     DEFAULT_BUFFER_RADIUS_VALUE,
@@ -83,6 +84,7 @@ ANALYSIS_WINDOW_KEY = "analysis_window"
 _PROJECT_KEYS_WRITTEN = (
     "analysis_interval_frames",
     "display_interval_frames",
+    "analysis_offset_frames",
     "video_processing",
     "behavioral_config",
     "analysis_parameters",
@@ -116,6 +118,77 @@ class TrialCeilingPlan:
     ceiling_s: float
     changed: bool
     window: dict[str, Any] | None = None
+
+
+#: ``Settings.video_processing`` fields a project stores for itself; the others (the
+#: output FPS, the retry strategy...) belong to the session.
+_PROJECT_VIDEO_FIELDS = (
+    "processing_interval",
+    "display_interval",
+    "processing_offset",
+    "single_animal_per_aquarium",
+    "freezing_velocity_threshold",
+    "freezing_min_duration_s",
+    "sharp_turn_threshold_deg_s",
+)
+
+
+def project_form_settings(
+    shared: Settings, project_data: dict[str, Any] | None, baseline: Any = None
+) -> Settings:
+    """The settings the Advanced Settings form shows, and saves over, for a project.
+
+    What the project stores comes from ``build_project_settings_snapshot``, the same
+    object its runs and reports use; what a project has no place for (recorder, output
+    FPS, models) is the session's. ``shared`` is never modified.
+    """
+    snapshot = build_project_settings_snapshot(shared, project_data, baseline=baseline)
+    form = shared.model_copy(deep=True)
+    for name in _PROJECT_VIDEO_FIELDS:
+        form.video_processing.__dict__[name] = getattr(snapshot.video_processing, name)
+    for name in type(snapshot).model_fields:
+        if name in ("trajectory_smoothing", "behavioral_analysis") or name.startswith("roi_"):
+            form.__dict__[name] = getattr(snapshot, name)
+    return form
+
+
+def _changed_values(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, Any]:
+    """The values of ``after`` that differ from ``before``, nested as they are."""
+    changes: dict[str, Any] = {}
+    for key, value in after.items():
+        old = before.get(key)
+        if isinstance(value, dict) and isinstance(old, dict):
+            nested = _changed_values(old, value)
+            if nested:
+                changes[key] = nested
+        elif value != old:
+            changes[key] = value
+    return changes
+
+
+def session_settings_with(shared: Settings, changes: Mapping[str, Any]) -> Settings:
+    """``shared`` with a project save's ``changes``, as a new object.
+
+    A change may be valid only next to the project's other values (an interval below
+    the session's own offset): that group is left out, and the project still has it.
+    """
+    from zebtrack.ui.components.validation_manager import ValidationManager
+
+    roi = {key: value for key, value in changes.items() if key.startswith("roi_")}
+    groups = [{key: value} for key, value in changes.items() if key not in roi]
+    session = shared
+    # The ROI rule and its parameters are validated together: one group.
+    for group in [*groups, roi]:
+        merged = ValidationManager._deep_merge_dicts(session.model_dump(), group)
+        try:
+            session = type(shared).model_validate(merged)
+        except ValidationError as exc:
+            log.warning(
+                "analysis_widgets.session_settings.change_not_taken",
+                fields=sorted(group),
+                error=str(exc),
+            )
+    return session
 
 
 def _adopt_settings(shared: Settings, source: Settings) -> None:
@@ -502,13 +575,31 @@ class AnalysisWidgetsBuilder:
             if handler is not None:
                 self.gui.event_bus.unsubscribe(event, handler)
 
+    def _form_settings(self, shared: Settings) -> Settings:
+        """What the form shows and a save starts from: the open project's settings.
+
+        Without a project it is the session's own object. With one, the values the
+        project stores (or, where it stores none, the clean settings its runs start
+        from: an ad-hoc run may have written its own into ``shared``).
+        """
+        controller = self.gui.controller
+        if not controller.project_manager.project_path:
+            return shared
+        coordinator = getattr(controller, "processing_coordinator", None)
+        baseline = getattr(coordinator, "settings_baseline", None)
+        return project_form_settings(
+            shared,
+            controller.project_manager.project_data,
+            baseline if isinstance(baseline, Settings) else None,
+        )
+
     def reload_config_editor_values_widget(self) -> None:
         """Load current settings into ConfigEditorWidget."""
         if self._settings is None:
             self.dialog_manager.show_error(_("Error"), _("Settings unavailable. Could not load."))
             return
 
-        current = self._settings
+        current = self._form_settings(self._settings)
 
         project_data = self.gui.controller.project_manager.project_data
         processing_interval = self.gui._extract_setting(
@@ -517,10 +608,6 @@ class AnalysisWidgetsBuilder:
         display_interval = self.gui._extract_setting(
             current, ("video_processing", "display_interval"), 10
         )
-
-        if self.gui.controller.project_manager.project_path and project_data:
-            processing_interval = project_data.get("analysis_interval_frames", processing_interval)
-            display_interval = project_data.get("display_interval_frames", display_interval)
 
         values = {
             "video_processing": {
@@ -652,7 +739,9 @@ class AnalysisWidgetsBuilder:
 
         from zebtrack.ui.components.validation_manager import ValidationManager
 
-        merged = ValidationManager._deep_merge_dicts(self._settings.model_dump(), update_payload)
+        merged = ValidationManager._deep_merge_dicts(
+            self._form_settings(self._settings).model_dump(), update_payload
+        )
 
         try:
             validated = Settings.model_validate(merged)
@@ -795,31 +884,26 @@ class AnalysisWidgetsBuilder:
         if shared is None:
             return
         project_data = self.gui.controller.project_manager.project_data
+        # Compared before the project is written: only what the researcher edited
+        # reaches the session, never the project's own values.
+        edited = _changed_values(self._form_settings(shared).model_dump(), validated.model_dump())
+        # The speed ceiling is the PROJECT's (#695): ad-hoc runs fall back to the session's.
+        edited.get("behavioral_analysis", {}).pop("max_plausible_speed_cm_s", None)
         ceiling_plan = self._plan_trial_ceiling(project_data, trial_ceiling)
         before = {k: deepcopy(project_data[k]) for k in _PROJECT_KEYS_WRITTEN if k in project_data}
         marks: list[tuple[MutableMapping[str, Any], dict[str, Any]]] = []
         saved = False
         try:
             project_behavioural = validated.behavioral_analysis
-            for field_name in validated.model_fields:
-                value = getattr(validated, field_name)
-                if field_name == "behavioral_analysis":
-                    # The speed ceiling is the PROJECT's (#695): it is stored in
-                    # behavioral_config below and must not leak into the shared
-                    # Settings, which ad-hoc runs fall back to.
-                    value = value.model_copy(
-                        update={
-                            "max_plausible_speed_cm_s": (
-                                shared.behavioral_analysis.max_plausible_speed_cm_s
-                            )
-                        }
-                    )
-                setattr(shared, field_name, value)
-
             project_data["analysis_interval_frames"] = (
                 validated.video_processing.processing_interval
             )
             project_data["display_interval_frames"] = validated.video_processing.display_interval
+            # The runs of a project read its offset here; the block below is not read.
+            if "processing_offset" in edited.get("video_processing", {}):
+                project_data["analysis_offset_frames"] = (
+                    validated.video_processing.processing_offset
+                )
             project_data["video_processing"] = validated.video_processing.model_dump()
 
             project_data["behavioral_config"] = project_behavioral_config(
@@ -876,6 +960,7 @@ class AnalysisWidgetsBuilder:
 
             self.gui.controller.project_manager.save_project()
             saved = True
+            _adopt_settings(shared, session_settings_with(shared, edited))
 
             if ceiling_plan is not None and ceiling_plan.window is not None:
                 panel = getattr(self.gui, "analysis_window_panel", None)

@@ -424,7 +424,12 @@ zebrafish-em-aquário. Plano e contratos em `docs/tasks/v8.1/barnes/`; decisão 
 - **Config. Avançadas com um projeto aberto:**
   - um save do projeto que falhava não avisava e deixava os valores novos só na memória. Agora o
     erro aparece, e o projeto volta ao que está no disco;
-  - depois de abrir um segundo projeto na mesma execução, um clique em Salvar salvava duas vezes.
+  - depois de abrir um segundo projeto na mesma execução, um clique em Salvar salvava duas vezes;
+  - o formulário mostrava a regra de ROI e a suavização da sessão, não as do projeto, e qualquer
+    Salvar gravava esses valores (e os limiares de congelamento e de curva) por cima dos do
+    projeto, mudando o próximo relatório. Agora o formulário parte do que o projeto guarda, e só
+    o que foi editado muda;
+  - o offset editado agora vale também nas execuções do projeto.
 - **Config. Avançadas, com ou sem projeto:**
   - "Salvar Máscaras" aparecia sempre desligado, e qualquer Salvar desligava a gravação de
     máscaras;
