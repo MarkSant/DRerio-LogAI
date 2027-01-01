@@ -44,6 +44,18 @@ log = structlog.get_logger(__name__)
 # This prevents hanging on complex plots or matplotlib issues
 PLOT_GENERATION_TIMEOUT_SECONDS = 60
 
+#: Seed of the point jitter in the group comparison boxplots. Seaborn 0.13 draws
+#: ``stripplot`` jitter from the GLOBAL numpy generator and takes no seed, so the same
+#: data gave a different PNG on every run, and no change could be checked byte-wise
+#: against the report figures it should leave alone. The jitter now comes from a
+#: generator built for each figure: it depends on the data alone, is safe in the plot
+#: thread pool, and never reseeds the global generator (``reproducibility.seed`` is
+#: the user's setting).
+COMPARATIVE_STRIP_JITTER_SEED = 0
+
+#: Half-width of that jitter, in category units: seaborn's own ``jitter=True``.
+_STRIP_JITTER_HALF_WIDTH = 0.1
+
 
 def _normalize_color_for_matplotlib(color):
     """
@@ -64,6 +76,31 @@ def _normalize_color_for_matplotlib(color):
             return color
     # String colors or other formats - return as-is
     return color
+
+
+def _jitter_strip_points(ax: Axes, first_collection: int) -> None:
+    """Spread each category's strip points with the seeded jitter.
+
+    Reproduces seaborn 0.13's ``plot_strips``: one uniform draw in
+    ``±_STRIP_JITTER_HALF_WIDTH`` per point, categories in drawing order, and a
+    category with a single point left on its centre line. Only the source of the
+    random numbers changes; fed seaborn's own stream, the points land where
+    seaborn put them.
+
+    Args:
+        ax: Axes the strip was drawn on with ``jitter=False``.
+        first_collection: Index of the strip's first collection in
+            ``ax.collections`` (anything drawn before it is left alone).
+    """
+    rng = np.random.default_rng(COMPARATIVE_STRIP_JITTER_SEED)
+    for collection in ax.collections[first_collection:]:
+        jittered = np.ma.array(collection.get_offsets(), dtype=float, copy=True)
+        if len(jittered) < 2:
+            continue
+        jittered[:, 0] += rng.uniform(
+            low=-_STRIP_JITTER_HALF_WIDTH, high=_STRIP_JITTER_HALF_WIDTH, size=len(jittered)
+        )
+        collection.set_offsets(jittered)
 
 
 class VisualizationGenerator:
@@ -1481,7 +1518,10 @@ class VisualizationGenerator:
                 category=PendingDeprecationWarning,
             )
             sns.boxplot(x="group_id", y=metric, data=df, ax=ax, showfliers=False)
-            sns.stripplot(x="group_id", y=metric, data=df, ax=ax, color=".25", size=6)
+            first_strip = len(ax.collections)
+            # jitter=False: seaborn would draw the jitter from the global generator.
+            sns.stripplot(x="group_id", y=metric, data=df, ax=ax, color=".25", size=6, jitter=False)
+        _jitter_strip_points(ax, first_strip)
         ax.set_title(title, fontsize=16)
         ax.set_xlabel("Experimental Group", fontsize=12)
         ax.set_ylabel(metric.replace("_", " ").title(), fontsize=12)

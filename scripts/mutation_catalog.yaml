@@ -12655,3 +12655,35 @@ _load_registry()"
         description: "o sumario defasado e detectado mas nao e regenerado"
         find: "            self.generate_parquet_summaries(to_regen + stale_pixel + stale_space)"
         replace: "            self.generate_parquet_summaries(to_regen + stale_pixel)"
+# Report figures reproducible run to run: seaborn 0.13 draws the strip jitter of the
+# group comparison boxplot from the GLOBAL numpy generator and takes no seed, so 68 of
+# the 305 figures of the characterization + e2e flows changed on every run.
+  comparative_boxplot_strip_jitter:
+    source: src/zebtrack/analysis/visualization_generator.py
+    tests:
+      - tests/analysis/test_visualization_generator.py
+    mutations:
+      - id: strip-jitter-unseeded
+        description: "o jitter dos pontos volta a mudar a cada execucao (gerador sem semente)"
+        find: 'rng = np.random.default_rng(COMPARATIVE_STRIP_JITTER_SEED)'
+        replace: 'rng = np.random.default_rng()'
+      - id: strip-jitter-reseeds-global-rng
+        description: "a figura fica reprodutivel resemeando o gerador GLOBAL e atropela reproducibility.seed"
+        find: 'rng = np.random.default_rng(COMPARATIVE_STRIP_JITTER_SEED)'
+        replace: 'np.random.seed(COMPARATIVE_STRIP_JITTER_SEED); rng = np.random'
+      - id: strip-jitter-back-to-seaborn
+        description: "o seaborn volta a sortear o jitter no gerador global, por cima do nosso"
+        find: 'color=".25", size=6, jitter=False'
+        replace: 'color=".25", size=6, jitter=True'
+      - id: strip-jitter-not-applied
+        description: "os pontos ficam empilhados na linha central do grupo"
+        find: '        collection.set_offsets(jittered)'
+        replace: '        pass'
+      - id: strip-jitter-wider-than-seaborn
+        description: "o jitter sai da faixa de +-0,1 que o seaborn usa por padrao"
+        find: '_STRIP_JITTER_HALF_WIDTH = 0.1'
+        replace: '_STRIP_JITTER_HALF_WIDTH = 0.4'
+      - id: strip-lone-point-jittered
+        description: "o animal sozinho no grupo deixa de ficar na linha central"
+        find: 'if len(jittered) < 2:'
+        replace: 'if len(jittered) < 1:'
