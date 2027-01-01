@@ -41,6 +41,7 @@ Runs in CI's default job (no ``slow``/``gui`` marker).
 
 from __future__ import annotations
 
+import itertools
 import os
 from pathlib import Path
 from types import SimpleNamespace
@@ -52,11 +53,17 @@ import pandas as pd
 import pytest
 
 from tests.helpers.flow_e2e import build_processing_coordinator, flow_settings, make_zone
-from tests.helpers.live_flow import LiveRig, build_live_rig, drive_live_session
+from tests.helpers.live_flow import (
+    SCRIPTED_T0_PERF,
+    LiveRig,
+    build_live_rig,
+    drive_live_session,
+)
 from tests.helpers.prerecorded_pipeline import ARENA_POLYGON, ROI_LEFT, TRAJECTORY_COLUMNS
 from zebtrack.coordinators.recording_session_coordinator import RecordingSessionCoordinator
 from zebtrack.core.project.project_manager import ProjectManager
 from zebtrack.core.project.project_workflow_service import ProjectWorkflowService
+from zebtrack.core.recording.frame_ledger import load_anchor
 from zebtrack.core.services import trial_policy
 from zebtrack.core.services.live_start_outcome import LiveStartOutcome, live_start_was_explained
 from zebtrack.ui.dialogs.block_detail_dialog import BlockDetailDialog
@@ -413,6 +420,22 @@ def test_trials_keep_the_immutable_trajectory_schema(trial_sessions: dict) -> No
         df = pd.read_parquet(session / f"3_CoordMovimento_{session.name}.parquet")
         assert list(df.columns) == TRAJECTORY_COLUMNS, f"trial {trial}"
         assert len(df) > 0, f"trial {trial}"
+
+
+def test_trials_each_session_is_dated_when_it_ran(trial_sessions: dict) -> None:
+    """A re-armed rig restarts the scripted clock, so each trial has its own wall date.
+
+    ``video_recency`` orders a cell's trials by the anchor's ``t0_wall``. The
+    perf origin is the same scripted constant in every session: the reports
+    only read offsets from it.
+    """
+    anchors = {
+        trial: load_anchor(session, session.name)
+        for trial, session in trial_sessions["sessions"].items()
+    }
+    assert {anchor["t0_perf"] for anchor in anchors.values()} == {SCRIPTED_T0_PERF}
+    walls = [anchors[trial]["t0_wall"] for trial in sorted(anchors)]
+    assert all(earlier < later for earlier, later in itertools.pairwise(walls)), walls
 
 
 def test_trials_each_session_is_registered_with_its_trial(trial_sessions: dict) -> None:

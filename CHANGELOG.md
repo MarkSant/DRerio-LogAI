@@ -229,6 +229,27 @@ zebrafish-em-aquário. Plano e contratos em `docs/tasks/v8.1/barnes/`; decisão 
   ponto que o seaborn (o animal sozinho no grupo continua na linha central), e o gerador global,
   que é o `reproducibility.seed` do usuário, nunca é ressemeado. As figuras de uma sessão ao vivo
   ainda mudam quando muda o relógio da captura, porque esse relógio é dado gravado.
+- **O vídeo de uma sessão ao vivo sai cru, sem as linhas das zonas.** A thread de processamento
+  desenha as zonas no quadro que exibe (a janela de pré-visualização escreve nele o índice da
+  câmera, e o canvas desenha no que recebe), e esse quadro era o MESMO array que a thread de vídeo
+  gravava. Quando o desenho chegava antes da gravação, o MP4 saía com as linhas, inteiras ou pela
+  metade, num conjunto de quadros diferente a cada sessão, sempre entre os quadros exibidos (um a
+  cada `display_interval_frames`). Esse vídeo é o que se reprocessa como pré-gravado e o fundo do
+  mapa de referência das ROIs no relatório. Agora o vídeo fica com o quadro da captura, que a
+  `Camera` já entrega copiado, e o processamento desenha numa cópia própria: nenhuma cópia a mais
+  por quadro.
+- **As figuras dos testes ao vivo saem iguais a cada execução.** A câmera roteirizada dos testes
+  ponta a ponta e de caracterização (`tests/helpers/live_flow.py`) carimbava cada quadro com o
+  `perf_counter` real, e todo tempo que um relatório ao vivo mostra (velocidade máxima, velocidade
+  angular, duração) é medido nesse carimbo, pelo `6_FrameLedger` e pelo `t_event_s` do `3c`. A
+  câmera agora carimba um relógio roteirizado: cada quadro avança exatamente 1/fps, a origem do
+  `perf_counter` é fixa e a do relógio de parede é o `time()` real do primeiro quadro de cada
+  sessão. O par perf/parede do ledger continua descrevendo o mesmo instante, e as tentativas
+  continuam datadas na ordem em que rodaram. Nenhum relógio de produção mudou: o `timestamp` do
+  `3_CoordMovimento` segue sendo relógio de processamento, que os relatórios não leem depois que o
+  ledger reajusta a trajetória. Antes, duas execuções do mesmo código diferiam em 47 das 305
+  figuras; com o relógio roteirizado e as zonas fora do vídeo, em nenhuma (quatro execuções, duas
+  com a máquina carregada), e os 14 vídeos ao vivo saem idênticos quadro a quadro.
 - **Os testes noturnos voltam a rodar.** O #752 deixou duas chaves `env:` num passo do
   `stress-tests.yml`. O GitHub recusa um workflow com chave repetida, então nenhuma execução
   agendada rodou de 05/12 a 18/12 e nenhuma issue foi aberta; o único rastro era uma execução sem

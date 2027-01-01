@@ -452,6 +452,11 @@ class FrameProcessingMixin:
         ``_camera_frames_skipped`` (they never became pipeline frames, so they
         have no ledger row). Any other source falls back to ``get_frame()``,
         stamped now and paced by the caller.
+
+        The frame returned is the pipeline's own array: ``Camera`` hands out a
+        copy, and the ``get_frame()`` fallback is copied here, since a source
+        may refill one buffer on every call. The capture loop gives this array
+        to the video writer as is.
         """
         reader = getattr(self.camera, "read_next_frame", None)
         if callable(reader):
@@ -470,7 +475,7 @@ class FrameProcessingMixin:
         ret, frame = self.camera.get_frame()  # type: ignore[union-attr]
         if not ret or frame is None:
             return None
-        return _CameraRead(frame, time.perf_counter(), time.time(), False)
+        return _CameraRead(frame.copy(), time.perf_counter(), time.time(), False)
 
     def _capture_loop(self) -> None:
         """Thread loop for capturing frames from camera."""
@@ -522,8 +527,16 @@ class FrameProcessingMixin:
                     # ``retime_from_ledger`` reads the same value from the anchor.
                     self._pin_capture_origin(capture_perf, current_time)
 
-                # Create single copy of frame to share between queues
-                frame_copy = frame.copy()
+                # One array per consumer. ``frame`` is the pipeline's own (see
+                # ``_read_camera_frame``) and goes to the VIDEO writer, which
+                # only reads it. ``analysis_frame`` goes to the processing
+                # thread, which draws the zones on it for display; the preview
+                # window labels it and the UI canvas draws on what it receives.
+                # When both queues shared one copy, those strokes reached the
+                # MP4 whenever they landed before the video thread encoded the
+                # frame: none, part or all of the zone lines, frame by frame,
+                # at the scheduler's whim.
+                analysis_frame = frame.copy()
 
                 # ANALYSIS FRAMES.
                 # Avaliado ANTES do enfileiramento de vídeo (era o inverso) para
@@ -540,7 +553,9 @@ class FrameProcessingMixin:
 
                 if is_analysis_frame:
                     try:
-                        self.frame_queue.put((frame_count, frame_copy, capture_perf), timeout=0.5)
+                        self.frame_queue.put(
+                            (frame_count, analysis_frame, capture_perf), timeout=0.5
+                        )
                         queued_for_analysis = True
                     except queue.Full:
                         self._dropped_frames_processing += 1
@@ -554,7 +569,7 @@ class FrameProcessingMixin:
                     # múltiplos de ``analysis_interval_frames``. Mantido (não
                     # perde dado), mas a linha do ledger marca a diferença para
                     # que a análise possa recuperar a cadência determinística.
-                    self.frame_queue.put_nowait((frame_count, frame_copy, capture_perf))
+                    self.frame_queue.put_nowait((frame_count, analysis_frame, capture_perf))
                     queued_for_analysis = True
 
                 # PRIORITY 1: VIDEO RECORDING - NEVER DROP
@@ -567,7 +582,7 @@ class FrameProcessingMixin:
                                 current_time,
                                 is_analysis_frame,
                                 queued_for_analysis,
-                                frame_copy,
+                                frame,
                             ),
                             timeout=0.5,
                         )
