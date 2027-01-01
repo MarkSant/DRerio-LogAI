@@ -220,6 +220,15 @@ zebrafish-em-aquário. Plano e contratos em `docs/tasks/v8.1/barnes/`; decisão 
   - *Instalação (#760).* Uma conexão com o PyPI que caiu no meio do `poetry install` custou um
     job inteiro. `.github/scripts/poetry_install.sh` tenta de novo (3 vezes, 30 s de pausa) em
     todos os jobs do noturno.
+- **Os gráficos de comparação entre grupos saem iguais a cada execução.** O seaborn 0.13 sorteia o
+  espalhamento dos pontos do `stripplot` no gerador GLOBAL do numpy e não aceita semente, então os
+  mesmos dados davam um PNG diferente a cada relatório unificado ou parcial (24 das 305 figuras
+  dos testes de caracterização e ponta a ponta, com dados de entrada idênticos), e nenhuma mudança
+  podia ser conferida byte a byte contra as figuras que não devia tocar. O espalhamento agora vem
+  de um gerador próprio de cada figura, com semente fixa: mesma faixa de ±0,1 e mesmo sorteio por
+  ponto que o seaborn (o animal sozinho no grupo continua na linha central), e o gerador global,
+  que é o `reproducibility.seed` do usuário, nunca é ressemeado. As figuras de uma sessão ao vivo
+  ainda mudam quando muda o relógio da captura, porque esse relógio é dado gravado.
 - **Os testes noturnos voltam a rodar.** O #752 deixou duas chaves `env:` num passo do
   `stress-tests.yml`. O GitHub recusa um workflow com chave repetida, então nenhuma execução
   agendada rodou de 05/12 a 18/12 e nenhuma issue foi aberta; o único rastro era uma execução sem
