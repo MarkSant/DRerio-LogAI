@@ -365,6 +365,19 @@ zebrafish-em-aquário. Plano e contratos em `docs/tasks/v8.1/barnes/`; decisão 
   4.2.9, todos corrigidos a partir da 4.3.0 (por exemplo GHSA-gqj6-5294-r46r e
   GHSA-386w-3w6q-9c53), e o pip-audit do CI falhava por causa deles. O pacote só entra como
   dependência de terceiros (torch, cachecontrol, virtualenv): o código do app não o importa.
+- **Pillow 12.3.0 → 13.0.0, com ttkbootstrap 1.20.2 → 2.2.12.** A 13.0.0 corrige 42 dos 43
+  alertas publicados contra a 12.3.0, que estavam como exceções em
+  `scripts/pip_audit_ignores.txt` porque toda a linha 1.x do ttkbootstrap (e a 2.x até a
+  2.2.3) exigia `pillow<13`; as 42 exceções saíram. A 2.2.4 é a primeira a aceitar a 13.
+  O ttkbootstrap 2 mudou três padrões de que a interface depende: não aplica mais o tema aos
+  widgets `tkinter`/`ttk` comuns, o botão sem `bootstyle` passou de `primary` para
+  `neutral`, e `"cosmo"` virou nome legado, com aviso a cada início. O novo
+  `zebtrack.ui.ttkbootstrap_compat.create_style()` restaura os três, e é por ele que a janela
+  principal cria o `Style`. Comparada pixel a pixel com a 1.20.2, a interface mantém tema e
+  cores. Restam diferenças de métrica do motor novo: botões cerca de 3 px mais baixos, a
+  borda dos quadros um tom mais clara, a caixa de seleção um pouco maior. Sem a camada de
+  compatibilidade, o assistente saía com o fundo cinza do sistema e todos os botões de ação
+  perdiam o azul.
 
 ## [8.0.0] - 2026-11-14
 

@@ -8730,14 +8730,6 @@ _load_registry()"
         description: "#735: a raiz da sessao (isenta) passa a reprovar o teste que a criou"
         find: "if root is None or self._is_exempt(root):"
         replace: "if root is None:"
-      - id: ttkbootstrap-hold-kept
-        description: "#735: a referencia do registro de temas do ttkbootstrap vira falso vazamento"
-        find: "            del subscribers[name]"
-        replace: "            pass"
-      - id: any-registry-entry-dropped
-        description: "#735: o guarda apaga do registro do ttkbootstrap widgets que nao sao do teste"
-        find: "if any(value is root for value in defaults):"
-        replace: "if True:"
   results_dir_per_video:
     source: src/zebtrack/core/project/output_registration_manager.py
     tests:
@@ -12655,3 +12647,28 @@ _load_registry()"
         description: "o sumario defasado e detectado mas nao e regenerado"
         find: "            self.generate_parquet_summaries(to_regen + stale_pixel + stale_space)"
         replace: "            self.generate_parquet_summaries(to_regen + stale_pixel)"
+  ttkbootstrap_compat:
+    source: src/zebtrack/ui/ttkbootstrap_compat.py
+    tests:
+      - tests/ui/test_ttkbootstrap_compat.py
+    mutations:
+      - id: neutral-default-button
+        description: "botoes sem bootstyle voltam ao cinza neutral do ttkbootstrap 2"
+        find: 'LEGACY_DEFAULT_BUTTON = "primary"'
+        replace: 'LEGACY_DEFAULT_BUTTON = "neutral"'
+      - id: default-button-not-passed
+        description: "o Style e criado sem default_button e usa o padrao neutral"
+        find: "return ttkb.Style(theme=theme_name, default_button=LEGACY_DEFAULT_BUTTON)"
+        replace: "return ttkb.Style(theme=theme_name)"
+      - id: global-api-not-enabled
+        description: "widgets tk/ttk puros deixam de receber o tema (fundo cinza do sistema)"
+        find: "    ttkb.enable_global_api()"
+        replace: "    pass"
+      - id: create-style-skips-theming
+        description: "create_style deixa de ligar o tema dos widgets antes do Style"
+        find: "    enable_legacy_widget_theming()\n    with warnings.catch_warnings():"
+        replace: "    with warnings.catch_warnings():"
+      - id: legacy-theme-warning-leaks
+        description: "o aviso do nome de tema legado volta a sair a cada inicio"
+        find: '"ignore", message=_LEGACY_THEME_WARNING'
+        replace: '"default", message=_LEGACY_THEME_WARNING'
