@@ -369,6 +369,8 @@ zebrafish-em-aquário. Plano e contratos em `docs/tasks/v8.1/barnes/`; decisão 
   alertas publicados contra a 12.3.0, que estavam como exceções em
   `scripts/pip_audit_ignores.txt` porque toda a linha 1.x do ttkbootstrap (e a 2.x até a
   2.2.3) exigia `pillow<13`; as 42 exceções saíram. A 2.2.4 é a primeira a aceitar a 13.
+  O 43º, CVE-2026-137940 (`ImageMath`, sem versão corrigida, também presente na 12.3.0),
+  entrou como exceção documentada: o app não usa `ImageMath`.
   O ttkbootstrap 2 mudou três padrões de que a interface depende: não aplica mais o tema aos
   widgets `tkinter`/`ttk` comuns, o botão sem `bootstyle` passou de `primary` para
   `neutral`, e `"cosmo"` virou nome legado, com aviso a cada início. O novo
