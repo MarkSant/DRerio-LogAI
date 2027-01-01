@@ -29,7 +29,6 @@ from __future__ import annotations
 import functools
 import gc
 import os
-import sys
 import sysconfig
 import traceback
 import weakref
@@ -54,27 +53,6 @@ def _creation_site() -> str:
     """The project frames (src/ and tests/) that led to the new interpreter."""
     frames = [frame for frame in traceback.extract_stack() if not _is_noise(frame.filename)]
     return "".join(traceback.format_list(frames[-6:])).rstrip()
-
-
-def _release_ttkbootstrap_hold(root: Any) -> None:
-    """Drop the reference ttkbootstrap's theme ``Publisher`` keeps to ``root``.
-
-    Once ttkbootstrap is imported it wraps ``tkinter.Tk.__init__`` and subscribes
-    every new root to a process-wide registry keyed by Tcl name — always ``"."``
-    for a root — so the newest root stays referenced until the next one replaces
-    it. That hold is released on the main thread and is not what the guard looks
-    for, but it would hide whether the TEST let go of its interpreter. Only an
-    entry whose widget is ``root`` itself is removed.
-    """
-    publisher_module = sys.modules.get("ttkbootstrap.publisher")
-    publisher = getattr(publisher_module, "Publisher", None)
-    subscribers = getattr(publisher, "_Publisher__subscribers", None)
-    if not isinstance(subscribers, dict):
-        return
-    for name, subscriber in list(subscribers.items()):
-        defaults = getattr(getattr(subscriber, "func", None), "__defaults__", None) or ()
-        if any(value is root for value in defaults):
-            del subscribers[name]
 
 
 class TkInterpreterTracker:
@@ -137,9 +115,7 @@ class TkInterpreterTracker:
             root = ref()
             if root is None or self._is_exempt(root):
                 continue
-            _release_ttkbootstrap_hold(root)
             del root
-            # Dropping the registry entry may have been the last reference.
             if ref() is not None:
                 pending.append((ref, site))
         del self._created[mark:]
