@@ -15255,3 +15255,7 @@ msgstr ""
 #: src/zebtrack/ui/builders/analysis_widgets.py
 msgid "Reports already on disk keep the old ceiling. The next unified report recomputes the summaries by itself; export the summaries or generate the individual reports again to update those files. No video is tracked again."
 msgstr ""
+
+#: src/zebtrack/ui/builders/analysis_widgets.py
+msgid "the file does not hold 'name: value' settings"
+msgstr ""

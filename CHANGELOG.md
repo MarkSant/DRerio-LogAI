@@ -428,6 +428,9 @@ zebrafish-em-aquário. Plano e contratos em `docs/tasks/v8.1/barnes/`; decisão 
 - **Config. Avançadas, com ou sem projeto:**
   - "Salvar Máscaras" aparecia sempre desligado, e qualquer Salvar desligava a gravação de
     máscaras;
+  - escolher a regra com buffer junto com o raio dava erro quando o raio antigo era 0;
+  - uma falha no meio da escrita cortava o `config.local.yaml`. Agora o arquivo antigo fica
+    intacto;
   - o resumo "Modelo e Detecção" mostrava só traços. Agora mostra os valores em uso.
 
 ### Removed

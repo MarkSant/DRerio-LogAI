@@ -13067,6 +13067,22 @@ _load_registry()"
         description: "salvar desliga a gravacao de mascaras"
         find: "current, (\"recorder\", \"persist_masks\"), False"
         replace: "current, (\"recorder\", \"no_such_field\"), False"
+      - id: cut-config-file
+        description: "uma escrita pela metade corta o config.local.yaml"
+        find: "with open(partial_path, \"w\", encoding=\"utf-8\")"
+        replace: "with open(override_path, \"w\", encoding=\"utf-8\")"
+      - id: partial-file-left
+        description: "uma escrita que falha deixa o arquivo temporario"
+        find: "            partial_path.unlink(missing_ok=True)"
+        replace: "            pass"
+      - id: field-by-field
+        description: "a regra com buffer e recusada contra o raio antigo"
+        find: "        shared.__dict__[name] = getattr(source, name)"
+        replace: "        setattr(shared, name, getattr(source, name))"
+      - id: list-config-file
+        description: "um config.local.yaml que e uma lista quebra o salvar"
+        find: "            if not isinstance(override_content, dict):"
+        replace: "            if False:"
   analysis_window_panel_adopts:
     source: src/zebtrack/ui/components/analysis_window_panel.py
     tests:

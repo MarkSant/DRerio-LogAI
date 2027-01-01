@@ -19943,3 +19943,7 @@ msgstr "O teto da tentativa de Barnes agora é {ceiling} s."
 #: src/zebtrack/ui/builders/analysis_widgets.py
 msgid "Reports already on disk keep the old ceiling. The next unified report recomputes the summaries by itself; export the summaries or generate the individual reports again to update those files. No video is tracked again."
 msgstr "Os relatórios que já estão em disco mantêm o teto antigo. O próximo relatório unificado recalcula os sumários sozinho; exporte os sumários ou gere os relatórios individuais de novo para atualizar esses arquivos. Nenhum vídeo é rastreado de novo."
+
+#: src/zebtrack/ui/builders/analysis_widgets.py
+msgid "the file does not hold 'name: value' settings"
+msgstr "o arquivo não contém configurações no formato 'nome: valor'"

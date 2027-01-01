@@ -13,6 +13,7 @@ from typing import Any, ClassVar
 from unittest.mock import MagicMock
 
 import pytest
+import yaml
 from tests.helpers.prerecorded_pipeline import load_pristine_settings
 
 from zebtrack.analysis.summary_window import summary_window_outdated
@@ -582,3 +583,105 @@ class TestTheFormOfAnOpenProject(_ConfigForm):
             "match_threshold": track.match_threshold,
         }
         assert form["tracking"] == {"use_bytetrack": False}
+
+
+class TestTheGlobalSettingsFile(_ConfigForm):
+    """With no project open, Save writes ``config.local.yaml`` and the session."""
+
+    @pytest.fixture(autouse=True)
+    def _in_a_scratch_folder(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+
+    def _values(self, builder: AnalysisWidgetsBuilder, gui: MagicMock) -> dict[str, Any]:
+        builder.reload_config_editor_values_widget()
+        shown = self._form(gui)
+        keys = ("video_processing", "trajectory_smoothing", "recorder", "behavioral_analysis")
+        return {key: shown[key] for key in keys}
+
+    def test_other_keys_of_the_file_are_kept(self, tmp_path):
+        path = tmp_path / "config.local.yaml"
+        path.write_text("camera:\n  index: 3\nvideo_processing:\n  fps: 12\n", encoding="utf-8")
+        builder, gui, settings = self._builder({}, project_path=None)
+        values = self._values(builder, gui)
+        values["video_processing"]["fps"] = 25
+
+        builder.on_save_global_config_from_widget(values)
+
+        stored = yaml.safe_load(path.read_text(encoding="utf-8"))
+        assert stored["camera"] == {"index": 3}
+        assert stored["video_processing"]["fps"] == 25
+        assert settings.video_processing.fps == 25
+        gui.dialog_manager.show_info.assert_called_once()
+
+    def test_a_write_that_fails_half_way_keeps_the_old_file(self, tmp_path, monkeypatch):
+        path = tmp_path / "config.local.yaml"
+        path.write_text("camera:\n  index: 3\n", encoding="utf-8")
+        builder, gui, settings = self._builder({}, project_path=None)
+        values = self._values(builder, gui)
+        fps = settings.video_processing.fps
+        values["video_processing"]["fps"] = fps + 5
+
+        def broken(_data: Any, handle: Any, **_options: Any) -> None:
+            handle.write("camera:")
+            raise OSError("disk full")
+
+        monkeypatch.setattr("zebtrack.ui.builders.analysis_widgets.yaml.safe_dump", broken)
+        builder.on_save_global_config_from_widget(values)
+
+        assert path.read_text(encoding="utf-8") == "camera:\n  index: 3\n"
+        assert list(tmp_path.iterdir()) == [path]
+        assert settings.video_processing.fps == fps
+        gui.dialog_manager.show_error.assert_called_once()
+
+    def test_a_file_that_is_not_a_mapping_is_reported_and_kept(self, tmp_path):
+        path = tmp_path / "config.local.yaml"
+        path.write_text("- a\n- b\n", encoding="utf-8")
+        builder, gui, _settings = self._builder({}, project_path=None)
+
+        builder.on_save_global_config_from_widget(self._values(builder, gui))
+
+        assert path.read_text(encoding="utf-8") == "- a\n- b\n"
+        gui.dialog_manager.show_error.assert_called_once()
+
+    def test_the_buffered_rule_is_adopted_with_its_radius(self):
+        """Field by field, the rule was refused against the old radius (0)."""
+        builder, gui, settings = self._builder({}, project_path=None)
+        settings.roi_inclusion_rule = "bbox_intersects"
+        settings.roi_buffer_radius_value = 0.0
+        values = self._values(builder, gui)
+        values["roi_inclusion_rule"] = "centroid_in_on_buffered_roi"
+        values["roi_buffer_radius_value"] = 1.5
+
+        builder.on_save_global_config_from_widget(values)
+
+        assert settings.roi_inclusion_rule == "centroid_in_on_buffered_roi"
+        assert settings.roi_buffer_radius_value == 1.5
+        gui.dialog_manager.show_info.assert_called_once()
+
+    @pytest.mark.parametrize(
+        ("section", "field", "value", "named"),
+        [
+            ("video_processing", "fps", 0, "FPS"),
+            ("video_processing", "processing_interval", 0, "processing interval"),
+            ("video_processing", "processing_offset", -1, "offset"),
+            ("video_processing", "processing_offset", 99999, "processing_offset"),
+            ("recorder", "flush_interval_seconds", -0.5, "flush interval"),
+            ("recorder", "flush_row_threshold", 0, "flush row"),
+            ("trajectory_smoothing", "window_length", 4, "odd"),
+            ("trajectory_smoothing", "window_length", 1, "at least 3"),
+            ("trajectory_smoothing", "polyorder", 0, "Polyorder"),
+        ],
+    )
+    def test_a_value_out_of_range_is_refused(self, tmp_path, section, field, value, named):
+        builder, gui, settings = self._builder({}, project_path=None)
+        values = self._values(builder, gui)
+        values[section][field] = value
+        before = settings.model_dump()
+
+        builder.on_save_global_config_from_widget(values)
+
+        title, message = gui.dialog_manager.show_error.call_args.args
+        assert title == "Validation Error"
+        assert named in message
+        assert settings.model_dump() == before
+        assert not (tmp_path / "config.local.yaml").exists()

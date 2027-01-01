@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import os
 import tkinter as tk
 from collections.abc import Mapping, MutableMapping
 from copy import deepcopy
@@ -115,6 +116,17 @@ class TrialCeilingPlan:
     ceiling_s: float
     changed: bool
     window: dict[str, Any] | None = None
+
+
+def _adopt_settings(shared: Settings, source: Settings) -> None:
+    """Make ``shared`` hold the values of ``source``, already validated as a whole.
+
+    Assigned one by one, each field is validated against the OLD value of the others:
+    picking the buffered ROI rule together with its radius was refused because the
+    radius still was 0.
+    """
+    for name in type(source).model_fields:
+        shared.__dict__[name] = getattr(source, name)
 
 
 def profile_form_values(project_data: Mapping[str, Any] | None) -> dict[str, Any]:
@@ -901,38 +913,42 @@ class AnalysisWidgetsBuilder:
             )
 
     def _update_global_settings_file(self, update_payload: dict, validated: Settings) -> None:
+        """Update global settings file (config.local.yaml)."""
         from zebtrack.ui.components.validation_manager import ValidationManager
 
-        """Update global settings file (config.local.yaml)."""
         override_path = Path("config.local.yaml")
+        # Written beside it and swapped in: a write that stops half way must not leave
+        # a cut file, which the next start would refuse or read as defaults.
+        partial_path = Path("config.local.yaml.tmp")
         try:
             if override_path.exists():
                 with open(override_path, encoding="utf-8") as handle:
                     override_content = yaml.safe_load(handle) or {}
             else:
                 override_content = {}
+            if not isinstance(override_content, dict):
+                raise yaml.YAMLError(_("the file does not hold 'name: value' settings"))
 
             merged_override = ValidationManager._deep_merge_dicts(override_content, update_payload)
-            with open(override_path, "w", encoding="utf-8") as handle:
+            with open(partial_path, "w", encoding="utf-8") as handle:
                 yaml.safe_dump(
                     merged_override,
                     handle,
                     sort_keys=False,
                     allow_unicode=True,
                 )
+            os.replace(partial_path, override_path)
         except (OSError, yaml.YAMLError) as exc:
+            partial_path.unlink(missing_ok=True)
+            log.error("analysis_widgets.global_settings.save_failed", error=str(exc))
             self.dialog_manager.show_error(
                 _("Error"),
                 _("Could not save config.local.yaml: {error}").format(error=exc),
             )
             return
 
-        for field_name in validated.model_fields:
-            setattr(
-                self._settings,
-                field_name,
-                getattr(validated, field_name),
-            )
+        if self._settings is not None:
+            _adopt_settings(self._settings, validated)
 
         # No "and it also updated the project" branch: this method ONLY runs
         # when NO project is open (it is the ``else`` of

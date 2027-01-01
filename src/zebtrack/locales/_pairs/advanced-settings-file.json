@@ -1,0 +1,5 @@
+{
+  "_comment": "Advanced Settings: the config.local.yaml that is not a mapping.",
+  "_domain": "zebtrack",
+  "the file does not hold 'name: value' settings": "o arquivo não contém configurações no formato 'nome: valor'"
+}
