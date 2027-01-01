@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import math
 import tkinter as tk
+from collections.abc import Mapping, MutableMapping
+from copy import deepcopy
+from dataclasses import dataclass
 from pathlib import Path
 from tkinter import ttk
 from typing import Any
@@ -11,6 +15,18 @@ import structlog
 import yaml
 from pydantic import ValidationError
 
+from zebtrack.analysis.protocols.barnes.contract import parse_barnes_params, window_ceiling_s
+from zebtrack.analysis.summary_window import SUMMARY_WINDOW_KEY
+from zebtrack.core.exceptions import ProjectError
+from zebtrack.core.services.experiment_profile import (
+    ANIMAL_MODEL_KEY,
+    PROTOCOL_KEY,
+    PROTOCOL_PARAMS_KEY,
+    AnimalModel,
+    ProtocolId,
+    resolve_experiment_profile,
+    set_protocol_param,
+)
 from zebtrack.core.services.roi_rule_resolver import (
     DEFAULT_BBOX_OVERLAP_BASIS,
     DEFAULT_BUFFER_RADIUS_VALUE,
@@ -56,6 +72,116 @@ def project_behavioral_config(
         if settings_key in dumped:
             merged[project_key] = dumped[settings_key]
     return merged
+
+
+#: ``project_data`` key of the analysis window (``analysis_window_panel.PROJECT_KEY``;
+#: ``zebtrack.ui.components`` imports this module, so it cannot be imported here).
+ANALYSIS_WINDOW_KEY = "analysis_window"
+
+#: ``project_data`` keys a project save from this tab may write; restored when it fails.
+_PROJECT_KEYS_WRITTEN = (
+    "analysis_interval_frames",
+    "display_interval_frames",
+    "video_processing",
+    "behavioral_config",
+    "analysis_parameters",
+    "roi_settings",
+    ANALYSIS_WINDOW_KEY,
+)
+
+#: ``summary_window`` mark of a summary measured with another Barnes trial ceiling.
+#: It is no window's ``spec_hash``, so ``summary_window_outdated`` is true whatever
+#: window the project has (or has not), and the unified report regenerates the
+#: summary, which writes the real mark over this one. Persisted: never translated.
+SUMMARY_OF_ANOTHER_CEILING = "another_trial_ceiling"
+
+#: Two ceilings closer than this (s) are the same one.
+_CEILING_TOL_S = 1e-6
+
+
+@dataclass(frozen=True, slots=True)
+class TrialCeilingPlan:
+    """What saving the Barnes trial ceiling will do to the open project.
+
+    Attributes:
+        ceiling_s: The ceiling to store.
+        changed: The project's effective ceiling changes, so every summary on disk
+            was measured with another one. False when only an invalid stored value
+            is replaced by the default the metrics already used.
+        window: The Barnes window rebuilt with the ceiling, accepted by the
+            researcher; ``None`` leaves the stored window alone.
+    """
+
+    ceiling_s: float
+    changed: bool
+    window: dict[str, Any] | None = None
+
+
+def profile_form_values(project_data: Mapping[str, Any] | None) -> dict[str, Any]:
+    """The experiment profile the form shows: Barnes with its parameters, else generic.
+
+    Only the Barnes protocol has a field in this form. Every other project (and no
+    project) gets the legacy profile, so the form looks as it did before that field
+    existed, also right after a Barnes project was shown in it.
+    """
+    profile = resolve_experiment_profile(project_data=project_data)
+    if profile.protocol is not ProtocolId.BARNES:
+        return {
+            ANIMAL_MODEL_KEY: AnimalModel.ZEBRAFISH.value,
+            PROTOCOL_KEY: ProtocolId.GENERIC.value,
+        }
+    return {
+        ANIMAL_MODEL_KEY: profile.animal_model.value,
+        PROTOCOL_KEY: profile.protocol.value,
+        PROTOCOL_PARAMS_KEY: {profile.protocol.value: dict(profile.protocol_params)},
+    }
+
+
+def trial_ceiling_notice(project_data: Mapping[str, Any] | None) -> str:
+    """Why the project's Barnes window and trial ceiling disagree (empty: they do not)."""
+    profile = resolve_experiment_profile(project_data=project_data)
+    if profile.protocol is not ProtocolId.BARNES or project_data is None:
+        return ""
+    ceiling = parse_barnes_params(profile.protocol_params)[0].max_trial_s
+    window = window_ceiling_s(project_data.get(ANALYSIS_WINDOW_KEY))
+    if window is None or math.isclose(window, ceiling, abs_tol=_CEILING_TOL_S):
+        return ""
+    return _(
+        "The analysis window of this project stops at most {window} s after the start, but "
+        "the trial ceiling is {ceiling} s: the Barnes metrics use the shorter, {used} s, and "
+        "each report says so. To make the window follow the ceiling, use 'Barnes maze preset' "
+        "in the Analysis Window panel of the Zones tab (it replaces the window's conditions) "
+        "and save it."
+    ).format(window=f"{window:g}", ceiling=f"{ceiling:g}", used=f"{min(window, ceiling):g}")
+
+
+def _mark_summaries_of_another_ceiling(
+    project_data: Mapping[str, Any],
+) -> list[tuple[MutableMapping[str, Any], dict[str, Any]]]:
+    """Mark every video's summary as measured with another trial ceiling.
+
+    The ceiling is not part of the window's ``spec_hash``: with the window kept, the
+    unified report would reuse the old summaries in silence. Multi-aquarium outputs are
+    left alone: they have no Barnes metrics.
+
+    Returns:
+        ``(entry, its previous mark)`` of each video, for :func:`_restore_summary_marks`.
+    """
+    undo: list[tuple[MutableMapping[str, Any], dict[str, Any]]] = []
+    for batch in project_data.get("batches") or []:
+        for entry in batch.get("videos") or []:
+            previous = {k: entry[k] for k in (SUMMARY_WINDOW_KEY,) if k in entry}
+            undo.append((entry, previous))
+            entry[SUMMARY_WINDOW_KEY] = SUMMARY_OF_ANOTHER_CEILING
+    return undo
+
+
+def _restore_summary_marks(
+    undo: list[tuple[MutableMapping[str, Any], dict[str, Any]]],
+) -> None:
+    for entry, previous in undo:
+        entry.pop(SUMMARY_WINDOW_KEY, None)
+        entry.update(previous)
 
 
 class AnalysisWidgetsBuilder:
@@ -322,6 +448,7 @@ class AnalysisWidgetsBuilder:
                     ).format(error=data.error),
                 )
 
+            self._drop_previous_config_handlers()
             self.gui.event_bus.subscribe(UIEvents.CONFIG_SAVE_REQUESTED, save_handler)
             self.gui.event_bus.subscribe(UIEvents.CONFIG_RESET_REQUESTED, reset_handler)
             self.gui.event_bus.subscribe(UIEvents.CONFIG_VALIDATION_ERROR, validation_error_handler)
@@ -345,6 +472,23 @@ class AnalysisWidgetsBuilder:
             self.gui._event_bus_handlers["config.validation_error"] = validation_error_handler
 
         self.reload_config_editor_values_widget()
+
+    def _drop_previous_config_handlers(self) -> None:
+        """Unsubscribe the handlers of the tab this one replaces.
+
+        The notebook is rebuilt each time a project opens, and the bus keeps the old
+        closures: after the second project, one click on Save saved (and showed every
+        dialog, the trial-ceiling offer included) twice.
+        """
+        for event, name in (
+            (UIEvents.CONFIG_SAVE_REQUESTED, "config.save_requested"),
+            (UIEvents.CONFIG_RESET_REQUESTED, "config.reset_requested"),
+            (UIEvents.CONFIG_OPEN_CALIBRATION_DIALOG, "config.open_calibration_dialog"),
+            (UIEvents.CONFIG_VALIDATION_ERROR, "config.validation_error"),
+        ):
+            handler = self.gui._event_bus_handlers.pop(name, None)
+            if handler is not None:
+                self.gui.event_bus.unsubscribe(event, handler)
 
     def reload_config_editor_values_widget(self) -> None:
         """Load current settings into ConfigEditorWidget."""
@@ -436,6 +580,17 @@ class AnalysisWidgetsBuilder:
 
         values["behavioral_analysis"] = behavioral_values
 
+        from zebtrack.ui.components.config_editor import (
+            PROFILE_VALUES_KEY,
+            TRIAL_CEILING_NOTICE_KEY,
+        )
+
+        open_project = project_data if self.gui.controller.project_manager.project_path else None
+        values[PROFILE_VALUES_KEY] = profile_form_values(open_project)
+        notice = trial_ceiling_notice(open_project)
+        if notice:
+            values[TRIAL_CEILING_NOTICE_KEY] = notice
+
         if self.gui.config_editor_widget:
             show_detection_summary = not bool(self.gui.controller.project_manager.project_path)
             self.gui.config_editor_widget.set_detection_summary_visible(show_detection_summary)
@@ -451,6 +606,12 @@ class AnalysisWidgetsBuilder:
 
     def on_save_global_config_from_widget(self, values: dict) -> None:
         """Validate and save config from ConfigEditorWidget values."""
+        from zebtrack.ui.components.config_editor import TRIAL_CEILING_VALUE_KEY
+
+        # The Barnes trial ceiling belongs to the project: it is not a Settings field
+        # and never reaches config.local.yaml.
+        values = dict(values)
+        trial_ceiling = values.pop(TRIAL_CEILING_VALUE_KEY, None)
         try:
             self._validate_config_values(values)
         except ValueError as exc:
@@ -474,7 +635,7 @@ class AnalysisWidgetsBuilder:
             return
 
         if self.gui.controller.project_manager.project_path:
-            self._update_current_project_settings(validated)
+            self._update_current_project_settings(validated, trial_ceiling)
         else:
             self._update_global_settings_file(update_payload, validated)
         self._refresh_zone_tab_roi_rule()
@@ -517,11 +678,101 @@ class AnalysisWidgetsBuilder:
         if polyorder < 1:
             raise ValueError(_("Polyorder must be at least 1."))
 
-    def _update_current_project_settings(self, validated: Settings) -> None:
-        """Update settings for the currently active project."""
+    def _plan_trial_ceiling(
+        self, project_data: Mapping[str, Any], ceiling: float | None
+    ) -> TrialCeilingPlan | None:
+        """What to do with the form's trial ceiling; asks before touching the window.
+
+        ``None`` when there is nothing to store: no Barnes project, or the field still
+        shows what the project already gives (an untouched field adds no key). A changed
+        ceiling offers to rebuild the analysis window only while it is a Barnes preset
+        exactly as applied with another ceiling; an edited window is the researcher's.
+        """
+        from zebtrack.ui.components.behavioral_config_widget import MAX_TRIAL_KEY
+
+        profile = resolve_experiment_profile(project_data=project_data)
+        if ceiling is None or profile.protocol is not ProtocolId.BARNES:
+            return None
+        stored = parse_barnes_params(profile.protocol_params)[0].max_trial_s
+        if math.isclose(ceiling, stored, abs_tol=_CEILING_TOL_S):
+            raw = profile.protocol_params.get(MAX_TRIAL_KEY, stored)
+            return None if raw == stored else TrialCeilingPlan(ceiling, changed=False)
+
+        # The spec pulls in the metrics: only this path pays for it.
+        from zebtrack.analysis.protocols.barnes.spec import barnes_window_with_ceiling
+
+        current = project_data.get(ANALYSIS_WINDOW_KEY)
+        window_s = window_ceiling_s(current)
+        if window_s is None or math.isclose(window_s, ceiling, abs_tol=_CEILING_TOL_S):
+            return TrialCeilingPlan(ceiling, changed=True)
+        rebuilt = barnes_window_with_ceiling(current, ceiling)
+        if rebuilt is None:
+            return TrialCeilingPlan(ceiling, changed=True)
+        question = _(
+            "The trial ceiling changes to {ceiling} s, but the Barnes analysis window of this "
+            "project stops at most {window} s after the start.\n\n"
+            "Rebuild the window with {ceiling} s? Its other conditions stay the same and no "
+            "video is tracked again.\n\n"
+            "If you answer No, the window is kept and the Barnes metrics use the shorter of "
+            "the two, {used} s."
+        ).format(ceiling=f"{ceiling:g}", window=f"{window_s:g}", used=f"{min(window_s, ceiling):g}")
+        panel = getattr(self.gui, "analysis_window_panel", None)
+        if panel is not None and panel.has_unsaved_edits():
+            question += "\n\n" + _(
+                "The Analysis Window panel has conditions you did not save: Yes discards them."
+            )
+        accepted = self.dialog_manager.ask_yes_no(_("Barnes Analysis Window"), question)
+        log.info(
+            "analysis_widgets.trial_ceiling.window_offer",
+            window_s=window_s,
+            ceiling_s=ceiling,
+            accepted=bool(accepted),
+        )
+        return TrialCeilingPlan(ceiling, changed=True, window=rebuilt if accepted else None)
+
+    @staticmethod
+    def _trial_ceiling_result_text(
+        project_data: Mapping[str, Any], plan: TrialCeilingPlan | None
+    ) -> str:
+        """What the saved trial ceiling means for the reports (empty: nothing changed)."""
+        if plan is None or not plan.changed:
+            return ""
+        ceiling = f"{plan.ceiling_s:g}"
+        if plan.window is not None:
+            effect = _(
+                "The Barnes analysis window now stops at most {ceiling} s after the start."
+            ).format(ceiling=ceiling)
+        else:
+            effect = trial_ceiling_notice(project_data) or _(
+                "The Barnes trial ceiling is now {ceiling} s."
+            ).format(ceiling=ceiling)
+        return "\n\n".join(
+            (
+                effect,
+                _(
+                    "Reports already on disk keep the old ceiling. The next unified report "
+                    "recomputes the summaries by itself; export the summaries or generate the "
+                    "individual reports again to update those files. No video is tracked again."
+                ),
+            )
+        )
+
+    def _update_current_project_settings(
+        self, validated: Settings, trial_ceiling: float | None = None
+    ) -> None:
+        """Update settings for the currently active project.
+
+        ``trial_ceiling`` is the Barnes trial ceiling of the form (``None``: no Barnes
+        project). A failed save puts ``project_data`` back as it was and says so.
+        """
         shared = self._settings
         if shared is None:
             return
+        project_data = self.gui.controller.project_manager.project_data
+        ceiling_plan = self._plan_trial_ceiling(project_data, trial_ceiling)
+        before = {k: deepcopy(project_data[k]) for k in _PROJECT_KEYS_WRITTEN if k in project_data}
+        marks: list[tuple[MutableMapping[str, Any], dict[str, Any]]] = []
+        saved = False
         try:
             project_behavioural = validated.behavioral_analysis
             for field_name in validated.model_fields:
@@ -538,8 +789,6 @@ class AnalysisWidgetsBuilder:
                         }
                     )
                 setattr(shared, field_name, value)
-
-            project_data = self.gui.controller.project_manager.project_data
 
             project_data["analysis_interval_frames"] = (
                 validated.video_processing.processing_interval
@@ -588,19 +837,50 @@ class AnalysisWidgetsBuilder:
                 validated.roi_bbox_overlap_basis
             )
 
-            self.gui.controller.project_manager.save_project()
+            if ceiling_plan is not None:
+                from zebtrack.ui.components.behavioral_config_widget import MAX_TRIAL_KEY
 
+                set_protocol_param(
+                    project_data, ProtocolId.BARNES, MAX_TRIAL_KEY, ceiling_plan.ceiling_s
+                )
+                if ceiling_plan.window is not None:
+                    project_data[ANALYSIS_WINDOW_KEY] = ceiling_plan.window
+                if ceiling_plan.changed:
+                    marks = _mark_summaries_of_another_ceiling(project_data)
+
+            self.gui.controller.project_manager.save_project()
+            saved = True
+
+            if ceiling_plan is not None and ceiling_plan.window is not None:
+                panel = getattr(self.gui, "analysis_window_panel", None)
+                if panel is not None:
+                    panel.adopt_stored_window()
+
+            message = _(
+                "The changes were saved to the CURRENT PROJECT ONLY.\n"
+                "The global file (config.local.yaml) was NOT modified."
+            )
+            ceiling_text = self._trial_ceiling_result_text(project_data, ceiling_plan)
             self.dialog_manager.show_info(
                 _("Project Settings Updated"),
-                _(
-                    "The changes were saved to the CURRENT PROJECT ONLY.\n"
-                    "The global file (config.local.yaml) was NOT modified."
-                ),
+                f"{message}\n\n{ceiling_text}" if ceiling_text else message,
             )
 
             self.reload_config_editor_values_widget()
 
-        except (OSError, ValueError, AttributeError) as e:
+        # ``save_project`` wraps every disk or serialization failure in a ProjectError.
+        except (OSError, ValueError, AttributeError, ProjectError) as e:
+            if not saved:
+                _restore_summary_marks(marks)
+                for key in _PROJECT_KEYS_WRITTEN:
+                    project_data.pop(key, None)
+                project_data.update(before)
+            log.error(
+                "analysis_widgets.project_settings.save_failed",
+                error=str(e),
+                rolled_back=not saved,
+                exc_info=True,
+            )
             self.dialog_manager.show_error(
                 _("Error Saving to Project"),
                 _("Failed to update the project settings: {error}").format(error=e),

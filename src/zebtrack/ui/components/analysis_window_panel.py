@@ -1449,6 +1449,21 @@ class AnalysisWindowPanel(ttk.Frame):
         self._update_preview()
         self._set_status("")
 
+    def has_unsaved_edits(self) -> bool:
+        """Whether the editor holds lines that were not saved (:meth:`refresh` drops them)."""
+        return self._dirty
+
+    def adopt_stored_window(self) -> None:
+        """Show, and announce, a window someone else saved with the project.
+
+        The Advanced Settings tab rebuilds the Barnes window when the trial ceiling
+        changes. The project is already on disk: nothing is written here, and unsaved
+        lines are dropped (the caller asks first, :meth:`has_unsaved_edits`).
+        """
+        self.refresh()
+        self._set_status(_("Analysis window saved."))
+        self._publish_changed(self._stored_spec)
+
     # ------------------------------------------------------------------
     # Editing
     # ------------------------------------------------------------------
@@ -1664,7 +1679,7 @@ class AnalysisWindowPanel(ttk.Frame):
                     spec=None if spec is None else spec.model_dump(mode="json", by_alias=True),
                     spec_hash=None if spec is None else spec_hash(spec),
                 ),
-                source="AnalysisWindowPanel.save",
+                source="AnalysisWindowPanel",
             )
         )
 

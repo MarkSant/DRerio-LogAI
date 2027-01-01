@@ -535,7 +535,7 @@ class TestTrialCeiling:
             if isinstance(child, ttk.Label)
         ]
 
-        assert any("The project wizard re-applies an unedited Barnes" in t for t in texts)
+        assert any("the project wizard re-applies it, and saving the Advanced" in t for t in texts)
         assert not any("The Barnes analysis window follows this value." in t for t in texts)
 
     def test_unreadable_text_is_no_ceiling(self, tkinter_root):

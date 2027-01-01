@@ -7,12 +7,30 @@ pin that asymmetry.
 
 from __future__ import annotations
 
+import json
+from copy import deepcopy
+from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
+from tests.helpers.prerecorded_pipeline import load_pristine_settings
 
+from zebtrack.analysis.summary_window import summary_window_outdated
+from zebtrack.core.conditions import WindowSpec
+from zebtrack.core.conditions.presets import barnes_maze_preset_v2
+from zebtrack.core.exceptions import ProjectInvalidError
+from zebtrack.core.services.experiment_profile import ProtocolId, resolve_experiment_profile
 from zebtrack.ui.builders.analysis_widgets import AnalysisWidgetsBuilder
+from zebtrack.ui.components.config_editor import (
+    PROFILE_VALUES_KEY,
+    TRIAL_CEILING_NOTICE_KEY,
+    TRIAL_CEILING_VALUE_KEY,
+)
 from zebtrack.ui.event_bus_v2 import UIEvents
+
+
+def _stored(spec: WindowSpec) -> dict[str, Any]:
+    return spec.model_dump(mode="json", by_alias=True)
 
 
 @pytest.fixture
@@ -232,3 +250,231 @@ class TestSavingRefreshesTheZoneTabRule:
             gui.controller.project_manager.project_data["roi_settings"]["roi_inclusion_rule"]
             == "centroid_in"
         )
+
+
+class TestBarnesTrialCeilingOfAnOpenProject:
+    """Option B: the trial ceiling of an open project, and the window that follows it."""
+
+    def _project(self, *, window: Any = "preset", params: dict | None = None) -> dict[str, Any]:
+        if window == "preset":
+            window = _stored(barnes_maze_preset_v2(k_frames=7, max_s=240.0))
+        return {
+            "behavioral_config": {
+                "animal_model": "rodent",
+                "protocol": "barnes",
+                "protocol_params": {"barnes": params or {"table_diameter_cm": 122.0}},
+            },
+            "analysis_window": window,
+            "batches": [
+                {"videos": [{"path": "a.mp4", "summary_window": "old-hash"}, {"path": "b.mp4"}]}
+            ],
+        }
+
+    def _save(
+        self,
+        project_data: dict[str, Any],
+        ceiling: float | None,
+        *,
+        answer: bool = True,
+        save_error: Exception | None = None,
+        unsaved_edits: bool = False,
+        project_path: str | None = "C:/proj",
+    ) -> tuple[MagicMock, Any]:
+        """Drive the whole save, as the tab's button does."""
+        settings = load_pristine_settings()
+        gui = MagicMock()
+        gui._extract_setting.side_effect = lambda _obj, _path, default: default
+        gui.dialog_manager.ask_yes_no.return_value = answer
+        gui.analysis_window_panel.has_unsaved_edits.return_value = unsaved_edits
+        project_manager = gui.controller.project_manager
+        project_manager.project_path = project_path
+        project_manager.project_data = project_data
+        project_manager.save_project.side_effect = save_error
+        builder = AnalysisWidgetsBuilder(gui, MagicMock(), settings_obj=settings)
+        values: dict[str, Any] = {
+            "video_processing": {
+                "fps": 30,
+                "processing_interval": 3,
+                "display_interval": 3,
+                "processing_offset": 0,
+            },
+            "trajectory_smoothing": {"window_length": 7, "polyorder": 3},
+            "recorder": {"flush_interval_seconds": 5.0, "flush_row_threshold": 500},
+        }
+        if ceiling is not None:
+            values[TRIAL_CEILING_VALUE_KEY] = ceiling
+        builder.on_save_global_config_from_widget(values)
+        return gui, settings
+
+    @staticmethod
+    def _params(project_data: dict[str, Any]) -> dict[str, Any]:
+        return dict(resolve_experiment_profile(project_data=project_data).protocol_params)
+
+    @staticmethod
+    def _marks(project_data: dict[str, Any]) -> list[Any]:
+        return [v.get("summary_window") for v in project_data["batches"][0]["videos"]]
+
+    @staticmethod
+    def _info(gui: MagicMock) -> str:
+        gui.dialog_manager.show_info.assert_called_once()
+        return gui.dialog_manager.show_info.call_args.args[1]
+
+    @staticmethod
+    def _form(gui: MagicMock) -> dict[str, Any]:
+        return gui.config_editor_widget.set_values.call_args.args[0]
+
+    def test_yes_stores_the_ceiling_and_the_rebuilt_window(self):
+        data = self._project()
+
+        gui, settings = self._save(data, 180.0, answer=True)
+
+        assert self._params(data) == {"table_diameter_cm": 122.0, "max_trial_s": 180.0}
+        assert data["analysis_window"] == _stored(barnes_maze_preset_v2(k_frames=7, max_s=180.0))
+        gui.controller.project_manager.save_project.assert_called_once_with()
+        gui.analysis_window_panel.adopt_stored_window.assert_called_once_with()
+        question = gui.dialog_manager.ask_yes_no.call_args.args[1]
+        assert "180 s" in question and "240 s" in question
+        assert "did not save" not in question
+        assert "now stops at most 180 s" in self._info(gui)
+        assert "180" not in settings.model_dump_json()
+        assert TRIAL_CEILING_NOTICE_KEY not in self._form(gui)
+
+    def test_the_form_is_reloaded_with_the_projects_profile(self):
+        data = self._project()
+
+        gui, _settings = self._save(data, 180.0)
+
+        shown = resolve_experiment_profile(behavioral_config=self._form(gui)[PROFILE_VALUES_KEY])
+        assert shown.protocol is ProtocolId.BARNES
+        assert dict(shown.protocol_params) == self._params(data)
+
+    def test_unsaved_conditions_are_named_in_the_offer(self):
+        gui, _settings = self._save(self._project(), 180.0, unsaved_edits=True)
+
+        assert "did not save" in gui.dialog_manager.ask_yes_no.call_args.args[1]
+
+    def test_no_keeps_the_window_and_says_which_ceiling_counts(self):
+        data = self._project()
+        window = deepcopy(data["analysis_window"])
+
+        gui, _settings = self._save(data, 180.0, answer=False)
+
+        assert self._params(data)["max_trial_s"] == 180.0
+        assert data["analysis_window"] == window
+        gui.analysis_window_panel.adopt_stored_window.assert_not_called()
+        assert "the shorter, 180 s" in self._info(gui)
+        assert "the shorter, 180 s" in self._form(gui)[TRIAL_CEILING_NOTICE_KEY]
+
+    @pytest.mark.parametrize("answer", [True, False])
+    def test_a_changed_ceiling_outdates_every_summary(self, answer: bool):
+        """The ceiling is not in the window's hash: with the window kept, the unified
+        report would reuse the 240 s summaries in silence."""
+        data = self._project()
+
+        self._save(data, 180.0, answer=answer)
+
+        for entry in data["batches"][0]["videos"]:
+            for spec in (None, WindowSpec.model_validate(data["analysis_window"])):
+                assert summary_window_outdated(entry, spec) is True
+
+    def test_an_edited_window_is_never_offered(self):
+        edited = _stored(barnes_maze_preset_v2(max_s=240.0))
+        edited["on_stop"] = "end_session" if edited["on_stop"] == "mark" else "mark"
+        data = self._project(window=deepcopy(edited))
+
+        gui, _settings = self._save(data, 300.0)
+
+        gui.dialog_manager.ask_yes_no.assert_not_called()
+        assert data["analysis_window"] == edited
+        assert self._params(data)["max_trial_s"] == 300.0
+        assert "the shorter, 240 s" in self._info(gui)
+
+    def test_a_window_already_at_the_ceiling_is_not_offered(self):
+        data = self._project(window=_stored(barnes_maze_preset_v2(max_s=180.0)))
+
+        gui, _settings = self._save(data, 180.0)
+
+        gui.dialog_manager.ask_yes_no.assert_not_called()
+        assert "trial ceiling is now 180 s" in self._info(gui)
+
+    def test_without_a_window_only_the_ceiling_is_saved(self):
+        data = self._project(window=None)
+
+        gui, _settings = self._save(data, 180.0)
+
+        gui.dialog_manager.ask_yes_no.assert_not_called()
+        assert data["analysis_window"] is None
+        assert self._params(data)["max_trial_s"] == 180.0
+
+    def test_an_untouched_field_changes_nothing(self):
+        data = self._project()
+
+        gui, _settings = self._save(data, 240.0)
+
+        gui.dialog_manager.ask_yes_no.assert_not_called()
+        assert self._params(data) == {"table_diameter_cm": 122.0}
+        assert self._marks(data) == ["old-hash", None]
+        assert "ceiling" not in self._info(gui)
+
+    def test_an_invalid_stored_ceiling_is_replaced_by_the_one_shown(self):
+        """The metrics already used the default: no summary is outdated by it."""
+        data = self._project(params={"max_trial_s": "long"})
+
+        gui, _settings = self._save(data, 240.0)
+
+        assert self._params(data) == {"max_trial_s": 240.0}
+        assert self._marks(data) == ["old-hash", None]
+        gui.dialog_manager.ask_yes_no.assert_not_called()
+
+    def test_a_failed_save_restores_everything_and_says_so(self):
+        """``save_project`` raises ProjectInvalidError, which nobody caught here."""
+        data = self._project()
+        before = deepcopy(data)
+
+        gui, _settings = self._save(data, 180.0, save_error=ProjectInvalidError("disk full"))
+
+        assert data == before
+        assert "disk full" in gui.dialog_manager.show_error.call_args.args[1]
+        gui.dialog_manager.show_info.assert_not_called()
+        gui.analysis_window_panel.adopt_stored_window.assert_not_called()
+
+    def test_a_failure_after_the_save_does_not_undo_it(self):
+        data = self._project()
+        gui = MagicMock()
+        gui.dialog_manager.ask_yes_no.return_value = True
+        gui.analysis_window_panel.has_unsaved_edits.return_value = False
+        gui.analysis_window_panel.adopt_stored_window.side_effect = AttributeError("gone")
+        gui.controller.project_manager.project_data = data
+        settings = load_pristine_settings()
+        builder = AnalysisWidgetsBuilder(gui, MagicMock(), settings_obj=settings)
+
+        builder._update_current_project_settings(settings.model_copy(deep=True), 180.0)
+
+        assert self._params(data)["max_trial_s"] == 180.0
+
+    def test_a_generic_project_ignores_a_ceiling(self):
+        data: dict[str, Any] = {"behavioral_config": {"protocol": "generic"}, "batches": []}
+
+        gui, _settings = self._save(data, 180.0)
+
+        assert "180" not in json.dumps(data)
+        gui.dialog_manager.ask_yes_no.assert_not_called()
+        assert self._form(gui)[PROFILE_VALUES_KEY] == {
+            "animal_model": "zebrafish",
+            "protocol": "generic",
+        }
+
+    def test_without_a_project_the_ceiling_never_reaches_the_global_file(
+        self, tmp_path, monkeypatch
+    ):
+        monkeypatch.chdir(tmp_path)
+        data = self._project()
+
+        gui, _settings = self._save(data, 180.0, project_path=None)
+
+        written = (tmp_path / "config.local.yaml").read_text(encoding="utf-8")
+        assert "processing_interval" in written
+        assert "180" not in written and "ceiling" not in written
+        assert self._params(data) == {"table_diameter_cm": 122.0}
+        # Leftover data of a project that is not open shows no Barnes field either.
+        assert self._form(gui)[PROFILE_VALUES_KEY]["protocol"] == "generic"

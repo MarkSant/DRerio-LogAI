@@ -1279,6 +1279,27 @@ class TestAnalysisWindowPanel:
 
         assert panel.is_alive() is False
 
+    def test_a_window_saved_elsewhere_is_shown_and_announced(self, tkinter_root: Any) -> None:
+        """The Advanced Settings tab rebuilt the Barnes window and saved the project."""
+        data: dict[str, Any] = {}
+        store_window_spec(data, barnes_maze_preset(max_s=240.0))
+        panel, pm, bus = self._panel(tkinter_root, data)
+        panel.drafts["start"] = _section(ConditionRow(kind="manual"))
+        panel._on_draft_changed()
+        assert panel.has_unsaved_edits() is True
+        rebuilt = barnes_maze_preset(max_s=180.0)
+        store_window_spec(data, rebuilt)
+
+        panel.adopt_stored_window()
+
+        assert panel.has_unsaved_edits() is False
+        assert panel.current_spec() == rebuilt
+        assert "180" in str(panel._preview.cget("text"))  # type: ignore[union-attr]
+        assert panel._status.cget("text") == "Analysis window saved."  # type: ignore[union-attr]
+        [payload] = _published_payloads(bus)
+        assert payload.spec_hash == spec_hash(rebuilt)
+        pm.save_project.assert_not_called()
+
 
 @pytest.mark.gui
 class TestSessionPanel:

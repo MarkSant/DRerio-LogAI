@@ -244,6 +244,16 @@ reader for the metrics, the wizard and the live dialog.
   preset v2) is the researcher's choice too and is never replaced silently: when the project stores
   no `max_trial_s`, the field is seeded from the window; when both were chosen, both are kept and a
   notice under the field names the two values and the one the metrics will use.
+- **Advanced Settings of an open project.** The field is shown only while the open project's profile
+  is Barnes, and Save writes it to that project alone (never to `Settings` or
+  `config.local.yaml`). When the value changes and the stored window is still a Barnes preset
+  exactly as applied, with another ceiling, the app offers (`askyesno`, "Barnes Analysis Window")
+  to store `barnes_window_with_ceiling(window, max_s)`. On No, or for an edited window, the window
+  stays and the result message names the two values and the one the metrics will use. Every changed
+  ceiling also marks the registered summaries as computed with another window
+  (`SUMMARY_OF_ANOTHER_CEILING` in `summary_window`), because the ceiling is not part of the
+  window's `spec_hash`: without the mark, the unified report would reuse the old ones after a No.
+  A failed project save puts the ceiling, the window and the marks back. Nothing is re-detected.
 - **Live dialog.** Before Start, a Barnes session whose window ceiling differs from the field asks
   (`askyesno`, "Barnes Trial Ceiling"): a live session the window stops early cannot be recorded
   again. The single-video dialog has no analysis window, so nothing can disagree there.

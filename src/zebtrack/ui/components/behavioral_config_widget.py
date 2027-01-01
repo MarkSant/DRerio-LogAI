@@ -132,6 +132,8 @@ class BehavioralConfigWidget(BaseWidget):
             default_geotaxis_mode: Default geotaxis calculation mode (DISTANCE or ZONES)
             default_max_speed_cm_s: Default plausible speed ceiling (cm/s); callers pass
                 ``settings.behavioral_analysis.max_plausible_speed_cm_s``
+            trial_ceiling_parent: Optional container for the Barnes trial-ceiling section,
+                for a host whose column has no room left below this widget
             **kwargs: Additional arguments passed to BaseWidget
         """
         # Store defaults before super().__init__ calls _build_ui
@@ -148,13 +150,15 @@ class BehavioralConfigWidget(BaseWidget):
             DEFAULT_MAX_PLAUSIBLE_SPEED_CM_S,
         )
         # Experiment profile (ADR-014). The combos are opt-in: the wizard asks the
-        # question in its Discovery step and the config editor edits global
-        # settings that have no profile, so only the ad-hoc dialogs show them.
+        # question in its Discovery step and the config editor never changes a
+        # project's profile (it only follows it, for the Barnes trial ceiling), so
+        # only the ad-hoc dialogs show them.
         self._show_profile = bool(kwargs.pop("show_profile", False))
         self._show_trial_type = bool(kwargs.pop("show_trial_type", False))
         self._on_profile_changed: Callable[[ExperimentProfile], None] | None = kwargs.pop(
             "on_profile_changed", None
         )
+        self._trial_ceiling_parent: Any | None = kwargs.pop("trial_ceiling_parent", None)
         self.animal_model_var = StringVar(value=AnimalModel.ZEBRAFISH.value)
         self.protocol_var = StringVar(value=ProtocolId.GENERIC.value)
         self.trial_type_var = StringVar(value=_TRIAL_TYPES[0])
@@ -523,16 +527,18 @@ class BehavioralConfigWidget(BaseWidget):
 
     def _build_trial_ceiling_section(self) -> None:
         """Build the Barnes trial-ceiling section (``protocol_params["barnes"]["max_trial_s"]``)."""
-        frame = ttk.LabelFrame(self, text=_("Barnes Maze Trial"), padding=5)
+        container = self if self._trial_ceiling_parent is None else self._trial_ceiling_parent
+        frame = ttk.LabelFrame(container, text=_("Barnes Maze Trial"), padding=5)
         self._trial_ceiling_frame = frame
 
         ttk.Label(
             frame,
             text=_(
                 "A trial ends when the rat enters the escape hole or at this ceiling, "
-                "whichever comes first; a rat that never enters is censored at it. The "
-                "project wizard re-applies an unedited Barnes analysis window with this "
-                "value. Where a window's own ceiling differs, the Barnes metrics use the "
+                "whichever comes first; a rat that never enters is censored at it. An "
+                "unedited Barnes analysis window can follow this value: the project wizard "
+                "re-applies it, and saving the Advanced Settings of an open project offers "
+                "to. Where a window's own ceiling differs, the Barnes metrics use the "
                 "shorter of the two and the report says so."
             ),
             wraplength=500,

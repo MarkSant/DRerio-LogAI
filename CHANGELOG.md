@@ -116,6 +116,17 @@ zebrafish-em-aquário. Plano e contratos em `docs/tasks/v8.1/barnes/`; decisão 
   validação fora de todos os modos até `--reveal-validation`; o pareamento é por
   (grupo, animal, dia, tentativa), nunca pela ordem das linhas; lê os nomes de métricas Barnes
   v2 e 8.1. Passo a passo para processar e validar em `VALIDATION.md` §7.
+- **Barnes: teto da tentativa num projeto já aberto.** Com um projeto de Barnes aberto, a aba
+  Config. Avançadas mostra "Teto da tentativa (s)". Antes, o teto só podia ser definido no
+  assistente de projeto.
+  - **Onde grava:** só naquele projeto, nunca nas configurações globais.
+  - **Janela de análise:** se ela é o preset de Barnes sem edição, com outro teto, o app oferece
+    refazê-la com o teto novo. Numa janela editada, ou se a resposta for Não, a janela fica como
+    está, e o app diz qual teto as métricas vão usar (o menor dos dois).
+  - **Sumários:** os que foram calculados com o teto antigo são refeitos no próximo relatório
+    unificado, mesmo que a janela não mude. Nenhuma detecção roda de novo.
+  - **Outros projetos:** sem Barnes, ou sem projeto aberto, a aba fica como era. O padrão de um
+    projeto novo continua 240 s.
 
 ### Changed
 
@@ -410,6 +421,10 @@ zebrafish-em-aquário. Plano e contratos em `docs/tasks/v8.1/barnes/`; decisão 
   memória; Auto-detectar com dois aquários não dizia nada ao falhar; os botões de benchmark e
   de conversão OpenVINO não davam retorno; uma máquina de 16 GB era classificada um nível
   abaixo; OpenVINO esticava as máscaras com o letterbox e trocava altura e largura.
+- **Config. Avançadas com um projeto aberto:**
+  - um save do projeto que falhava não avisava e deixava os valores novos só na memória. Agora o
+    erro aparece, e o projeto volta ao que está no disco;
+  - depois de abrir um segundo projeto na mesma execução, um clique em Salvar salvava duas vezes.
 
 ### Removed
 

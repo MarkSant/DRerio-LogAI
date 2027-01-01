@@ -103,3 +103,24 @@ def test_the_three_config_events_are_all_subscribed(wired):
     ):
         handlers = event_bus._subscribers.get(event, [])
         assert handlers, f"UIEvents.{event.name} sem assinante: o bus descarta em silêncio."
+
+
+def test_rebuilding_the_tab_leaves_one_handler_per_event(wired):
+    """Opening a second project rebuilt the tab and one Save ran (and asked) twice."""
+    gui, event_bus, dialog_manager = wired
+    builder = AnalysisWidgetsBuilder(
+        cast(Any, gui),
+        common_builder=MagicMock(),
+        settings_obj=None,
+        dialog_manager=dialog_manager,
+    )
+
+    builder.create_configuration_tab_widget()
+
+    for event in (
+        UIEvents.CONFIG_SAVE_REQUESTED,
+        UIEvents.CONFIG_RESET_REQUESTED,
+        UIEvents.CONFIG_OPEN_CALIBRATION_DIALOG,
+        UIEvents.CONFIG_VALIDATION_ERROR,
+    ):
+        assert len(event_bus._subscribers[event]) == 1, event.name
