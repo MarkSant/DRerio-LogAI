@@ -483,11 +483,17 @@ def test_trial_dirname_round_trips() -> None:
         ([], 1, None),
         ([], 0, None),
         ({2, 1}, 2, None),
-        (iter([1]), 2, 2),
     ],
 )
 def test_next_trial_suggests_the_smallest_missing(done: Any, per_day: Any, expected: Any) -> None:
     assert tp.next_trial(done, per_day) == expected
+
+
+def test_next_trial_reads_a_one_shot_iterator() -> None:
+    # Built here, not in a parametrize list: a list entry is ONE object shared by
+    # every repetition, so under the nightly's `--count 3` the first run drained
+    # it and the second saw an empty iterator (#758).
+    assert tp.next_trial(iter([1]), 2) == 2
 
 
 # --- duplicate_cells -------------------------------------------------------------

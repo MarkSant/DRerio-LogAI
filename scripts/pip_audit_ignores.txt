@@ -103,3 +103,12 @@ GHSA-78g4-xqwv-q3g8
 PYSEC-2026-4363
 CVE-2026-128066
 CVE-2026-128067
+
+# CVE-2026-137940 (GHSA-rr9w-vmjp-9cg9): Pillow 12.3.0, ImageMath crashes
+# the interpreter on INT32_MIN divided (or taken modulo) by -1. No Pillow
+# release fixes it -- 13.x included -- so no upgrade reaches it, unlike the
+# ttkbootstrap-capped entries above. The app never calls ImageMath (no
+# ImageMath, lambda_eval or unsafe_eval anywhere in src/), and Pillow only
+# decodes the bundled icons and frames from the researcher's own videos.
+# Drop this ignore once Pillow publishes a fixed release.
+CVE-2026-137940

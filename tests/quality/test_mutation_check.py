@@ -614,6 +614,117 @@ def test_jobs_reach_the_scheduler(monkeypatch):
     assert seen["jobs"] == 3
 
 
+# --- --shard: the nightly --all split across jobs (#759) --------------------
+
+
+def _real_specs() -> dict:
+    return yaml.safe_load(mutation_check.CATALOG_PATH.read_text(encoding="utf-8"))["modules"]
+
+
+def _pytest_runs(specs: dict) -> int:
+    return sum(len(spec.get("mutations") or []) + 1 for spec in specs.values())
+
+
+@pytest.mark.parametrize("count", [1, 2, 3, 4])
+def test_shards_partition_the_real_catalogue_in_order(count):
+    specs = _real_specs()
+    shards = [mutation_check._shard(specs, index, count) for index in range(1, count + 1)]
+
+    names = [name for shard in shards for name in shard]
+    assert sorted(names) == sorted(specs)  # every block, none twice
+    assert len(names) == len(set(names))
+    order = list(specs)
+    for shard in shards:
+        assert list(shard) == sorted(shard, key=order.index)
+        assert all(shard[name] is specs[name] for name in shard)
+
+
+def test_each_block_goes_to_the_lightest_shard_and_ties_to_the_lowest():
+    specs = {
+        name: {"mutations": [{"id": str(i)} for i in range(size)]}
+        for name, size in [("a", 5), ("b", 1), ("c", 1), ("d", 1), ("e", 1), ("f", 1)]
+    }
+
+    # a -> 1 (6 runs); b, c, d -> 2 (2, 4, 6); e: 6 vs 6, the tie goes to 1 (8); f -> 2 (8).
+    assert list(mutation_check._shard(specs, 1, 2)) == ["a", "e"]
+    assert list(mutation_check._shard(specs, 2, 2)) == ["b", "c", "d", "f"]
+
+
+def test_a_block_without_mutations_still_weighs_its_baseline():
+    specs = {"a": {"mutations": [{"id": "1"}]}, "b": {}, "c": {"mutations": None}, "d": {}}
+
+    # a=2, b=1 -> shard 2; c: 2 vs 1 -> shard 2 (2); d: 2 vs 2 -> shard 1.
+    assert list(mutation_check._shard(specs, 1, 2)) == ["a", "d"]
+    assert list(mutation_check._shard(specs, 2, 2)) == ["b", "c"]
+
+
+def test_two_shards_of_the_real_catalogue_carry_the_same_work():
+    specs = _real_specs()
+    first, second = (_pytest_runs(mutation_check._shard(specs, i, 2)) for i in (1, 2))
+
+    # Greedy on the lightest shard: they never differ by more than one block's weight.
+    heaviest = max(len(spec.get("mutations") or []) + 1 for spec in specs.values())
+    assert first + second == _pytest_runs(specs)
+    assert abs(first - second) <= heaviest
+
+
+def test_shard_runs_only_its_slice(monkeypatch, capsys):
+    seen: dict = {}
+
+    def record(selected: dict, **kwargs) -> list[mutation_check.ModuleReport]:
+        seen["selected"] = selected
+        return []
+
+    monkeypatch.setattr(mutation_check, "_run_blocks", record)
+    monkeypatch.setattr(sys, "argv", ["mutation_check.py", "--all", "--shard", "2/2"])
+
+    assert mutation_check.main() == 0
+    specs = _real_specs()
+    assert list(seen["selected"]) == list(mutation_check._shard(specs, 2, 2))
+    assert 0 < len(seen["selected"]) < len(specs)
+    assert f"shard 2/2: {len(seen['selected'])} of {len(specs)} blocks" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["--shard", "1/2"],
+        ["--all", "--module", "mask_capture", "--shard", "1/2"],
+        ["--module", "mask_capture", "--shard", "1/2"],
+        ["--changed-since", "origin/main", "--shard", "1/2"],
+    ],
+)
+def test_shard_refuses_anything_but_the_whole_catalogue(monkeypatch, capsys, argv):
+    monkeypatch.setattr(
+        mutation_check, "_run_blocks", lambda *a, **k: pytest.fail("ran a selection")
+    )
+    monkeypatch.setattr(
+        mutation_check, "_scope_to_changed", lambda *a, **k: pytest.fail("scoped a diff")
+    )
+    monkeypatch.setattr(sys, "argv", ["mutation_check.py", *argv])
+
+    assert mutation_check.main() == 2
+    assert "--shard slices the whole catalogue" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"), [("1/2", (1, 2)), (" 2/2 ", (2, 2)), ("1/1", (1, 1))]
+)
+def test_shard_spec_is_parsed(text, expected):
+    assert mutation_check._parse_shard(text) == expected
+
+
+@pytest.mark.parametrize("text", ["0/2", "3/2", "1/0", "1", "1/2/3", "a/b", "-1/2", ""])
+def test_a_bad_shard_spec_exits_2(monkeypatch, capsys, text):
+    monkeypatch.setattr(sys, "argv", ["mutation_check.py", "--all", "--shard", text])
+
+    with pytest.raises(SystemExit) as excinfo:
+        mutation_check.main()
+
+    assert excinfo.value.code == 2
+    assert "--shard" in capsys.readouterr().err
+
+
 # --- the catalogue itself ---------------------------------------------------
 
 

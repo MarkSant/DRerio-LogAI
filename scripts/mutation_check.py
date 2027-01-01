@@ -19,6 +19,7 @@ Usage::
 
     python scripts/mutation_check.py --all
     python scripts/mutation_check.py --all --jobs 4
+    python scripts/mutation_check.py --all --shard 1/2
     python scripts/mutation_check.py --changed-since origin/main
     python scripts/mutation_check.py --module mask_capture
     python scripts/mutation_check.py --list
@@ -936,6 +937,37 @@ def _positive_int(text: str) -> int:
     return value
 
 
+def _parse_shard(text: str) -> tuple[int, int]:
+    """``K/N`` -> ``(K, N)``: the K-th of N slices of the catalogue, counted from 1."""
+    match = re.fullmatch(r"(\d+)/(\d+)", text.strip())
+    if match is None:
+        raise argparse.ArgumentTypeError("expected K/N, e.g. 1/2")
+    index, count = int(match.group(1)), int(match.group(2))
+    if not 1 <= index <= count:
+        raise argparse.ArgumentTypeError("needs 1 <= K <= N")
+    return index, count
+
+
+def _shard(specs: Mapping[str, Any], index: int, count: int) -> dict[str, Any]:
+    """The blocks of slice ``index`` of ``count``, in catalogue order.
+
+    The nightly ``--all`` outgrew one job (#759: 469 of 482 blocks in the 105-minute
+    limit), so it runs as N jobs side by side. Walking the catalogue in order, each
+    block goes to the slice with the fewest pytest runs so far -- its mutations plus
+    its baseline -- the lowest slice on a tie. Every block lands in exactly one
+    slice, so N jobs together run the whole catalogue once; and the split depends
+    only on the catalogue, so all N jobs compute the same one.
+    """
+    loads = [0] * count
+    selected: dict[str, Any] = {}
+    for name, spec in specs.items():
+        target = loads.index(min(loads))
+        loads[target] += len(spec.get("mutations") or []) + 1
+        if target == index - 1:
+            selected[name] = spec
+    return selected
+
+
 def _run_runner_self_test() -> bool:
     """The runner's own tests, in the checkout (they need its ``.git``)."""
     print(f"\n=== runner self-tests  ({', '.join(_RUNNER_TESTS)})")
@@ -1023,6 +1055,12 @@ def main() -> int:
         metavar="N",
         help="pytest processes to run at once (default: cores, capped at ~1.5 GB of free RAM each)",
     )
+    parser.add_argument(
+        "--shard",
+        type=_parse_shard,
+        metavar="K/N",
+        help="with --all: run only the K-th of N disjoint slices of the catalogue",
+    )
     parser.add_argument("--list", action="store_true", help="list the catalogue and exit")
     parser.add_argument("--json", type=Path, help="write a machine-readable report here")
     parser.add_argument("--verbose", action="store_true", help="print pytest output for survivors")
@@ -1043,6 +1081,12 @@ def main() -> int:
         print("--module and --changed-since select differently; pass one", file=sys.stderr)
         return 2
 
+    if args.shard and (args.module or args.changed_since or not args.all):
+        # Slicing a selection would make "all N jobs green" mean less than the
+        # whole catalogue, with nothing in the output to say so.
+        print("--shard slices the whole catalogue; pass it with --all alone", file=sys.stderr)
+        return 2
+
     self_test = False
     if args.module:
         unknown = [m for m in args.module if m not in specs]
@@ -1055,6 +1099,10 @@ def main() -> int:
         selected, self_test = scope.blocks, scope.runner_self_test
     elif args.all:
         selected = specs
+        if args.shard:
+            index, count = args.shard
+            selected = _shard(specs, index, count)
+            print(f"shard {index}/{count}: {len(selected)} of {len(specs)} blocks")
     else:
         parser.print_help()
         return 2
