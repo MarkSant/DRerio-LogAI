@@ -17,8 +17,10 @@ from unittest.mock import MagicMock, Mock, patch
 import pandas as pd
 import pytest
 
+from zebtrack.analysis.summary_window import SUMMARY_WINDOW_KEY
 from zebtrack.coordinators._unified_report_mixin import _aquarium_sort_key
 from zebtrack.coordinators.report_generation_coordinator import ReportGenerationCoordinator
+from zebtrack.core.conditions import TimeReached, WindowSpec, spec_hash
 from zebtrack.ui.event_bus_v2 import UIEvents
 
 # =============================================================================
@@ -2461,3 +2463,147 @@ def test_an_unreadable_summary_is_named_in_the_missing_warning(coordinator, tmp_
     assert "- broken (" in missing[0].message
     assert "its summary could not be read)" in missing[0].message
     assert "The report has 1 summaries." in missing[0].message
+
+
+# =============================================================================
+# TESTS: a summary measured under another analysis window (ADR-011)
+# =============================================================================
+
+_OLD_WINDOW = WindowSpec(stop=TimeReached(clock="video", at_s=3.0))
+_NEW_WINDOW = WindowSpec(stop=TimeReached(clock="video", at_s=6.0))
+
+
+def _stored(spec: WindowSpec | None) -> dict[str, Any] | None:
+    """The window as ``AnalysisWindowPanel.save`` stores it (``store_window_spec``)."""
+    return None if spec is None else spec.model_dump(mode="json", by_alias=True)
+
+
+class TestSummaryWindowProbe:
+    """``_summary_window_outdated``: was this summary measured under the current window?"""
+
+    def test_a_single_summary_is_compared_with_the_project_window(self, coordinator):
+        coordinator.project_manager.project_data = {"analysis_window": _stored(_NEW_WINDOW)}
+
+        current = {"path": "v.mp4", SUMMARY_WINDOW_KEY: spec_hash(_NEW_WINDOW)}
+        previous = {"path": "v.mp4", SUMMARY_WINDOW_KEY: spec_hash(_OLD_WINDOW)}
+
+        assert coordinator._summary_window_outdated(current) is False
+        assert coordinator._summary_window_outdated(previous) is True
+        assert coordinator._summary_window_outdated({"path": "v.mp4"}) is True
+
+    def test_a_project_without_a_window_keeps_an_unmarked_summary(self, coordinator):
+        coordinator.project_manager.project_data = {}
+
+        assert coordinator._summary_window_outdated({"path": "v.mp4"}) is False
+
+    def test_the_videos_own_window_wins_over_the_projects(self, coordinator):
+        """``analysis_window: None`` on the entry means "this video, whole recording"."""
+        coordinator.project_manager.project_data = {"analysis_window": _stored(_NEW_WINDOW)}
+        whole = {"path": "v.mp4", "analysis_window": None}
+        marked = {**whole, SUMMARY_WINDOW_KEY: spec_hash(_NEW_WINDOW)}
+
+        assert coordinator._summary_window_outdated(whole) is False
+        assert coordinator._summary_window_outdated(marked) is True
+
+    def test_each_aquarium_summary_on_disk_is_asked(self, coordinator, tmp_path):
+        coordinator.project_manager.project_data = {"analysis_window": _stored(_NEW_WINDOW)}
+        summary = tmp_path / "v_aq1_summary.parquet"
+        summary.write_bytes(b"")
+        current = {
+            "parquet_files": {"summary": str(summary)},
+            SUMMARY_WINDOW_KEY: spec_hash(_NEW_WINDOW),
+        }
+        previous = {
+            "parquet_files": {"summary": str(summary)},
+            SUMMARY_WINDOW_KEY: spec_hash(_OLD_WINDOW),
+        }
+        # An aquarium with no summary on disk has nothing to be outdated.
+        never_summarized = {"parquet_files": {"summary": str(tmp_path / "gone.parquet")}}
+        no_summary: dict[str, Any] = {"parquet_files": {}}
+
+        fresh = {"multi_aquarium_outputs": {"0": current, "1": never_summarized, "2": no_summary}}
+        stale = {"multi_aquarium_outputs": {"0": current, "1": previous}}
+
+        assert coordinator._summary_window_outdated(fresh) is False
+        assert coordinator._summary_window_outdated(stale) is True
+
+    def test_a_window_that_does_not_validate_regenerates_and_says_so(self, coordinator):
+        from structlog.testing import capture_logs
+
+        coordinator.project_manager.project_data = {"analysis_window": {"version": 99}}
+        entry = {"path": "v.mp4", SUMMARY_WINDOW_KEY: spec_hash(_OLD_WINDOW)}
+
+        with capture_logs() as logs:
+            outdated = coordinator._summary_window_outdated(entry)
+
+        assert outdated is True
+        assert [(e["event"], e["video"]) for e in logs if e["log_level"] == "warning"] == [
+            ("workflow.unified_report.summary_window_invalid", "v.mp4")
+        ]
+
+
+class TestSummariesOfAnotherWindowAreRegenerated:
+    """``_ensure_unified_summaries`` regenerates a summary of another window, and says so."""
+
+    @staticmethod
+    def _setup(coordinator, tmp_path, entry: dict[str, Any]) -> str:
+        summary = tmp_path / "video1_summary.parquet"
+        summary.write_bytes(b"")
+        entry.setdefault("parquet_files", {})["summary"] = str(summary)
+        coordinator.project_manager.project_data = {"analysis_window": _stored(_NEW_WINDOW)}
+        coordinator.project_manager.find_video_entry = Mock(return_value=entry)
+        coordinator._summary_space_outdated = Mock(return_value=False)
+        return str(tmp_path / "video1.mp4")
+
+    def test_a_summary_of_the_previous_window_is_regenerated(self, coordinator, tmp_path):
+        from structlog.testing import capture_logs
+
+        entry: dict[str, Any] = {
+            "experiment_id": "video1",
+            SUMMARY_WINDOW_KEY: spec_hash(_OLD_WINDOW),
+        }
+        path = self._setup(coordinator, tmp_path, entry)
+
+        def _regenerate(entries):
+            for e in entries:
+                e[SUMMARY_WINDOW_KEY] = spec_hash(_NEW_WINDOW)
+
+        coordinator.generate_parquet_summaries = Mock(side_effect=_regenerate)
+
+        with capture_logs() as logs:
+            missing = coordinator._ensure_unified_summaries([path])
+
+        assert missing == []
+        coordinator.generate_parquet_summaries.assert_called_once_with([entry])
+        regenerating = [e for e in logs if e["event"].endswith("summary_regenerating")]
+        assert [e["summaries_of_another_window"] for e in regenerating] == [1]
+        assert not [e for e in logs if e["event"].endswith("summary_window_still_outdated")]
+
+    def test_a_summary_of_the_current_window_is_kept(self, coordinator, tmp_path):
+        entry: dict[str, Any] = {
+            "experiment_id": "video1",
+            SUMMARY_WINDOW_KEY: spec_hash(_NEW_WINDOW),
+        }
+        path = self._setup(coordinator, tmp_path, entry)
+        coordinator.generate_parquet_summaries = Mock()
+
+        coordinator._ensure_unified_summaries([path])
+
+        coordinator.generate_parquet_summaries.assert_not_called()
+
+    def test_a_regeneration_that_fails_is_logged_by_video(self, coordinator, tmp_path):
+        """The old file is still read, as for the other rules; never silently."""
+        from structlog.testing import capture_logs
+
+        entry: dict[str, Any] = {
+            "experiment_id": "video1",
+            SUMMARY_WINDOW_KEY: spec_hash(_OLD_WINDOW),
+        }
+        path = self._setup(coordinator, tmp_path, entry)
+        coordinator.generate_parquet_summaries = Mock()  # writes nothing, marks nothing
+
+        with capture_logs() as logs:
+            coordinator._ensure_unified_summaries([path])
+
+        still = [e for e in logs if e["event"].endswith("summary_window_still_outdated")]
+        assert [(e["log_level"], e["videos"]) for e in still] == [("warning", ["video1"])]
