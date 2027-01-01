@@ -21,10 +21,10 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v7
         with:
           python-version: '3.12'
 
@@ -83,7 +83,7 @@ jobs:
         # neither the gate nor failure() fires: the night goes red without an alarm.
         # Scheduled runs only, so cancelling a manual run by hand files nothing.
         if: failure() || (cancelled() && github.event_name == 'schedule')
-        uses: actions/github-script@v8
+        uses: actions/github-script@v9
         env:
           SUITE_OUTCOME: ${{ steps.stress-run.outcome }}
         with:
@@ -120,10 +120,10 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v7
         with:
           python-version: '3.12'
 
@@ -206,7 +206,7 @@ jobs:
         # neither the gate nor failure() fires: the night goes red without an alarm.
         # Scheduled runs only, so cancelling a manual run by hand files nothing.
         if: failure() || (cancelled() && github.event_name == 'schedule')
-        uses: actions/github-script@v8
+        uses: actions/github-script@v9
         env:
           JOB_STATUS: ${{ job.status }}
           SUITE_OUTCOME: ${{ steps.profiled-run.outcome }}
@@ -252,10 +252,10 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v7
         with:
           python-version: '3.12'
 
@@ -316,7 +316,7 @@ jobs:
         # neither the gate nor failure() fires: the night goes red without an alarm.
         # Scheduled runs only, so cancelling a manual run by hand files nothing.
         if: failure() || (cancelled() && github.event_name == 'schedule')
-        uses: actions/github-script@v8
+        uses: actions/github-script@v9
         env:
           JOB_STATUS: ${{ job.status }}
           SUITE_OUTCOME: ${{ steps.flakiness-run.outcome }}
@@ -361,10 +361,10 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v7
         with:
           python-version: '3.12'
 
@@ -424,10 +424,10 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v7
         with:
           python-version: '3.12'
 
@@ -477,7 +477,7 @@ jobs:
         # neither the gate nor failure() fires: the night goes red without an alarm.
         # Scheduled runs only, so cancelling a manual run by hand files nothing.
         if: failure() || (cancelled() && github.event_name == 'schedule')
-        uses: actions/github-script@v8
+        uses: actions/github-script@v9
         env:
           JOB_STATUS: ${{ job.status }}
           SUITE_OUTCOME: ${{ steps.catalogue-run.outcome }}
