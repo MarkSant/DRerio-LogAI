@@ -13058,6 +13058,15 @@ _load_registry()"
         description: "o campo do teto volta para o fim da coluna direita, fora da tela"
         find: "trial_ceiling_parent=left_column"
         replace: "trial_ceiling_parent=None"
+  advanced_tab_project_form:
+    source: src/zebtrack/ui/builders/analysis_widgets.py
+    tests:
+      - tests/ui/builders/test_analysis_widgets.py
+    mutations:
+      - id: masks-turned-off
+        description: "salvar desliga a gravacao de mascaras"
+        find: "current, (\"recorder\", \"persist_masks\"), False"
+        replace: "current, (\"recorder\", \"no_such_field\"), False"
   analysis_window_panel_adopts:
     source: src/zebtrack/ui/components/analysis_window_panel.py
     tests:

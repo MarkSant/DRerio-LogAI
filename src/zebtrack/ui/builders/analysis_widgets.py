@@ -534,7 +534,21 @@ class AnalysisWidgetsBuilder:
                 "flush_row_threshold": self.gui._extract_setting(
                     current, ("recorder", "flush_row_threshold"), 500
                 ),
+                # Left out, the box showed "off" and any save turned the masks off.
+                "persist_masks": self.gui._extract_setting(
+                    current, ("recorder", "persist_masks"), False
+                ),
             },
+            # Read-only summary of the model and the tracker.
+            "yolo_model": {
+                "confidence_threshold": current.yolo_model.confidence_threshold,
+                "nms_threshold": current.yolo_model.nms_threshold,
+            },
+            "bytetrack": {
+                "track_threshold": current.bytetrack.track_threshold,
+                "match_threshold": current.bytetrack.match_threshold,
+            },
+            "tracking": {"use_bytetrack": current.tracking.use_bytetrack},
             # Fallbacks da fonte canônica: literais divergentes aqui faziam o
             # formulário exibir uma configuração que a análise nunca usaria.
             "roi_inclusion_rule": self.gui._extract_setting(

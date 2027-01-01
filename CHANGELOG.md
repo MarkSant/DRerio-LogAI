@@ -425,6 +425,10 @@ zebrafish-em-aquário. Plano e contratos em `docs/tasks/v8.1/barnes/`; decisão 
   - um save do projeto que falhava não avisava e deixava os valores novos só na memória. Agora o
     erro aparece, e o projeto volta ao que está no disco;
   - depois de abrir um segundo projeto na mesma execução, um clique em Salvar salvava duas vezes.
+- **Config. Avançadas, com ou sem projeto:**
+  - "Salvar Máscaras" aparecia sempre desligado, e qualquer Salvar desligava a gravação de
+    máscaras;
+  - o resumo "Modelo e Detecção" mostrava só traços. Agora mostra os valores em uso.
 
 ### Removed
 

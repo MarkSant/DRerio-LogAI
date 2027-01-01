@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 from copy import deepcopy
-from typing import Any
+from typing import Any, ClassVar
 from unittest.mock import MagicMock
 
 import pytest
@@ -478,3 +478,107 @@ class TestBarnesTrialCeilingOfAnOpenProject:
         assert self._params(data) == {"table_diameter_cm": 122.0}
         # Leftover data of a project that is not open shows no Barnes field either.
         assert self._form(gui)[PROFILE_VALUES_KEY]["protocol"] == "generic"
+
+
+class _ConfigForm:
+    """A builder over real settings, and the values it put in the form."""
+
+    @staticmethod
+    def _extract(root: Any, path: tuple[str, ...], default: Any) -> Any:
+        for name in path:
+            root = getattr(root, name, None)
+        return default if root is None else root
+
+    def _builder(
+        self, project_data: dict[str, Any], *, project_path: str | None = "C:/proj"
+    ) -> tuple[AnalysisWidgetsBuilder, MagicMock, Any]:
+        settings = load_pristine_settings()
+        gui = MagicMock()
+        gui._extract_setting.side_effect = self._extract
+        gui.controller.project_manager.project_path = project_path
+        gui.controller.project_manager.project_data = project_data
+        return AnalysisWidgetsBuilder(gui, MagicMock(), settings_obj=settings), gui, settings
+
+    @staticmethod
+    def _form(gui: MagicMock) -> dict[str, Any]:
+        return deepcopy(gui.config_editor_widget.set_values.call_args.args[0])
+
+
+class TestTheFormOfAnOpenProject(_ConfigForm):
+    """The Advanced Settings form shows, and saves over, the PROJECT's own values.
+
+    It was filled from the session's ``Settings``. With a project open, saving any
+    field wrote the session's ROI rule, smoothing and freezing thresholds over the
+    project's, and the next report changed without anyone asking for it.
+    """
+
+    PROJECT: ClassVar[dict[str, Any]] = {
+        "analysis_interval_frames": 4,
+        "display_interval_frames": 6,
+        "analysis_offset_frames": 2,
+        "analysis_parameters": {
+            "freezing_vel_threshold": 0.7,
+            "freezing_min_duration": 2.5,
+            "sharp_turn_threshold": 123.0,
+            "smoothing_window_length": 11,
+            "smoothing_polyorder": 2,
+        },
+        "roi_settings": {
+            "roi_inclusion_rule": "centroid_in_on_buffered_roi",
+            "roi_buffer_radius_value": 2.5,
+            "roi_min_bbox_overlap_ratio": 0.35,
+            "roi_bbox_overlap_basis": "max",
+        },
+    }
+
+    def _submit(self, builder: AnalysisWidgetsBuilder, gui: MagicMock, **sections: Any) -> None:
+        """Save the form as shown, with only ``sections`` edited."""
+        builder.reload_config_editor_values_widget()
+        shown = self._form(gui)
+        values = {
+            key: shown[key]
+            for key in (
+                "video_processing",
+                "trajectory_smoothing",
+                "recorder",
+                "roi_inclusion_rule",
+                "roi_buffer_radius_value",
+                "roi_min_bbox_overlap_ratio",
+                "roi_bbox_overlap_basis",
+                "behavioral_analysis",
+            )
+        }
+        for key, edit in sections.items():
+            values[key] = {**values[key], **edit} if isinstance(edit, dict) else edit
+        builder.on_save_global_config_from_widget(values)
+        gui.dialog_manager.show_error.assert_not_called()
+
+    @pytest.mark.parametrize("project_path", ["C:/proj", None])
+    def test_saving_never_turns_the_mask_recording_off(self, project_path, tmp_path, monkeypatch):
+        """The reload left "Save Masks" out: the box showed off, and a save stored it."""
+        monkeypatch.chdir(tmp_path)
+        builder, gui, settings = self._builder({}, project_path=project_path)
+        settings.recorder.persist_masks = True
+
+        self._submit(builder, gui, video_processing={"fps": 25})
+
+        assert self._form(gui)["recorder"]["persist_masks"] is True
+        assert settings.recorder.persist_masks is True
+
+    def test_the_detection_summary_gets_its_values(self):
+        builder, gui, settings = self._builder({}, project_path=None)
+        settings.tracking.use_bytetrack = False
+
+        builder.reload_config_editor_values_widget()
+
+        form = self._form(gui)
+        yolo, track = settings.yolo_model, settings.bytetrack
+        assert form["yolo_model"] == {
+            "confidence_threshold": yolo.confidence_threshold,
+            "nms_threshold": yolo.nms_threshold,
+        }
+        assert form["bytetrack"] == {
+            "track_threshold": track.track_threshold,
+            "match_threshold": track.match_threshold,
+        }
+        assert form["tracking"] == {"use_bytetrack": False}
