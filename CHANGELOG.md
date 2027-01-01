@@ -119,6 +119,20 @@ zebrafish-em-aquário. Plano e contratos em `docs/tasks/v8.1/barnes/`; decisão 
 
 ### Changed
 
+- **Barnes: gravação cortada com o rato na toca é entrada** (métricas v3). O laboratório para a
+  câmera quando o rato entra, muitas vezes antes de o app confirmar a entrada. Essas tentativas
+  saíam censuradas no teto. Agora, quando a gravação acaba antes do teto com o rato ainda visto a
+  até 2 raios de buraco da toca, a entrada é datada na chegada do rato ao buraco
+  (`entry_source = "recording_cut"`), com aviso no relatório e a marca "pelo fim da gravação" no
+  `.docx`.
+  - **Nos 42 vídeos fora do animal de validação:** as 4 entradas que o app perdia passam a ser
+    medidas (−2,0 a +3,8 s do laboratório), sem nenhuma entrada falsa nas 12 tentativas que
+    chegaram ao teto. A concordância de censura da entrada vai de κ 0,74 para 0,94.
+  - **Opção:** `BarnesParams.entry_at_cut = false` mantém a censura.
+  - **Projetos existentes:** não é preciso reconstruir a janela. Basta regerar os sumários e o
+    relatório unificado.
+  - **Versões misturadas:** um relatório que mistura v3 com v2 ou v1 avisa o que mudou.
+  - Resultados em `docs/tasks/v8.1/barnes/VALIDATION.md` §7.7.
 - **Barnes: entrada na toca calibrada contra a planilha do laboratório** (TASK-089, S8b, #743).
   Os limiares da entrada passam de cobertura 0,5 / até 35 % do tamanho / 0,5 s para
   0,3 / 50 % / 0,3 s, no nó `BurrowEntry`, no preset v2 e em `BarnesParams`. Com os antigos o

@@ -19,7 +19,7 @@ from zebtrack.analysis.data_transformer import (
     DataTransformer,
     barnes_columns,
 )
-from zebtrack.analysis.protocols.barnes.contract import barnes_tidy_columns
+from zebtrack.analysis.protocols.barnes.contract import METRICS_VERSION, barnes_tidy_columns
 
 
 def _expected_columns() -> tuple[str, ...]:
@@ -73,7 +73,7 @@ def test_first_hole_columns_are_set_in_every_trial():
         assert row["barnes_first_hole_score"] == 3
         assert row["barnes_first_error_latency_s"] == pytest.approx(1.0)
         assert row["barnes_attempts_to_target"] == 2
-        assert row["barnes_metrics_version"] == 2
+        assert row["barnes_metrics_version"] == METRICS_VERSION
         assert not [c for c in row.index if str(c).startswith("barnes_probe_")]
     assert training["barnes_trial_type"] == "training"
     assert probe["barnes_trial_type"] == "probe"

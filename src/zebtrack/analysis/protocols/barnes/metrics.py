@@ -17,7 +17,11 @@ Timing:
 * the trial ends at ``min(window STOP or last detection, t0 + ceiling)``: the
   visits, errors and strategy are counted up to there;
 * the entry is NEVER re-detected here: it is the window's STOP when its reason is
-  ``burrow_entry`` (ADR-011, one evaluator);
+  ``burrow_entry`` (ADR-011, one evaluator). The one exception reads no entry rule:
+  a recording that ENDED before the ceiling with the rat still at the escape hole
+  (``entry_at_cut``, metrics v3) is the lab stopping the camera at the entry, dated
+  at the rat's arrival at the hole (``entry_source="recording_cut"``, warned); the
+  trial then ends there, as it ends at a window entry;
 * the TRIAL SPAN (metrics v2) runs from ``t0`` to the entry, or, without a measured
   entry, to ``min(t0 + ceiling, last detection)`` — and never past the window STOP:
   the window defines what was analysed, and the report's ROI analyser was already cut
@@ -49,6 +53,7 @@ from zebtrack.analysis.protocols.barnes.contract import (
     METRICS_VERSION,
     QUADRANT_ROI,
     STOP_REASON_BURROW_ENTRY,
+    STOP_REASON_END_OF_STREAM,
     BarnesParams,
     EncounterSource,
     EntrySource,
@@ -145,13 +150,87 @@ def _effective_ceiling(context: ProtocolContext, params: BarnesParams) -> Barnes
     return params.model_copy(update={"max_trial_s": used})
 
 
+def _cut_entry_t(
+    context: ProtocolContext,
+    samples: SubjectSamples,
+    layout: ResolvedLayout,
+    trial_type: TrialType,
+    t0: float,
+    params: BarnesParams,
+    gap_threshold_s: float,
+) -> float | None:
+    """When the rat reached the escape hole of a recording cut at the entry, or ``None``.
+
+    The lab stops the recording when the rat goes in, a median 1.8 s after the entry
+    (VALIDATION.md §7.6), often before the window's ``BurrowEntry`` could confirm
+    it: the rat is still seen, beside and half over the hole, on the last frame. Such
+    a trial entered; it is not censored. All of these must hold:
+
+    * ``params.entry_at_cut``, a training trial, and a window that can detect an
+      entry (a ``burrow_entry`` node) and stopped because the recording ENDED
+      (``end_of_stream``) before the ceiling ``t0 + max_trial_s``;
+    * the rat was last seen less than ``entry_absent_s`` before that end: longer, and
+      it vanished, which the window's own "vanished into it" run decides;
+    * at that last detection its centre is within ``entry_cut_max_distance`` HOLE
+      radii of the ``toca`` centre. A hole radius is the median equal-area radius of
+      the table's hole ROIs: the holes are one size, so a ``toca`` drawn larger than
+      the others (a hand-drawn rectangle) does not stretch the reach.
+
+    Dated at the start of the rat's final stay there: the first of the consecutive
+    last detections within that distance, a tracking gap longer than
+    ``gap_threshold_s`` ending an earlier stay. A stay that began at the trial's first
+    detection has no arrival to date (``None``, the trial stays censored). This reads
+    where the recording left the rat; it never re-runs the window's entry rule.
+    """
+    window = context.window
+    if (
+        not params.entry_at_cut
+        or trial_type is TrialType.PROBE
+        or window is None
+        or window.stop is None
+        or window.stop.reason != STOP_REASON_END_OF_STREAM
+        or not _spec_has_kind(window.spec, _BURROW_ENTRY_NODE_KIND)
+    ):
+        return None
+    end_t = float(window.stop.t_s)
+    if end_t >= t0 + params.max_trial_s - _TIME_TOL_S:
+        return None
+    target = next((hole for hole in layout.holes if hole.offset == 0), None)
+    if target is None:
+        return None
+    hole_area = float(np.median([hole.area_px for hole in layout.holes]))
+    if not hole_area > 0.0:
+        return None
+    seen = (samples.t_s >= t0) & (samples.t_s <= end_t + _TIME_TOL_S)
+    t_s = samples.t_s[seen]
+    if t_s.size == 0 or end_t - float(t_s[-1]) >= params.entry_absent_s:
+        return None
+    centre = target.roi.geometry.centroid
+    reach = params.entry_cut_max_distance * math.sqrt(hole_area / math.pi)
+    near = np.hypot(samples.cx[seen] - centre.x, samples.cy[seen] - centre.y) <= reach
+    if not bool(near[-1]):
+        return None
+    # A stay is broken by a sample away from the hole or by a gap the rat may have
+    # left in unseen: its first sample follows the last break.
+    breaks = np.flatnonzero(~near[:-1] | (np.diff(t_s) > gap_threshold_s))
+    first = int(breaks[-1]) + 1 if breaks.size else 0
+    if first == 0:
+        return None
+    return float(t_s[first])
+
+
 def _entry(
-    context: ProtocolContext, trial_type: TrialType, t0: float, params: BarnesParams
+    context: ProtocolContext,
+    trial_type: TrialType,
+    t0: float,
+    params: BarnesParams,
+    cut_t: float | None,
 ) -> tuple[float | None, bool | None, EntrySource]:
     """``(entry_latency_s, entry_censored, entry_source)``.
 
     An entry the window found AFTER ``t0 + max_trial_s`` is past the protocol
-    ceiling: censored at ``max_trial_s``, exactly like no entry at all.
+    ceiling: censored at ``max_trial_s``, exactly like no entry at all. ``cut_t`` is
+    :func:`_cut_entry_t`: a recording cut at the entry, warned.
     """
     if trial_type is TrialType.PROBE:
         return None, None, EntrySource.NOT_APPLICABLE
@@ -165,6 +244,26 @@ def _entry(
         if latency > params.max_trial_s:
             return params.max_trial_s, True, EntrySource.CENSORED
         return latency, False, EntrySource.WINDOW
+    if cut_t is not None and window is not None and window.stop is not None:
+        latency = cut_t - t0
+        logger.warning(
+            "barnes.entry_from_recording_cut",
+            entry_s=latency,
+            recording_end_s=float(window.stop.t_s) - t0,
+        )
+        context.warnings.append(
+            _(
+                "The recording stopped {end:.1f} s after the start, before the trial "
+                "ceiling ({ceiling:g} s), with the rat still at the escape hole: the burrow "
+                "entry is taken from the rat's arrival at the hole, {entry:.2f} s after the "
+                "start (the lab stops the recording when the rat goes in). Check this video."
+            ).format(
+                end=float(window.stop.t_s) - t0,
+                ceiling=params.max_trial_s,
+                entry=latency,
+            )
+        )
+        return latency, False, EntrySource.RECORDING_CUT
     if window is not None and _spec_has_kind(window.spec, _BURROW_ENTRY_NODE_KIND):
         return params.max_trial_s, True, EntrySource.CENSORED
     context.warnings.append(
@@ -497,6 +596,10 @@ def compute_barnes_metrics(context: ProtocolContext) -> dict[str, Any]:
         )
 
     trial_type = inputs.trial_type or params.default_trial_type
+    cut_t = _cut_entry_t(context, samples, layout, trial_type, t0, params, gap_threshold_s)
+    if cut_t is not None:
+        # The trial ends at the entry, as it ends at a window entry (whose STOP is it).
+        trial_end = min(trial_end, cut_t)
     detection = detect_hole_visits(samples, layout.holes, params, area_span=(t0, trial_end))
     visits = visits_in_trial(detection.visits, t0, trial_end)
     unmeasured = visits_in_trial(detection.unmeasured, t0, trial_end)
@@ -518,9 +621,12 @@ def compute_barnes_metrics(context: ProtocolContext) -> dict[str, Any]:
             ).format(pct=100.0 * fallback)
         )
 
-    entry_latency, entry_censored, entry_source = _entry(context, trial_type, t0, params)
+    entry_latency, entry_censored, entry_source = _entry(context, trial_type, t0, params, cut_t)
     entry_t: float | None = None
-    if entry_source is EntrySource.WINDOW and entry_latency is not None:
+    if (
+        entry_source in (EntrySource.WINDOW, EntrySource.RECORDING_CUT)
+        and entry_latency is not None
+    ):
         entry_t = t0 + entry_latency
     encounter_t, encounter_source = _encounter(context, visits, entry_t)
     open_at_start = _open_at_start(detection.visits, visits, t0)

@@ -112,8 +112,9 @@ def tidy_row(
     summary written before the rule existed).
     """
     from zebtrack.analysis.data_transformer import barnes_columns
+    from zebtrack.analysis.protocols.barnes.contract import METRICS_VERSION
 
-    metrics: dict[str, Any] = {"status": status, "protocol": "barnes", "version": 2}
+    metrics: dict[str, Any] = {"status": status, "protocol": "barnes", "version": METRICS_VERSION}
     if status == "ok":
         metrics.update(
             trial_type=trial_type,

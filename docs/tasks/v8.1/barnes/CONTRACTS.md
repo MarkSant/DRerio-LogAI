@@ -462,6 +462,17 @@ registration of `BARNES_SPEC` in `registry._builtin_specs()`.
     `entry_censored=False`, `entry_source="window"`, unless `stop.t_s − t0` exceeds
     `max_trial_s`: then `max_trial_s`, `True`, `"censored"` (an entry exactly at the ceiling is
     still measured);
+  - else, **entry at a recording cut** (metrics v3, `BarnesParams.entry_at_cut`, default on;
+    VALIDATION.md §7.7): the spec has a `burrow_entry` node; `stop.reason == "end_of_stream"`
+    before `t0 + max_trial_s`; the rat was last seen less than `entry_absent_s` before that end;
+    and at that last detection its centre is within `entry_cut_max_distance` (2.0) HOLE radii of
+    the `toca` centre (median equal-area radius of the hole ROIs). Then the entry is dated at the
+    start of the rat's final stay within that distance, where a gap longer than the visit gap
+    breaks the stay. A stay that began at the trial's first detection has no arrival and the trial
+    stays censored. The fields are `entry_latency_s` = arrival − t0, `entry_censored=False` and
+    `entry_source="recording_cut"`, with the warning `barnes.entry_from_recording_cut`
+    (translated). The trial span and the visits end there, as at a window entry. The window's
+    entry rule is never re-run: this reads only where the recording left the rat;
   - else, if `window.spec` contains a node of kind `burrow_entry` → `max_trial_s`,
     `entry_censored=True`, `entry_source="censored"`;
   - else → `None`, `entry_censored=None`, `entry_source="unavailable"` plus a warning;
@@ -526,7 +537,8 @@ registration of `BARNES_SPEC` in `registry._builtin_specs()`.
     The individual report says the strategy was "Not measured (no hole visit was detected, only
     the burrow entry)", never "no hole was visited", and a manual correction's automatic result
     reads "not measured".
-- **Version:** `version = METRICS_VERSION = 2`. Readers of older summaries map the 8.1 tidy names
+- **Version:** `version = METRICS_VERSION = 3` (3: the entry at a recording cut; 2: TASK-089 S6).
+  Readers of older summaries map the 8.1 tidy names
   with `contract.LEGACY_TIDY_COLUMNS` (a v1 value only fills a cell the v2 column leaves empty)
   and say so: `barnes_aggregates.metrics_version_note()` feeds the Word paragraph, the
   `barnes_notes` sheet and the unified-report popup, and asks to regenerate the individual

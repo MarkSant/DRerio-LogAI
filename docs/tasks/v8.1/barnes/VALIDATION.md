@@ -1016,3 +1016,52 @@ report equal to `recompute --window project` in 45 of 45 videos.
 
 Measured cost on the real data: one analysis ≈ 0.25 s per video (the pinned 42-video baseline ran
 in 13 s including the load).
+
+### 7.7 The entry at a recording cut (metrics v3, 2027-01-01)
+
+After the S8b calibration, the app still missed the entry in 4 of the 29 trials in which the lab
+saw it (§7.6). All 4 are recordings that **stopped early**, 23–128 s after START, against 178–186 s
+for the 12 trials censored at the ceiling. In all 4 the rat is still detected on the last frame,
+1.26–1.69 hole radii from the `toca` centre, and it never covered the hole enough, long enough,
+for `BurrowEntry`. The lab stops the camera when the rat goes in (a median 1.8 s after the entry it
+scores), so those videos end before the engine can confirm what the operator saw. The 12 ceiling
+trials end far from the hole: 2.59 hole radii at the nearest, median 28.65.
+
+**The rule** (`BarnesParams.entry_at_cut`, default on; `entry_source = "recording_cut"`). A
+training trial counts as an entry when all of these hold:
+
+* the window has a `burrow_entry` node and stopped because the recording ended (`end_of_stream`)
+  before `t0 + max_trial_s`;
+* the rat was last seen less than `entry_absent_s` before that end;
+* at that last detection, its centre is within `entry_cut_max_distance` (2.0) hole radii of the
+  `toca` centre. The hole radius is the median equal-area radius of the hole ROIs, so an oversized
+  hand-drawn `toca` does not stretch it.
+
+The entry is dated at the start of the rat's final stay within that distance; a tracking gap longer
+than the visit gap starts a new stay. It is not dated at the end of the recording. The trial span
+ends there, as at a window entry. The trial is warned, and the individual report marks the latency
+"from the end of the recording". It is offline only: the live session never evaluates it.
+
+**Against the sheet** (`recompute --window project --censor-at 180`, the validation animal left
+out, 42 videos; `--set entry_at_cut=false` for the "before" column):
+
+| Entry latency | Metrics v2 (cut off) | Metrics v3 (cut on) |
+|---|---|---|
+| Observed on both sides | 25 | 29 |
+| Missed by the app (lab saw it) | 4 | 0 |
+| Seen by the app, censored by the lab | 1 | 1 (the same trial) |
+| Both censored | 12 | 12 (no new false entry) |
+| Censoring agreement, κ | 0.881, 0.74 | 0.976, 0.94 |
+| Both observed: bias, MAD, ICC(2,1) | +0.03 s, 1.08 s, 0.999 | −0.03 s, 1.24 s, 0.999 |
+| Ceiling-imputed (42): bias, MAD, ICC(2,1) | +8.97 s, 10.69 s, 0.874 | −0.57 s, 1.40 s, 0.998 |
+
+The 4 new entries differ from the lab by −2.0, −1.8, −1.5 and +3.8 s. Dating them at the arrival
+is closer to the lab than dating them at the end of the recording (+0.8, +2.1, +2.3, +6.1 s). No
+other trial changed in any column. In the 4, the encounter, errors, first-hole score and strategy
+are unchanged. The span now ends at the entry, so the path over it drops by 10–19 cm and the
+target-quadrant time by 2–4 s.
+
+**Shipped** as metrics version 3. A report that pools v3 trials with v2 or v1 trials names the
+change, and regenerating the individual reports updates them. The stored window does not change:
+the rule reads `BarnesParams`, so "Σ Exportar Sumários" on the videos, then the unified report, is
+enough.

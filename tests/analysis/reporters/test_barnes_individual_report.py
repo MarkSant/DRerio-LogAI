@@ -174,6 +174,28 @@ def test_a_censored_latency_is_a_lower_bound_and_never_zero(tmp_path):
     assert "lower bound" in text
 
 
+def test_an_entry_taken_from_the_recording_cut_says_where_it_came_from(tmp_path):
+    """Metrics v3: a recording stopped with the rat at the hole is an entry, marked."""
+    cut = barnes_context(scripted_rat(2, 0))
+    cut.report["protocol_metrics"].update(
+        entry_latency_s=12.5, entry_censored=False, entry_source="recording_cut"
+    )
+    window = barnes_context(scripted_rat(2, 0))
+    window.report["protocol_metrics"].update(
+        entry_latency_s=12.5, entry_censored=False, entry_source="window"
+    )
+
+    (tmp_path / "cut").mkdir()
+    (tmp_path / "window").mkdir()
+    cut_rows = _barnes_rows(_word(cut, tmp_path / "cut"))
+    window_rows = _barnes_rows(_word(window, tmp_path / "window"))
+
+    assert cut_rows["Entry latency (four paws in)"] == (
+        "12.50 s (from the end of the recording: it stopped with the rat at the escape hole)"
+    )
+    assert window_rows["Entry latency (four paws in)"] == "12.50 s"
+
+
 def test_a_probe_trial_shows_probe_metrics_and_no_entry_row(tmp_path):
     context = barnes_context(
         scripted_rat(2, 0), protocol_inputs={"barnes": {"trial_type": "probe"}}

@@ -47,6 +47,7 @@ __all__ = [
     "OPPOSITE_HOLE_ROI",
     "QUADRANT_ROI",
     "STOP_REASON_BURROW_ENTRY",
+    "STOP_REASON_END_OF_STREAM",
     "TARGET_ROI",
     "VISIT_FIELDS",
     "VISIT_RULES",
@@ -103,11 +104,17 @@ LAYOUT_SCHEMA_VERSION: Final = 1
 #: 2 (TASK-089): the first-hole metrics in every trial under names without
 #: ``probe_``, "direct" at <= 2 errors, the encounter filled from the entry, and the
 #: trial span (start to entry, or to the ceiling) for path and quadrant times.
-METRICS_VERSION: Final = 2
+#: 3: a recording that stopped before the ceiling with the rat still at the escape
+#: hole is an entry (``entry_source="recording_cut"``, ``BarnesParams.entry_at_cut``),
+#: no longer a trial censored at the ceiling.
+METRICS_VERSION: Final = 3
 
 #: STOP reason of the analysis window when the rat entered the escape hole
 #: (``BurrowEntry`` trigger, preset v2). Added to ``WindowReason`` by ``barnes-entry``.
 STOP_REASON_BURROW_ENTRY: Final = "burrow_entry"
+
+#: STOP reason of the analysis window when the recording ended before any other STOP.
+STOP_REASON_END_OF_STREAM: Final = "end_of_stream"
 
 #: ``ProtocolSpec.zone_assistant`` of the Barnes layout assistant.
 ASSISTANT_ID: Final = "barnes_layout"
@@ -176,6 +183,11 @@ class EntrySource(StrEnum):
 
     #: The window's STOP with reason ``burrow_entry``.
     WINDOW = "window"
+    #: The recording stopped before the ceiling with the rat still at the escape hole
+    #: (``BarnesParams.entry_at_cut``): the lab stops the recording when the rat goes
+    #: in, often before the window could confirm it. Dated at the rat's arrival at the
+    #: hole, warned (metrics v3).
+    RECORDING_CUT = "recording_cut"
     #: The trial ended without an entry (ceiling or end of recording): censored.
     CENSORED = "censored"
     #: No window able to detect an entry (no window, or a v1 preset): ``None``.
@@ -413,6 +425,18 @@ class BarnesParams(BaseModel):
     entry_absent_s: float = Field(default=3.0, gt=0.0)
     #: Detected frames since START before the running median is trusted.
     entry_min_reference_frames: int = Field(default=10, ge=1)
+    #: A recording that stopped before the ceiling with the rat still at the escape
+    #: hole is an entry (``EntrySource.RECORDING_CUT``, metrics v3): the lab stops the
+    #: recording when the rat goes in, often before the window's entry rule could
+    #: confirm it (the rat is still seen, half over the hole). Offline only, warned.
+    #: ``False`` keeps such a trial censored at the ceiling (metrics v2).
+    entry_at_cut: bool = True
+    #: ``entry_at_cut``: how close to the ``toca`` centre the rat's centre must be at
+    #: its last detection, in HOLE radii (the median equal-area radius of the hole
+    #: ROIs, so an oversized hand-drawn ``toca`` does not stretch it). On the 42
+    #: non-validation S8b videos, 2.0 holds the 4 cut trials (1.26-1.69) and none of
+    #: the 12 that ran to the ceiling (2.59 and beyond; VALIDATION.md §7.7).
+    entry_cut_max_distance: float = Field(default=2.0, gt=0.0, allow_inf_nan=False)
 
     # -- search strategy -----------------------------------------------------
     #: Direct: at most this many errors before the target, no centre crossing.
