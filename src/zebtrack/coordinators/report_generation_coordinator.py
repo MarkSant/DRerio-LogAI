@@ -36,6 +36,7 @@ from zebtrack.analysis.summary_space import (
     summary_in_arena_local_space,
     summary_space_outdated,
 )
+from zebtrack.analysis.summary_window import record_summary_window
 from zebtrack.analysis.time_base import (
     SOURCE_LEDGER,
     TimeBase,
@@ -1014,6 +1015,7 @@ class ReportGenerationCoordinator(BaseCoordinator, UnifiedReportMixin):
         s_path = os.path.join(aq_results_dir, f"{exp_id}_aq{aq_id + 1}_summary.parquet")
         ParquetSummaryReporter(ctx).export_summary(s_path, expected_roi_names=expected)
         video["multi_aquarium_outputs"][str(aq_id)]["parquet_files"]["summary"] = s_path
+        record_summary_window(aq_output, window)
         return s_path
 
     def _process_standard_summary_video(self, video, exp_id, path: Path | str, settings, expected):
@@ -1169,6 +1171,7 @@ class ReportGenerationCoordinator(BaseCoordinator, UnifiedReportMixin):
             s_path = os.path.join(res_dir, f"{exp_id}_summary.parquet")
             ParquetSummaryReporter(ctx).export_summary(s_path, expected_roi_names=expected)
             video.setdefault("parquet_files", {})["summary"] = s_path
+            record_summary_window(video, window)
             video["has_complete_data"] = True
             return "completed", exp_id, s_path, True
         except Exception as e:  # except Exception justified: single-video summary I/O + transforms

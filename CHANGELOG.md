@@ -201,6 +201,14 @@ zebrafish-em-aquário. Plano e contratos em `docs/tasks/v8.1/barnes/`; decisão 
 
 ### Fixed
 
+- **O relatório unificado segue a janela de análise salva.** Depois de salvar uma janela nova (o
+  preset Barnes reaplicado com os limiares do #757, por exemplo), o "Relatório Unificado" relia
+  os sumários por vídeo que já estavam em disco, medidos na janela anterior: a barra de status
+  dizia "Janela de análise salva" e os números ignoravam a janela. Agora cada sumário registra,
+  no próprio entry do vídeo (ou do aquário), o `spec_hash` da janela com que foi calculado
+  (`summary_window`, `analysis/summary_window.py`), e o unificado refaz todo sumário de outra
+  janela: janela trocada, removida, ou sumário anterior a esta regra num projeto que tem janela.
+  O esquema do sumário não muda, e um projeto sem janela fica idêntico, byte a byte.
 - **O noturno volta a ficar verde: três falhas que apareceram quando ele voltou a rodar.**
   - *Teste (#758).* `test_next_trial_suggests_the_smallest_missing` tinha um iterador na lista
     de parâmetros. O noturno roda cada teste 3 vezes com o mesmo objeto, então a 1ª rodada o

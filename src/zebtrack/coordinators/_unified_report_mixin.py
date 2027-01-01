@@ -23,6 +23,8 @@ from typing import TYPE_CHECKING, Any
 import pandas as pd
 import structlog
 
+from zebtrack.analysis.analysis_window_service import InvalidWindowSpecError, resolve_window_spec
+from zebtrack.analysis.summary_window import summary_window_outdated
 from zebtrack.core.services.trial_policy import (
     SUPERSEDED_COLUMN,
     TRIAL_COLUMN,
@@ -84,6 +86,12 @@ _MISSING_DAY = "N/A"
 # Entry / aquarium-output key a pixel-unit summary leaves behind
 # (``report_generation_coordinator.record_summary_units``, INVENTORY B2).
 SUMMARY_UNITS_KEY = "summary_distance_units"
+
+
+def _summary_on_disk(target: dict) -> bool:
+    """``target`` (an aquarium output) registers a summary file that exists."""
+    summary = (target.get("parquet_files") or {}).get("summary")
+    return bool(summary) and os.path.exists(str(summary))
 
 
 def unified_day(value: Any) -> Any:
@@ -772,6 +780,10 @@ class UnifiedReportMixin:
         for a round arena, before that rule existed, disagrees with the individual
         report on the same trial (VALIDATION.md §7.6).
 
+        And so is a summary computed with another analysis window than the one the
+        project holds now (``_summary_window_outdated``): once the researcher saves
+        a new window, every summary on disk still measures the old one.
+
         Returns:
             Lista de ``experiment_id`` que permanecem sem dados (sem sumário e
             sem trajetória) após a tentativa de regeneração.
@@ -780,6 +792,7 @@ class UnifiedReportMixin:
         regen_paths: list[str] = []
         stale_pixel: list[dict] = []
         stale_space: list[dict] = []
+        stale_window: list[dict] = []
         for path in video_paths:
             entry = self.project_manager.find_video_entry(path=path)
             if not entry:
@@ -789,18 +802,22 @@ class UnifiedReportMixin:
                     stale_pixel.append(entry)
                 elif self._summary_space_outdated(entry, path):
                     stale_space.append(entry)
+                elif self._summary_window_outdated(entry):
+                    stale_window.append(entry)
                 continue
             to_regen.append(entry)
             regen_paths.append(path)
 
-        if to_regen or stale_pixel or stale_space:
+        if to_regen or stale_pixel or stale_space or stale_window:
             log.info(
                 "workflow.unified_report.summary_regenerating",
                 count=len(to_regen),
                 pixel_summaries_now_calibrated=len(stale_pixel),
                 summaries_in_another_space=len(stale_space),
+                summaries_of_another_window=len(stale_window),
             )
-            self.generate_parquet_summaries(to_regen + stale_pixel + stale_space)
+            self.generate_parquet_summaries(to_regen + stale_pixel + stale_space + stale_window)
+            self._log_summaries_still_of_another_window(stale_window)
 
         missing: list[str] = []
         for path, entry in zip(regen_paths, to_regen, strict=True):
@@ -832,6 +849,50 @@ class UnifiedReportMixin:
             )
             is not None
         )
+
+    def _summary_window_outdated(self, entry: dict) -> bool:
+        """``entry``'s summary on disk was computed with another window than the project's now.
+
+        The window is the one the summary would be computed with
+        (``resolve_window_spec``: the entry's own ``analysis_window``, else the
+        project's). A multi-aquarium entry is outdated when any aquarium summary on
+        disk is. A window that does not validate regenerates too: the summary path
+        then reports it, instead of the report reusing metrics measured under a
+        window no analysis can read any more.
+        """
+        project_data = getattr(self.project_manager, "project_data", None)
+        try:
+            spec = resolve_window_spec(
+                project_data if isinstance(project_data, dict) else None, entry
+            )
+        except InvalidWindowSpecError:
+            log.warning(
+                "workflow.unified_report.summary_window_invalid", video=str(entry.get("path"))
+            )
+            return True
+
+        outputs = entry.get("multi_aquarium_outputs")
+        if outputs:
+            return any(
+                summary_window_outdated(out, spec)
+                for out in outputs.values()
+                if isinstance(out, dict) and _summary_on_disk(out)
+            )
+        return summary_window_outdated(entry, spec)
+
+    def _log_summaries_still_of_another_window(self, entries: list[dict]) -> None:
+        """Say which summaries the regeneration could not bring to the current window.
+
+        Their old file is still on disk, and the report reads it, as it does for a
+        summary still in another space or in pixels.
+        """
+        still = [
+            str(entry.get("experiment_id") or entry.get("path"))
+            for entry in entries
+            if self._summary_window_outdated(entry)
+        ]
+        if still:
+            log.warning("workflow.unified_report.summary_window_still_outdated", videos=still)
 
     def _entry_summary_resolved(self, entry: dict, video_path: Path | str) -> bool:
         """Verifica/repara o caminho do sumário de um entry (standard ou multi).
