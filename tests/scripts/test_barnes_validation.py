@@ -1531,16 +1531,25 @@ def test_recompute_overrides_change_the_outcome_through_barnes_params(results_ro
 
 
 def test_recompute_rebuilds_the_window_with_the_overridden_entry_thresholds(results_root):
-    """entry_absent_s is a window threshold: a 10 s absence requirement outlasts the 4 s vanish."""
+    """entry_absent_s is a window threshold: a 10 s absence requirement outlasts the 4 s vanish.
+
+    With the window blind to the entry, the entry at a recording cut (metrics v3) still
+    sees it: the recording ends 4 s after the rat was last seen at the hole, inside the
+    10 s, which is the lab stopping the camera at the entry.
+    """
     cases, _ = bv.discover_cases(results_root)
 
     with bv.Recomputer(cases, project_data=PROJECT) as recomputer:
         entered = recomputer.run_case(0, {"entry_absent_s": 3.0})
-        never = recomputer.run_case(0, {"entry_absent_s": 10.0})
+        never = recomputer.run_case(0, {"entry_absent_s": 10.0, "entry_at_cut": False})
+        cut = recomputer.run_case(0, {"entry_absent_s": 10.0})
 
     assert entered["entry_censored"] is False
     assert never["entry_censored"] is True
     assert never["entry_latency_s"] == 240.0
+    assert cut["entry_censored"] is False
+    # Dated at the rat's arrival at the hole, before the window's entry at its vanishing.
+    assert cut["entry_latency_s"] < entered["entry_latency_s"]
 
 
 def test_recompute_without_a_window_has_no_entry_and_starts_at_the_first_detection(results_root):

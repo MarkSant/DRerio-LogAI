@@ -1042,6 +1042,11 @@ than the visit gap starts a new stay. It is not dated at the end of the recordin
 ends there, as at a window entry. The trial is warned, and the individual report marks the latency
 "from the end of the recording". It is offline only: the live session never evaluates it.
 
+Limitation: a rat that vanishes into the hole less than `entry_absent_s` before the cut is also
+dated at its arrival, not at its disappearance. None of the 42 videos has that case: in all 4 cut
+trials the rat is still detected on the last frame. Dating at the disappearance would need such
+trials to validate against.
+
 **Against the sheet** (`recompute --window project --censor-at 180`, the validation animal left
 out, 42 videos; `--set entry_at_cut=false` for the "before" column):
 
