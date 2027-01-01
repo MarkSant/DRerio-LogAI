@@ -1419,6 +1419,121 @@ class TestMonitorLoopMessages:
         assert [event for event, _ in calls.events] == ["started", "completed"]
 
 
+class TestCompletionsDoNotHoldTheFrames:
+    """The next video's frames are shown while the previous video's report is written.
+
+    ``on_video_completed`` generates the individual report (seconds). Run on the
+    monitor thread it held every ``frame`` message of the next video, and the
+    single-slot shared memory was overwritten meanwhile: the next video appeared
+    late and already some 100 frames in.
+    """
+
+    def test_frames_arrive_while_a_completion_is_still_running(self, monkeypatch):
+        worker, calls = _make_parent(monkeypatch)
+        frame_shown = threading.Event()
+        seen_during_report: list[bool] = []
+
+        def slow_report(*args):
+            seen_during_report.append(frame_shown.wait(5))
+            calls.events.append(("video_completed", args))
+
+        def show(*args):
+            calls.events.append(("frame", args))
+            frame_shown.set()
+
+        worker.callbacks.on_video_completed = slow_report
+        worker.callbacks.on_frame_processed = show
+        worker.result_queue = _ScriptedQueue(
+            [
+                {"type": "video_completed", "index": 0, "experiment_id": "A", "success": True},
+                {"type": "frame", "frame": _frame(), "info": {"frame": 0}},
+                {"type": "completed"},
+            ]
+        )
+        worker.process = _FakeChild(None, None, None)
+
+        worker._monitor_loop()
+
+        assert seen_during_report == [True]
+        # The batch is only over once every report is written.
+        assert [event for event, _ in calls.events] == [
+            "started",
+            "frame",
+            "video_completed",
+            "completed",
+        ]
+
+    def test_completions_run_one_at_a_time_in_order_before_the_batch_ends(self, monkeypatch):
+        worker, calls = _make_parent(monkeypatch)
+        running = threading.Lock()
+        overlapped: list[int] = []
+
+        def report(index, *_args):
+            if not running.acquire(blocking=False):
+                overlapped.append(index)
+                return
+            try:
+                threading.Event().wait(0.02)
+                calls.events.append(("video_completed", (index,)))
+            finally:
+                running.release()
+
+        worker.callbacks.on_video_completed = report
+        worker.result_queue = _ScriptedQueue(
+            [
+                *(
+                    {"type": "video_completed", "index": i, "experiment_id": "A", "success": True}
+                    for i in range(4)
+                ),
+                {"type": "completed"},
+            ]
+        )
+        worker.process = _FakeChild(None, None, None)
+
+        worker._monitor_loop()
+
+        assert overlapped == []
+        assert calls.named("video_completed") == [(0,), (1,), (2,), (3,)]
+        assert calls.events[-1][0] == "completed"
+        assert not [t for t in threading.enumerate() if t.name == "ProcessingCompletions"]
+
+    def test_a_fatal_error_waits_for_the_reports_already_due(self, monkeypatch):
+        worker, calls = _make_parent(monkeypatch)
+        worker.result_queue = _ScriptedQueue(
+            [
+                {"type": "video_completed", "index": 0, "experiment_id": "A", "success": True},
+                {"type": "fatal_error", "error": "boom"},
+            ]
+        )
+        worker.process = _FakeChild(None, None, None)
+
+        worker._monitor_loop()
+
+        assert [event for event, _ in calls.events] == ["started", "video_completed", "fatal"]
+
+    def test_a_raising_completion_ends_the_batch_through_the_fatal_channel(self, monkeypatch):
+        worker, calls = _make_parent(monkeypatch)
+
+        def explode(*_args):
+            raise RuntimeError("completion bug")
+
+        worker.callbacks.on_video_completed = explode
+        worker.result_queue = _ScriptedQueue(
+            [
+                {"type": "video_completed", "index": 0, "experiment_id": "A", "success": True},
+                {"type": "video_completed", "index": 1, "experiment_id": "B", "success": True},
+                {"type": "completed"},
+            ]
+        )
+        worker.process = _FakeChild(None, None, None)
+
+        worker._monitor_loop()
+
+        ((error, context, _info),) = calls.named("fatal")
+        assert (str(error), context) == ("completion bug", "Monitor loop failure")
+        assert calls.named("completed") == []
+
+
 class TestMonitorLoopLifecycle:
     def test_cancel_is_forwarded_once_however_long_the_loop_keeps_polling(self, monkeypatch):
         worker, calls = _make_parent(monkeypatch)
@@ -2127,13 +2242,18 @@ class TestProcessSingleVideo:
     def test_preview_goes_through_shared_memory_when_it_fits(self, tmp_path, monkeypatch):
         from zebtrack.core.video.shared_frame_buffer import SharedFrameBuffer
 
-        cap = _ScriptedCapture(1)
+        cap = _ScriptedCapture(2)
         run = _Run(tmp_path, monkeypatch, capture=cap, display=1)
         buffer = SharedFrameBuffer(name=f"zt_run_{id(run)}", max_bytes=_W * _H * 3, create=True)
         try:
             run.worker._shm_buffer = buffer
             assert run.run() is True
-            (message,) = run.messages("frame")
+            first, message = run.messages("frame")
+            # The FIRST preview carries its own pixels: the shared slot may be
+            # overwritten before it is read, and the video must be seen from frame 0.
+            assert first["info"]["frame"] == 0
+            assert first["frame"].shape == (_H, _W, 3)
+            assert "shm_seq" not in first
             assert message["shm_seq"] == 1
             assert "frame" not in message
             assert message["shm_shape"] == (_H, _W, 3)

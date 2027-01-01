@@ -413,6 +413,11 @@ zebrafish-em-aquário. Plano e contratos em `docs/tasks/v8.1/barnes/`; decisão 
   memória; Auto-detectar com dois aquários não dizia nada ao falhar; os botões de benchmark e
   de conversão OpenVINO não davam retorno; uma máquina de 16 GB era classificada um nível
   abaixo; OpenVINO esticava as máscaras com o letterbox e trocava altura e largura.
+- **Atraso entre vídeos no lote pré-gravado:** o relatório de cada vídeo era gerado na mesma
+  thread que entrega os quadros à tela, e o vídeo seguinte só aparecia segundos depois, já
+  adiantado (medido em sintético: 2,1 s e cerca de 75 quadros; agora menos de 0,1 s e quadro
+  0). Os relatórios saem em ordem numa thread própria, o lote só termina quando todos estão
+  escritos, e o primeiro quadro de cada vídeo chega sempre à tela.
 
 ### Removed
 

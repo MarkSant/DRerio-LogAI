@@ -4064,6 +4064,28 @@ _load_registry()"
         find: 'msg.get("total", 1)'
         replace: 'msg.get("total", 0)'
 
+  processing_worker_completion_thread:
+    source: src/zebtrack/core/video/processing_worker.py
+    tests:
+      - tests/core/test_processing_worker_unit.py
+    mutations:
+      - id: report-back-on-the-monitor-thread
+        description: "o relatorio volta a segurar os quadros do video seguinte"
+        find: 'self._jobs.put(job)'
+        replace: 'job()'
+      - id: batch-ends-before-the-reports
+        description: "o lote termina com relatorio ainda sendo escrito"
+        find: "        self._jobs.put(None)\n        self._thread.join()"
+        replace: '        self._jobs.put(None)'
+      - id: completion-failure-swallowed
+        description: "falha na conclusao de um video deixa de encerrar o lote com erro"
+        find: '            raise self._error'
+        replace: '            return'
+      - id: first-preview-through-the-shared-slot
+        description: "o primeiro quadro do video volta a poder ser sobrescrito antes de lido"
+        find: 'if self._shm_buffer is not None and first_preview_sent:'
+        replace: 'if self._shm_buffer is not None:'
+
   processing_worker_frame_loop:
     source: src/zebtrack/core/video/processing_worker.py
     tests:

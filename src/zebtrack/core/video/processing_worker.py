@@ -22,6 +22,7 @@ import time
 import traceback
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
@@ -146,6 +147,59 @@ class WorkerConfig:
     weight_sha256: str = ""
     class_roles: dict[str, str] | None = None  # normalised class name -> role token
     class_roles_source: str = ""  # "project" | "weight" for an explicit map
+
+
+class _CompletionRunner:
+    """Runs the ``on_video_completed`` callbacks off the monitor thread, in order.
+
+    The callback writes the finished video's report, which takes seconds. On the
+    monitor thread it held every ``frame`` message of the NEXT video, which the
+    worker process is already reading; the single-slot preview memory was
+    overwritten meanwhile, so that video appeared late and already some 100
+    frames in. One thread, one callback at a time: two reports never overlap.
+    """
+
+    def __init__(self) -> None:
+        self._jobs: queue.SimpleQueue[Callable[[], None] | None] = queue.SimpleQueue()
+        self._thread: threading.Thread | None = None
+        self._error: Exception | None = None
+        self._reported = False
+
+    def submit(self, job: Callable[[], None]) -> None:
+        """Queue one completion; the thread starts with the first one."""
+        if self._thread is None:
+            # daemon: closing the app must not wait for a report (as before, when
+            # the daemon monitor thread ran it).
+            self._thread = threading.Thread(
+                target=self._run, name="ProcessingCompletions", daemon=True
+            )
+            self._thread.start()
+        self._jobs.put(job)
+
+    def _run(self) -> None:
+        while (job := self._jobs.get()) is not None:
+            if self._error is not None:
+                continue  # the batch is ending: same as the old loop, which stopped
+            try:
+                job()
+            # except Exception justified: re-raised on the monitor thread
+            except Exception as exc:
+                log.error("worker.completion.failed", error=str(exc), exc_info=True)
+                self._error = exc
+
+    def raise_if_failed(self) -> None:
+        """Re-raise a completion's failure on the calling (monitor) thread, once."""
+        if self._error is not None and not self._reported:
+            self._reported = True
+            raise self._error
+
+    def drain(self) -> None:
+        """Wait for every queued completion and end the thread."""
+        if self._thread is None:
+            return
+        self._jobs.put(None)
+        self._thread.join()
+        self._thread = None
 
 
 class ProcessingWorker:
@@ -343,6 +397,7 @@ class ProcessingWorker:
         completed_received = False
         worker_exit_detected_at: float | None = None
         msg_counts: dict[str, int] = {}  # Phase 1c: message counter
+        completions = _CompletionRunner()
 
         # Log cancel_event details for debugging
         log.info(
@@ -363,6 +418,8 @@ class ProcessingWorker:
                 log.info("monitor_loop.cancel_command_sent")
 
             try:
+                completions.raise_if_failed()
+
                 # Poll queue
                 try:
                     msg = self.result_queue.get(timeout=0.1)
@@ -376,6 +433,7 @@ class ProcessingWorker:
                         if time.monotonic() - worker_exit_detected_at < 1.0:
                             continue
 
+                        completions.drain()
                         if not completed_received:
                             log.error("worker.monitor_loop.missing_completed_signal")
                             if self.callbacks.on_fatal_error is not None:
@@ -423,15 +481,21 @@ class ProcessingWorker:
 
                 elif msg_type == "video_completed":
                     if self.callbacks.on_video_completed is not None:
-                        self.callbacks.on_video_completed(
-                            msg["index"],
-                            0,  # Total not always passed back in this msg
-                            msg["experiment_id"],
-                            msg["success"],
+                        completions.submit(
+                            partial(
+                                self.callbacks.on_video_completed,
+                                msg["index"],
+                                0,  # Total not always passed back in this msg
+                                msg["experiment_id"],
+                                msg["success"],
+                            )
                         )
 
                 elif msg_type == "completed":
                     completed_received = True
+                    # The batch is over only once every report is written.
+                    completions.drain()
+                    completions.raise_if_failed()
                     if self.callbacks.on_completed is not None:
                         self.callbacks.on_completed(
                             msg.get("cancelled", False),
@@ -450,6 +514,7 @@ class ProcessingWorker:
                     error = Exception(msg["error"])
                     context_str = "Fatal Worker Error"
                     info: dict[str, Any] = {"affected_videos": []}
+                    completions.drain()
 
                     if self.callbacks.on_fatal_error is not None:
                         self.callbacks.on_fatal_error(error, context_str, info)
@@ -461,6 +526,7 @@ class ProcessingWorker:
             # except Exception justified: worker thread fault-isolation
             except Exception as e:
                 log.error("worker.monitor_loop_error", error=str(e))
+                completions.drain()
                 if self.callbacks.on_fatal_error is not None:
                     self.callbacks.on_fatal_error(
                         e,
@@ -1437,6 +1503,7 @@ class _WorkerProcess(multiprocessing.Process):
         frame_num = 0
         processed_frames = 0  # Count frames actually processed by detector
         detected_frames = 0  # Count frames with at least one detection
+        first_preview_sent = False
         start_time = time.time()
         # The project's override already sits in these settings (snapshot);
         # ``frame_num`` counts from 0 at the first frame, as the rule expects (#638).
@@ -1618,7 +1685,7 @@ class _WorkerProcess(multiprocessing.Process):
                         if overlay_roles is not None:
                             frame_msg["class_roles"] = overlay_roles
 
-                        if self._shm_buffer is not None:
+                        if self._shm_buffer is not None and first_preview_sent:
                             try:
                                 shm_meta = self._shm_buffer.write(preview_frame)
                                 frame_msg.update(shm_meta)
@@ -1626,7 +1693,12 @@ class _WorkerProcess(multiprocessing.Process):
                                 # Fallback: include frame in pickle payload
                                 frame_msg["frame"] = preview_frame
                         else:
+                            # The video's FIRST preview always travels in the
+                            # message: the shared slot may be overwritten before the
+                            # monitor reads it, and the video must be seen from its
+                            # first frame.
                             frame_msg["frame"] = preview_frame
+                            first_preview_sent = True
 
                         self.result_queue.put(frame_msg)
 
