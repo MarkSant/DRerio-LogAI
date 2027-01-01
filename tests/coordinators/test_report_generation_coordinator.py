@@ -11,6 +11,8 @@ import pandas as pd
 import pytest
 
 from tests.helpers.object_sidecar_files import write_heartbeat_sidecar
+from zebtrack.analysis.analysis_window_service import WindowResolution
+from zebtrack.analysis.summary_window import SUMMARY_WINDOW_KEY
 from zebtrack.coordinators.report_generation_coordinator import ReportGenerationCoordinator
 from zebtrack.core.project.project_manager import ProjectManager
 from zebtrack.core.state_manager import StateManager
@@ -1101,7 +1103,7 @@ class TestAnalysisWindowWiring:
         )
         out_info = {"results_dir": str(tmp_path), "parquet_files": {"trajectory": str(traj_p)}}
         entry: dict[str, Any] = {"multi_aquarium_outputs": {"0": {"parquet_files": {}}}}
-        sentinel = object()
+        sentinel = WindowResolution(status="complete", spec_hash="sha256:" + "0" * 64)
 
         with (
             patch("zebtrack.analysis.reporters.ReporterContext") as context,
@@ -1137,7 +1139,7 @@ class TestAnalysisWindowWiring:
             return_value=(10.0, 10.0, [], 100, [], {}, None)
         )
         video: dict[str, Any] = {"parquet_files": {"trajectory": str(traj_p)}}
-        sentinel = object()
+        sentinel = WindowResolution(status="complete", spec_hash="sha256:" + "0" * 64)
 
         with (
             patch("zebtrack.analysis.reporters.ReporterContext") as context,
@@ -1693,11 +1695,12 @@ def test_the_local_space_honours_the_pixel_per_cm_override(coordinator):
     assert (local.pixelcm_x, local.pixelcm_y) == (3.5, 4.5)
 
 
-def _summary_stage(coordinator, tmp_path, polygon, calib, video=None):
+def _summary_stage(coordinator, tmp_path, polygon, calib, video=None, resolution=None):
     """A standard summary whose analysis is faked: only its geometry is observed.
 
     The window's kwargs come back with ``mask_offset``: the offset the ``3b`` masks
-    were moved by (``_masks_in_report_space``).
+    were moved by (``_masks_in_report_space``). ``resolution`` is the window the
+    fake resolver returns (``None`` = the project has none).
     """
     traj_p = tmp_path / "3_CoordMovimento_exp1.parquet"
     traj_p.write_text("data")
@@ -1719,7 +1722,7 @@ def _summary_stage(coordinator, tmp_path, polygon, calib, video=None):
     with (
         patch("zebtrack.analysis.reporters.ReporterContext") as context,
         patch("zebtrack.analysis.reporters.ParquetSummaryReporter"),
-        patch(_RESOLVE, return_value=None) as window,
+        patch(_RESOLVE, return_value=resolution) as window,
         patch.object(coordinator, "_masks_in_report_space", return_value=None) as masks,
     ):
         status, *_ = coordinator._process_standard_summary_video(
@@ -1789,7 +1792,8 @@ def test_a_marked_entry_loses_the_mark_when_its_arena_becomes_a_rectangle(coordi
     assert "summary_space" not in marked
 
 
-def _aquarium_stage(coordinator, tmp_path, polygon, calib):
+def _aquarium_stage(coordinator, tmp_path, polygon, calib, output=None, resolution=None):
+    """One aquarium summary, faked like ``_summary_stage``; ``output`` is its entry output."""
     traj_p = tmp_path / "traj.parquet"
     traj_p.write_text("data")
     coordinator.project_manager.project_data = {"calibration": calib}
@@ -1801,11 +1805,13 @@ def _aquarium_stage(coordinator, tmp_path, polygon, calib):
         id=0, polygon=polygon, roi_polygons=[_HOLE], roi_names=["toca"], roi_colors=[]
     )
     out_info = {"results_dir": str(tmp_path), "parquet_files": {"trajectory": str(traj_p)}}
-    entry: dict[str, Any] = {"multi_aquarium_outputs": {"0": {"parquet_files": {}}}}
+    entry: dict[str, Any] = {
+        "multi_aquarium_outputs": {"0": output if output is not None else {"parquet_files": {}}}
+    }
     with (
         patch("zebtrack.analysis.reporters.ReporterContext") as context,
         patch("zebtrack.analysis.reporters.ParquetSummaryReporter"),
-        patch(_RESOLVE, return_value=None) as window,
+        patch(_RESOLVE, return_value=resolution) as window,
         patch.object(coordinator, "_masks_in_report_space", return_value=None) as masks,
     ):
         coordinator._process_one_aquarium_summary(
@@ -1872,6 +1878,87 @@ def test_a_round_standard_summary_honours_the_pixel_override(coordinator, tmp_pa
     _video, ctx, _window = _summary_stage(coordinator, tmp_path, _ROUND_ARENA, calib)
 
     assert (ctx["pixelcm_x"], ctx["pixelcm_y"]) == (9.0, 8.0)
+
+
+_WINDOW_HASH = "sha256:" + "a" * 64
+_PREVIOUS_WINDOW_HASH = "sha256:" + "b" * 64
+
+
+def _resolution(digest: str = _WINDOW_HASH) -> WindowResolution:
+    return WindowResolution(status="complete", spec_hash=digest)
+
+
+class TestSummaryWindowMark:
+    """Each summary records the window it was computed with (``summary_window``)."""
+
+    def test_a_windowed_summary_records_its_window(self, coordinator, tmp_path):
+        video, _ctx, _window = _summary_stage(
+            coordinator, tmp_path, _ARENA, {}, resolution=_resolution()
+        )
+
+        assert video[SUMMARY_WINDOW_KEY] == _WINDOW_HASH
+
+    def test_a_summary_without_a_window_leaves_no_mark(self, coordinator, tmp_path):
+        traj_p = tmp_path / "3_CoordMovimento_exp1.parquet"
+        marked: dict[str, Any] = {
+            "parquet_files": {"trajectory": str(traj_p)},
+            SUMMARY_WINDOW_KEY: _PREVIOUS_WINDOW_HASH,
+        }
+
+        video, _ctx, _window = _summary_stage(coordinator, tmp_path, _ARENA, {}, video=marked)
+
+        assert video is marked
+        assert SUMMARY_WINDOW_KEY not in marked
+
+    def test_a_failed_export_keeps_the_mark_of_the_file_on_disk(self, coordinator, tmp_path):
+        """The file was not rewritten: the unified report must still find it outdated."""
+        traj_p = tmp_path / "3_CoordMovimento_exp1.parquet"
+        traj_p.write_text("data")
+        pm = coordinator.project_manager
+        pm.project_data = {"calibration": {}}
+        pm.resolve_results_directory.return_value = str(tmp_path)
+        pm.get_metadata_for_experiment.return_value = {"experiment_id": "exp1"}
+        coordinator._read_trajectory = MagicMock(return_value=_round_trajectory())
+        coordinator._resolve_report_time_base = MagicMock(
+            side_effect=lambda df, *_a, **_k: (df, MagicMock(source="pts", fps_video=10.0))
+        )
+        coordinator._resolve_summary_zone_data = MagicMock(
+            return_value=SimpleNamespace(
+                polygon=_ARENA, roi_polygons=[_HOLE], roi_names=["toca"], roi_colors=[]
+            )
+        )
+        video: dict[str, Any] = {
+            "parquet_files": {"trajectory": str(traj_p)},
+            SUMMARY_WINDOW_KEY: _PREVIOUS_WINDOW_HASH,
+        }
+        with (
+            patch("zebtrack.analysis.reporters.ReporterContext"),
+            patch("zebtrack.analysis.reporters.ParquetSummaryReporter") as reporter,
+            patch(_RESOLVE, return_value=_resolution()),
+            patch.object(coordinator, "_masks_in_report_space", return_value=None),
+        ):
+            reporter.return_value.export_summary.side_effect = OSError("disk full")
+            status, *_ = coordinator._process_standard_summary_video(
+                video, "exp1", "v.mp4", coordinator.settings, []
+            )
+
+        assert status == "failed"
+        assert video[SUMMARY_WINDOW_KEY] == _PREVIOUS_WINDOW_HASH
+
+    def test_an_aquarium_summary_records_its_window(self, coordinator, tmp_path):
+        out, _ctx, _window = _aquarium_stage(
+            coordinator, tmp_path, _ARENA, {}, resolution=_resolution()
+        )
+
+        assert out[SUMMARY_WINDOW_KEY] == _WINDOW_HASH
+
+    def test_an_aquarium_summary_without_a_window_leaves_no_mark(self, coordinator, tmp_path):
+        output: dict[str, Any] = {"parquet_files": {}, SUMMARY_WINDOW_KEY: _PREVIOUS_WINDOW_HASH}
+
+        out, _ctx, _window = _aquarium_stage(coordinator, tmp_path, _ARENA, {}, output=output)
+
+        assert out is output
+        assert SUMMARY_WINDOW_KEY not in out
 
 
 class TestSummarySpaceProbe:

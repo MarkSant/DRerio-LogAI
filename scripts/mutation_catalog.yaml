@@ -12653,5 +12653,113 @@ _load_registry()"
         replace: "                elif False:"
       - id: outdated-summary-not-regenerated
         description: "o sumario defasado e detectado mas nao e regenerado"
-        find: "            self.generate_parquet_summaries(to_regen + stale_pixel + stale_space)"
-        replace: "            self.generate_parquet_summaries(to_regen + stale_pixel)"
+        find: "            self.generate_parquet_summaries(to_regen + stale_pixel + stale_space + stale_window)"
+        replace: "            self.generate_parquet_summaries(to_regen + stale_pixel + stale_window)"
+
+# ADR-011: a summary records the window it was computed with, and the unified
+# report regenerates a summary of another window (saved, removed or unmarked).
+  summary_window_rule:
+    source: src/zebtrack/analysis/summary_window.py
+    tests:
+      - tests/analysis/test_summary_window.py
+    mutations:
+      - id: window-mark-not-written
+        description: "um sumario com janela nao registra o hash e o unificado o regenera sempre"
+        find: "        target[SUMMARY_WINDOW_KEY] = window.spec_hash"
+        replace: "        pass"
+      - id: window-mark-not-cleared
+        description: "o sumario de uma janela removida continua marcado com ela"
+        find: "        target.pop(SUMMARY_WINDOW_KEY, None)"
+        replace: "        pass"
+      - id: removed-window-is-current
+        description: "um sumario medido numa janela que o projeto removeu e reaproveitado"
+        find: "    current = None if spec is None else spec_hash(spec)"
+        replace: "    current = recorded if spec is None else spec_hash(spec)"
+      - id: unmarked-summary-is-current
+        description: "um sumario sem marca de um projeto com janela e reaproveitado"
+        find: "    return recorded != current"
+        replace: "    return recorded is not None and recorded != current"
+      - id: outdated-inverted
+        description: "o unificado regenera o sumario da janela atual e reaproveita o da antiga"
+        find: "    return recorded != current"
+        replace: "    return recorded == current"
+  report_generation_summary_window:
+    source: src/zebtrack/coordinators/report_generation_coordinator.py
+    tests:
+      - tests/coordinators/test_report_generation_coordinator.py
+      - tests/integration/test_summary_window_staleness.py
+    mutations:
+      - id: standard-window-not-recorded
+        description: "o sumario de um video nao registra a janela com que foi medido"
+        find: "            record_summary_window(video, window)"
+        replace: "            pass"
+      - id: standard-window-recorded-before-export
+        description: "uma exportacao que falha deixa a marca da janela nova sobre o arquivo antigo"
+        find: |-
+          ParquetSummaryReporter(ctx).export_summary(s_path, expected_roi_names=expected)
+                      video.setdefault("parquet_files", {})["summary"] = s_path
+                      record_summary_window(video, window)
+        replace: |-
+          record_summary_window(video, window)
+                      ParquetSummaryReporter(ctx).export_summary(s_path, expected_roi_names=expected)
+                      video.setdefault("parquet_files", {})["summary"] = s_path
+      - id: aquarium-window-not-recorded
+        description: "o sumario de um aquario nao registra a janela com que foi medido"
+        find: "        record_summary_window(aq_output, window)"
+        replace: "        pass"
+      - id: aquarium-window-recorded-as-none
+        description: "o sumario de um aquario com janela e marcado como sem janela"
+        find: "        record_summary_window(aq_output, window)"
+        replace: "        record_summary_window(aq_output, None)"
+  unified_report_summary_window:
+    source: src/zebtrack/coordinators/_unified_report_mixin.py
+    tests:
+      - tests/coordinators/test_unified_report.py
+      - tests/integration/test_summary_window_staleness.py
+    mutations:
+      - id: window-outdated-summary-reused
+        description: "o unificado reaproveita um sumario medido na janela anterior"
+        find: "                elif self._summary_window_outdated(entry):"
+        replace: "                elif False:"
+      - id: window-outdated-summary-not-regenerated
+        description: "o sumario da janela anterior e detectado mas nao e regenerado"
+        find: "            self.generate_parquet_summaries(to_regen + stale_pixel + stale_space + stale_window)"
+        replace: "            self.generate_parquet_summaries(to_regen + stale_pixel + stale_space)"
+      - id: window-outdated-gate-ignored
+        description: "so um sumario de outra janela nao dispara a regeneracao"
+        find: "        if to_regen or stale_pixel or stale_space or stale_window:"
+        replace: "        if to_regen or stale_pixel or stale_space:"
+      - id: probe-ignores-the-videos-window
+        description: "a sonda ignora a janela propria do video e compara com a do projeto"
+        find: "                project_data if isinstance(project_data, dict) else None, entry"
+        replace: "                project_data if isinstance(project_data, dict) else None, None"
+      - id: invalid-window-reused
+        description: "uma janela que nao valida deixa o unificado reaproveitar o sumario antigo"
+        find: |-
+          "workflow.unified_report.summary_window_invalid", video=str(entry.get("path"))
+                      )
+                      return True
+        replace: |-
+          "workflow.unified_report.summary_window_invalid", video=str(entry.get("path"))
+                      )
+                      return False
+      - id: probe-needs-every-aquarium
+        description: "um aquario com sumario da janela anterior passa se outro estiver em dia"
+        find: "            return any(\n                summary_window_outdated(out, spec)"
+        replace: "            return all(\n                summary_window_outdated(out, spec)"
+      - id: aquarium-without-summary-counts
+        description: "um aquario que nunca teve sumario faz o unificado regenerar o video sempre"
+        find: "                if isinstance(out, dict) and _summary_on_disk(out)"
+        replace: "                if isinstance(out, dict)"
+      - id: summary-on-disk-trusts-the-path
+        description: "um caminho de sumario que nao existe mais conta como sumario em disco"
+        find: "    return bool(summary) and os.path.exists(str(summary))"
+        replace: "    return bool(summary)"
+      - id: still-outdated-not-logged
+        description: "uma regeneracao que falha deixa o sumario antigo no relatorio em silencio"
+        find: "        if still:\n            log.warning("
+        replace: "        if False:\n            log.warning("
+      - id: still-outdated-lists-every-video
+        description: "o aviso de sumario ainda defasado cita videos que a regeneracao consertou"
+        find: "            if self._summary_window_outdated(entry)\n        ]"
+        replace: "            if True\n        ]"
