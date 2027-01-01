@@ -510,3 +510,46 @@ class TestBarnesTrialCeiling:
 
         assert not saves
         assert "trial ceiling" in errors[0].error
+
+
+@pytest.mark.gui
+class TestDetectionSummaryAndFocus:
+    def test_the_summary_shows_the_settings_values(self, config_widget):
+        config_widget.set_values(
+            {
+                "yolo_model": {"confidence_threshold": 0.31, "nms_threshold": 0.42},
+                "bytetrack": {"track_threshold": 0.53, "match_threshold": 0.64},
+                "tracking": {"use_bytetrack": False},
+            }
+        )
+
+        shown = {key: lbl.cget("text") for key, lbl in config_widget._detection_labels.items()}
+        assert shown == {
+            "confidence": "0.31",
+            "nms": "0.42",
+            "bytetrack": "Disabled",
+            "track_thresh": "0.53",
+            "match_thresh": "0.64",
+        }
+
+    def test_the_calibration_button_asks_for_the_dialog(self, config_widget, event_bus):
+        asked: list = []
+        event_bus.subscribe(UIEvents.CONFIG_OPEN_CALIBRATION_DIALOG, asked.append)
+
+        config_widget._on_open_calibration_clicked()
+
+        assert len(asked) == 1
+
+    def test_the_zone_tab_shortcut_lands_on_the_roi_rule(self, config_widget):
+        with patch.object(config_widget._roi_rule_combo, "focus_set") as focus:
+            config_widget.focus_roi_section()
+
+        focus.assert_called_once_with()
+
+    def test_the_shortcut_survives_a_tab_being_torn_down(self, config_widget):
+        config_widget._roi_rule_combo.destroy()
+
+        with patch("zebtrack.ui.components.config_editor.log") as log:
+            config_widget.focus_roi_section()
+
+        log.debug.assert_called_once()

@@ -18,6 +18,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from zebtrack.settings import load_settings
 from zebtrack.ui import payloads
 from zebtrack.ui.builders.analysis_widgets import AnalysisWidgetsBuilder
 from zebtrack.ui.event_bus_v2 import EventBusV2, UIEvents
@@ -124,3 +125,96 @@ def test_rebuilding_the_tab_leaves_one_handler_per_event(wired):
         UIEvents.CONFIG_VALIDATION_ERROR,
     ):
         assert len(event_bus._subscribers[event]) == 1, event.name
+
+
+@pytest.fixture
+def tabs(tkinter_root):
+    """A builder with a real notebook and bus for the analysis and report tabs."""
+    event_bus = EventBusV2()
+    gui = MagicMock()
+    gui.notebook = ttk.Notebook(tkinter_root)
+    gui.event_bus = gui.event_bus_v2 = event_bus
+    gui._event_bus_handlers = {}
+    gui._available_track_options = []
+    gui.processing_reports_tab_frame = None
+    gui.analysis_view_controller._is_live_session_active.return_value = True
+    gui.dialog_manager.ask_yes_no.return_value = True
+    return gui, AnalysisWidgetsBuilder(gui, MagicMock(), settings_obj=None)
+
+
+def test_the_analysis_tab_takes_what_was_published_before_it_existed(tabs):
+    gui, builder = tabs
+
+    builder.create_analysis_tab_widget()
+
+    gui.event_dispatcher.drain_pending_to_widget.assert_called_once_with()
+    assert gui.notebook.tab(0, "text") == "Video Analysis"
+
+
+def test_a_failing_drain_does_not_cost_the_tab(tabs):
+    gui, builder = tabs
+    gui.event_dispatcher.drain_pending_to_widget.side_effect = RuntimeError("boom")
+
+    builder.create_analysis_tab_widget()
+
+    assert gui.notebook.index("end") == 1
+    assert gui.event_bus._subscribers[UIEvents.ANALYSIS_CANCEL_REQUESTED]
+
+
+def test_the_report_tab_is_replaced_and_its_buttons_reach_the_managers(tabs):
+    gui, builder = tabs
+    builder.create_processing_reports_tab()
+    builder.create_processing_reports_tab()
+
+    assert gui.notebook.index("end") == 1
+    widget = gui.processing_reports_widget
+    videos, reports = gui.video_selector_manager, gui.reports_tree_manager
+    for button, callback in (
+        (widget.btn_generate_trajectories, videos.trigger_batch_trajectory_processing),
+        (widget.btn_export_summaries, videos.trigger_parquet_summaries),
+        (widget.btn_generate_partial, reports.on_processing_reports_generate_partial),
+        (widget.btn_generate_unified, reports.generate_unified_report),
+    ):
+        button.configure(state="normal")
+        button.invoke()
+        callback.assert_called_once()
+    assert reports.refresh_processing_reports_tab.call_count == 2
+
+
+def test_without_a_notebook_no_tab_is_built(tabs):
+    gui, builder = tabs
+    gui.notebook = None
+    gui.config_editor_widget = gui.analysis_display_widget = gui.processing_reports_widget = None
+
+    builder.create_analysis_tab_widget()
+    builder.create_processing_reports_tab()
+    builder.create_configuration_tab_widget()
+
+    assert gui.config_editor_widget is None
+    assert gui.analysis_display_widget is None
+    assert gui.processing_reports_widget is None
+
+
+def test_the_reload_button_restores_the_form_and_says_so(wired):
+    gui, event_bus, dialog_manager = wired
+    builder_settings = load_settings()
+    builder = AnalysisWidgetsBuilder(
+        cast(Any, gui), MagicMock(), builder_settings, dialog_manager=dialog_manager
+    )
+    builder.create_configuration_tab_widget()
+    gui.config_editor_widget.fps_var.set("999")
+    gui.config_editor_widget.polyorder_var.set("5")
+
+    event_bus.publish(UIEvents.CONFIG_RESET_REQUESTED, payloads.EmptyPayload())
+
+    assert gui.config_editor_widget.fps_var.get() != "999"
+    assert gui.config_editor_widget.polyorder_var.get() != "5"
+    dialog_manager.show_info.assert_called_once()
+
+
+def test_the_calibration_request_opens_the_model_window(wired):
+    gui, event_bus, _dialog_manager = wired
+
+    event_bus.publish(UIEvents.CONFIG_OPEN_CALIBRATION_DIALOG, payloads.EmptyPayload())
+
+    gui._open_global_model_configuration_window.assert_called_once_with()
