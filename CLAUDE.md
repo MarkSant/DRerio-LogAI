@@ -495,6 +495,12 @@ timestamp, frame, track_id, x1, y1, x2, y2, confidence,
   thread`). That holds even after `destroy()`. Without a real root, keep the state in Python.
   The autouse guard in `tests/conftest.py` (`tests/tk_interpreter_guard.py`) fails any test
   that leaves an interpreter alive and names the line that created it.
+- **The ttkbootstrap `Style` is built only by `ui/ttkbootstrap_compat.create_style()`.**
+  ttkbootstrap 2 (required by Pillow 13) stopped theming stock `tkinter`/`ttk` widgets, made a
+  bare button `neutral` instead of `primary` and turned `"cosmo"` into a legacy name;
+  `create_style` restores the 1.x behaviour the UI was drawn for. `default_button` is read
+  once, by the first `Style` of the process, so a `ttkbootstrap.Style(...)` built anywhere
+  else first leaves every action button grey.
 
 ### 🧙 Project Wizard
 
