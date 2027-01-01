@@ -600,6 +600,136 @@ def test_generate_comparative_boxplot():
     plt.close(fig)
 
 
+# Four groups of different sizes, one with a lone animal: seaborn never jitters a
+# category with a single point, and the fix must keep that.
+_STRIP_GROUPS = {
+    "control": [42.5, 38.2, 40.0, 44.1, 39.9],
+    "low_dose": [55.3, 60.1, 58.7, 52.0],
+    "single": [47.0],
+    "high_dose": [70.2, 66.6, 73.9, 69.0, 71.5, 68.3],
+}
+
+
+def _strip_df() -> pd.DataFrame:
+    rows = [(group, value) for group, values in _STRIP_GROUPS.items() for value in values]
+    return pd.DataFrame(rows, columns=["group_id", "total_distance_cm"])
+
+
+def _render_boxplot_png(df: pd.DataFrame) -> bytes:
+    """Render the comparison figure exactly as the project report embeds it."""
+    fig = VisualizationGenerator.generate_comparative_boxplot(
+        df, metric="total_distance_cm", title="Comparison of Total Distance"
+    )
+    try:
+        buffer = io.BytesIO()
+        fig.savefig(buffer, format="png", dpi=300, bbox_inches="tight")
+        return buffer.getvalue()
+    finally:
+        plt.close(fig)
+
+
+def _strip_offsets(df: pd.DataFrame) -> list[np.ndarray]:
+    """The point positions of each category, in the order seaborn draws them."""
+    fig = VisualizationGenerator.generate_comparative_boxplot(
+        df, metric="total_distance_cm", title="t"
+    )
+    try:
+        ax = fig.get_axes()[0]
+        return [np.asarray(c.get_offsets(), dtype=float) for c in ax.collections]
+    finally:
+        plt.close(fig)
+
+
+def test_comparative_boxplot_png_is_byte_identical_whatever_the_global_rng():
+    """The same data gives the same PNG bytes, run after run.
+
+    Seaborn 0.13 draws the strip jitter from the GLOBAL numpy generator, so before
+    the fix two runs of the characterization and e2e tests differed in 68 report
+    figures and nothing could be checked byte-wise. The global state is moved
+    between the renders on purpose: a run of the app reaches the figure with
+    whatever state the analysis left behind.
+    """
+    df = _strip_df()
+
+    np.random.seed(1)
+    first = _render_boxplot_png(df)
+    np.random.seed(2)
+    np.random.random(17)
+    second = _render_boxplot_png(df)
+
+    assert first[:8] == b"\x89PNG\r\n\x1a\n"
+    assert first == second
+
+
+def test_comparative_boxplot_leaves_the_user_seed_in_charge_of_the_global_rng():
+    """The figure never reseeds the global generator (``reproducibility.seed`` is the user's).
+
+    Reseeding it inside the figure would also make the PNG reproducible, but every
+    random draw made after the report would then follow the figure's seed instead of
+    the one the user configured.
+    """
+    df = _strip_df()
+
+    np.random.seed(42)
+    _render_boxplot_png(df)
+    after_seed_42 = np.random.random()
+    np.random.seed(43)
+    _render_boxplot_png(df)
+    after_seed_43 = np.random.random()
+
+    assert after_seed_42 != after_seed_43
+
+
+def test_comparative_boxplot_jitter_matches_seaborn_default_width():
+    """Each point stays inside seaborn's default ±0.1 band around its category.
+
+    The fix only changes where the random numbers come from, never what the figure
+    shows: the y values are the data, in order; a category with several animals is
+    spread inside the band (not stacked on the centre line); a lone animal sits
+    exactly on it.
+    """
+    offsets = _strip_offsets(_strip_df())
+
+    assert len(offsets) == len(_STRIP_GROUPS)
+    for position, (values, points) in enumerate(zip(_STRIP_GROUPS.values(), offsets, strict=True)):
+        assert points[:, 1].tolist() == values
+        x = points[:, 0]
+        assert np.all(np.abs(x - position) <= 0.1 + 1e-12)
+        if len(values) == 1:
+            assert x.tolist() == [float(position)]
+        else:
+            assert np.unique(x).size == len(values)
+            assert np.max(np.abs(x - position)) > 0.01
+
+
+def test_comparative_boxplot_places_points_exactly_as_seaborn_jitter(monkeypatch):
+    """Fed seaborn's own random stream, the points land exactly where seaborn put them.
+
+    The reference is seaborn's unseeded ``stripplot`` after ``np.random.seed(7)``; the
+    figure under test gets the same stream by swapping its generator for
+    ``RandomState(7)``. Equal offsets, float for float, prove the fix moved only the
+    source of the random numbers: same band, same per-point draw, same lone point.
+    """
+    import seaborn as sns
+
+    df = _strip_df()
+
+    fig, ax = plt.subplots(figsize=(8, 6))
+    try:
+        np.random.seed(7)
+        sns.stripplot(x="group_id", y="total_distance_cm", data=df, ax=ax, color=".25", size=6)
+        expected = [np.asarray(c.get_offsets(), dtype=float) for c in ax.collections]
+    finally:
+        plt.close(fig)
+
+    monkeypatch.setattr(np.random, "default_rng", lambda *_args: np.random.RandomState(7))
+    actual = _strip_offsets(df)
+
+    assert len(actual) == len(expected) == len(_STRIP_GROUPS)
+    for got, want in zip(actual, expected, strict=True):
+        np.testing.assert_array_equal(got, want)
+
+
 # ============================================================================
 # Tests for Parallel Plot Generation
 # ============================================================================

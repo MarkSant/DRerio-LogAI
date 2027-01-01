@@ -215,6 +215,14 @@ zebrafish-em-aquário. Plano e contratos em `docs/tasks/v8.1/barnes/`; decisão 
 
 ### Fixed
 
+- **O relatório unificado segue a janela de análise salva.** Depois de salvar uma janela nova (o
+  preset Barnes reaplicado com os limiares do #757, por exemplo), o "Relatório Unificado" relia
+  os sumários por vídeo que já estavam em disco, medidos na janela anterior: a barra de status
+  dizia "Janela de análise salva" e os números ignoravam a janela. Agora cada sumário registra,
+  no próprio entry do vídeo (ou do aquário), o `spec_hash` da janela com que foi calculado
+  (`summary_window`, `analysis/summary_window.py`), e o unificado refaz todo sumário de outra
+  janela: janela trocada, removida, ou sumário anterior a esta regra num projeto que tem janela.
+  O esquema do sumário não muda, e um projeto sem janela fica idêntico, byte a byte.
 - **O noturno volta a ficar verde: três falhas que apareceram quando ele voltou a rodar.**
   - *Teste (#758).* `test_next_trial_suggests_the_smallest_missing` tinha um iterador na lista
     de parâmetros. O noturno roda cada teste 3 vezes com o mesmo objeto, então a 1ª rodada o
@@ -226,6 +234,15 @@ zebrafish-em-aquário. Plano e contratos em `docs/tasks/v8.1/barnes/`; decisão 
   - *Instalação (#760).* Uma conexão com o PyPI que caiu no meio do `poetry install` custou um
     job inteiro. `.github/scripts/poetry_install.sh` tenta de novo (3 vezes, 30 s de pausa) em
     todos os jobs do noturno.
+- **Os gráficos de comparação entre grupos saem iguais a cada execução.** O seaborn 0.13 sorteia o
+  espalhamento dos pontos do `stripplot` no gerador GLOBAL do numpy e não aceita semente, então os
+  mesmos dados davam um PNG diferente a cada relatório unificado ou parcial (24 das 305 figuras
+  dos testes de caracterização e ponta a ponta, com dados de entrada idênticos), e nenhuma mudança
+  podia ser conferida byte a byte contra as figuras que não devia tocar. O espalhamento agora vem
+  de um gerador próprio de cada figura, com semente fixa: mesma faixa de ±0,1 e mesmo sorteio por
+  ponto que o seaborn (o animal sozinho no grupo continua na linha central), e o gerador global,
+  que é o `reproducibility.seed` do usuário, nunca é ressemeado. As figuras de uma sessão ao vivo
+  ainda mudam quando muda o relógio da captura, porque esse relógio é dado gravado.
 - **Os testes noturnos voltam a rodar.** O #752 deixou duas chaves `env:` num passo do
   `stress-tests.yml`. O GitHub recusa um workflow com chave repetida, então nenhuma execução
   agendada rodou de 05/12 a 18/12 e nenhuma issue foi aberta; o único rastro era uma execução sem
