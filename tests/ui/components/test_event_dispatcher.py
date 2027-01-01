@@ -607,6 +607,14 @@ class TestAnalysisWindowStateChanged:
             background="#FFF7ED", foreground="#92400e"
         )
 
+    def test_a_pre_recorded_video_never_writes_on_the_live_banner(self):
+        bus, gui = self._wired()
+
+        self._publish(bus, state="waiting_start", source="video")
+
+        gui.external_trigger_notice_var.set.assert_not_called()
+        gui.status_var.set.assert_not_called()
+
     def test_open_window_shows_its_start_instant_without_highlight(self):
         bus, gui = self._wired()
 

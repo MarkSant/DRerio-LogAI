@@ -29,6 +29,7 @@ from zebtrack.coordinators._video_selection_mixin import VideoSelectionMixin
 from zebtrack.coordinators.base_coordinator import BaseCoordinator
 from zebtrack.core.project.project_manager import ProjectManager
 from zebtrack.core.services.worker_model_resolution import WorkerModelSpec, resolve_worker_model
+from zebtrack.core.video.preview_window import PreviewWindowRequest, preview_window_requests
 from zebtrack.core.video.processing_worker import (
     ProcessingCallbacks,
     ProcessingContext,
@@ -782,6 +783,20 @@ class VideoProcessingCoordinator(
             determine_intervals_func=(mac._determine_processing_intervals if mac else None),
             retry_strategy=settings_snapshot.video_processing.batch_retry_strategy,
             model_spec=self._resolve_worker_model_spec(settings_snapshot),
+            preview_windows=self._preview_windows(videos_to_process),
+        )
+
+    def _preview_windows(self, videos: list[dict]) -> list[PreviewWindowRequest | None]:
+        """Each video's analysis window, for the tab to show when it starts.
+
+        Resolved HERE for the same reason as the weight: the worker process does
+        not see the project. ``[]`` without a project.
+        """
+        project_data = getattr(self.project_manager, "project_data", None)
+        if not isinstance(project_data, dict):
+            return []
+        return preview_window_requests(
+            project_data, videos, lambda path: self.project_manager.find_video_entry(path=path)
         )
 
     def _resolve_worker_model_spec(self, settings_obj: Any) -> WorkerModelSpec:
@@ -879,6 +894,10 @@ class VideoProcessingCoordinator(
             if ptc:
                 ptc._on_processing_fatal_error({"error": str(exc), "message": msg, **data})
 
+        def _on_window_state_wrapper(state: dict[str, Any]) -> None:
+            if ptc:
+                ptc._on_window_state(state)
+
         return ProcessingCallbacks(
             on_started=_on_started_wrapper,
             on_progress=_on_progress_wrapper,
@@ -887,6 +906,7 @@ class VideoProcessingCoordinator(
             on_error=_on_error_wrapper,
             on_completed=_on_completed_wrapper,
             on_fatal_error=_on_fatal_error_wrapper,
+            on_window_state=_on_window_state_wrapper,
         )
 
     # ========================================================================

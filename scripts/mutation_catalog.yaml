@@ -4086,6 +4086,58 @@ _load_registry()"
         find: 'if self._shm_buffer is not None and first_preview_sent:'
         replace: 'if self._shm_buffer is not None:'
 
+  processing_worker_preview_window:
+    source: src/zebtrack/core/video/processing_worker.py
+    tests:
+      - tests/core/test_processing_worker_unit.py
+    mutations:
+      - id: mixed-batch-keeps-the-last-state
+        description: "video sem janela num lote misto nao limpa o estado do anterior"
+        find: 'emit({"state": preview_window.STATE_NO_WINDOW, "aquarium_id": None})'
+        replace: 'pass'
+      - id: window-counters-dropped
+        description: "os contadores da janela nao acompanham o quadro"
+        find: 'stats.update(preview_window.counters())'
+        replace: 'pass'
+      - id: window-never-closed
+        description: "o fim do video nao fecha a janela mostrada"
+        find: 'preview_window.finish()'
+        replace: 'pass'
+
+  preview_window:
+    source: src/zebtrack/core/video/preview_window.py
+    tests:
+      - tests/core/video/test_preview_window.py
+    mutations:
+      - id: seg-overlap-uses-the-live-fallback
+        description: "sem mascaras a tela usa centroide e a analise usa a caixa"
+        find: 'rule = replace(rule, rule="bbox_intersects")'
+        replace: 'pass'
+      - id: counters-ignore-the-backdating
+        description: "contadores comecam depois do START retroativo"
+        find: 'first = bisect_left(self._frames, min(starts))'
+        replace: 'first = bisect_left(self._frames, min(starts)) + 1'
+      - id: counters-drop-the-stop-frame
+        description: "o quadro do STOP sai da contagem"
+        find: 'return bisect_right(self._frames, max(closed))'
+        replace: 'return bisect_left(self._frames, max(closed))'
+      - id: counters-close-with-the-first-aquarium
+        description: "contagem congela enquanto outro aquario ainda espera o START"
+        find: 'len(self._frames) if waiting else'
+        replace: 'len(self._frames) if False else'
+      - id: failure-keeps-evaluating
+        description: "depois de falhar o avaliador continua e repete o erro"
+        find: "        log.error(\"preview_window.failed\", exc_info=True)\n        self._streams = []"
+        replace: '        log.error("preview_window.failed", exc_info=True)'
+      - id: invalid-window-played-as-none
+        description: "janela invalida some em vez de ser avisada"
+        find: 'self._emit(unavailable_state(REASON_INVALID_SPEC))'
+        replace: 'pass'
+      - id: context-by-crop-tag
+        description: "objeto de contexto vai para o aquario do recorte e nao para o da posicao"
+        find: 'parts = partition_object_observations(observations, self._aquarium_polygons)'
+        replace: 'parts = {i: [o for o in observations if o.get("aquarium_id") == i] for i in self._aquarium_polygons}'
+
   processing_worker_frame_loop:
     source: src/zebtrack/core/video/processing_worker.py
     tests:

@@ -115,7 +115,7 @@ DRerio LogAI utilizes two coexisting event bus systems to separate domain logic 
 
 | Event Name                      | Payload Requirements                                                                       | Description                                  |
 | ------------------------------- | ------------------------------------------------------------------------------------------ | -------------------------------------------- |
-| `ANALYSIS_WINDOW_STATE_CHANGED` | `AnalysisWindowStatePayload(state, t_s, reason, on_start_not_met, on_stop, experiment_id, aquarium_id)` | Phase of the LIVE analysis window changed.   |
+| `ANALYSIS_WINDOW_STATE_CHANGED` | `AnalysisWindowStatePayload(state, t_s, reason, on_start_not_met, on_stop, experiment_id, aquarium_id, source, frame, start_t_s, start_frame, video_index)` | Phase of the analysis window changed: the live session's (`source="live"`) or the one of the pre-recorded video being shown (`source="video"`, display only).   |
 
 - **Publisher:** `FrameProcessingMixin._post_window_state` (`core/recording/frame_processing_pipeline.py`)
   computes the payload on the processing thread and publishes it through `root.after(0, ...)`,

@@ -644,3 +644,58 @@ class TestPublishAnalysisMetadata:
         entry = {"path": "/path/v.mp4", "metadata": {"subject": "1", "trial": 2}, "trial": 2}
 
         assert self._published(coordinator, entry, {}) == {"subject": "1"}
+
+
+# =====================================================================
+# Analysis window of the video being shown
+# =====================================================================
+
+
+def test_window_state_is_published_on_the_tk_thread(coordinator):
+    from zebtrack.ui import payloads
+    from zebtrack.ui.event_bus_v2 import UIEvents
+
+    coordinator._publish_event = MagicMock()
+    coordinator._on_window_state(
+        {
+            "index": 2,
+            "experiment_id": "E",
+            "aquarium_id": 1,
+            "state": "finished",
+            "t_s": 9.5,
+            "frame": 95,
+            "reason": "persist",
+            "start_t_s": 2.5,
+            "start_frame": 25,
+            "on_start_not_met": "empty",
+            "on_stop": "mark",
+        }
+    )
+
+    coordinator._publish_event.assert_not_called()
+    delay, publish = coordinator.root.after.call_args.args
+    assert delay == 0
+    publish()
+    coordinator._publish_event.assert_called_once_with(
+        UIEvents.ANALYSIS_WINDOW_STATE_CHANGED,
+        payloads.AnalysisWindowStatePayload(
+            source="video",
+            state="finished",
+            t_s=9.5,
+            frame=95,
+            reason="persist",
+            start_t_s=2.5,
+            start_frame=25,
+            on_start_not_met="empty",
+            on_stop="mark",
+            experiment_id="E",
+            aquarium_id=1,
+            video_index=2,
+        ),
+    )
+
+
+def test_window_state_without_a_root_is_dropped(headless_coordinator):
+    headless_coordinator._publish_event = MagicMock()
+    headless_coordinator._on_window_state({"state": "waiting_start"})
+    headless_coordinator._publish_event.assert_not_called()

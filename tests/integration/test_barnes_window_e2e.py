@@ -48,6 +48,8 @@ from zebtrack.analysis.roi_builder import build_rois_from_zone_polygons
 from zebtrack.analysis.time_base import resolve_time_base
 from zebtrack.core.conditions import read_artifact
 from zebtrack.core.conditions.presets import barnes_maze_preset, barnes_maze_preset_v2
+from zebtrack.core.recording.condition_runtime import ConditionRuntime
+from zebtrack.core.video.preview_window import PreviewWindowRequest
 from zebtrack.io.object_sidecar import HEARTBEAT_CLASS_ID, read_object_sidecar
 
 pytestmark = pytest.mark.integration
@@ -419,3 +421,89 @@ def test_multi_subject_mode_window_matches_single_subject_mode(barnes, barnes_mu
     assert multi.start.frame == single.start.frame
     assert multi.stop is not None and single.stop is not None
     assert multi.stop.frame == single.stop.frame
+
+
+# ---------------------------------------------------------------------------
+# The window shown WHILE the video plays (core/video/preview_window): display
+# only, so it must say what the analysis will say and change nothing on disk.
+# ---------------------------------------------------------------------------
+
+
+def _preview_run(tmp_path, scenario: str, spec) -> BarnesRun:
+    try:
+        return run_barnes_pipeline(
+            tmp_path / "run",
+            load_pristine_settings(),
+            scenario=scenario,
+            preview_window=PreviewWindowRequest(spec=spec),
+        )
+    except RuntimeError as exc:  # no codec on this machine
+        pytest.skip(f"Cannot build the Barnes fixture video: {exc}")
+
+
+def _states(run: BarnesRun) -> list[dict]:
+    return [m for m in run.messages if isinstance(m, dict) and m.get("type") == "window_state"]
+
+
+@pytest.mark.parametrize("scenario", ["escape", "burrow_entry", "touch_only"])
+@pytest.mark.parametrize("version", ["v1", "v2"])
+def test_the_shown_window_is_the_one_the_analysis_cuts(tmp_path, scenario, version):
+    if version == "v1":
+        spec = barnes_maze_preset(k_frames=K_FRAMES, absent_s=ABSENT_S)
+    else:
+        spec = barnes_maze_preset_v2(k_frames=K_FRAMES)
+    run = _preview_run(tmp_path, scenario, spec)
+    trajectory = pd.read_parquet(run.trajectory_path)
+    window = (_resolve if version == "v1" else _resolve_v2)(run, trajectory)
+
+    states = _states(run)
+
+    assert [s["state"] for s in states] == ["waiting_start", "in_analysis", "finished"]
+    waiting, started, finished = states
+    assert waiting["t_s"] is None and waiting["frame"] is None
+    assert window.start is not None and window.stop is not None
+    assert (started["frame"], started["reason"]) == (window.start.frame, window.start.reason)
+    assert started["t_s"] == pytest.approx(window.start.t_s)
+    assert (finished["frame"], finished["reason"]) == (window.stop.frame, window.stop.reason)
+    assert finished["t_s"] == pytest.approx(window.stop.t_s)
+    assert finished["start_frame"] == window.start.frame
+    assert {s["experiment_id"] for s in states} == {"BARNES_01"}
+    assert {s["index"] for s in states} == {0}
+
+
+def test_showing_the_window_changes_no_recorded_file(tmp_path, barnes):
+    plain, trajectory = barnes
+    shown = _preview_run(
+        tmp_path, "escape", barnes_maze_preset(k_frames=K_FRAMES, absent_s=ABSENT_S)
+    )
+
+    pd.testing.assert_frame_equal(pd.read_parquet(shown.trajectory_path), trajectory)
+    pd.testing.assert_frame_equal(
+        pd.read_parquet(shown.objects_path), pd.read_parquet(plain.objects_path)
+    )
+    assert sorted(p.name for p in shown.output_dir.iterdir()) == sorted(
+        p.name for p in plain.output_dir.iterdir() if not p.name.startswith("7_")
+    )
+    assert _states(plain) == []
+
+
+def test_a_broken_display_evaluator_leaves_the_recording_whole(tmp_path, barnes, monkeypatch):
+    _plain, trajectory = barnes
+    real_step = ConditionRuntime.step
+    calls = {"n": 0}
+
+    def breaks_at_frame_20(self, **kwargs):
+        calls["n"] += 1
+        if kwargs["frame"] == 20:
+            raise RuntimeError("evaluator bug")
+        return real_step(self, **kwargs)
+
+    monkeypatch.setattr(ConditionRuntime, "step", breaks_at_frame_20)
+    run = _preview_run(tmp_path, "escape", barnes_maze_preset(k_frames=K_FRAMES))
+
+    pd.testing.assert_frame_equal(pd.read_parquet(run.trajectory_path), trajectory)
+    assert [(s["state"], s.get("reason")) for s in _states(run)] == [
+        ("waiting_start", None),
+        ("unavailable", "evaluator_failed"),
+    ]
+    assert calls["n"] == 21  # frames 0..20, and never again

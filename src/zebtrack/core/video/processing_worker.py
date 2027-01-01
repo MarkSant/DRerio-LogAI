@@ -21,7 +21,7 @@ import threading
 import time
 import traceback
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
@@ -53,6 +53,7 @@ from zebtrack.io.recorder import Recorder
 # Settings is used at runtime in WorkerConfig
 if TYPE_CHECKING:
     from zebtrack.core.services.worker_model_resolution import WorkerModelSpec
+    from zebtrack.core.video.preview_window import PreviewWindow, PreviewWindowRequest
 
 log = structlog.get_logger()
 
@@ -111,6 +112,9 @@ class ProcessingContext:
     # ``worker_model_resolution.resolve_worker_model`` (ADR-009). ``None`` keeps
     # the settings-only resolution, now a warned fallback.
     model_spec: WorkerModelSpec | None = None
+    # The analysis window of each video, in ``videos_to_process`` order, for the
+    # tab to show when it starts (``preview_window``). Empty: no window anywhere.
+    preview_windows: list[PreviewWindowRequest | None] = field(default_factory=list)
 
 
 @dataclass
@@ -126,6 +130,8 @@ class ProcessingCallbacks:
     on_error: Callable[[Exception, str], None]
     on_completed: Callable[[bool, str, dict | None], None]
     on_fatal_error: Callable[[Exception, str, dict], None]
+    # The analysis window of the video being shown changed state (display only).
+    on_window_state: Callable[[dict[str, Any]], None] | None = None
 
 
 @dataclass
@@ -147,6 +153,8 @@ class WorkerConfig:
     weight_sha256: str = ""
     class_roles: dict[str, str] | None = None  # normalised class name -> role token
     class_roles_source: str = ""  # "project" | "weight" for an explicit map
+    # Analysis window of each task, by index (display only; see ``preview_window``).
+    preview_windows: list[PreviewWindowRequest | None] = field(default_factory=list)
 
 
 class _CompletionRunner:
@@ -319,6 +327,7 @@ class ProcessingWorker:
             weight_sha256=spec.weight_sha256 if spec is not None else "",
             class_roles=dict(spec.class_roles) if spec and spec.class_roles else None,
             class_roles_source=(spec.class_roles_source or "") if spec is not None else "",
+            preview_windows=list(self.context.preview_windows),
         )
 
         self.process = _WorkerProcess(config, self.result_queue, self.command_queue)
@@ -477,6 +486,12 @@ class ProcessingWorker:
                             frame,
                             msg.get("detections"),
                             frame_info_with_roles(msg),
+                        )
+
+                elif msg_type == "window_state":
+                    if self.callbacks.on_window_state is not None:
+                        self.callbacks.on_window_state(
+                            {key: value for key, value in msg.items() if key != "type"}
                         )
 
                 elif msg_type == "video_completed":
@@ -1511,7 +1526,17 @@ class _WorkerProcess(multiprocessing.Process):
             self.config.analysis_interval_frames, None, self.config.settings
         )
 
+        preview_window: PreviewWindow | None = None
+
         try:
+            preview_window = self._start_preview_window(
+                index,
+                experiment_id,
+                detector,
+                multi_aq_detector,
+                aquarium_polygons,
+                has_objects=capture_objects,
+            )
             log.info(
                 "worker.processing_loop.started",
                 video=experiment_id,
@@ -1593,10 +1618,19 @@ class _WorkerProcess(multiprocessing.Process):
                             recorder.write_mask_data(
                                 frame_num, detector.pop_track_masks(detections)
                             )
-                    if capture_objects:
-                        self._write_object_observations(
-                            recorder, observation_source, timestamp, frame_num, aquarium_polygons
-                        )
+                    if capture_objects or preview_window is not None:
+                        # Consumed once per frame: the sidecar and the window read
+                        # the same list.
+                        observations = self._pop_observations(observation_source)
+                        if capture_objects:
+                            self._write_object_observations(
+                                recorder, observations, timestamp, frame_num, aquarium_polygons
+                            )
+                        if preview_window is not None:
+                            by_aquarium: dict[Any, Any] = {None: detections}
+                            if is_multi_aquarium:
+                                by_aquarium = dict(partitioned_detections)
+                            preview_window.step(frame_num, timestamp, by_aquarium, observations)
 
                     # Display Update?
                     if frame_num % self.config.display_interval_frames == 0:
@@ -1672,6 +1706,8 @@ class _WorkerProcess(multiprocessing.Process):
                             "processed_frames": processed_frames,  # Frames run through detector
                             "detected_frames": detected_frames,  # Frames with detections
                         }
+                        if preview_window is not None:
+                            stats.update(preview_window.counters())
 
                         # Build frame message.  When shared memory is available,
                         # write the large numpy array there and send only metadata
@@ -1730,12 +1766,78 @@ class _WorkerProcess(multiprocessing.Process):
             else:
                 recorder.stop_recording()
 
+        if preview_window is not None:
+            preview_window.finish()
         return True
+
+    def _start_preview_window(
+        self,
+        index: int,
+        experiment_id: str,
+        detector: Detector,
+        multi_aq_detector: MultiAquariumDetector | None,
+        aquarium_polygons: dict[int, Any] | None,
+        *,
+        has_objects: bool,
+    ) -> PreviewWindow | None:
+        """The display evaluator of this video's analysis window; ``None`` = no window.
+
+        Never raises: the window is a display aid and the recording goes on
+        without it (reported as unavailable).
+        """
+        windows = self.config.preview_windows
+        if not any(windows):
+            return None
+
+        from zebtrack.core.recording.condition_runtime import role_names_from_role_map
+        from zebtrack.core.video import preview_window
+
+        def emit(state: dict[str, Any]) -> None:
+            self.result_queue.put(
+                {"type": "window_state", "index": index, "experiment_id": experiment_id, **state}
+            )
+
+        request = windows[index] if index < len(windows) else None
+        if request is None:
+            # Another video of the batch has a window: clear what the tab shows.
+            emit({"state": preview_window.STATE_NO_WINDOW, "aquarium_id": None})
+            return None
+
+        try:
+            rois: dict[int | None, list[tuple[str, Any]]] = {}
+            if multi_aq_detector is None:
+                rois[None] = list(
+                    zip(detector.roi_names, detector.scaled_roi_polygons, strict=False)
+                )
+            else:
+                for aquarium in multi_aq_detector.get_multi_aquarium_data() or []:
+                    polygons = multi_aq_detector.get_aquarium_roi_polygons(aquarium.id) or []
+                    rois[int(aquarium.id)] = list(zip(aquarium.roi_names, polygons, strict=False))
+            return preview_window.PreviewWindow(
+                request,
+                rois_by_aquarium=rois,
+                role_names=role_names_from_role_map(getattr(detector, "class_role_map", None)),
+                settings=self.config.settings,
+                has_objects=has_objects,
+                emit=emit,
+                aquarium_polygons=aquarium_polygons,
+            )
+        # except Exception justified: a display aid must never stop the recording
+        except Exception:
+            log.error("worker.preview_window.start_failed", exc_info=True)
+            emit(preview_window.unavailable_state(preview_window.REASON_EVALUATOR_FAILED))
+            return None
+
+    @staticmethod
+    def _pop_observations(source: Any) -> list[dict[str, Any]]:
+        """The frame's class observations; ``[]`` from a source that has none."""
+        pop = getattr(source, "pop_class_observations", None)
+        return pop() if callable(pop) else []
 
     @staticmethod
     def _write_object_observations(
         recorder: Recorder,
-        source: Any,
+        observations: list[dict[str, Any]],
         timestamp: float,
         frame_num: int,
         aquarium_polygons: dict[int, Any] | None,
@@ -1743,11 +1845,9 @@ class _WorkerProcess(multiprocessing.Process):
         """Hand one processed frame's class observations to the ``3c_`` sidecar.
 
         Pre-recorded, the event clock is the PTS, i.e. the same ``timestamp``
-        the trajectory gets. A source without ``pop_class_observations`` still
-        yields the heartbeat.
+        the trajectory gets. A frame without observations still yields the
+        heartbeat.
         """
-        pop = getattr(source, "pop_class_observations", None)
-        observations = pop() if callable(pop) else []
         if aquarium_polygons is not None:
             recorder.write_partitioned_object_data(
                 timestamp, frame_num, timestamp, observations, aquarium_polygons

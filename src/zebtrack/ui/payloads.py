@@ -228,7 +228,12 @@ class AnalysisWindowSpecChangedPayload:
 # -- v8 F5: live analysis window (ADR-011) ------------------------------------
 @dataclass(frozen=True)
 class AnalysisWindowStatePayload:
-    """Phase of the live analysis window changed (published on the Tk thread).
+    """Phase of the analysis window changed (published on the Tk thread).
+
+    Two sources. ``source="live"`` (the default) is the running session's window.
+    ``source="video"`` is a pre-recorded video being processed: the window is
+    evaluated for DISPLAY while the video plays (``core/video/preview_window``)
+    and the metrics still come from the ``7_AnalysisWindow_`` artifact.
 
     ``state`` is a ``core.recording.condition_runtime.WindowPhase`` token:
     ``"waiting_start"``, ``"in_analysis"``, ``"finished"`` or
@@ -239,6 +244,13 @@ class AnalysisWindowStatePayload:
     happens next without reading the project. ``aquarium_id`` is set in a
     2+-aquarium session, where each aquarium has its own window (#656);
     ``None`` for a single-aquarium session.
+
+    Only ``source="video"`` fills the rest, and uses two more states:
+    ``"unavailable"`` (``reason`` says why: the recording is not affected) and
+    ``"none"`` (this video has no window, another one of the batch does).
+    ``t_s`` is then on the video's clock (PTS), ``frame`` is the video frame of
+    ``t_s``, ``start_t_s``/``start_frame`` keep the START once the window
+    finished, and ``video_index`` is the video's position in the batch.
     """
 
     state: str = "waiting_start"
@@ -248,6 +260,11 @@ class AnalysisWindowStatePayload:
     on_stop: str | None = None
     experiment_id: str | None = None
     aquarium_id: int | None = None
+    source: str = "live"
+    frame: int | None = None
+    start_t_s: float | None = None
+    start_frame: int | None = None
+    video_index: int | None = None
 
 
 # -- end v8 F5 ------------------------------------------------------------------

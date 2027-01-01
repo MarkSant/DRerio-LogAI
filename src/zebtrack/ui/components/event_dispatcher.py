@@ -1433,6 +1433,20 @@ class EventDispatcher:
         gui = self._require_gui()
         state = str(_payload_get(data, "state", "") or "")
         t_s = _payload_get(data, "t_s")
+        if isinstance(data, payloads.AnalysisWindowStatePayload) and data.source == "video":
+            # A pre-recorded video: the live banner would say "Recording".
+            self.log.info(
+                "event_dispatcher.video_analysis_window_state_changed",
+                video=data.video_index,
+                aquarium_id=data.aquarium_id,
+                state=state,
+                start_t_s=data.start_t_s,
+                start_frame=data.start_frame,
+                t_s=t_s,
+                frame=data.frame,
+                reason=data.reason,
+            )
+            return
         on_start_not_met = _payload_get(data, "on_start_not_met")
         self.log.info(
             "event_dispatcher.analysis_window_state_changed",

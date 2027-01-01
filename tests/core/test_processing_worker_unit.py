@@ -760,7 +760,15 @@ def _golden_plugin_class():
 
 
 def _run_frame_loop(
-    tmp_path, *, interval, settings=None, with_context=False, blind_every=0, zone_dict=None
+    tmp_path,
+    *,
+    interval,
+    settings=None,
+    with_context=False,
+    blind_every=0,
+    zone_dict=None,
+    preview_windows=(),
+    messages=None,
 ):
     """Drive ``_process_single_video`` in-process on the golden video."""
     from tests.helpers.prerecorded_pipeline import (
@@ -802,6 +810,7 @@ def _run_frame_loop(
         weight_sha256=_SIDECAR_SHA,
         class_roles=dict(_RAT_ROLES),
         class_roles_source="weight",
+        preview_windows=list(preview_windows),
     )
     role_map = resolve_class_role_map(
         _RAT_NAMES, weight_entry={"class_roles": _RAT_ROLES}, weight_sha256="cd" * 32
@@ -814,7 +823,8 @@ def _run_frame_loop(
         settings_obj=settings,
         class_role_map=role_map,
     )
-    worker = _WorkerProcess(config, cast(Any, _QueueStub()), cast(Any, _QueueStub()))
+    results = _QueueStub()
+    worker = _WorkerProcess(config, cast(Any, results), cast(Any, _QueueStub()))
     assert worker._process_single_video(
         index=0,
         total_videos=1,
@@ -823,6 +833,8 @@ def _run_frame_loop(
         detector=detector,
         video_metadata=task,
     )
+    if messages is not None:
+        messages.extend(results.items)
     return output_dir, EXPERIMENT_ID
 
 
@@ -916,6 +928,51 @@ def test_frame_loop_multi_aquarium_writes_one_sidecar_per_aquarium(tmp_path):
         assert set(context["aquarium_id"].tolist()) == {aquarium_id}
         subjects = objects[objects["role"] == "subject"]
         assert set(subjects["aquarium_id"].tolist()) <= {aquarium_id}
+
+
+def test_frame_loop_multi_aquarium_shows_one_window_per_aquarium(tmp_path):
+    from zebtrack.core.conditions import WindowSpec
+    from zebtrack.core.video.preview_window import PreviewWindowRequest
+
+    left = [[40, 40], [300, 40], [300, 440], [40, 440]]
+    right = [[340, 40], [600, 40], [600, 440], [340, 440]]
+    zone_dict = {
+        "aquariums": [
+            {
+                "id": 0,
+                "polygon": left,
+                "roi_polygons": [left],
+                "roi_names": ["tank"],
+                "roi_colors": [[1, 2, 3]],
+                "group": "G",
+                "subject_id": "S1",
+                "day": 1,
+            },
+            {"id": 1, "polygon": right, "group": "G", "subject_id": "S2", "day": 1},
+        ],
+        "video_width": 640,
+        "video_height": 480,
+    }
+    spec = WindowSpec.model_validate({"start": {"kind": "roi_edge", "roi": "tank", "edge": "exit"}})
+    messages: list[Any] = []
+
+    _run_frame_loop(
+        tmp_path,
+        interval=6,
+        with_context=True,
+        zone_dict=zone_dict,
+        preview_windows=[PreviewWindowRequest(spec)],
+        messages=messages,
+    )
+
+    states = [m for m in messages if m["type"] == "window_state"]
+    # Aquarium 0 has the ROI; aquarium 1 has none and says so on its own.
+    assert [(m["aquarium_id"], m["state"]) for m in states][:2] == [
+        (0, "waiting_start"),
+        (1, "unavailable"),
+    ]
+    assert {m["aquarium_id"] for m in states[2:]} == {0}
+    assert states[-1]["state"] in {"finished", "start_not_met"}
 
 
 def test_frame_loop_applies_the_processing_offset(tmp_path):
@@ -1306,6 +1363,23 @@ class TestMonitorLoopMessages:
         # progress queued after it is never consumed.
         assert calls.named("completed") == [(True, "out_dir", {"n": 1})]
         assert len(worker.result_queue.items) == 1
+
+    def test_the_window_state_reaches_its_optional_callback(self, monkeypatch):
+        worker, calls = _make_parent(monkeypatch)
+        message = {"type": "window_state", "state": "in_analysis", "frame": 4, "index": 1}
+        done = {"type": "completed"}
+        worker.process = _FakeChild(None, None, None)
+
+        # Nobody listens (the sequential flow): ignored.
+        worker.result_queue = _ScriptedQueue([dict(message), dict(done)])
+        worker._monitor_loop()
+        assert [event for event, _ in calls.events] == ["started", "completed"]
+
+        seen: list[dict[str, Any]] = []
+        worker.callbacks.on_window_state = seen.append
+        worker.result_queue = _ScriptedQueue([dict(message), dict(done)])
+        worker._monitor_loop()
+        assert seen == [{"state": "in_analysis", "frame": 4, "index": 1}]
 
     def test_frame_without_pixels_is_not_forwarded(self, monkeypatch):
         worker, calls = _make_parent(monkeypatch)
@@ -2054,6 +2128,113 @@ class _Run:
 
     def messages(self, kind):
         return [m for m in self.results.puts if isinstance(m, dict) and m.get("type") == kind]
+
+
+class TestPreviewWindowInTheLoop:
+    """What the worker says about the analysis window while it plays the video."""
+
+    def _request(self):
+        from zebtrack.core.conditions import WindowSpec
+        from zebtrack.core.video.preview_window import PreviewWindowRequest
+
+        # The window opens when the subject first enters the ROI of ``_roi_zone``.
+        spec = WindowSpec.model_validate(
+            {"start": {"kind": "roi_edge", "roi": "hole", "edge": "enter"}}
+        )
+        return PreviewWindowRequest(spec)
+
+    @staticmethod
+    def _roi_zone():
+        return {
+            **_zone(),
+            "roi_polygons": [[[0, 0], [30, 0], [30, 30], [0, 30]]],
+            "roi_names": ["hole"],
+            "roi_colors": [[1, 2, 3]],
+        }
+
+    def test_the_counters_of_the_window_travel_with_the_frame(self, tmp_path, monkeypatch):
+        run = _Run(
+            tmp_path,
+            monkeypatch,
+            capture=_ScriptedCapture(6),
+            hits={3: (10, 10, 20, 20), 5: (10, 10, 20, 20)},
+            display=1,
+            zone=self._roi_zone(),
+        )
+        # One animal: ByteTrack would hold a first sighting back until confirmed.
+        run.detector.set_single_subject_mode(True)
+        run.worker.config.preview_windows = [self._request()]
+
+        assert run.run() is True
+
+        infos = [m["info"] for m in run.messages("frame")]
+        assert [i["frame"] for i in infos] == [0, 1, 2, 3, 4, 5]
+        assert [i["window_processed_frames"] for i in infos] == [0, 0, 0, 1, 2, 3]
+        assert [i["window_detected_frames"] for i in infos] == [0, 0, 0, 1, 1, 2]
+        # The whole video is still processed and shown.
+        assert [i["processed_frames"] for i in infos] == [1, 2, 3, 4, 5, 6]
+        states = run.messages("window_state")
+        assert [(s["state"], s["frame"], s["experiment_id"]) for s in states] == [
+            ("waiting_start", None, "EXP"),
+            ("in_analysis", 3, "EXP"),
+            ("finished", 5, "EXP"),
+        ]
+        assert states[1]["t_s"] == pytest.approx(0.3)
+
+    def test_the_start_is_announced_before_its_frame_is_shown(self, tmp_path, monkeypatch):
+        run = _Run(
+            tmp_path,
+            monkeypatch,
+            capture=_ScriptedCapture(3),
+            hits={1: (10, 10, 20, 20)},
+            display=1,
+            zone=self._roi_zone(),
+        )
+        # One animal: ByteTrack would hold a first sighting back until confirmed.
+        run.detector.set_single_subject_mode(True)
+        run.worker.config.preview_windows = [self._request()]
+        run.run()
+
+        order = [
+            m["state"] if m["type"] == "window_state" else m["info"]["frame"]
+            for m in run.results.puts
+            if m["type"] in {"window_state", "frame"}
+        ]
+        assert order == ["waiting_start", 0, "in_analysis", 1, 2, "finished"]
+
+    def test_without_windows_nothing_is_added(self, tmp_path, monkeypatch):
+        run = _Run(tmp_path, monkeypatch, capture=_ScriptedCapture(1), display=1)
+        run.worker.config.preview_windows = [None]
+        run.run()
+
+        assert run.messages("window_state") == []
+        (frame,) = run.messages("frame")
+        assert not [key for key in frame["info"] if key.startswith("window_")]
+
+    def test_a_video_without_window_in_a_mixed_batch_says_so(self, tmp_path, monkeypatch):
+        run = _Run(tmp_path, monkeypatch, capture=_ScriptedCapture(1))
+        run.worker.config.preview_windows = [None, self._request()]
+        run.run()
+
+        (state,) = run.messages("window_state")
+        assert (state["state"], state["index"]) == ("none", 0)
+
+    def test_a_window_that_cannot_be_built_never_stops_the_video(self, tmp_path, monkeypatch):
+        from zebtrack.core.video import preview_window
+
+        def broken(*_args, **_kwargs):
+            raise RuntimeError("no window")
+
+        monkeypatch.setattr(preview_window, "PreviewWindow", broken)
+        run = _Run(
+            tmp_path, monkeypatch, capture=_ScriptedCapture(2), hits={0: (1, 1, 5, 5)}, display=1
+        )
+        run.worker.config.preview_windows = [self._request()]
+
+        assert run.run() is True
+        assert run.trajectory()["frame"].tolist() == [0]
+        (state,) = run.messages("window_state")
+        assert (state["state"], state["reason"]) == ("unavailable", "evaluator_failed")
 
 
 class TestProcessSingleVideo:

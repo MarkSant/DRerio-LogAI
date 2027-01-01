@@ -424,6 +424,33 @@ class ProgressTrackingCoordinator(BaseCoordinator):
                 progress_keys=list(progress_data.keys()),
             )
 
+    def _on_window_state(self, state: dict) -> None:
+        """Publish where the shown video is in its analysis window (display only).
+
+        ``root.after`` keeps it behind the metadata of the same video, which is
+        also scheduled from this thread, and on the Tk thread the payload
+        promises.
+        """
+        if not self.root:
+            return
+        payload = payloads.AnalysisWindowStatePayload(
+            source="video",
+            state=str(state.get("state") or ""),
+            t_s=state.get("t_s"),
+            frame=state.get("frame"),
+            reason=state.get("reason"),
+            start_t_s=state.get("start_t_s"),
+            start_frame=state.get("start_frame"),
+            on_start_not_met=state.get("on_start_not_met"),
+            on_stop=state.get("on_stop"),
+            experiment_id=state.get("experiment_id"),
+            aquarium_id=state.get("aquarium_id"),
+            video_index=state.get("index"),
+        )
+        self.root.after(
+            0, lambda: self._publish_event(UIEvents.ANALYSIS_WINDOW_STATE_CHANGED, payload)
+        )
+
     def _update_ui_progress(
         self, fraction: float, processed: int, total: int, detected: int
     ) -> None:

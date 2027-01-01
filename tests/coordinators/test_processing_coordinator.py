@@ -420,3 +420,34 @@ class TestUtilityMethods:
 # - State management integration
 # - Event bus integration
 # =============================================================================
+
+
+class TestPreviewWindows:
+    """The analysis window travels to the worker and its state comes back."""
+
+    def test_each_video_gets_the_window_of_its_project_entry(self, processing_coordinator):
+        pm = processing_coordinator.project_manager
+        pm.project_data = {"analysis_window": {"start": None, "stop": None}}
+        entries = {"b.mp4": {"path": "b.mp4", "analysis_window": None}}
+        pm.find_video_entry = lambda *, path: entries.get(path)
+
+        first, second = processing_coordinator._preview_windows(
+            [{"path": "a.mp4"}, {"path": "b.mp4"}]
+        )
+
+        assert first is not None and first.spec is not None
+        assert second is None
+
+    def test_without_a_project_there_is_none(self, processing_coordinator):
+        processing_coordinator.project_manager.project_data = None
+        assert processing_coordinator._preview_windows([{"path": "a.mp4"}]) == []
+
+    def test_the_state_goes_to_the_progress_coordinator(self, processing_coordinator):
+        progress = MagicMock()
+        processing_coordinator._progress_coordinator = progress
+        callbacks = processing_coordinator.create_processing_callbacks([])
+
+        assert callbacks.on_window_state is not None
+        callbacks.on_window_state({"state": "in_analysis"})
+
+        progress._on_window_state.assert_called_once_with({"state": "in_analysis"})
