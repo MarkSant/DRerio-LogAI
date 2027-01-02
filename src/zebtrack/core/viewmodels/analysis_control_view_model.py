@@ -15,6 +15,7 @@ from zebtrack.analysis.protocols import protocol_inputs_of_entry
 from zebtrack.analysis.time_base import RECORDING_CLOCK_SOURCES, resolve_recording_time_base
 from zebtrack.core.project.output_registration_manager import resolve_entry_results_dir
 from zebtrack.core.services import trial_policy
+from zebtrack.core.services.project_settings_snapshot import project_analysis_service
 from zebtrack.i18n import _
 from zebtrack.ui import payloads as payloads
 from zebtrack.ui.event_bus_v2 import Event, UIEvents
@@ -273,6 +274,15 @@ class AnalysisControlViewModel:
             target=self._generate_summaries_impl, args=(video_paths,), daemon=True
         ).start()
 
+    def _project_analysis_service(self) -> Any:
+        """The analysis service measuring with the open project's own settings."""
+        return project_analysis_service(
+            self.analysis_service,
+            self.settings,
+            self.project_manager,
+            baseline=getattr(self.processing_coordinator, "settings_baseline", None),
+        )
+
     def _generate_summaries_impl(self, video_paths: list[str]) -> None:  # noqa: C901
         """Implementation of summary generation running in a separate thread."""
         import os
@@ -288,6 +298,7 @@ class AnalysisControlViewModel:
         if not self.ui_event_bus:
             return
 
+        analysis_service = self._project_analysis_service()
         total = len(video_paths)
         # (video name, reason) for every video that ended without a report. Until
         # 8.0 these were only logged and the run still announced it had finished.
@@ -405,12 +416,12 @@ class AnalysisControlViewModel:
                 # dict also hid the project's ``behavioral_config`` from the
                 # merge, silently dropping thigmotaxis/geotaxis settings from
                 # these summaries.
-                params = self.analysis_service.collect_analysis_parameters(
+                params = analysis_service.collect_analysis_parameters(
                     self.project_manager.project_data or {}
                 )
 
                 # Load DataFrame using Service (efficient loading)
-                df = self.analysis_service.load_trajectory_dataframe(parquet_path)
+                df = analysis_service.load_trajectory_dataframe(parquet_path)
 
                 # Run Analysis via DTO. The entry's fps (30 when unknown) is only
                 # the fallback: the ``3c`` heartbeat next to the trajectory, when
@@ -493,12 +504,12 @@ class AnalysisControlViewModel:
                     video_entry=entry if isinstance(entry, dict) else None,
                     trajectory_df=df,
                     rois=rois_list,
-                    roi_rule=self.analysis_service.resolve_roi_rule(),
+                    roi_rule=analysis_service.resolve_roi_rule(),
                     pixelcm=(pixelcm_x, pixelcm_y),
                     mask_source=resolve_mask_sidecar(parquet_path),
                 )
 
-                analysis_result = self.analysis_service.run_full_analysis_as_dto(
+                analysis_result = analysis_service.run_full_analysis_as_dto(
                     trajectory_df=df,
                     pixelcm_x=pixelcm_x,
                     pixelcm_y=pixelcm_y,

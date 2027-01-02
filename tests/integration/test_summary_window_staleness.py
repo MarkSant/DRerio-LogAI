@@ -324,6 +324,31 @@ def test_a_new_roi_rule_reaches_the_unified_report(windowed_project: dict[str, A
     assert SUMMARY_WINDOW_KEY not in _entry(pm, path)
 
 
+def _individual_row(pm: ProjectManager) -> pd.Series:
+    root = Path(cast(Path, pm.project_path))
+    return pd.read_excel(next(root.rglob(f"4_Relatorio_{STEM}.xlsx")), sheet_name=0).iloc[0]
+
+
+def test_the_projects_rule_reaches_its_individual_report(windowed_project: dict[str, Any]) -> None:
+    """The report service reads the session, which no longer takes a project's rule."""
+    pm, path, reports = (
+        windowed_project["pm"],
+        windowed_project["path"],
+        windowed_project["reports"],
+    )
+    reports.generate_project_reports([path])
+    old = _individual_row(pm)
+    session = reports.settings.model_dump()
+
+    pm.project_data["roi_settings"] = {"roi_inclusion_rule": "centroid_in"}
+    reports.generate_project_reports([path])
+
+    new = _individual_row(pm)
+    changed = [c for c in old.index if ROI_NAMES[0] in c and old[c] != new[c]]
+    assert changed, "the individual report still measures with the session's rule"
+    assert reports.settings.model_dump() == session
+
+
 def _warnings(publish: MagicMock) -> dict[str, str]:
     """Title -> text of every warning the user is shown."""
     shown = [c.args[1] for c in publish.call_args_list if c.args[0] is UIEvents.UI_SHOW_WARNING]

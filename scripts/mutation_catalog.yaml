@@ -3721,8 +3721,8 @@ _load_registry()"
     mutations:
       - id: project-ceiling-leaks-into-shared-settings
         description: "#695: salvar no projeto grava o teto de velocidade do projeto no Settings compartilhado"
-        find: "        edited.get(\"behavioral_analysis\", {}).pop(\"max_plausible_speed_cm_s\", None)"
-        replace: "        edited.get(\"behavioral_analysis\", {}).pop(\"no_such_field\", None)"
+        find: "        if key in _PROJECT_SECTIONS or key.startswith(\"roi_\"):"
+        replace: "        if key == \"trajectory_smoothing\" or key.startswith(\"roi_\"):"
       - id: unedited-keys-dropped
         description: "#695: salvar a aba apaga geotaxis_enabled do behavioral_config do projeto"
         find: 'merged = dict(existing) if isinstance(existing, dict) else {}'
@@ -13081,8 +13081,8 @@ _load_registry()"
         replace: "        edited = validated.model_dump()"
       - id: ad-hoc-run-reaches-the-form
         description: "uma analise avulsa contamina o formulario do projeto"
-        find: "            baseline if isinstance(baseline, Settings) else None,"
-        replace: "            None,"
+        find: "        return baseline if isinstance(baseline, Settings) else None"
+        replace: "        return None"
       - id: offset-not-stored
         description: "o offset editado nao chega onde o projeto o le"
         find: "            if \"processing_offset\" in edited.get(\"video_processing\", {}):"
@@ -13093,7 +13093,7 @@ _load_registry()"
         replace: "current, (\"recorder\", \"no_such_field\"), False"
       - id: session-edit-lost
         description: "o que so a sessao guarda (fps, gravador) deixa de valer"
-        find: "            _adopt_settings(shared, session_settings_with(shared, edited))"
+        find: "            _adopt_settings(shared, session_settings_with(shared, session_edits))"
         replace: "            pass"
       - id: cut-config-file
         description: "uma escrita pela metade corta o config.local.yaml"
@@ -13111,6 +13111,35 @@ _load_registry()"
         description: "um config.local.yaml que e uma lista quebra o salvar"
         find: "            if not isinstance(override_content, dict):"
         replace: "            if False:"
+  advanced_tab_project_isolation:
+    source: src/zebtrack/ui/builders/analysis_widgets.py
+    tests:
+      - tests/ui/builders/test_analysis_widgets.py
+    mutations:
+      - id: project-save-reaches-the-next-project
+        description: "salvar no projeto A muda o projeto B ate reiniciar"
+        find: "        session_edits = _without_project_values(edited)"
+        replace: "        session_edits = edited"
+      - id: roi-rule-reaches-the-next-project
+        description: "a regra de ROI do projeto A vale no projeto B"
+        find: "        if key in _PROJECT_SECTIONS or key.startswith(\"roi_\"):"
+        replace: "        if key in _PROJECT_SECTIONS:"
+      - id: interval-reaches-the-session
+        description: "o intervalo do projeto A vira o da sessao"
+        find: "            value = {k: v for k, v in value.items() if k not in _PROJECT_VIDEO_FIELDS}"
+        replace: "            pass"
+      - id: global-save-forgotten-by-projects
+        description: "um projeto aberto depois de salvar o global mostra e grava o valor antigo"
+        find: "        self._update_baseline(update_payload)"
+        replace: "        pass"
+      - id: ad-hoc-value-reaches-the-baseline
+        description: "salvar o global leva o limiar de uma analise avulsa para os projetos"
+        find: "        self._update_baseline(update_payload)"
+        replace: "        self._update_baseline(validated.model_dump())"
+      - id: masks-never-recorded-in-a-project
+        description: "Salvar Mascaras com projeto aberto nao chega as execucoes dele"
+        find: "            self._update_baseline(session_edits)"
+        replace: "            pass"
   advanced_tab_metric_settings:
     source: src/zebtrack/ui/builders/analysis_widgets.py
     tests:
@@ -13171,3 +13200,87 @@ _load_registry()"
         description: "um save que falha cria a chave da janela num projeto sem janela"
         find: "            project_data.update(previous)"
         replace: "            project_data[PROJECT_KEY] = previous.get(PROJECT_KEY)"
+  one_settings_baseline:
+    source: src/zebtrack/core/di_registrations.py
+    tests:
+      - tests/core/test_di_registrations_extended.py
+    mutations:
+      - id: second-baseline-copy
+        description: "os coordenadores e a camera ao vivo voltam a ter copias diferentes da base"
+        find: "    settings_baseline = context.settings_baseline  # filled in by ``build_container``"
+        replace: "    settings_baseline = context.settings_obj.model_copy(deep=True)"
+      - id: baseline-is-the-session
+        description: "a base vira o proprio objeto da sessao"
+        find: "settings_baseline=settings_obj.model_copy(deep=True)"
+        replace: "settings_baseline=settings_obj"
+  project_analysis_service:
+    source: src/zebtrack/core/services/project_settings_snapshot.py
+    tests:
+      - tests/core/test_analysis_control_view_model.py
+      - tests/integration/test_summary_window_staleness.py
+    mutations:
+      - id: report-with-the-session-settings
+        description: "o relatorio do projeto mede com a regra da sessao"
+        find: "    bound.settings = build_project_settings_snapshot(settings_obj, project_data, baseline=baseline)"
+        replace: "    bound.settings = settings_obj"
+      - id: shared-service-changed
+        description: "gerar um relatorio do projeto muda o servico de todos"
+        find: "    bound = copy.copy(service)"
+        replace: "    bound = service"
+      - id: ad-hoc-run-with-the-projects-settings
+        description: "sem projeto aberto a analise avulsa ignora o que o dialogo pediu"
+        find: "        or not getattr(project_manager, \"project_path\", None)"
+        replace: "        or False"
+  reports_with_the_projects_service:
+    source: src/zebtrack/coordinators/report_generation_coordinator.py
+    tests:
+      - tests/coordinators/test_report_generation_coordinator.py
+      - tests/integration/test_summary_window_staleness.py
+    mutations:
+      - id: window-with-the-sessions-rule
+        description: "a janela de analise usa a regra de ROI da sessao"
+        find: "        service = self._project_service()\n        roi_rule ="
+        replace: "        service = self.analysis_service\n        roi_rule ="
+      - id: aquarium-report-with-the-session
+        description: "o relatorio por aquario mede com as configuracoes da sessao"
+        find: "            frame_crop_for_viz = frame_crop\n\n        service = self._project_service()"
+        replace: "            frame_crop_for_viz = frame_crop\n\n        service = self.analysis_service"
+      - id: individual-report-with-the-session
+        description: "o relatorio individual mede com as configuracoes da sessao"
+        find: "            path, exp_id, str(results_path), frame_crop\n        )\n\n        service = self._project_service()"
+        replace: "            path, exp_id, str(results_path), frame_crop\n        )\n\n        service = self.analysis_service"
+  exported_summaries_with_the_projects_service:
+    source: src/zebtrack/core/viewmodels/analysis_control_view_model.py
+    tests:
+      - tests/core/test_analysis_control_view_model.py
+    mutations:
+      - id: exported-summaries-with-the-session
+        description: "Exportar sumarios mede com a regra da sessao"
+        find: "        analysis_service = self._project_analysis_service()"
+        replace: "        analysis_service = self.analysis_service"
+  sequential_pass_with_the_projects_settings:
+    source: src/zebtrack/coordinators/sequential_processing_coordinator.py
+    tests:
+      - tests/coordinators/test_sequential_processing_coordinator.py
+    mutations:
+      - id: sequential-with-the-session
+        description: "a passada por aquario ignora a regra de ROI e o offset do projeto"
+        find: "        worker_settings = self._worker_settings(project_data)"
+        replace: "        worker_settings = self.settings"
+      - id: sequential-single-animal-lost
+        description: "a passada por aquario perde o modo de um animal ja resolvido"
+        find: "            self.settings.video_processing.single_animal_per_aquarium\n        )\n        return settings"
+        replace: "            settings.video_processing.single_animal_per_aquarium\n        )\n        return settings"
+      - id: ad-hoc-sequential-copied
+        description: "sem projeto a passada deixa de usar a configuracao da execucao"
+        find: "        if not self.project_manager.project_path or not isinstance(project_data, dict):"
+        replace: "        if not isinstance(project_data, dict):"
+  worker_weight_by_project_perspective:
+    source: src/zebtrack/core/services/worker_model_resolution.py
+    tests:
+      - tests/core/services/test_worker_model_resolution.py
+    mutations:
+      - id: project-perspective-ignored
+        description: "o peso padrao sai da perspectiva da sessao, nao da do projeto"
+        find: "        behavioral.get(\"aquarium_perspective\") if isinstance(behavioral, Mapping) else None"
+        replace: "        None"

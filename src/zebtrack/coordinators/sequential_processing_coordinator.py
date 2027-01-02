@@ -23,6 +23,7 @@ from zebtrack.core.services.aquarium_folder_ownership import (
     foreign_results,
     own_video_trajectory,
 )
+from zebtrack.core.services.project_settings_snapshot import build_project_settings_snapshot
 from zebtrack.i18n import _
 from zebtrack.ui import payloads as payloads
 from zebtrack.ui.event_bus_v2 import UIEvents
@@ -310,11 +311,12 @@ class SequentialProcessingCoordinator(BaseCoordinator):
             "results_dir": results_dir,
             **aq_metadata,
         }
+        worker_settings = self._worker_settings(project_data)
         processing_context = ProcessingContext(
             videos_to_process=[video_info],
             output_base_dir=results_dir,
             cancel_event=self.cancel_event,
-            settings=self.settings,
+            settings=worker_settings,
             single_video_config=single_video_config,
             zone_data={
                 "polygon": zone_data.polygon,
@@ -327,7 +329,7 @@ class SequentialProcessingCoordinator(BaseCoordinator):
             display_interval_frames=display_interval,
             model_spec=resolve_worker_model(
                 getattr(self.detector_service, "weight_manager", None),
-                self.settings,
+                worker_settings,
                 project_data if isinstance(project_data, dict) else None,
             ),
         )
@@ -415,6 +417,22 @@ class SequentialProcessingCoordinator(BaseCoordinator):
 
         if vpc:
             vpc.processing_thread = thread
+
+    def _worker_settings(self, project_data: Any) -> Any:
+        """The settings one pass runs with: the session's, under the open project's own.
+
+        The worker reads the ROI rule (whether to record masks), the frame offset and the
+        perspective from them, and a project keeps those to itself. The single-animal
+        mode stays the session's, where the run already resolved it from the animal
+        count. Without a project the session's object is the run's configuration.
+        """
+        if not self.project_manager.project_path or not isinstance(project_data, dict):
+            return self.settings
+        settings = build_project_settings_snapshot(self.settings, project_data)
+        settings.video_processing.single_animal_per_aquarium = (
+            self.settings.video_processing.single_animal_per_aquarium
+        )
+        return settings
 
     def _foreign_aquarium_results(
         self, video_path: Path | str, aq_id: int, results_dir: Path | str

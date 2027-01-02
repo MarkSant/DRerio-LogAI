@@ -284,3 +284,18 @@ def test_spec_is_pickle_safe(registry):
 
     assert restored == spec
     assert isinstance(restored, WorkerModelSpec)
+
+
+def test_the_projects_perspective_picks_the_default_weight():
+    """Saved in the project only: the session's perspective is another project's."""
+    wm = MagicMock()
+    wm.get_weight_path_by_method.return_value = None
+
+    resolve_worker_model(
+        wm, _settings(), {"behavioral_config": {"aquarium_perspective": "lateral"}}
+    )
+    resolve_worker_model(wm, _settings(), {"behavioral_config": {}})
+    resolve_worker_model(wm, _settings(), None)
+
+    used = [c.kwargs["perspective"] for c in wm.get_weight_path_by_method.call_args_list]
+    assert used == ["lateral", "top_down", "top_down"]
