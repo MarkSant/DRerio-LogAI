@@ -12,6 +12,7 @@ import hashlib
 import importlib
 import json
 import math
+import shutil
 import sys
 from pathlib import Path
 from typing import Any
@@ -5137,7 +5138,7 @@ class _AnnotationWorld:
         self.project = tmp_path / "project_config.json"
         self.project.write_text(json.dumps(PROJECT), encoding="utf-8")
 
-    def run_import(self, out: str = "checked") -> int:
+    def run_import(self, out: str = "checked", *extra: str) -> int:
         events, points = self.tmp / "eventos.csv", self.tmp / "pontos.csv"
         pd.DataFrame(self.events).to_csv(events, index=False)
         pd.DataFrame(self.points).to_csv(points, index=False)
@@ -5146,7 +5147,7 @@ class _AnnotationWorld:
                 "import-annotations",
                 *["--events", str(events), "--points", str(points), "--annotator", "ann1"],
                 *["--results-root", str(self.root), "--split-file", str(self.split)],
-                *["--out", str(self.tmp / out)],
+                *["--out", str(self.tmp / out), *extra],
             ]
         )
 
@@ -5211,7 +5212,7 @@ def _change(rows: list[dict[str, Any]], index: int, **values: Any) -> None:
 @pytest.mark.parametrize(
     ("index", "values", "message"),
     [
-        (0, {"video": "other"}, "line 2: no results for the video 'other'"),
+        (0, {"video": "other"}, "line 2: the results have no video of this name"),
         (1, {"event": "sniff"}, "line 3 (rat1): unknown event 'sniff'"),
         (1, {"frame_idx": "18.5"}, "line 3 (rat1): frame_idx '18.5' is not a whole number"),
         (5, {"frame_idx": 107, "pts_s": 10.7}, "did not process frame 107 (it has 0..106)"),
@@ -5289,7 +5290,7 @@ def test_import_refuses_points_without_events_missing_columns_and_shared_names(a
     annotated.events = events
     _write_case(annotated.root, subject="1", day="2", base="rat1", script=_still_script())
     assert annotated.run_import() == 2
-    assert "'rat1' names 2 videos of the results" in capsys.readouterr().err
+    assert "line 2: 2 videos of the results have this name" in capsys.readouterr().err
 
 
 def test_an_annotation_cannot_be_dated_without_the_heartbeat(annotated, capsys):
@@ -5654,17 +5655,6 @@ def test_no_command_tells_the_sheet_row_of_a_held_out_animal(annotated):
         assert "latencies row 5" not in said
 
 
-def test_calibrate_does_not_tell_the_sheet_row_of_a_held_out_animal(tmp_path, monkeypatch):
-    _, mapping, split = _four_animal_setup(tmp_path)
-    _unreadable_lab_cell(mapping, 4)
-    lab_tables, notes = bv.load_lab_tables(bv.load_mapping(mapping))
-    matches = {"latencies": bv.MatchResult([(0, 0), (1, 1), (2, 2), (3, 3)], [], [], [])}
-
-    assert notes == ["latencies row 5: 'e' is not a time; left blank"]
-    assert bv.lab_notes_without(notes, lab_tables, matches, {3}) == []
-    assert bv.lab_notes_without(notes, lab_tables, matches, {0, 1}) == notes
-
-
 def test_a_split_file_with_an_animal_in_two_sets_is_refused_without_naming_it(annotated, capsys):
     split = json.loads(annotated.split.read_text(encoding="utf-8"))
     split["sets"]["validation"] = [{"group": "Gsecret", "subject": "77"}] * 2
@@ -5693,7 +5683,8 @@ def test_the_comparison_does_not_repeat_the_notes_that_speak_of_every_video(anno
 
     assert annotated.run_import() == 0 and annotated.run_compare() == 0
 
-    assert "rat4" not in _all_text(annotated.tmp / "compared")
+    said = _all_text(annotated.tmp / "compared")
+    assert "rat4" not in said and "multi-aquarium" not in said
 
 
 def test_an_annotation_of_held_out_animals_only_has_nothing_to_use(annotated, capsys):
@@ -6053,14 +6044,281 @@ def test_icc_of_raters_without_any_spread_is_undefined():
 
 
 def test_the_note_of_a_sheet_row_that_may_be_a_held_out_animal_is_dropped_too(tmp_path):
-    _, mapping, _ = _four_animal_setup(tmp_path)
-    _unreadable_lab_cell(mapping, 4)
-    lab_tables, notes = bv.load_lab_tables(bv.load_mapping(mapping))
-    unsure = {"lab": 3, "rule": "key", "candidates": [2, 3], "reason": "several app rows fit"}
-    matches = {"latencies": bv.MatchResult([(0, 0)], [], [], [unsure])}
+    _, mapping, split = _four_animal_setup(tmp_path)
+    _unreadable_lab_cell(mapping, 2)
+    parsed = bv.load_mapping(mapping)
+    lab_tables, notes = bv.load_lab_tables(parsed)
+    data = json.loads(split.read_text(encoding="utf-8"))
 
-    assert bv.lab_notes_without(notes, lab_tables, matches, {3}) == []
-    assert bv.lab_notes_without(notes, lab_tables, matches, {0}) == notes
-    assert bv.lab_notes_without(["a note of no row"], lab_tables, matches, {0, 3}) == [
-        "a note of no row"
-    ]
+    def kept(said: list[str], held: set[int], **how: Any) -> list[str]:
+        result = {"latencies": bv.MatchResult(**how)}
+        return bv.lab_notes_without(said, lab_tables, result, held, data, parsed.match)
+
+    unsure = {"lab": 1, "rule": "basename", "candidates": [2, 3], "reason": "not unique"}
+    assert kept(notes, {3}, ambiguous=[unsure]) == []
+    assert kept(notes, {0}, ambiguous=[unsure]) == notes
+    # the sheet says animal 2, but the video it points at is a held-out one
+    assert kept(notes, {3}, pairs=[(1, 3)]) == []
+    assert kept(notes, {3}, pairs=[(1, 1)]) == notes
+    assert kept(["a note of no row"], {0, 3}) == ["a note of no row"]
+
+
+# --- independent review: unprocessed trials, flat results, unlisted animals, safe output --------
+
+
+def _add_lab_rows(mapping: Path, rows: list[tuple[str, int]]) -> None:
+    """Append (subject, day) rows with an unreadable encounter cell; the first is sheet row 6."""
+    sheet = mapping.parent / "lat.csv"
+    table = pd.read_csv(sheet, dtype=str)
+    extra = [{"g": "A", "d": str(day), "s": subject, "e": "ilegivel"} for subject, day in rows]
+    pd.concat([table, pd.DataFrame(extra)]).to_csv(sheet, index=False)
+
+
+def _write_unified(folder: Path, subjects: list[str], days: list[str]) -> None:
+    n = len(subjects)
+    pd.DataFrame(
+        {
+            "group": ["A"] * n,
+            "day": days,
+            "subject": subjects,
+            "experiment_id": [f"v{i}" for i in range(n)],
+            "barnes_status": ["ok"] * n,
+            "barnes_encounter_latency_s": [11.0 + i for i in range(n)],
+            "barnes_encounter_censored": [False] * n,
+        }
+    ).to_parquet(folder / "unified_summary_20260101_000000_000009.parquet")
+
+
+@pytest.mark.parametrize("processed", [True, False])
+def test_an_unprocessed_trial_of_a_held_out_animal_is_not_told_by_any_command(
+    annotated, capsys, processed
+):
+    """Sheet rows 6-9 have no results: only rat 2's (row 7) may be told."""
+    if not processed:  # no video of rat 4 at all: nothing of it is in the results
+        shutil.rmtree(next(annotated.root.rglob("3_CoordMovimento_rat4.parquet")).parent)
+        _write_case(annotated.root, subject="1", day="3", base="rat1b", script=_still_script())
+    _add_lab_rows(annotated.mapping, [("4", 2), ("2", 2), ("", 2), ("tail-less", 2)])
+    if not processed:
+        sheet = annotated.mapping.parent / "lat.csv"
+        with sheet.open("a", encoding="utf-8") as fh:
+            fh.write("A,3,1,12\n")
+    body = yaml.safe_load(annotated.mapping.read_text(encoding="utf-8"))
+    body["match"] = {"aliases": {"subject": {"tail-less": "4"}}}
+    annotated.mapping.write_text(yaml.safe_dump(body), encoding="utf-8")
+    subjects, days = ["1", "2", "3", "4"], ["1"] * 4
+    if not processed:
+        subjects, days = ["1", "2", "3", "1"], ["1", "1", "1", "3"]
+    _write_unified(annotated.tmp, subjects, days)
+    grid = annotated.tmp / "grid.yaml"
+    grid.write_text(yaml.safe_dump({name: [] for name in bv.DEFAULT_GRID}), encoding="utf-8")
+    common = ["--mapping", str(annotated.mapping), "--split-file", str(annotated.split)]
+    results = ["--results-root", str(annotated.root), "--project", str(annotated.project)]
+    assert annotated.run_import() == 0 and annotated.run_compare() == 0
+    folders = {"compare-annotations": annotated.tmp / "compared"}
+    for command, extra in {
+        "validate": ["--unified", str(annotated.tmp)],
+        "recompute": results,
+        "calibrate": [*results, "--grid", str(grid)],
+    }.items():
+        folders[command] = annotated.tmp / command
+        code = bv.run([command, *common, *extra, "--out", str(folders[command])])
+        assert code == 0, capsys.readouterr().err
+
+    for command, folder in folders.items():
+        said = _all_text(folder)
+        told = [n for n in range(2, 12) if f"latencies row {n}: 'e' is not a time" in said]
+        assert told == [7], command
+
+
+def test_a_row_without_a_group_is_hidden_by_its_subject_alone(tmp_path):
+    _, mapping, split = _four_animal_setup(tmp_path)
+    _add_lab_rows(mapping, [("4", 2), ("2", 2)])
+    body = yaml.safe_load(mapping.read_text(encoding="utf-8"))
+    del body["sheets"]["latencies"]["columns"]["group"]
+    mapping.write_text(yaml.safe_dump(body), encoding="utf-8")
+    parsed = bv.load_mapping(mapping)
+    lab_tables, notes = bv.load_lab_tables(parsed)
+    matches = {"latencies": bv.MatchResult([], [0, 1, 2, 3, 4, 5], [], [])}
+    data = json.loads(split.read_text(encoding="utf-8"))
+
+    kept = bv.lab_notes_without(notes, lab_tables, matches, set(), data, parsed.match)
+
+    assert kept == ["latencies row 7: 'e' is not a time; left blank"]
+
+
+def test_a_skipped_multi_aquarium_file_is_counted_not_named(annotated):
+    folder = next(annotated.root.rglob("3_CoordMovimento_rat4.parquet")).parent
+    (folder / "3_CoordMovimento_rat4_aquarium_1.parquet").write_bytes(b"never read")
+    out = annotated.tmp / "o"
+
+    code = bv.run(
+        [
+            *["recompute", "--mapping", str(annotated.mapping)],
+            *["--split-file", str(annotated.split), "--results-root", str(annotated.root)],
+            *["--project", str(annotated.project), "--out", str(out)],
+        ]
+    )
+
+    said = _all_text(out)
+    assert code == 0 and "1 multi-aquarium trajectory file(s) skipped" in said
+    assert "rat4" not in said and "Sujeito_4" not in said
+
+
+def _flatten(root: Path) -> None:
+    """The same results with no Grupo_/Dia_/Sujeito_ folder: only the video name is left."""
+    for source in sorted(p for p in root.rglob("*") if p.is_file()):
+        target = root / "flat" / source.stem.rsplit("_", 1)[-1]
+        target.mkdir(parents=True, exist_ok=True)
+        source.rename(target / source.name)
+    for folder in root.glob("Grupo_*"):
+        shutil.rmtree(folder)
+
+
+def test_import_reads_the_animal_from_the_video_name_like_the_other_commands(annotated, capsys):
+    _flatten(annotated.root)
+    annotated.events += _event_rows("rat4")
+
+    assert annotated.run_import() == 2  # nothing says whose videos these are
+    said = capsys.readouterr().err
+    assert "none of the split file's animals" in said and "--mapping" in said
+    assert "rat" not in said.replace("split file", "").replace(str(annotated.tmp), "")
+
+    body = yaml.safe_load(annotated.mapping.read_text(encoding="utf-8"))
+    body["match"] = {
+        "name_pattern": r"rat(?P<subject>\d+)",
+        "app_defaults": {"group": "A", "day": "1"},
+    }
+    annotated.mapping.write_text(yaml.safe_dump(body), encoding="utf-8")
+    assert annotated.run_import("checked", "--mapping", str(annotated.mapping)) == 0
+    said = capsys.readouterr()
+    assert "rat4" not in said.out + said.err + _all_text(annotated.tmp / "checked")
+    assert "left out" not in said.out
+    videos = pd.read_csv(annotated.tmp / "checked" / "events.csv")["video"]
+    assert sorted(set(videos)) == ["rat1", "rat2", "rat3"]
+
+
+def test_a_video_the_results_do_not_have_is_told_by_its_line_only(annotated, capsys):
+    shutil.rmtree(next(annotated.root.rglob("3_CoordMovimento_rat4.parquet")).parent)
+    annotated.events += _event_rows("rat4")[:1]
+
+    assert annotated.run_import() == 2
+
+    said = capsys.readouterr().err
+    assert "line 20: the results have no video of this name" in said and "rat4" not in said
+
+
+def _with_a_pilot(world: _AnnotationWorld) -> None:
+    """A fifth animal in the results and in the annotation that the split file does not list."""
+    _write_case(world.root, subject="5", base="pilot5", script=_still_script())
+    world.events += _event_rows("pilot5")
+
+
+def test_an_animal_the_split_does_not_list_is_left_out_and_counted(annotated, capsys):
+    _with_a_pilot(annotated)
+
+    assert annotated.run_import() == 0, capsys.readouterr().err
+    said = capsys.readouterr()
+    left_out = "1 video(s) of the results left out: the split file does not list their animals"
+    assert left_out in said.out
+    assert annotated.run_compare() == 0
+
+    for folder in ("checked", "compared"):
+        text = _all_text(annotated.tmp / folder)
+        assert left_out in text and "pilot5" not in text
+    assert "pilot5" not in said.out + said.err
+
+
+def test_the_other_commands_still_stop_at_an_unlisted_animal_without_naming_it(annotated, capsys):
+    _with_a_pilot(annotated)
+    sheet = annotated.mapping.parent / "lat.csv"
+    with sheet.open("a", encoding="utf-8") as fh:
+        fh.write("A,1,5,12\n")
+    common = ["--mapping", str(annotated.mapping), "--split-file", str(annotated.split)]
+
+    for command in ("recompute", "calibrate"):
+        out = annotated.tmp / command
+        code = bv.run([command, *common, "--results-root", str(annotated.root), "--out", str(out)])
+        said = capsys.readouterr().err
+        assert code == 2 and "1 matched animal(s) are not in the split file" in said
+        assert "'5'" not in said and "pilot5" not in said and not out.exists()
+
+
+def test_a_split_none_of_whose_animals_has_results_stops_without_naming_one(annotated, capsys):
+    data = json.loads(annotated.split.read_text(encoding="utf-8"))
+    for name, subject in (("calibration", "71"), ("test", "72"), ("validation", "73")):
+        data["sets"][name] = [{"group": "A", "subject": subject}]
+    annotated.split.write_text(json.dumps(data), encoding="utf-8")
+
+    assert annotated.run_import() == 2
+
+    said = capsys.readouterr().err
+    assert "none of the split file's animals has results" in said
+    assert not any(name in said for name in ("71", "72", "73"))
+
+
+def _raw_annotation(world: _AnnotationWorld) -> tuple[Path, Path]:
+    """The annotator's own folder, with the file names the checked copy also uses."""
+    folder = world.tmp / "ann1"
+    folder.mkdir()
+    events, points = folder / "events.csv", folder / "points.csv"
+    pd.DataFrame(world.events).to_csv(events, index=False)
+    pd.DataFrame(world.points).to_csv(points, index=False)
+    return events, points
+
+
+def _import_to(world: _AnnotationWorld, out: Path | str, events: Path, *points: str) -> int:
+    return bv.run(
+        [
+            *["import-annotations", "--events", str(events), *points, "--annotator", "ann1"],
+            *["--results-root", str(world.root), "--split-file", str(world.split)],
+            *["--out", str(out)],
+        ]
+    )
+
+
+@pytest.mark.parametrize("with_points", [True, False])
+@pytest.mark.parametrize("marked", [True, False])
+def test_the_import_never_writes_over_the_annotation_it_reads(
+    annotated, capsys, with_points, marked
+):
+    events, points = _raw_annotation(annotated)
+    if marked:  # even a folder that looks like an earlier output
+        (events.parent / "annotation.json").write_text('{"annotator": "ann1"}', encoding="utf-8")
+    before = _tree_digest(events.parent)
+    given = ["--points", str(points)] if with_points else []
+
+    code = _import_to(annotated, events.parent / ".." / "ann1", events, *given)
+
+    assert code == 2 and _tree_digest(events.parent) == before
+    assert "choose another --out" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("taken", ["events.csv", "points.csv", "annotation.json"])
+@pytest.mark.parametrize("marker", [None, "[]", '{"other": 1}', "not json"])
+def test_the_import_refuses_a_folder_whose_files_are_not_its_own(annotated, capsys, taken, marker):
+    events, _points = _raw_annotation(annotated)
+    out = annotated.tmp / "someone"
+    out.mkdir()
+    (out / taken).write_text("mine", encoding="utf-8")
+    if marker is not None:
+        (out / "annotation.json").write_text(marker, encoding="utf-8")
+    before = _tree_digest(out)
+
+    assert _import_to(annotated, out, events) == 2
+
+    assert _tree_digest(out) == before
+    assert "choose another --out" in capsys.readouterr().err
+
+
+def test_the_import_may_replace_its_own_earlier_copy_and_use_a_folder_with_other_files(annotated):
+    (annotated.tmp / "checked").mkdir()
+    (annotated.tmp / "checked" / "notes.txt").write_text("keep", encoding="utf-8")
+    assert annotated.run_import() == 0
+    del annotated.events[:6]
+    annotated.points = _point_rows("rat2", _still_script())
+
+    assert annotated.run_import() == 0
+
+    videos = pd.read_csv(annotated.tmp / "checked" / "events.csv")["video"]
+    assert set(videos) == {"rat2", "rat3"}
+    assert (annotated.tmp / "checked" / "notes.txt").read_text(encoding="utf-8") == "keep"

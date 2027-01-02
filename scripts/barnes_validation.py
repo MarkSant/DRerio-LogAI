@@ -2449,24 +2449,53 @@ def lab_notes_without(
     lab_tables: Mapping[str, pd.DataFrame],
     matches: Mapping[str, MatchResult],
     held: Iterable[int],
+    split: Mapping[str, Any],
+    spec: MatchSpec,
 ) -> list[str]:
-    """``notes`` of :func:`load_lab_tables` without the sheet rows of the ``held`` app rows.
+    """``notes`` of :func:`load_lab_tables` without the sheet rows of held-out animals.
 
     The sheets are read whole, before anything knows which animals are held back, so a cell
-    that could not be read would point at a held-out animal's row in the report.
+    that could not be read would point at a held-out animal's row in the report. A row is told
+    only when it is known to be another animal's: it matched an app row that is not ``held``,
+    or (a trial with no results) its group and subject are in the calibration or test set of
+    ``split``, the ``split.json`` data. A row that names a validation animal, or whose animal
+    cannot be read, is never told.
     """
-    hidden: set[tuple[str, int]] = set()
+    sets = split["sets"]
+    guarded = {_animal_key(item, -1) for item in sets["validation"]}
+    open_animals = {_animal_key(item, -1) for s in ("calibration", "test") for item in sets[s]}
     out_of_bounds = set(held)
+    told: set[tuple[str, int]] = set()
     for name, result in matches.items():
-        rows = [li for li, ai in result.pairs if ai in out_of_bounds]
-        rows += [a["lab"] for a in result.ambiguous if out_of_bounds.intersection(a["candidates"])]
-        hidden |= {(name, int(lab_tables[name].at[li, "source_row"])) for li in rows}
+        table = lab_tables[name]
+        app_row = dict(result.pairs)
+        unsure = {a["lab"] for a in result.ambiguous if out_of_bounds.intersection(a["candidates"])}
+        for li in table.index:
+            if _is_animal_of(table.loc[li], guarded, spec) or li in unsure:
+                continue
+            if li in app_row:
+                known = app_row[li] not in out_of_bounds
+            else:
+                known = _is_animal_of(table.loc[li], open_animals, spec)
+            if known:
+                told.add((name, int(table.at[li, "source_row"])))
     kept = []
     for note in notes:
         found = _LAB_NOTE_RE.match(note)
-        if found is None or (found.group(1), int(found.group(2))) not in hidden:
+        if found is None or (found.group(1), int(found.group(2))) in told:
             kept.append(note)
     return kept
+
+
+def _is_animal_of(
+    row: Mapping[str, Any], animals: Iterable[tuple[str, str]], spec: MatchSpec
+) -> bool:
+    """Whether a lab row's (group, subject) is one of ``animals``; a blank group fits any."""
+    group, subject = (
+        spec.aliases.get(key, {}).get(token, token) if token is not None else None
+        for key, token in ((k, normalize_token(row.get(k))) for k in ("group", "subject"))
+    )
+    return any(s == subject and (not g or not group or g == group) for g, s in animals)
 
 
 def match_all(
@@ -2617,11 +2646,11 @@ def discover_cases(root: str | Path) -> tuple[list[CaseFiles], list[str]]:
     if not base_dir.is_dir():
         raise ValidationInputError(f"results folder not found: {base_dir}")
     cases: list[CaseFiles] = []
-    notes: list[str] = []
+    skipped = 0
     for trajectory in sorted(base_dir.rglob(f"{_TRAJECTORY_PREFIX}*.parquet")):
         base = trajectory.name[len(_TRAJECTORY_PREFIX) : -len(".parquet")]
         if re.search(r"_aquarium_\d+$", base):
-            notes.append(f"{trajectory}: multi-aquarium trajectory skipped (Barnes is one arena)")
+            skipped += 1
             continue
         arena = trajectory.with_name(f"{_ARENA_PREFIX}{base}.parquet")
         rois = trajectory.with_name(f"{_ROIS_PREFIX}{base}.parquet")
@@ -2646,7 +2675,45 @@ def discover_cases(root: str | Path) -> tuple[list[CaseFiles], list[str]]:
                 **identity,
             )
         )
+    # counted, never named: a path could be a validation animal's
+    notes = (
+        [f"{skipped} multi-aquarium trajectory file(s) skipped (Barnes is one arena)."]
+        if skipped
+        else []
+    )
     return cases, notes
+
+
+def case_identities(
+    cases: Sequence[CaseFiles],
+    match: MatchSpec | None,
+    entries: Sequence[Mapping[str, Any] | None] | None = None,
+) -> tuple[pd.DataFrame, list[str]]:
+    """One app row per case: group/day/subject/trial/experiment/video path, and the notes.
+
+    The trial comes from a ``Tentativa_*`` folder or the project entry, else from the name
+    (``match.name_pattern``, ``..._Trial_2``, a ``_t2`` suffix), and only with
+    ``match.trial_from_order`` from the order within group/day/subject
+    (:func:`derive_identity`); how many of each is in the notes.
+    """
+    rows = []
+    for case, entry in zip(cases, entries or [None] * len(cases), strict=True):
+        stored_trial = normalize_token(((entry or {}).get("metadata") or {}).get("trial"))
+        rows.append(
+            {
+                **{column: None for column in APP_COLUMNS},
+                **{column: math.nan for column in _APP_NUMERIC},
+                "group": case.group,
+                "day": case.day,
+                "subject": case.subject,
+                "trial": case.trial if case.trial is not None else stored_trial,
+                "experiment_id": case.base,
+                "video_path": (entry or {}).get("path"),
+            }
+        )
+    return derive_identity(
+        coerce_app_frame(pd.DataFrame(rows, columns=list(APP_COLUMNS))), match, label="results"
+    )
 
 
 def check_override_keys(overrides: Mapping[str, Any]) -> None:
@@ -2793,39 +2860,13 @@ class Recomputer:
         return parse_barnes_params(self._base_params)[0].model_dump(mode="python")
 
     def identity_table(self) -> pd.DataFrame:
-        """One identity-only app row per case (group/day/subject/trial/experiment/video path).
-
-        The trial comes from a ``Tentativa_*`` folder or the project entry, else from the name
-        (``match.name_pattern``, ``..._Trial_2``, a ``_t2`` suffix), and only with
-        ``match.trial_from_order`` from the order within group/day/subject
-        (:func:`derive_identity`); how many of each is in ``notes``.
-        """
-        if self._identity is not None:
-            return self._identity.copy()
-        rows = []
-        for case in self._cases:
-            entry = self._project_entry(case)
-            stored_trial = normalize_token(((entry or {}).get("metadata") or {}).get("trial"))
-            rows.append(
-                {
-                    **{column: None for column in APP_COLUMNS},
-                    **{column: math.nan for column in _APP_NUMERIC},
-                    "group": case.group,
-                    "day": case.day,
-                    "subject": case.subject,
-                    "trial": case.trial if case.trial is not None else stored_trial,
-                    "experiment_id": case.base,
-                    "video_path": (entry or {}).get("path"),
-                }
+        """One identity-only app row per case (:func:`case_identities`); its notes in ``notes``."""
+        if self._identity is None:
+            self._identity, identity_notes = case_identities(
+                self._cases, self._match, [self._project_entry(case) for case in self._cases]
             )
-        frame, trial_notes = derive_identity(
-            coerce_app_frame(pd.DataFrame(rows, columns=list(APP_COLUMNS))),
-            self._match,
-            label="results",
-        )
-        self.notes.extend(trial_notes)
-        self._identity = frame
-        return frame.copy()
+            self.notes.extend(identity_notes)
+        return self._identity.copy()
 
     def add_starting_values(self, overrides: Mapping[str, Any]) -> None:
         """Make ``overrides`` part of the starting values (``calibrate --set``), validated.
@@ -3576,10 +3617,11 @@ def _split_from_file(
                 )
             owner[key] = name
     animals = _animals_of(identities, indexes)
-    unknown = sorted(key for key in animals if key not in owner)
+    unknown = [key for key in animals if key not in owner]
+    # never which ones: a validation animal whose folders are missing would be named
     if unknown:
         raise ValidationInputError(
-            f"{len(unknown)} matched animal(s) are not in the split file (e.g. {unknown[:3]}): "
+            f"{len(unknown)} matched animal(s) are not in the split file: "
             "it was written for another set of animals"
         )
     by_set: dict[str, list[tuple[str, str]]] = {name: [] for name in SPLIT_SETS}
@@ -4772,16 +4814,39 @@ def _case_of_video(cases: Sequence[CaseFiles]) -> dict[str, list[int]]:
     return positions
 
 
-def _annotatable_cases(identities: pd.DataFrame, split_file: str) -> list[int]:
-    """The cases an annotation may be read for: the calibration and test animals only.
+def _annotatable_cases(identities: pd.DataFrame, split_file: str) -> tuple[list[int], list[str]]:
+    """The cases an annotation may be read for, and what to say of the rest.
 
-    The same split logic as everywhere else (:func:`split_by_subject` over the split file), with
-    no way to reveal the validation animals here.
+    The calibration and test animals only, by the same split logic as everywhere else
+    (:func:`split_by_subject` over the split file), with no way to reveal the validation
+    animals here. An animal the file does not list (a pilot) is left out like them, and only
+    counted; the calibration commands stop on it instead, since there it would change the sets.
     """
-    split = split_by_subject(
-        identities, list(identities.index), SplitSpec(from_file=_read_split_file(split_file))
+    data = _read_split_file(split_file)
+    sets = data.get("sets")
+    listed = (
+        {_animal_key(item, -1) for name in SPLIT_SETS for item in sets[name]}
+        if isinstance(sets, Mapping) and set(sets) == set(SPLIT_SETS)
+        else set()  # split_by_subject says what is wrong with the file
     )
-    return sorted([*split.calibration, *split.test])
+    animals = _animals_of(identities, list(identities.index))
+    known = sorted(i for key, members in animals.items() if key in listed for i in members)
+    split = split_by_subject(identities, known, SplitSpec(from_file=data))
+    if not known:
+        raise ValidationInputError(
+            "none of the split file's animals has results here (when the animal is only in the "
+            "video's name, --mapping says how to read it)"
+        )
+    unlisted = len(identities) - len(known)
+    notes = (
+        [
+            f"{unlisted} video(s) of the results left out: the split file does not list their "
+            "animals."
+        ]
+        if unlisted
+        else []
+    )
+    return sorted([*split.calibration, *split.test]), notes
 
 
 def _read_annotation_csv(path: Path, columns: Sequence[str]) -> pd.DataFrame:
@@ -4816,7 +4881,8 @@ def _keep_annotatable(
     """``frame`` with its ``case``; rows of animals outside the allowed sets are dropped.
 
     Dropped BEFORE any check, so no message can name such a video. A video the results do not
-    have, or whose name two folders share, stops the run.
+    have, or whose name two folders share, stops the run; it is told by its line only, because
+    it may be a validation animal's.
     """
     positions = _case_of_video(cases)
     permitted = set(allowed)
@@ -4831,9 +4897,9 @@ def _keep_annotatable(
             continue
         found.append(None)
         if not hits:
-            problems.append(f"line {line}: no results for the video '{video}'")
+            problems.append(f"line {line}: the results have no video of this name")
         elif permitted.intersection(hits):
-            problems.append(f"line {line}: '{video}' names {len(hits)} videos of the results")
+            problems.append(f"line {line}: {len(hits)} videos of the results have this name")
     _raise_problems(name, problems)
     out = frame.copy()
     out["case"] = pd.array(found, dtype="Int64")
@@ -5420,17 +5486,49 @@ def compare_stillness(table: pd.DataFrame, animals: Sequence[str]) -> dict[str, 
     }
 
 
+def _refuse_to_overwrite(paths: Iterable[Path], inputs: Iterable[str | Path]) -> None:
+    """Stop when writing ``paths`` would replace something that cannot be made again.
+
+    That is an input of this run (the same file under any spelling or link), or a file in a
+    folder that is not an earlier output of this command.
+    """
+    taken = [path for path in paths if path.exists()]
+    sources = [Path(p) for p in inputs]
+    for path in taken:
+        if any(source.exists() and path.samefile(source) for source in sources):
+            raise ValidationInputError(
+                f"--out would write over the annotation being read ({path}); choose another --out"
+            )
+    if taken:
+        try:
+            _read_imported(taken[0].parent)
+        except ValidationInputError as exc:
+            raise ValidationInputError(
+                f"{taken[0]} was not written by import-annotations; choose another --out"
+            ) from exc
+
+
 def write_annotation_import(
-    out_dir: str | Path, annotation: Annotation, cases: Sequence[CaseFiles]
+    out_dir: str | Path,
+    annotation: Annotation,
+    cases: Sequence[CaseFiles],
+    *,
+    inputs: Iterable[str | Path] = (),
 ) -> dict[str, Path]:
-    """Write the checked annotation: ``events.csv``, ``points.csv`` and ``annotation.json``."""
+    """Write the checked annotation: ``events.csv``, ``points.csv`` and ``annotation.json``.
+
+    Raises:
+        ValidationInputError: an output is one of ``inputs``, or belongs to someone else
+            (:func:`_refuse_to_overwrite`); nothing is written then.
+    """
     folder = Path(out_dir)
-    folder.mkdir(parents=True, exist_ok=True)
     paths = {
         "events": folder / "events.csv",
         "points": folder / "points.csv",
         "annotation": folder / "annotation.json",
     }
+    _refuse_to_overwrite(paths.values(), inputs)
+    folder.mkdir(parents=True, exist_ok=True)
     events, points = annotation.events.copy(), annotation.points.copy()
     points["visible"] = points["visible"].astype(int)
     for frame, columns, target in (
@@ -5916,6 +6014,11 @@ def _build_parser() -> argparse.ArgumentParser:
         required=True,
         help="split.json: only its calibration and test animals are read",
     )
+    importer.add_argument(
+        "--mapping",
+        help="the lab mapping: its match section says which animal a video is when the results "
+        "have no Grupo_/Sujeito_ folders (as in the other commands)",
+    )
     importer.add_argument("--out", required=True, help="folder for the checked copy")
 
     comparer = sub.add_parser(
@@ -6061,9 +6164,21 @@ def hold_back_validation(
     ]
 
 
-def _held_rows(app: pd.DataFrame, keep: Sequence[int] | None) -> set[int]:
-    """The app rows :func:`hold_back_validation` left out (none when it kept them all)."""
-    return set() if keep is None else set(app.index) - set(keep)
+def _notes_to_tell(
+    notes: Sequence[str],
+    lab_tables: Mapping[str, pd.DataFrame],
+    matches: Mapping[str, MatchResult],
+    app: pd.DataFrame,
+    keep: Sequence[int] | None,
+    args: argparse.Namespace,
+    spec: MatchSpec,
+) -> list[str]:
+    """The lab notes a run may tell, given the app rows :func:`hold_back_validation` kept."""
+    if keep is None:
+        return list(notes)
+    held = set(app.index) - set(keep)
+    split = _read_split_file(args.split_file)
+    return lab_notes_without(notes, lab_tables, matches, held, split, spec)
 
 
 def _split_spec_from(args: argparse.Namespace) -> SplitSpec | None:
@@ -6093,19 +6208,19 @@ def _run_import_annotations(args: argparse.Namespace) -> dict[str, Path]:
     cases, _notes = discover_cases(args.results_root)
     if not cases:
         raise ValidationInputError(f"no 3_CoordMovimento_* trajectories under {args.results_root}")
-    identities = pd.DataFrame(
-        [{"group": c.group, "subject": c.subject, "experiment_id": c.base} for c in cases]
-    )
+    match = load_mapping(args.mapping).match if args.mapping else None
+    identities, _identity_notes = case_identities(cases, match)
+    allowed, left_out = _annotatable_cases(identities, args.split_file)
     annotation = load_annotation(
-        args.events,
-        args.points,
-        annotator=args.annotator,
-        cases=cases,
-        allowed=_annotatable_cases(identities, args.split_file),
+        args.events, args.points, annotator=args.annotator, cases=cases, allowed=allowed
+    )
+    annotation.notes.extend(left_out)
+    paths = write_annotation_import(
+        args.out, annotation, cases, inputs=[p for p in (args.events, args.points) if p]
     )
     for note in annotation.notes:
         print(note)
-    return write_annotation_import(args.out, annotation, cases)
+    return paths
 
 
 def _run_compare_annotations(
@@ -6116,13 +6231,12 @@ def _run_compare_annotations(
     events, points, annotator = _read_imported(args.annotations)
     lab_tables, lab_notes = load_lab_tables(mapping)
     with _recomputer_from(args, mapping) as recomputer:
+        identities = recomputer.identity_table()
+        allowed, left_out = _annotatable_cases(identities, args.split_file)
         annotation = load_annotation(
-            events,
-            points,
-            annotator=annotator,
-            cases=recomputer.cases,
-            allowed=_annotatable_cases(recomputer.identity_table(), args.split_file),
+            events, points, annotator=annotator, cases=recomputer.cases, allowed=allowed
         )
+        annotation.notes.extend(left_out)
         result = compare_annotation(
             annotation,
             recomputer,
@@ -6130,13 +6244,16 @@ def _run_compare_annotations(
             mapping.match,
             mapping.sheets["latencies"].censor_at_s,
         )
-        identities = recomputer.identity_table()
+        matches = match_all(lab_tables, identities, mapping.match)
         result.notes.extend(
-            lab_notes_without(
+            _notes_to_tell(
                 lab_notes,
                 lab_tables,
-                match_all(lab_tables, identities, mapping.match),
-                _held_rows(identities, annotation.cases),
+                matches,
+                identities,
+                annotation.cases,
+                args,
+                mapping.match,
             )
         )
     return write_annotation_comparison(args.out, result)
@@ -6183,7 +6300,7 @@ def run(argv: Sequence[str] | None = None) -> int:
             keep, hold_notes = hold_back_validation(app, matches, args)
             result = evaluate(lab_tables, app, matches, only_app_rows=keep)
             result.notes = [
-                *lab_notes_without(notes, lab_tables, matches, _held_rows(app, keep)),
+                *_notes_to_tell(notes, lab_tables, matches, app, keep, args, mapping.match),
                 *app_notes,
                 *hold_notes,
                 *visit_rule_notes(app, keep),
@@ -6218,11 +6335,10 @@ def run(argv: Sequence[str] | None = None) -> int:
                     result = ValidationResult(summary={}, pair_tables={}, notes=notes)
                 else:
                     result = evaluate(lab_tables, app, matches, only_app_rows=keep)
-                    held = _held_rows(identities, keep)
-                    result.notes = [
-                        *lab_notes_without(lab_notes, lab_tables, matches, held),
-                        *notes,
-                    ]
+                    told = _notes_to_tell(
+                        lab_notes, lab_tables, matches, identities, keep, args, mapping.match
+                    )
+                    result.notes = [*told, *notes]
             title = f"Barnes validation — recompute {overrides or '(project params)'} vs lab"
             paths = write_outputs(args.out, result, title=title, app_table=app)
         else:
@@ -6250,12 +6366,16 @@ def run(argv: Sequence[str] | None = None) -> int:
                     cv=args.cv,
                     starting_overrides=starting,
                 )
-                if outcome.validation_cases and not outcome.validation_revealed:
+                # the file's own sets: an animal with no results is not in the outcome's
+                used = (split_spec.from_file if split_spec else None) or outcome.split
+                if used["sets"]["validation"] and not args.reveal_validation:
                     lab_notes = lab_notes_without(
                         lab_notes,
                         lab_tables,
                         match_all(lab_tables, recomputer.identity_table(), mapping.match),
                         outcome.validation_cases,
+                        used,
+                        mapping.match,
                     )
                 result = ValidationResult(
                     summary=outcome.held_out_calibrated,

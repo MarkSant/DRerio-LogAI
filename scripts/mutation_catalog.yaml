@@ -12960,10 +12960,6 @@ _load_registry()"
     tests:
       - tests/scripts/test_barnes_validation.py
     mutations:
-      - id: held-out-read
-        description: "a anotacao passa a ler tambem os animais guardados"
-        find: '    return sorted([*split.calibration, *split.test])'
-        replace: '    return sorted([*split.calibration, *split.test, *split.validation])'
       - id: held-out-named-in-the-error
         description: "o erro de nome repetido volta a citar um animal guardado"
         find: '        elif permitted.intersection(hits):'
@@ -13048,26 +13044,6 @@ _load_registry()"
         description: "o nome com ponto volta a perder o final na copia conferida"
         find: '        hits = positions.get(fold(video)) or ('
         replace: '        hits = None or ('
-      - id: held-out-sheet-row-told
-        description: a nota da planilha volta a apontar a linha de um animal guardado
-        find: "not in hidden:"
-        replace: "not in set():"
-      - id: ambiguous-held-out-row-told
-        description: a linha que pode ser de um animal guardado volta a aparecer nas notas
-        find: "if out_of_bounds.intersection(a[\"candidates\"])]"
-        replace: "if False]"
-      - id: validate-tells-held-out-rows
-        description: o validate deixa de filtrar as notas dos animais guardados
-        find: "*lab_notes_without(notes, lab_tables, matches, _held_rows(app, keep)),"
-        replace: "*notes,"
-      - id: calibrate-tells-held-out-rows
-        description: o calibrate deixa de filtrar as notas dos animais guardados
-        find: "if outcome.validation_cases and not outcome.validation_revealed:"
-        replace: "if False:"
-      - id: reveal-still-hides-the-notes
-        description: a nota some mesmo quando os animais foram revelados
-        find: "return set() if keep is None else set(app.index) - set(keep)"
-        replace: "return set(app.index) - set(keep or [])"
       - id: split-error-names-the-animal
         description: o erro do split repetido volta a citar o animal
         find: "\"an animal is in two sets of the split file"
@@ -13084,3 +13060,87 @@ _load_registry()"
         description: uma contagem ilegivel volta a sumir sem aviso
         find: "tell_unreadable(wanted, column.notna() & numbers.isna(), \"number\")"
         replace: "pass"
+      - id: held-out-read
+        description: a anotacao passa a ler tambem os animais guardados
+        find: "return sorted([*split.calibration, *split.test]), notes"
+        replace: "return sorted([*split.calibration, *split.test, *split.validation]), notes"
+      - id: guarded-animal-row-told
+        description: a linha de um animal guardado sem resultado volta a aparecer
+        find: "if _is_animal_of(table.loc[li], guarded, spec) or li in unsure:"
+        replace: "if li in unsure:"
+      - id: ambiguous-held-out-row-told
+        description: a linha que pode ser de um animal guardado volta a aparecer nas notas
+        find: "if _is_animal_of(table.loc[li], guarded, spec) or li in unsure:"
+        replace: "if _is_animal_of(table.loc[li], guarded, spec):"
+      - id: held-out-sheet-row-told
+        description: a linha casada com um video guardado volta a aparecer
+        find: "known = app_row[li] not in out_of_bounds"
+        replace: "known = True"
+      - id: row-of-nobody-told
+        description: uma linha sem animal legivel volta a aparecer
+        find: "known = _is_animal_of(table.loc[li], open_animals, spec)"
+        replace: "known = True"
+      - id: lab-alias-ignored-in-the-notes
+        description: o apelido do animal na planilha deixa de ser lido
+        find: "spec.aliases.get(key, {}).get(token, token) if token is not None else None"
+        replace: "token"
+      - id: blank-group-fits-none
+        description: sem grupo na planilha o animal guardado nao e reconhecido
+        find: "(not g or not group or g == group)"
+        replace: "(g == group)"
+      - id: notes-not-filtered
+        description: os comandos deixam de filtrar as notas dos animais guardados
+        find: "return lab_notes_without(notes, lab_tables, matches, held, split, spec)"
+        replace: "return list(notes)"
+      - id: calibrate-tells-held-out-rows
+        description: o calibrate deixa de filtrar as notas dos animais guardados
+        find: "if used[\"sets\"][\"validation\"] and not args.reveal_validation:"
+        replace: "if False:"
+      - id: calibrate-hides-after-the-reveal
+        description: o calibrate esconde a nota mesmo revelando
+        find: "if used[\"sets\"][\"validation\"] and not args.reveal_validation:"
+        replace: "if used[\"sets\"][\"validation\"]:"
+      - id: calibrate-forgets-unprocessed-animals
+        description: o calibrate olha so os animais com resultado
+        find: "used = (split_spec.from_file if split_spec else None) or outcome.split"
+        replace: "used = outcome.split"
+      - id: unlisted-animal-named
+        description: o erro volta a citar os animais fora do arquivo de divisao
+        find: "matched animal(s) are not in the split file: \""
+        replace: "matched animal(s) are not in the split file {unknown}: \""
+      - id: import-ignores-the-mapping
+        description: o import deixa de ler o animal pelo nome do video
+        find: "match = load_mapping(args.mapping).match if args.mapping else None"
+        replace: "match = None"
+      - id: missing-video-named
+        description: o erro volta a citar o video que os resultados nao tem
+        find: "the results have no video of this name\""
+        replace: "the results have no video of this name '{video}'\""
+      - id: unlisted-animal-stops-the-import
+        description: um animal piloto volta a parar a anotacao
+        find: "for key, members in animals.items() if key in listed for i in members"
+        replace: "for key, members in animals.items() for i in members"
+      - id: no-animal-of-the-split-goes-on
+        description: nenhum animal da divisao e o comando segue
+        find: "    if not known:\n"
+        replace: "    if False:\n"
+      - id: unlisted-not-counted-import
+        description: o import nao diz quantos videos ficaram de fora
+        find: "    annotation.notes.extend(left_out)\n    paths"
+        replace: "    paths"
+      - id: unlisted-not-counted-compare
+        description: o compare nao diz quantos videos ficaram de fora
+        find: "        annotation.notes.extend(left_out)\n        result"
+        replace: "        result"
+      - id: raw-annotation-overwritten
+        description: o import volta a gravar por cima da anotacao lida
+        find: "if any(source.exists() and path.samefile(source) for source in sources):"
+        replace: "if False:"
+      - id: foreign-folder-overwritten
+        description: o import volta a gravar numa pasta que nao e dele
+        find: "    if taken:\n        try:"
+        replace: "    if False:\n        try:"
+      - id: multi-aquarium-file-uncounted
+        description: o arquivo multi-aquario some sem aviso
+        find: "            skipped += 1\n"
+        replace: "            pass\n"

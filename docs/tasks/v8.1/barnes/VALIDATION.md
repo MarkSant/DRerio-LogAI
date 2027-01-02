@@ -297,7 +297,8 @@ the notes say how many were derived.
 
 `validate` (and `recompute`, §3.2) take `--split-file split.json` too: the animals of its
 **validation** set are then **left out** of the comparison, and the report says how many videos
-were. `--reveal-validation` includes them — once, when the choice of thresholds is final. Without
+were. A lab cell that cannot be read is then listed by sheet row only when the row is known to be a
+calibration or test animal's. `--reveal-validation` includes them — once, when the choice of thresholds is final. Without
 `--split-file`, `--reveal-validation` is refused. The validation animals stay untouched whatever
 mode you run.
 
@@ -1152,6 +1153,17 @@ python scripts/barnes_validation.py compare-annotations \
   writes `report.md`, `comparison.xlsx` and `summary.json`. The results are only read.
 * **`--split-file` is required in both**, and there is no option to reveal the validation animals:
   rows of any animal outside calibration and test are dropped before any check, without a message.
+  Videos of animals the file does not list (a pilot, for example) are left out too, and only their
+  number is told. If none of the file's animals has results, the command stops. The calibration
+  commands stay stricter: one unlisted animal stops them, because there it would change the sets.
+* **A video the results do not have** is told by its line number only, since it may be a validation
+  animal's.
+* **`import-annotations --mapping lab_mapping.yaml`** is needed only when the results have no
+  `Grupo_*/Sujeito_*` folders: the animal is then read from the video's name (`match.name_pattern`),
+  as in the other commands.
+* **The raw annotation is never overwritten.** `import-annotations` refuses, before writing, an
+  `--out` where an output would be one of its inputs, or a folder that already has `events.csv`,
+  `points.csv` or `annotation.json` and is not an earlier output of this command.
 
 ### 8.5 What is computed
 
@@ -1159,7 +1171,10 @@ python scripts/barnes_validation.py compare-annotations \
 annotator. Each has the statistics of §4: Bland-Altman and ICC(2,1) where both observed the event,
 censoring agreement and kappa apart, and the first-hole score. The annotator is scored by the
 app's rules (the encounter is the first poke in the `toca`, or the entry when there was none), with
-the same ceiling on the three sides.
+the same ceiling on the three sides. One rule differs: for an entry with no poke at all the
+annotator's first-hole score is 1, because a person saw the rat go straight in, while the app
+leaves it blank, because it may have missed a visit. That trial counts in annotator - lab and drops
+out of the two comparisons with the tool, whose `n` is then smaller.
 
 **The box.**
 
