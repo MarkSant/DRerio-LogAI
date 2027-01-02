@@ -321,6 +321,12 @@ class EventDispatcher:
         event_bus.subscribe(UIEvents.UI_NAVIGATE_TO_PROJECT_VIEW, _navigate_project_view)
 
         def _on_project_closed(d: payloads.EventPayload) -> None:
+            # The next project rebuilds the analysis tab, and the replay would show
+            # this one's last animal and counters there.
+            self._pending_analysis_metadata = None
+            self._pending_processing_stats = None
+            self._pending_processing_mode = None
+            self._last_analysis_metadata = {}
             gui.state_synchronizer._destroy_notebook_and_main_controls()
 
         event_bus.subscribe(UIEvents.PROJECT_CLOSED, _on_project_closed)

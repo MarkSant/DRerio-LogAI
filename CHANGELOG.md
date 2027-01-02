@@ -428,6 +428,8 @@ zebrafish-em-aquário. Plano e contratos em `docs/tasks/v8.1/barnes/`; decisão 
   tardia podia escrever num widget já destruído.
 - **Quadro de referência das zonas:** carregar um vídeo ou imagem por um `Path` falhava com
   "Error Displaying Frame"; agora vale como o texto do caminho.
+- **Trocar de projeto:** a aba de análise do projeto seguinte abria com o animal e os
+  contadores do último vídeo do projeto anterior.
 
 ### Removed
 

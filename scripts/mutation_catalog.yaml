@@ -13185,3 +13185,16 @@ _load_registry()"
         description: "o quadro pedido e ignorado e sai sempre o primeiro"
         find: "cap.set(cv2.CAP_PROP_POS_FRAMES, frame_number)"
         replace: "cap.set(cv2.CAP_PROP_POS_FRAMES, 0)"
+  event_dispatcher_replay:
+    source: src/zebtrack/ui/components/event_dispatcher.py
+    tests:
+      - tests/ui/components/test_event_dispatcher.py
+    mutations:
+      - id: last-projects-animal-is-replayed
+        description: "o projeto seguinte abre mostrando o animal do anterior"
+        find: "            self._pending_analysis_metadata = None\n"
+        replace: "            pass\n"
+      - id: last-projects-counters-are-replayed
+        description: "o projeto seguinte abre mostrando os contadores do anterior"
+        find: "            self._pending_processing_stats = None\n"
+        replace: "            pass\n"

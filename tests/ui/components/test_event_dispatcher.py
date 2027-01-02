@@ -1239,3 +1239,70 @@ class TestBarnesAssistant:
         gui.zone_controls.stabilization_frames_var.get.return_value = "7"
 
         assert EventDispatcher(cast(Any, gui))._barnes_detect_table("v.mp4") is None
+
+
+class TestReplayToARebuiltAnalysisTab:
+    """A tab built mid-session gets the last payloads; the next project's does not."""
+
+    @staticmethod
+    def _dispatcher():
+        from zebtrack.ui import payloads
+
+        gui = MagicMock()
+        del gui.subscribe  # with it, the dispatcher takes the GUI for a bus
+        gui.root.after.side_effect = lambda _delay, callback: callback()
+        gui.controller = SimpleNamespace(state_manager=None, live_camera_session_coordinator=None)
+        dispatcher = EventDispatcher(cast(Any, gui))
+        dispatcher.subscribe_to_ui_events()
+
+        def publish(event, payload):
+            for args, _kwargs in gui.event_bus.subscribe.call_args_list:
+                if args[0] == event:
+                    args[1](payload)
+
+        report = object()
+        publish(
+            UIEvents.UI_UPDATE_ANALYSIS_METADATA,
+            payloads.AnalysisMetadataPayload(metadata={"group": "CBD", "subject": "1"}),
+        )
+        publish(
+            UIEvents.UI_UPDATE_PROCESSING_STATS,
+            payloads.ProcessingStatsWrapperPayload(stats={"total_frames": 90}),
+        )
+        publish(UIEvents.UI_UPDATE_PROCESSING_MODE, {"report": report})
+        gui.analysis_view_controller.reset_mock()
+        gui.state_synchronizer.reset_mock()
+        return gui, dispatcher, publish, report
+
+    def test_the_running_sessions_payloads_are_replayed(self):
+        gui, dispatcher, _publish, report = self._dispatcher()
+
+        dispatcher.drain_pending_to_widget()
+
+        gui.analysis_view_controller.update_analysis_metadata.assert_called_once_with(
+            metadata={"group": "CBD", "subject": "1"}
+        )
+        gui.state_synchronizer.update_processing_stats.assert_called_once_with(total_frames=90)
+        gui.state_synchronizer.update_processing_mode.assert_called_once_with(report)
+
+    def test_a_failed_replay_does_not_stop_the_others(self):
+        gui, dispatcher, _publish, report = self._dispatcher()
+        gui.analysis_view_controller.update_analysis_metadata.side_effect = RuntimeError("x")
+        gui.state_synchronizer.update_processing_stats.side_effect = RuntimeError("y")
+
+        dispatcher.drain_pending_to_widget()
+
+        gui.state_synchronizer.update_processing_mode.assert_called_once_with(report)
+
+    def test_the_next_project_does_not_show_the_last_ones_animal(self):
+        from zebtrack.ui import payloads
+
+        gui, dispatcher, publish, _report = self._dispatcher()
+
+        publish(UIEvents.PROJECT_CLOSED, payloads.EmptyPayload())
+        dispatcher.drain_pending_to_widget()
+
+        gui.analysis_view_controller.update_analysis_metadata.assert_not_called()
+        gui.state_synchronizer.update_processing_stats.assert_not_called()
+        gui.state_synchronizer.update_processing_mode.assert_not_called()
+        assert dispatcher._last_analysis_metadata == {}
