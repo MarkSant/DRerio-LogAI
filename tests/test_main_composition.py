@@ -15,6 +15,15 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from tests.helpers.structlog_state import restored_structlog
+
+
+@pytest.fixture(autouse=True)
+def _restore_structlog():
+    """These tests run the real ``configure_logging``."""
+    with restored_structlog():
+        yield
+
 
 def _setup_main_mocks(monkeypatch):
     """Set up common mocks for main() testing.

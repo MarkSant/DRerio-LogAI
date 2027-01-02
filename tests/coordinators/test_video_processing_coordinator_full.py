@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from threading import Event as ThreadingEvent
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 
+from zebtrack.coordinators.progress_tracking_coordinator import ProgressTrackingCoordinator
 from zebtrack.coordinators.video_processing_coordinator import (
     VideoProcessingCoordinator,
     _ask_open_filenames_from_view,
@@ -440,6 +441,59 @@ class TestProcessPendingProjectVideos:
         mock_worker.start_in_thread.assert_called_once()
         deps["state_manager"].update_processing_state.assert_called_once()
         deps["project_manager"].update_video_status.assert_called_once_with("v1.mp4", "processing")
+
+    @pytest.mark.parametrize("step", ["callbacks", "context", "worker", "start"])
+    def test_a_batch_that_never_started_is_closed(self, mock_deps, step):
+        """Left open, the next single video was read as part of this batch."""
+        coord, deps = mock_deps
+        progress = ProgressTrackingCoordinator(
+            state_manager=MagicMock(),
+            settings_obj=MagicMock(),
+            ui_coordinator=MagicMock(),
+            cancel_event=ThreadingEvent(),
+            event_bus=MagicMock(),
+        )
+        coord._progress_coordinator = progress
+        video = {"path": "v1.mp4"}
+        coord.validate_can_start_processing = MagicMock(return_value=SimpleNamespace(is_valid=True))
+        coord._handle_targeted_selection_errors = MagicMock(return_value=True)
+        coord._extract_and_validate_candidate_paths = MagicMock(return_value=["v1.mp4"])
+        deps["video_classification_service"].classify_videos.return_value = SimpleNamespace(
+            ready_with_trajectory=[],
+            ready_with_zones=[video],
+            arena_only=[],
+            without_arena=[],
+            data_changed=False,
+        )
+        deps["project_manager"].get_multi_aquarium_zone_data.return_value = None
+        coord.select_eligible_videos = MagicMock(return_value=[video])
+        coord._load_zones_for_eligible_videos = MagicMock()
+        coord._explode_sequential_tasks = MagicMock(return_value=[video])
+        open_when_it_failed = []
+
+        def fail(*_args, **_kwargs):
+            open_when_it_failed.append(progress._is_batch_processing())
+            raise RuntimeError("no process")
+
+        worker = MagicMock()
+        make_worker = MagicMock(return_value=worker)
+        coord.create_processing_callbacks = MagicMock()
+        coord.create_processing_context = MagicMock()
+        target = {
+            "callbacks": coord.create_processing_callbacks,
+            "context": coord.create_processing_context,
+            "worker": make_worker,
+            "start": worker.start_in_thread,
+        }[step]
+        target.side_effect = fail
+
+        with patch(
+            "zebtrack.coordinators.video_processing_coordinator.ProcessingWorker", make_worker
+        ):
+            coord.process_pending_project_videos(["v1.mp4"])
+
+        assert open_when_it_failed == [True]
+        assert progress._is_batch_processing() is False
 
 
 # =============================================================================

@@ -122,11 +122,12 @@ class VideoFrameManager:
                 )
                 return
 
+            video_path = str(video_path)
             self.gui.controller.project_manager.set_active_zone_video(video_path)
             self.gui.roi_template_manager.refresh_templates()
 
             # Check if file is an image or video
-            lower_path = video_path.lower()  # type: ignore[union-attr]
+            lower_path = video_path.lower()
             if lower_path.endswith((".png", ".jpg", ".jpeg", ".bmp", ".tiff")):
                 # It's an image - Use robust loading for Windows paths (unicode support)
                 try:
@@ -481,10 +482,11 @@ class VideoFrameManager:
             return False
 
         try:
+            video_path = str(video_path)
             self.gui.controller.project_manager.set_active_zone_video(video_path)
 
             # Check if file is an image or video
-            lower_path = video_path.lower()  # type: ignore[union-attr]
+            lower_path = video_path.lower()
             if lower_path.endswith((".png", ".jpg", ".jpeg", ".bmp", ".tiff")):
                 # Handle image files (e.g., live camera reference frame)
                 try:

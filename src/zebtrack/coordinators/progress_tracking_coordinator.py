@@ -13,13 +13,14 @@ from __future__ import annotations
 import os
 import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import structlog
 
 from zebtrack.coordinators.base_coordinator import BaseCoordinator
+from zebtrack.core.services import trial_policy
 from zebtrack.i18n import _
 from zebtrack.ui import payloads
 from zebtrack.ui.event_bus_v2 import UIEvents
@@ -73,6 +74,9 @@ class ProgressTrackingCoordinator(BaseCoordinator):
 
         # Batch processing context - suppresses per-video dialogs during batch
         self._batch_context: dict | None = None
+        # Two threads change it: reports end on the completion thread while the
+        # monitor thread counts worker errors.
+        self._batch_lock = threading.Lock()
 
         # Cross-coordinator references (set post-construction)
         self._video_processing_coordinator: Any = None
@@ -92,17 +96,54 @@ class ProgressTrackingCoordinator(BaseCoordinator):
         """Return True if we are inside a batch‑processing workflow."""
         return self._batch_context is not None
 
-    def _init_batch_context(self, total_videos: int) -> None:
-        """Initialize batch processing context to suppress per-video dialogs."""
-        self._batch_context = {
-            "total": total_videos,
-            "completed": 0,
-            "failed": 0,
-            "skipped": 0,
-            "errors": [],
-            "start_time": time.time(),
-        }
-        log.info("processing_coordinator.batch_context.initialized", total=total_videos)
+    @staticmethod
+    def _batch_video_key(video_path: Path | str) -> str:
+        """A video's identity inside the batch: its path, never its name."""
+        return os.path.normcase(os.path.normpath(str(video_path)))
+
+    def _init_batch_context(
+        self, total_videos: int, video_paths: Iterable[Path | str | None] | None = None
+    ) -> None:
+        """Initialize batch processing context to suppress per-video dialogs.
+
+        With ``video_paths`` the batch is counted in VIDEOS: the aquariums of one
+        video processed in sequence are several tasks of the same path.
+        """
+        videos = {self._batch_video_key(path) for path in video_paths or () if path}
+        total = len(videos) or total_videos
+        with self._batch_lock:
+            self._batch_context = {
+                "total": total,
+                "completed": 0,
+                "failed": 0,
+                "skipped": 0,
+                "errors": [],
+                "videos": videos,
+                "failed_videos": set(),
+                "start_time": time.time(),
+            }
+        log.info("processing_coordinator.batch_context.initialized", total=total)
+
+    def record_batch_failure(self, video_path: Path | str, reason: str) -> bool:
+        """Count ``video_path`` as failed in the running batch and keep the reason.
+
+        A video fails once however many of its steps failed (worker, summary,
+        report); each distinct reason is listed. Returns ``False`` when no batch
+        is running or the video is not part of it: the caller then tells the user
+        itself.
+        """
+        key = self._batch_video_key(video_path)
+        with self._batch_lock:
+            ctx = self._batch_context
+            if ctx is None or (ctx["videos"] and key not in ctx["videos"]):
+                return False
+            if key not in ctx["failed_videos"]:
+                ctx["failed_videos"].add(key)
+                ctx["failed"] += 1
+            if reason not in ctx["errors"]:
+                ctx["errors"].append(reason)
+        log.warning("processing_coordinator.batch_video_failed", video=key, reason=reason)
+        return True
 
     def _update_batch_context(
         self,
@@ -113,22 +154,24 @@ class ProgressTrackingCoordinator(BaseCoordinator):
         error_msg: str | None = None,
     ) -> None:
         """Update batch context counters."""
-        if not self._batch_context:
-            return
+        with self._batch_lock:
+            if not self._batch_context:
+                return
 
-        if completed:
-            self._batch_context["completed"] += 1
-        if failed:
-            self._batch_context["failed"] += 1
-        if skipped:
-            self._batch_context["skipped"] += 1
-        if error_msg:
-            self._batch_context.setdefault("errors", []).append(error_msg)
+            if completed:
+                self._batch_context["completed"] += 1
+            if failed:
+                self._batch_context["failed"] += 1
+            if skipped:
+                self._batch_context["skipped"] += 1
+            if error_msg:
+                self._batch_context.setdefault("errors", []).append(error_msg)
 
     def _finalize_batch_context(self) -> dict | None:
         """Finalize and return batch context, then clear it."""
-        ctx = self._batch_context
-        self._batch_context = None
+        with self._batch_lock:
+            ctx = self._batch_context
+            self._batch_context = None
         if ctx:
             ctx["elapsed"] = time.time() - ctx.get("start_time", time.time())
             log.info(
@@ -244,6 +287,12 @@ class ProgressTrackingCoordinator(BaseCoordinator):
             analysis_controller = getattr(self.view, "analysis_view_controller", None)
             already_active = getattr(self.view, "analysis_active", False)
 
+            # A run without windows announces none, and one that starts right after
+            # another keeps the view active: the last run's badge has to go here.
+            display = getattr(self.view, "analysis_display_widget", None)
+            if display is not None:
+                display.clear_window_state()
+
             if not already_active:
                 # Initialise analysis view (includes metadata defaults reset).
                 if analysis_controller and hasattr(analysis_controller, "start_analysis_view_mode"):
@@ -330,6 +379,14 @@ class ProgressTrackingCoordinator(BaseCoordinator):
                 except (TypeError, ValueError):
                     pass
 
+        # The trial to SHOW: absent unless the project has trials (ADR-015), even when
+        # the entry still stores one. A video the project does not know has none: the
+        # default trial 1 would be a trial nobody declared.
+        trial_policy.set_trial(
+            {"metadata": combined},
+            trial_policy.resolve_entry_trial(entry, project_data) if entry else None,
+        )
+
         log.info(
             "publish_analysis_metadata.fallback_result",
             combined_keys=list(combined.keys()),
@@ -352,7 +409,10 @@ class ProgressTrackingCoordinator(BaseCoordinator):
         """Handle processing progress updates (callback from ProcessingWorker)."""
         total = progress_data.get("total_frames", 0)
         processed = progress_data.get("processed_frames", progress_data.get("current_frame", 0))
-        detected = progress_data.get("detected_frames", 0)
+        # The detections shown are the analysis window's, when the video has one.
+        detected = progress_data.get(
+            "window_detected_frames", progress_data.get("detected_frames", 0)
+        )
         fraction = progress_data.get("fraction", -1)
 
         # Detect video index change to re-publish metadata for the new video.
@@ -414,6 +474,33 @@ class ProgressTrackingCoordinator(BaseCoordinator):
                 fraction=fraction,
                 progress_keys=list(progress_data.keys()),
             )
+
+    def _on_window_state(self, state: dict) -> None:
+        """Publish where the shown video is in its analysis window (display only).
+
+        ``root.after`` keeps it behind the metadata of the same video, which is
+        also scheduled from this thread, and on the Tk thread the payload
+        promises.
+        """
+        if not self.root:
+            return
+        payload = payloads.AnalysisWindowStatePayload(
+            source="video",
+            state=str(state.get("state") or ""),
+            t_s=state.get("t_s"),
+            frame=state.get("frame"),
+            reason=state.get("reason"),
+            start_t_s=state.get("start_t_s"),
+            start_frame=state.get("start_frame"),
+            on_start_not_met=state.get("on_start_not_met"),
+            on_stop=state.get("on_stop"),
+            experiment_id=state.get("experiment_id"),
+            aquarium_id=state.get("aquarium_id"),
+            video_index=state.get("index"),
+        )
+        self.root.after(
+            0, lambda: self._publish_event(UIEvents.ANALYSIS_WINDOW_STATE_CHANGED, payload)
+        )
 
     def _update_ui_progress(
         self, fraction: float, processed: int, total: int, detected: int
@@ -488,6 +575,9 @@ class ProgressTrackingCoordinator(BaseCoordinator):
             video=os.path.basename(video) if video else "unknown",
         )
 
+        name = error_data.get("experiment_id") or os.path.basename(video)
+        if video and self.record_batch_failure(video, f"{name}: {error_msg}"):
+            return
         if self._is_batch_processing():
             self._update_batch_context(failed=True, error_msg=error_msg)
         else:
@@ -540,7 +630,18 @@ class ProgressTrackingCoordinator(BaseCoordinator):
             self.ui_coordinator.set_status(self.view, _("Finalizing..."))
         # Small delay so user sees 100% before the bar disappears
         if self.root:
-            self.root.after(500, self._update_ui_for_processing_stop)
+            self.root.after(500, self._stop_view_unless_restarted)
+
+    def _stop_view_unless_restarted(self) -> None:
+        """Close the finished run's view, unless a new run took it in the meantime.
+
+        The pause above is long enough for another run to start; closing then
+        would hide that run's frames for good (``analysis_active`` stays off).
+        """
+        if self.state_manager.get_processing_state().is_processing is True:
+            log.info("processing_coordinator.delayed_stop_skipped", reason="new_run_active")
+            return
+        self._update_ui_for_processing_stop()
 
     def _on_processing_complete(self, result_data: dict) -> None:
         """Handle processing completion for a single video or batch.
@@ -577,21 +678,17 @@ class ProgressTrackingCoordinator(BaseCoordinator):
         if self.view and self.root:
             self.root.after(0, lambda: self._finalize_progress_and_stop())
 
-        # Handle batch context
-        if self._is_batch_processing():
+        # Handle batch context. One worker runs every video of the batch and
+        # completes ONCE, so this is its end whatever the count: each video that
+        # reported no error was finished. ``success`` is False only on a cancel.
+        with self._batch_lock:
+            batch = self._batch_context
+            if batch is not None and success:
+                batch["completed"] = max(0, batch["total"] - batch["failed"] - batch["skipped"])
+        if batch is not None:
+            final_ctx = self._finalize_batch_context()
             if success:
-                self._update_batch_context(completed=True)
-            else:
-                self._update_batch_context(failed=True)
-
-            # Check if batch is complete
-            ctx = self._batch_context
-            if ctx:
-                total = ctx.get("total", 0)
-                done = ctx["completed"] + ctx["failed"] + ctx["skipped"]
-                if done >= total and total > 0:
-                    final_ctx = self._finalize_batch_context()
-                    self._show_batch_summary(final_ctx)
+                self._show_batch_summary(final_ctx)
         else:
             # Single video completion
             if success:

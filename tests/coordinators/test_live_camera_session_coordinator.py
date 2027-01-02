@@ -191,7 +191,7 @@ class TestLiveCameraSessionCoordinatorUIState:
 
         mock_controller.update_analysis_metadata.assert_called_once_with(metadata=metadata)
         mock_widget.set_metadata.assert_called_once_with(
-            group="A", day="Day 1", subject="Fish 1", profile="custom"
+            group="A", day="Day 1", subject="Fish 1", profile="custom", trial=None
         )
 
     def test_finalize_live_session_ui_success(
@@ -1298,6 +1298,44 @@ class TestLiveProjectSessionTrials:
             "trial": 2,
         }
         assert trials_coordinator._active_wizard_data["trial"] == 2
+
+    def test_the_analysis_line_shows_the_recorded_trial_not_the_active_videos(
+        self, trials_coordinator, mock_event_bus
+    ):
+        """The active video is an earlier trial; both publishes say the one being recorded."""
+        pm = trials_coordinator.project_manager
+        pm.get_active_zone_video.return_value = "old.mp4"
+        pm.find_video_entry.return_value = {"metadata": {"group": "G1", "trial": 1}, "trial": 1}
+
+        assert self._start(trials_coordinator, zones_validated=True) is True
+
+        published = [
+            live_trial.session_trial(c.args[0].data.metadata)
+            for c in mock_event_bus.publish.call_args_list
+            if c.args[0].type == UIEvents.UI_UPDATE_ANALYSIS_METADATA
+        ]
+        assert published == [2, 2]
+
+    def test_a_session_without_a_trial_never_shows_the_active_videos(
+        self, coordinator, mock_project_manager
+    ):
+        mock_project_manager.get_active_zone_video.return_value = "old.mp4"
+        mock_project_manager.find_video_entry.return_value = {"metadata": {"trial": 1}}
+
+        coordinator._publish_live_analysis_metadata(
+            experiment_id="live_1", camera_index=0, subject="7"
+        )
+
+        assert "trial" not in coordinator._last_live_analysis_metadata
+
+    def test_the_widget_fallback_receives_the_trial(self, coordinator):
+        coordinator.root = None
+        coordinator.view = MagicMock(analysis_view_controller=None)
+
+        coordinator._apply_live_analysis_metadata_to_ui({"subject": "7", "trial": 3})
+
+        kwargs = coordinator.view.analysis_display_widget.set_metadata.call_args.kwargs
+        assert (kwargs["subject"], kwargs["trial"]) == ("7", 3)
 
     def test_an_explicit_trial_is_recorded_even_when_already_done(self, trials_coordinator):
         self._start(trials_coordinator, trial=1, zones_validated=True)

@@ -116,6 +116,13 @@ zebrafish-em-aquário. Plano e contratos em `docs/tasks/v8.1/barnes/`; decisão 
   validação fora de todos os modos até `--reveal-validation`; o pareamento é por
   (grupo, animal, dia, tentativa), nunca pela ordem das linhas; lê os nomes de métricas Barnes
   v2 e 8.1. Passo a passo para processar e validar em `VALIDATION.md` §7.
+- **Tentativa na aba Análise de Vídeo:** num projeto com tentativas, a linha de Grupo, Dia e
+  Indivíduo mostra também "Tentativa: N", no pré-gravado e ao vivo. Sem tentativas a linha é a
+  de sempre.
+- **Janela de análise na aba de vídeo:** um vídeo gravado toca inteiro, e um selo diz quando a
+  condição de START foi cumprida (tempo e quadro) e por que veio o STOP, com marcas na barra de
+  progresso. "Processados" e "Frames Detectados" contam só os quadros da janela. É só exibição: as
+  métricas continuam vindo do `7_AnalysisWindow`. Projeto sem janela fica como antes.
 - **Barnes: teto da tentativa num projeto já aberto.** Com um projeto de Barnes aberto, a aba
   Config. Avançadas mostra "Teto da tentativa (s)". Antes, o teto só podia ser definido no
   assistente de projeto.
@@ -421,6 +428,29 @@ zebrafish-em-aquário. Plano e contratos em `docs/tasks/v8.1/barnes/`; decisão 
   memória; Auto-detectar com dois aquários não dizia nada ao falhar; os botões de benchmark e
   de conversão OpenVINO não davam retorno; uma máquina de 16 GB era classificada um nível
   abaixo; OpenVINO esticava as máscaras com o letterbox e trocava altura e largura.
+- **Atraso entre vídeos no lote pré-gravado:** o relatório de cada vídeo era gerado na mesma
+  thread que entrega os quadros à tela, e o vídeo seguinte só aparecia segundos depois, já
+  adiantado (medido em sintético: 2,1 s e cerca de 75 quadros; agora menos de 0,1 s e quadro
+  0). Os relatórios saem em ordem numa thread própria, o lote só termina quando todos estão
+  escritos, e o primeiro quadro de cada vídeo chega sempre à tela.
+- **Fim do lote pré-gravado:** um lote de dois ou mais vídeos terminava sem o resumo, e o
+  estado de lote ficava aberto e calava a mensagem de conclusão do próximo vídeo único. O
+  fechamento da aba, 0,5 s depois do fim, também não esconde mais uma execução que começou
+  nesse intervalo.
+- **Lote que não chegou a começar:** se o worker não nascia, o lote ficava aberto e o próximo
+  vídeo único terminava sem a própria mensagem de conclusão.
+- **Falhas no resumo do lote:** um vídeo cujo relatório ou sumário falhou (por exemplo, com o
+  `.docx` aberto no Word), ou que ficou sem trajetória, contava como concluído. Agora aparece
+  como falha, com o motivo e uma vez só, mesmo que mais de uma etapa falhe. Os aquários
+  processados em sequência contam como um vídeo.
+- **Aba de análise:** estatísticas, status da tarefa, resumo social e sobreposição de detecções
+  vinham da thread do monitor direto para o Tk; agora passam pela thread principal.
+- **Fechar um projeto** descarta também a referência da visão geral; antes, uma atualização
+  tardia podia escrever num widget já destruído.
+- **Quadro de referência das zonas:** carregar um vídeo ou imagem por um `Path` falhava com
+  "Error Displaying Frame"; agora vale como o texto do caminho.
+- **Trocar de projeto:** a aba de análise do projeto seguinte abria com o animal e os
+  contadores do último vídeo do projeto anterior.
 - **Config. Avançadas com um projeto aberto:**
   - um save do projeto que falhava não avisava e deixava os valores novos só na memória. Agora o
     erro aparece, e o projeto volta ao que está no disco;

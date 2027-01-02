@@ -21,6 +21,7 @@ from zebtrack.ui import payloads as payloads
 from zebtrack.ui.event_bus_v2 import UIEvents
 
 if TYPE_CHECKING:
+    from zebtrack.coordinators.progress_tracking_coordinator import ProgressTrackingCoordinator
     from zebtrack.coordinators.report_generation_coordinator import ReportGenerationCoordinator
     from zebtrack.coordinators.sequential_processing_coordinator import (
         SequentialProcessingCoordinator,
@@ -37,6 +38,7 @@ class VideoCompletionMixin:
     - self.project_manager
     - self._report_coordinator
     - self._sequential_coordinator
+    - self._progress_coordinator
     - self._publish_event(event, payload)
     """
 
@@ -44,6 +46,7 @@ class VideoCompletionMixin:
     project_manager: ProjectManager
     _report_coordinator: ReportGenerationCoordinator | None
     _sequential_coordinator: SequentialProcessingCoordinator | None
+    _progress_coordinator: ProgressTrackingCoordinator | None
 
     # Host-provided methods (declared for mypy, implemented by host/other mixins)
     _publish_event: Any
@@ -193,6 +196,10 @@ class VideoCompletionMixin:
                 experiment_id=experiment_id,
                 expected_path=trajectory_path,
             )
+            # Nothing to report on: in a batch, this video did not finish.
+            self._record_batch_failure(
+                video_path, _("{name}: trajectory missing.").format(name=experiment_id)
+            )
 
         if outputs_by_aquarium:
             self._fill_aquarium_design(video_path, outputs_by_aquarium)
@@ -319,6 +326,11 @@ class VideoCompletionMixin:
                     "day": 1,
                 }
 
+    def _record_batch_failure(self, video_path: Path | str, reason: str) -> bool:
+        """Hand the failure to the running batch; ``False`` when it is not in one."""
+        ptc = self._progress_coordinator
+        return ptc is not None and ptc.record_batch_failure(video_path, reason) is True
+
     def _generate_completion_reports(self, video_path: Path | str, experiment_id, is_multi):
         """Generate reports after video completion."""
         rc = self._report_coordinator
@@ -343,6 +355,8 @@ class VideoCompletionMixin:
                 error=str(e),
                 exc_info=True,
             )
+            if self._record_batch_failure(video_path, f"{experiment_id}: {e}"):
+                return
             self._publish_event(
                 UIEvents.UI_SHOW_WARNING,
                 payloads.MessagePayload(

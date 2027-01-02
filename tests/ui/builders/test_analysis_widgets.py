@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 from copy import deepcopy
+from types import SimpleNamespace
 from typing import Any, ClassVar
 from unittest.mock import MagicMock
 
@@ -251,6 +252,37 @@ class TestSavingRefreshesTheZoneTabRule:
             gui.controller.project_manager.project_data["roi_settings"]["roi_inclusion_rule"]
             == "centroid_in"
         )
+
+
+class TestVideoSelectedTrial:
+    """Selecting a video in the tree rewrites the metadata line, trial included."""
+
+    TRIALS: ClassVar = {"trials_per_day": 3}
+
+    @pytest.mark.parametrize(
+        ("entry", "project_data", "expected"),
+        [
+            ({"path": "a.mp4", "metadata": {"subject": "1", "trial": 2}}, TRIALS, 2),
+            # A trial left on the entry is not shown in a project without trials.
+            ({"path": "a.mp4", "metadata": {"subject": "1", "trial": 2}}, {}, None),
+            # A video the project does not know has no trial, never "trial 1".
+            (None, TRIALS, None),
+        ],
+    )
+    def test_the_selected_video_decides_the_trial(
+        self, builder, gui, monkeypatch, entry, project_data, expected
+    ):
+        monkeypatch.setattr("zebtrack.ui.components.AnalysisDisplayWidget", MagicMock())
+        gui._event_bus_handlers = {}
+        gui.controller.project_manager.find_video_entry.return_value = entry
+        gui.controller.project_manager.project_data = project_data
+        builder.create_analysis_tab_widget()
+
+        handler = gui._event_bus_handlers["analysis.video_selected_metadata"]
+        handler(SimpleNamespace(video_path="a.mp4", video_entry=None))
+
+        kwargs = gui.analysis_view_controller.update_analysis_metadata.call_args.kwargs
+        assert kwargs["metadata"].get("trial") == expected
 
 
 class TestBarnesTrialCeilingOfAnOpenProject:

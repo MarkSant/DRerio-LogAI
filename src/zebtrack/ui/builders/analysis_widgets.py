@@ -19,6 +19,7 @@ from pydantic import ValidationError
 from zebtrack.analysis.protocols.barnes.contract import parse_barnes_params, window_ceiling_s
 from zebtrack.analysis.summary_window import mark_summaries_outdated, restore_summary_marks
 from zebtrack.core.exceptions import ProjectError
+from zebtrack.core.services import trial_policy
 from zebtrack.core.services.experiment_profile import (
     ANIMAL_MODEL_KEY,
     PROTOCOL_KEY,
@@ -423,6 +424,12 @@ class AnalysisWidgetsBuilder:
                     value = entry.get(key)
                     if value not in (None, "") and key not in metadata:
                         metadata[key] = value
+                # Only a project with trials shows one; a video it does not know has
+                # none (the default trial 1 would be a trial nobody declared).
+                trial_policy.set_trial(
+                    {"metadata": metadata},
+                    trial_policy.resolve_entry_trial(entry, pm.project_data) if entry else None,
+                )
 
                 controller = getattr(self.gui, "analysis_view_controller", None)
                 if controller is None:

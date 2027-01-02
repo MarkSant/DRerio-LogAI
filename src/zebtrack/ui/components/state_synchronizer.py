@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 import structlog
 
+from zebtrack.core.services import trial_policy
 from zebtrack.core.video.processing_mode import ProcessingMode
 from zebtrack.i18n import _
 from zebtrack.ui.sentinels import (
@@ -47,6 +48,8 @@ class StateSynchronizer:
         self.gui = gui
         self._dialog_manager = dialog_manager
         self._state_manager = state_manager
+        # The trial on the metadata line; None when it shows none.
+        self._displayed_trial: int | None = None
 
     @property
     def dialog_manager(self) -> DialogManager:
@@ -329,6 +332,12 @@ class StateSynchronizer:
                     log.debug("state_sync.overview_refresh_cancel.suppressed", exc_info=True)
                 self.gui._overview_refresh_job = None
             self.gui.project_overview_frame = None
+        # The overview lived inside the notebook. Its readers all guard with None, so
+        # a reference to the destroyed widget would make the next refresh write on it.
+        # (``project_overview_tree`` is a read-only property derived from the widget.)
+        self.gui.project_overview_widget = None
+        self.gui._project_status_containers.clear()
+        self.gui._last_overview_counts.clear()
         if getattr(self.gui, "status_frame", None):
             try:
                 if self.gui.status_frame.winfo_exists():
@@ -350,34 +359,6 @@ class StateSynchronizer:
                 self.gui.analysis_status_var.set(message)
             except (tk.TclError, AttributeError):
                 log.debug("state_sync.analysis_status_set.suppressed", exc_info=True)
-            # Note: project_overview_tree is a read-only property derived from
-            # project_overview_widget. Clear the widget reference instead.
-            if hasattr(self.gui, "project_overview_widget"):
-                self.gui.project_overview_widget = None
-            # Safely reset overview status caches only if they still exist
-            try:
-                if (
-                    hasattr(self.gui, "project_status_vars")
-                    and self.gui.project_status_vars is not None
-                ):
-                    self.gui.project_status_vars.clear()
-            except (AttributeError, TypeError):
-                log.debug("state_sync.project_status_vars_clear.suppressed", exc_info=True)
-
-            try:
-                if (
-                    hasattr(self.gui, "_project_status_containers")
-                    and self.gui._project_status_containers is not None
-                ):
-                    self.gui._project_status_containers.clear()
-            except (AttributeError, TypeError):
-                log.debug("state_sync.status_containers_clear.suppressed", exc_info=True)
-
-            try:
-                if hasattr(self.gui, "_last_overview_counts"):
-                    self.gui._last_overview_counts = {}
-            except AttributeError:
-                log.debug("state_sync.overview_counts_reset.suppressed", exc_info=True)
 
     # ========================================================================
     # Reset Methods - Analysis Controls
@@ -444,11 +425,21 @@ class StateSynchronizer:
         group: str,
         day: str,
         subject: str,
+        trial: int | None = None,
     ) -> None:
-        """Apply analysis metadata strings to UI variables."""
-        combined = _("Group: {group} | Day: {day} | Individual: {subject}").format(
-            group=group, day=day, subject=subject
-        )
+        """Apply analysis metadata strings to UI variables.
+
+        ``trial=None`` (a project without trials) leaves the line without a trial.
+        """
+        self._displayed_trial = trial
+        if trial is None:
+            combined = _("Group: {group} | Day: {day} | Individual: {subject}").format(
+                group=group, day=day, subject=subject
+            )
+        else:
+            combined = _(
+                "Group: {group} | Day: {day} | Individual: {subject} | Trial: {trial}"
+            ).format(group=group, day=day, subject=subject, trial=trial)
 
         if getattr(self.gui, "analysis_metadata_var", None) is not None:
             self.gui.analysis_metadata_var.set(combined)
@@ -462,6 +453,9 @@ class StateSynchronizer:
                 analysis_widget.day_var.set(_("Day: {value}").format(value=day))
             if getattr(analysis_widget, "subject_var", None) is not None:
                 analysis_widget.subject_var.set(_("Individual: {value}").format(value=subject))
+            set_trial = getattr(analysis_widget, "set_trial", None)
+            if set_trial is not None:
+                set_trial(trial)
         else:
             # Fallback to gui-level variables (legacy support)
             if getattr(self.gui, "analysis_group_var", None) is not None:
@@ -589,6 +583,8 @@ class StateSynchronizer:
         current_frame=None,
         fps=None,  # Added: FPS from stats
         frame=None,  # Added: Frame number from stats (alias for current_frame)
+        window_processed_frames=None,
+        window_detected_frames=None,
         **kwargs,  # Catch any other unexpected arguments
     ) -> None:
         """Update processing statistics in real-time during video analysis.
@@ -601,6 +597,9 @@ class StateSynchronizer:
             current_frame: Current position in video (deprecated, use frame)
             fps: Processing speed in frames per second
             frame: Current position in video
+            window_processed_frames: ``processed_frames`` inside the video's analysis
+                window; shown instead of it, and absent when there is no window
+            window_detected_frames: Same for ``detected_frames``
         """
         # Use processed_frames if available (new stats format)
         # Fall back to current_frame/frame for progress calculation only
@@ -671,8 +670,12 @@ class StateSynchronizer:
 
             self.gui.analysis_display_widget.update_progress_stats(
                 total_frames=total_frames,
-                processed_frames=processed_frames,
-                detected_frames=detected_frames,
+                processed_frames=(
+                    processed_frames if window_processed_frames is None else window_processed_frames
+                ),
+                detected_frames=(
+                    detected_frames if window_detected_frames is None else window_detected_frames
+                ),
                 percent=percent,
                 elapsed=elapsed_str,
                 eta=eta_str,
@@ -738,6 +741,7 @@ class StateSynchronizer:
             active_video = pm.get_active_zone_video()
 
             combined_metadata: dict = {}
+            trial: int | None = None
             if active_video:
                 entry = pm.find_video_entry(path=active_video)
                 if entry:
@@ -746,6 +750,13 @@ class StateSynchronizer:
                         value = entry.get(key)
                         if value not in (None, "") and key not in combined_metadata:
                             combined_metadata[key] = value
+                    # A live session's trial is the one it published: the active
+                    # video may be an earlier trial of the same animal.
+                    trial = (
+                        self._displayed_trial
+                        if self._is_live_session_active()
+                        else trial_policy.resolve_entry_trial(entry, pm.project_data)
+                    )
 
             # 2. Update UI variables only when metadata exists.
             #    This avoids overwriting values that were already published by
@@ -759,7 +770,7 @@ class StateSynchronizer:
                 day_str = str(day) if day not in (None, "") else no_day_label()
                 subject_str = str(subject) if subject not in (None, "") else not_reported_label()
 
-                self._apply_analysis_metadata_strings(group_str, day_str, subject_str)
+                self._apply_analysis_metadata_strings(group_str, day_str, subject_str, trial)
 
     def update_analysis_task_status(
         self,

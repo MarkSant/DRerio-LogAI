@@ -320,7 +320,7 @@ Parameters (`track_threshold`, `match_threshold`, `track_buffer`, `use_bytetrack
 | Event (UIEvents)               | Payload Keys        | Publishers            | Subscribers                    |
 | ------------------------------ | ------------------- | --------------------- | ------------------------------ |
 | `ANALYSIS_WINDOW_SPEC_CHANGED` | `spec`, `spec_hash` | `AnalysisWindowPanel` | `EventDispatcher` (status bar) |
-| `ANALYSIS_WINDOW_STATE_CHANGED` | `state`, `t_s`, `reason`, `on_start_not_met`, `on_stop`, `experiment_id`, `aquarium_id` (2+ aquariums, #656) | live pipeline (`root.after`) | `EventDispatcher` → `DialogManager.show_analysis_window_state` (banner + status bar) |
+| `ANALYSIS_WINDOW_STATE_CHANGED` | `state`, `t_s`, `reason`, `on_start_not_met`, `on_stop`, `experiment_id`, `aquarium_id` (2+ aquariums, #656); `source="video"` adds `frame`, `start_t_s`, `start_frame`, `video_index` | live pipeline (`root.after`); `ProgressTrackingCoordinator._on_window_state` for a pre-recorded video | `EventDispatcher` → `DialogManager.show_analysis_window_state` (banner + status bar); `source="video"` → `AnalysisDisplayWidget.set_window_state` (badge + progress-bar marks) |
 
 `spec` is `project_data["analysis_window"]` as just saved (`None` = whole recording). The
 panel lives in the Zone Configuration tab's left column and is rebound on
@@ -464,6 +464,18 @@ Understanding who holds what references prevents "AttributeError" and circular d
    - Sends `result_queue.put({'type': 'frame', 'frame': img, 'detections': [...], 'info': {...}})`.
 6. **Completion & Reporting:**
    - `ProcessingCoordinator.on_video_completed` triggers.
+   - It runs on the `ProcessingCompletions` thread, one video at a time and in order: the report
+     takes seconds, and on the monitor thread it held the next video's frames. The batch ends
+     (`on_completed`) only after every queued completion.
+   - A video that fails sends `{'type': 'error', 'index': ..., 'experiment_id': ...}`; the callback
+     receives a `VideoProcessingError` whose `video_index` says which video (the id may repeat).
+   - The FIRST `frame` message of each video carries its pixels; the following ones go through the
+     single-slot shared memory, where a late reader loses the overwritten frames.
+   - With an analysis window, `{'type': 'window_state', 'state': ..., 'frame': ..., 't_s': ...}` is
+     sent on each phase change (`core/video/preview_window.py`), dated by the video's PTS. Display
+     only: the metrics come from the `7_AnalysisWindow_` artifact, and a failure of this evaluator
+     is reported as `unavailable` without touching the recording. Sequential multi-aquarium
+     processing shows no frames, so it sends no window state either.
    - Calls `generate_project_reports`.
    - **CRITICAL:** `behavioral_config` is explicitly passed to `AnalysisService` to ensure Perspective/Geotaxis settings are respected.
    - `Reporter` uses `DataTransformer.rename_geotaxis_columns` to format labels (e.g., "Fundo (0-5cm)").
@@ -1831,7 +1843,7 @@ loop end → finish() (end-of-stream STOP), 7_AnalysisWindow_<base>.json (online
     - **Unified Report Column Ordering:** `_align_and_concatenate_unified_dfs()` MUST place priority columns first: `["group", "subject", "day", "experiment_id", "aquarium_id", "is_multi_aquarium"]`. Other columns follow alphabetically.
     - **Word Report Column Display:** Summary tables MUST use `DISPLAY_COLUMN_MAPPING` for metric names (e.g., "Max Speed (cm/s)" not "Max Speed Cm S"). Fall back to `.title()` only for unmapped columns.
     - **Geotaxis Zone Naming:** Zone columns MUST display 1-indexed names for users ("Zona 1 - Fundo" for zone_0). Fallback logic in `reporter.py` and `data_transformer.py` handles cases where height_cm/num_zones metadata is unavailable.
-    - **Batch Processing Dialogs:** `_finalize_report_generation()` MUST check `_is_batch_processing()` before showing dialogs. Individual dialogs are suppressed during batch; only a consolidated dialog appears at batch end.
+    - **Batch Processing Dialogs:** `_finalize_report_generation()` MUST check `_is_batch_processing()` before showing dialogs. Individual dialogs are suppressed during batch; only a consolidated dialog appears at batch end. A failure goes to that summary through `ProgressTrackingCoordinator.record_batch_failure(video_path, reason)` (worker error, report, parquet summary, missing trajectory): keyed by PATH, one failure per video, every reason listed. It returns `False` outside a batch or for a video that is not in it, and then the caller must tell the user itself. Counters change only under `_batch_lock` (completion thread × monitor thread).
 
 ---
 

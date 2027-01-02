@@ -29,6 +29,7 @@ from zebtrack.coordinators._video_selection_mixin import VideoSelectionMixin
 from zebtrack.coordinators.base_coordinator import BaseCoordinator
 from zebtrack.core.project.project_manager import ProjectManager
 from zebtrack.core.services.worker_model_resolution import WorkerModelSpec, resolve_worker_model
+from zebtrack.core.video.preview_window import PreviewWindowRequest, preview_window_requests
 from zebtrack.core.video.processing_worker import (
     ProcessingCallbacks,
     ProcessingContext,
@@ -782,6 +783,20 @@ class VideoProcessingCoordinator(
             determine_intervals_func=(mac._determine_processing_intervals if mac else None),
             retry_strategy=settings_snapshot.video_processing.batch_retry_strategy,
             model_spec=self._resolve_worker_model_spec(settings_snapshot),
+            preview_windows=self._preview_windows(videos_to_process),
+        )
+
+    def _preview_windows(self, videos: list[dict]) -> list[PreviewWindowRequest | None]:
+        """Each video's analysis window, for the tab to show when it starts.
+
+        Resolved HERE for the same reason as the weight: the worker process does
+        not see the project. ``[]`` without a project.
+        """
+        project_data = getattr(self.project_manager, "project_data", None)
+        if not isinstance(project_data, dict):
+            return []
+        return preview_window_requests(
+            project_data, videos, lambda path: self.project_manager.find_video_entry(path=path)
         )
 
     def _resolve_worker_model_spec(self, settings_obj: Any) -> WorkerModelSpec:
@@ -860,8 +875,22 @@ class VideoProcessingCoordinator(
                 ptc._on_processing_complete(result_data)
 
         def _on_error_wrapper(exc: Exception, msg: str) -> None:
-            if ptc:
-                ptc._on_processing_error({"error": str(exc), "message": msg})
+            if not ptc:
+                return
+            # ``msg`` is the experiment id, which two videos may share; the index
+            # says which video of the run it was.
+            index = getattr(exc, "video_index", None)
+            video_path = ""
+            if isinstance(index, int) and 0 <= index < len(videos_to_process):
+                video_path = str(videos_to_process[index].get("path") or "")
+            ptc._on_processing_error(
+                {
+                    "error": str(exc),
+                    "message": msg,
+                    "experiment_id": msg,
+                    "video_path": video_path,
+                }
+            )
 
         def _on_frame_processed_wrapper(frame: Any, detections: Any, frame_number: Any) -> None:
             if ptc:
@@ -879,6 +908,10 @@ class VideoProcessingCoordinator(
             if ptc:
                 ptc._on_processing_fatal_error({"error": str(exc), "message": msg, **data})
 
+        def _on_window_state_wrapper(state: dict[str, Any]) -> None:
+            if ptc:
+                ptc._on_window_state(state)
+
         return ProcessingCallbacks(
             on_started=_on_started_wrapper,
             on_progress=_on_progress_wrapper,
@@ -887,6 +920,7 @@ class VideoProcessingCoordinator(
             on_error=_on_error_wrapper,
             on_completed=_on_completed_wrapper,
             on_fatal_error=_on_fatal_error_wrapper,
+            on_window_state=_on_window_state_wrapper,
         )
 
     # ========================================================================
@@ -1070,7 +1104,8 @@ class VideoProcessingCoordinator(
         self.cancel_event.clear()
         ptc = self._progress_coordinator
         if ptc:
-            ptc._init_batch_context(len(final_tasks))
+            # Before the worker exists: its first callback may come at once.
+            ptc._init_batch_context(len(final_tasks), [task.get("path") for task in final_tasks])
 
         try:
             callbacks = self.create_processing_callbacks(final_tasks)
@@ -1082,6 +1117,10 @@ class VideoProcessingCoordinator(
             self.processing_thread = self.processing_worker.start_in_thread()
         except Exception as exc:  # except Exception justified: worker + multiprocessing + I/O
             log.exception("workflow.project_processing.worker_creation_failed", error=str(exc))
+            # Nothing runs, so nothing else would close the batch, and the next
+            # single video would be read as part of it.
+            if ptc:
+                ptc._finalize_batch_context()
             self._publish_event(
                 UIEvents.UI_SHOW_ERROR,
                 payloads.ErrorOccurredPayload(

@@ -563,6 +563,55 @@ class TestAnalysisWindowSpecChanged:
         )
 
 
+class TestWorkerThreadUpdatesReachTkOnTheMainThread:
+    """The bus runs handlers on the PUBLISHING thread, and the worker's monitor publishes."""
+
+    @pytest.mark.parametrize(
+        ("event", "data", "target"),
+        [
+            (
+                UIEvents.UI_UPDATE_PROCESSING_STATS,
+                {"stats": {"processed_frames": 7}},
+                "state_synchronizer.update_processing_stats",
+            ),
+            (
+                UIEvents.UI_UPDATE_ANALYSIS_TASK_STATUS,
+                {"index": 1, "total": 3},
+                "state_synchronizer.update_analysis_task_status",
+            ),
+            (
+                UIEvents.UI_UPDATE_SOCIAL_SUMMARY,
+                {"profile": "default", "stats": None, "tracks": None},
+                "state_synchronizer.update_social_summary",
+            ),
+            (
+                UIEvents.UI_UPDATE_DETECTION_OVERLAY,
+                {"detections": [], "report": None},
+                "analysis_view_controller.update_detection_overlay",
+            ),
+        ],
+    )
+    def test_the_widget_is_touched_only_by_the_scheduled_callback(self, event, data, target):
+        gui = MagicMock()
+        del gui.subscribe  # with it, the dispatcher takes the GUI for a bus
+        EventDispatcher(cast(Any, gui)).subscribe_to_ui_events()
+        handlers = [
+            call.args[1] for call in gui.event_bus.subscribe.call_args_list if call.args[0] is event
+        ]
+        gui.root.after.reset_mock()
+        owner, method = target.split(".")
+        update = getattr(getattr(gui, owner), method)
+
+        for handler in handlers:
+            handler(data)
+        assert handlers
+        update.assert_not_called()
+
+        for call in gui.root.after.call_args_list:
+            call.args[1]()
+        update.assert_called_once()
+
+
 class TestAnalysisWindowStateChanged:
     """The live window's phase reaches the trigger banner through the real bus (v8 F5)."""
 
@@ -608,6 +657,50 @@ class TestAnalysisWindowStateChanged:
         gui.external_trigger_notice_label.config.assert_called_once_with(
             background="#FFF7ED", foreground="#92400e"
         )
+
+    def test_a_pre_recorded_video_never_writes_on_the_live_banner(self):
+        bus, gui = self._wired()
+
+        self._publish(bus, state="waiting_start", source="video")
+
+        gui.external_trigger_notice_var.set.assert_not_called()
+        gui.status_var.set.assert_not_called()
+
+    def test_a_pre_recorded_video_reaches_the_analysis_tab(self):
+        bus, gui = self._wired()
+        gui.analysis_display_widget = MagicMock()
+
+        self._publish(
+            bus,
+            state="finished",
+            source="video",
+            t_s=9.5,
+            frame=95,
+            reason="delay",
+            start_t_s=2.5,
+            start_frame=25,
+            aquarium_id=1,
+            video_index=2,
+        )
+
+        gui.analysis_display_widget.set_window_state.assert_called_once_with(
+            "finished",
+            aquarium_id=1,
+            video_index=2,
+            t_s=9.5,
+            frame=95,
+            reason="delay",
+            start_t_s=2.5,
+            start_frame=25,
+        )
+
+    def test_a_live_session_never_writes_on_the_analysis_tab(self):
+        bus, gui = self._wired()
+        gui.analysis_display_widget = MagicMock()
+
+        self._publish(bus, state="waiting_start")
+
+        gui.analysis_display_widget.set_window_state.assert_not_called()
 
     def test_open_window_shows_its_start_instant_without_highlight(self):
         bus, gui = self._wired()
@@ -1184,3 +1277,139 @@ class TestBarnesAssistant:
         gui.zone_controls.stabilization_frames_var.get.return_value = "7"
 
         assert EventDispatcher(cast(Any, gui))._barnes_detect_table("v.mp4") is None
+
+
+class TestReplayToARebuiltAnalysisTab:
+    """A tab built mid-session gets the last payloads; the next project's does not."""
+
+    @staticmethod
+    def _dispatcher():
+        from zebtrack.ui import payloads
+
+        gui = MagicMock()
+        del gui.subscribe  # with it, the dispatcher takes the GUI for a bus
+        gui.root.after.side_effect = lambda _delay, callback: callback()
+        gui.controller = SimpleNamespace(state_manager=None, live_camera_session_coordinator=None)
+        dispatcher = EventDispatcher(cast(Any, gui))
+        dispatcher.subscribe_to_ui_events()
+
+        def publish(event, payload):
+            for args, _kwargs in gui.event_bus.subscribe.call_args_list:
+                if args[0] == event:
+                    args[1](payload)
+
+        report = object()
+        publish(
+            UIEvents.UI_UPDATE_ANALYSIS_METADATA,
+            payloads.AnalysisMetadataPayload(metadata={"group": "CBD", "subject": "1"}),
+        )
+        publish(
+            UIEvents.UI_UPDATE_PROCESSING_STATS,
+            payloads.ProcessingStatsWrapperPayload(stats={"total_frames": 90}),
+        )
+        publish(UIEvents.UI_UPDATE_PROCESSING_MODE, {"report": report})
+        gui.analysis_view_controller.reset_mock()
+        gui.state_synchronizer.reset_mock()
+        return gui, dispatcher, publish, report
+
+    def test_the_running_sessions_payloads_are_replayed(self):
+        gui, dispatcher, _publish, report = self._dispatcher()
+
+        dispatcher.drain_pending_to_widget()
+
+        gui.analysis_view_controller.update_analysis_metadata.assert_called_once_with(
+            metadata={"group": "CBD", "subject": "1"}
+        )
+        gui.state_synchronizer.update_processing_stats.assert_called_once_with(total_frames=90)
+        gui.state_synchronizer.update_processing_mode.assert_called_once_with(report)
+
+    def test_a_failed_replay_does_not_stop_the_others(self):
+        gui, dispatcher, _publish, report = self._dispatcher()
+        gui.analysis_view_controller.update_analysis_metadata.side_effect = RuntimeError("x")
+        gui.state_synchronizer.update_processing_stats.side_effect = RuntimeError("y")
+
+        dispatcher.drain_pending_to_widget()
+
+        gui.state_synchronizer.update_processing_mode.assert_called_once_with(report)
+
+    def test_the_next_project_does_not_show_the_last_ones_animal(self):
+        from zebtrack.ui import payloads
+
+        gui, dispatcher, publish, _report = self._dispatcher()
+
+        publish(UIEvents.PROJECT_CLOSED, payloads.EmptyPayload())
+        dispatcher.drain_pending_to_widget()
+
+        gui.analysis_view_controller.update_analysis_metadata.assert_not_called()
+        gui.state_synchronizer.update_processing_stats.assert_not_called()
+        gui.state_synchronizer.update_processing_mode.assert_not_called()
+        assert dispatcher._last_analysis_metadata == {}
+
+
+class TestDialogResultsBecomeEvents:
+    """What a dialog returns is what the core receives; a cancel publishes nothing."""
+
+    @staticmethod
+    def _dispatcher():
+        gui = MagicMock()
+        del gui.subscribe  # with it, the dispatcher takes the GUI for a bus
+        return gui, EventDispatcher(cast(Any, gui))
+
+    def test_every_shape_of_aquarium_configuration_is_sent_as_a_dict(self):
+        from zebtrack.ui import payloads
+
+        gui, dispatcher = self._dispatcher()
+        model = MagicMock()
+        model.model_dump.return_value = {"aquarium_id": 0, "group": "A"}
+        plain = SimpleNamespace(aquarium_id=2, group="C", subject_id="9", day="3")
+        gui.dialog_manager.show_aquarium_assignment_dialog.return_value = (
+            [model, {"aquarium_id": 1, "group": "B"}, plain],
+            True,
+        )
+
+        dispatcher._on_show_aquarium_assignment_dialog(
+            cast(Any, {"video_path": "v.mp4", "available_groups": ["A"]})
+        )
+
+        ((event, payload), _kwargs) = gui.event_bus.publish.call_args
+        gui.event_bus.publish.assert_called_once()
+        assert event is UIEvents.ZONE_AQUARIUM_ASSIGNMENT_COMPLETED
+        assert isinstance(payload, payloads.ZoneAquariumAssignmentCompletedPayload)
+        assert (payload.apply_to_all, payload.video_path) == (True, "v.mp4")
+        assert payload.configs == [
+            {"aquarium_id": 0, "group": "A"},
+            {"aquarium_id": 1, "group": "B"},
+            {"aquarium_id": 2, "group": "C", "subject_id": "9", "day": "3"},
+        ]
+
+    def test_a_cancelled_assignment_publishes_nothing(self):
+        gui, dispatcher = self._dispatcher()
+        gui.dialog_manager.show_aquarium_assignment_dialog.return_value = (None, False)
+
+        dispatcher._on_show_aquarium_assignment_dialog(cast(Any, {"video_path": "v.mp4"}))
+
+        gui.event_bus.publish.assert_not_called()
+
+    @pytest.mark.parametrize(
+        ("selected", "result", "expected"),
+        [
+            ("chosen.mp4", {"video_path": "dialog.mp4"}, "chosen.mp4"),
+            (None, {"video_path": "dialog.mp4"}, "dialog.mp4"),
+            (None, {"interval": 5}, None),
+            ("chosen.mp4", None, None),
+        ],
+    )
+    def test_the_single_video_starts_on_the_selected_file(
+        self, monkeypatch, selected, result, expected
+    ):
+        gui, dispatcher = self._dispatcher()
+        monkeypatch.setattr(
+            "zebtrack.ui.dialogs.SingleVideoConfigDialog",
+            lambda *_args, **_kwargs: SimpleNamespace(result=result),
+        )
+
+        dispatcher.handle_analyze_single_video_clicked(selected)
+
+        calls = gui.event_bus.publish.call_args_list
+        sent = [(c.args[0], c.args[1].video_path, c.args[1].config["video_path"]) for c in calls]
+        assert sent == ([(UIEvents.VIDEO_ANALYZE_SINGLE, expected, expected)] if expected else [])

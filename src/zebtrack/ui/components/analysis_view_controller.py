@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 import structlog
 
+from zebtrack.core.services import live_trial, trial_policy
 from zebtrack.core.video.processing_mode import ProcessingMode, ProcessingReport
 from zebtrack.i18n import _
 from zebtrack.ui.sentinels import all_tracks_label
@@ -25,6 +26,25 @@ if TYPE_CHECKING:
     from zebtrack.ui.components.widget_factory import WidgetFactory
 
 log = structlog.get_logger()
+
+#: The fields that say whose metadata a payload is; the trial belongs to them.
+_IDENTITY_KEYS = ("subject", "subject_id", "experiment_id")
+
+
+def merge_live_metadata(previous: dict[str, Any], candidate: dict[str, Any]) -> dict[str, Any]:
+    """``candidate`` over the last live payload, keeping what a partial one omits.
+
+    The trial is the exception: "no trial" is carried by its ABSENCE, so a payload
+    that names its animal or session also decides the trial. Keeping the previous one
+    would show the last session's trial on a session that has none.
+    """
+    merged = dict(previous)
+    for key, value in candidate.items():
+        if value not in (None, "", "None"):
+            merged[key] = value
+    if any(candidate.get(key) not in (None, "", "None") for key in _IDENTITY_KEYS):
+        trial_policy.set_trial({"metadata": merged}, live_trial.session_trial(candidate))
+    return merged
 
 
 class AnalysisViewController:
@@ -205,6 +225,7 @@ class AnalysisViewController:
         """Stop analysis — disable toggle and return to zones view."""
         self.gui.analysis_active = False
         if self._analysis_display:
+            self._analysis_display.clear_window_state()
             self._analysis_display.disable_cancel_button()
         self.gui.hide_progress_bar()
         self._analysis_status_var.set(_("No analysis in progress."))
@@ -337,10 +358,7 @@ class AnalysisViewController:
         """Preserve live metadata when subsequent live payloads are partial."""
         candidate = dict(metadata or {})
         if self._is_live_session_active():
-            merged = dict(self._last_live_analysis_metadata)
-            for key, value in candidate.items():
-                if value not in (None, "", "None"):
-                    merged[key] = value
+            merged = merge_live_metadata(self._last_live_analysis_metadata, candidate)
             if self._has_meaningful_analysis_metadata(merged):
                 self._last_live_analysis_metadata = dict(merged)
                 return merged
@@ -363,17 +381,20 @@ class AnalysisViewController:
         group_display = self._validation_manager.resolve_group_display(metadata)
         day_display = self._validation_manager.resolve_day_display(metadata)
         subject_display = self._validation_manager.resolve_subject_display(metadata)
+        trial = live_trial.session_trial(metadata)
         log.info(
             "analysis_view_controller.update_analysis_metadata.resolved",
             group=group_display,
             day=day_display,
             subject=subject_display,
+            trial=trial,
         )
 
         self._state_synchronizer._apply_analysis_metadata_strings(
             group_display,
             day_display,
             subject_display,
+            trial,
         )
 
         profile_name = metadata.get("profile")

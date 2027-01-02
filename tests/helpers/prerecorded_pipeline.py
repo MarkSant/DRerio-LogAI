@@ -571,6 +571,8 @@ class BarnesRun:
     trajectory_path: Path
     objects_path: Path
     output_dir: Path
+    #: What the worker put on its result queue, in order.
+    messages: tuple[Any, ...] = ()
 
 
 def run_barnes_pipeline(
@@ -579,6 +581,7 @@ def run_barnes_pipeline(
     *,
     single_subject: bool = True,
     scenario: str = "escape",
+    preview_window: Any = None,
 ) -> BarnesRun:
     """Run the REAL pre-recorded worker on the synthetic Barnes trial.
 
@@ -589,6 +592,8 @@ def run_barnes_pipeline(
     ``single_subject=False`` runs the detector in multi-subject mode, the one
     that wrote the rat's unconfirmed first frame with no id (#671).
     ``scenario`` picks the rat's script (:data:`BARNES_SCENARIOS`).
+    ``preview_window`` is the ``PreviewWindowRequest`` the tab asks the worker to
+    evaluate while the video plays.
     """
     from zebtrack.core.detection.class_roles import resolve_class_role_map
 
@@ -616,8 +621,10 @@ def run_barnes_pipeline(
         model_path="",
         model_type="yolo",
         zone_data=zone_dict,
+        preview_windows=[] if preview_window is None else [preview_window],
     )
-    worker = _WorkerProcess(config, cast(Any, _QueueStub()), cast(Any, _QueueStub()))
+    results = _QueueStub()
+    worker = _WorkerProcess(config, cast(Any, results), cast(Any, _QueueStub()))
     role_map = resolve_class_role_map(
         BARNES_NAMES,
         weight_entry={"class_roles": BARNES_ROLES},
@@ -650,4 +657,5 @@ def run_barnes_pipeline(
         trajectory_path=output_dir / f"3_CoordMovimento_{BARNES_ID}.parquet",
         objects_path=output_dir / f"3c_Objetos_{BARNES_ID}.parquet",
         output_dir=output_dir,
+        messages=tuple(results.items),
     )

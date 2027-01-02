@@ -15220,6 +15220,78 @@ msgstr ""
 msgid "The recording stopped {end:.1f} s after the start, before the trial ceiling ({ceiling:g} s), with the rat still at the escape hole: the burrow entry is taken from the rat's arrival at the hole, {entry:.2f} s after the start (the lab stops the recording when the rat goes in). Check this video."
 msgstr ""
 
+#: src/zebtrack/ui/components/analysis_display.py
+#, python-brace-format
+msgid "Trial: {value}"
+msgstr ""
+
+#: src/zebtrack/ui/components/state_synchronizer.py
+#, python-brace-format
+msgid "Group: {group} | Day: {day} | Individual: {subject} | Trial: {trial}"
+msgstr ""
+
+#: src/zebtrack/ui/components/analysis_display.py
+msgid "condition met"
+msgstr ""
+
+#: src/zebtrack/ui/components/analysis_display.py
+msgid "zone entered or left"
+msgstr ""
+
+#: src/zebtrack/ui/components/analysis_display.py
+msgid "video time reached"
+msgstr ""
+
+#: src/zebtrack/ui/components/analysis_display.py
+msgid "frame reached"
+msgstr ""
+
+#: src/zebtrack/ui/components/analysis_display.py
+msgid "time limit"
+msgstr ""
+
+#: src/zebtrack/ui/components/analysis_display.py
+msgid "external signal"
+msgstr ""
+
+#: src/zebtrack/ui/components/analysis_display.py
+msgid "end of the video"
+msgstr ""
+
+#: src/zebtrack/ui/components/analysis_display.py
+msgid "entered the burrow"
+msgstr ""
+
+#: src/zebtrack/ui/components/analysis_display.py
+msgid "Waiting for START"
+msgstr ""
+
+#: src/zebtrack/ui/components/analysis_display.py
+#, python-brace-format
+msgid "START at {time} (frame {frame})"
+msgstr ""
+
+#: src/zebtrack/ui/components/analysis_display.py
+#, python-brace-format
+msgid "START {start} · STOP {stop} (frame {frame})"
+msgstr ""
+
+#: src/zebtrack/ui/components/analysis_display.py
+msgid "START did not happen in this video"
+msgstr ""
+
+#: src/zebtrack/ui/components/analysis_display.py
+msgid "Window state unavailable"
+msgstr ""
+
+#: src/zebtrack/ui/components/analysis_display.py
+msgid "START"
+msgstr ""
+
+#: src/zebtrack/ui/components/analysis_display.py
+msgid "STOP"
+msgstr ""
+
 #: src/zebtrack/ui/builders/analysis_widgets.py
 #, python-brace-format
 msgid "The analysis window of this project stops at most {window} s after the start, but the trial ceiling is {ceiling} s: the Barnes metrics use the shorter, {used} s, and each report says so. To make the window follow the ceiling, use 'Barnes maze preset' in the Analysis Window panel of the Zones tab (it replaces the window's conditions) and save it."

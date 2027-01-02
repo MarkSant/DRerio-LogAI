@@ -13,8 +13,10 @@ from typing import TYPE_CHECKING, Any, cast
 
 import structlog
 
+from zebtrack.core.services import live_trial
 from zebtrack.i18n import _
 from zebtrack.ui import payloads as payloads
+from zebtrack.ui.components.analysis_view_controller import merge_live_metadata
 from zebtrack.ui.event_bus_v2 import Event, EventBusV2, UIEvents
 from zebtrack.ui.sentinels import no_day_label, no_group_label, not_reported_label
 from zebtrack.ui.terminology import animal_model_of
@@ -187,10 +189,7 @@ class EventDispatcher:
         candidate = dict(metadata) if isinstance(metadata, dict) else {}
 
         if self._is_live_metadata_context():
-            merged = dict(self._last_analysis_metadata)
-            for key, value in candidate.items():
-                if value not in (None, "", "None"):
-                    merged[key] = value
+            merged = merge_live_metadata(self._last_analysis_metadata, candidate)
             if self._has_meaningful_analysis_metadata(merged):
                 self._last_analysis_metadata = dict(merged)
                 return merged
@@ -322,6 +321,12 @@ class EventDispatcher:
         event_bus.subscribe(UIEvents.UI_NAVIGATE_TO_PROJECT_VIEW, _navigate_project_view)
 
         def _on_project_closed(d: payloads.EventPayload) -> None:
+            # The next project rebuilds the analysis tab, and the replay would show
+            # this one's last animal and counters there.
+            self._pending_analysis_metadata = None
+            self._pending_processing_stats = None
+            self._pending_processing_mode = None
+            self._last_analysis_metadata = {}
             gui.state_synchronizer._destroy_notebook_and_main_controls()
 
         event_bus.subscribe(UIEvents.PROJECT_CLOSED, _on_project_closed)
@@ -448,7 +453,8 @@ class EventDispatcher:
                     has_stats=bool(stats),
                 )
                 return
-            gui.state_synchronizer.update_processing_stats(**stats)
+            # Published by the worker's monitor thread; the widget belongs to Tk.
+            self._run_on_ui_thread(lambda: gui.state_synchronizer.update_processing_stats(**stats))
 
         event_bus.subscribe(
             UIEvents.UI_UPDATE_PROCESSING_STATS,
@@ -592,6 +598,7 @@ class EventDispatcher:
                             group=str(group),
                             day=str(day),
                             subject=str(subject),
+                            trial=live_trial.session_trial(payload_metadata),
                         )
                     profile = payload_metadata.get("profile") or "default"
                     if hasattr(widget, "set_profile"):
@@ -614,18 +621,24 @@ class EventDispatcher:
 
         event_bus.subscribe(
             UIEvents.UI_UPDATE_SOCIAL_SUMMARY,
-            lambda d: gui.state_synchronizer.update_social_summary(**_payload_to_dict(d)),
+            lambda d: self._run_on_ui_thread(
+                lambda: gui.state_synchronizer.update_social_summary(**_payload_to_dict(d))
+            ),
         )
         event_bus.subscribe(
             UIEvents.UI_UPDATE_ANALYSIS_TASK_STATUS,
-            lambda d: gui.state_synchronizer.update_analysis_task_status(**_payload_to_dict(d)),
+            lambda d: self._run_on_ui_thread(
+                lambda: gui.state_synchronizer.update_analysis_task_status(**_payload_to_dict(d))
+            ),
         )
         event_bus.subscribe(
             UIEvents.UI_UPDATE_DETECTION_OVERLAY,
-            lambda d: gui.analysis_view_controller.update_detection_overlay(
-                detections=_payload_get(d, "detections"),
-                report=_payload_get(d, "report"),
-                class_roles=_payload_get(d, "class_roles"),
+            lambda d: self._run_on_ui_thread(
+                lambda: gui.analysis_view_controller.update_detection_overlay(
+                    detections=_payload_get(d, "detections"),
+                    report=_payload_get(d, "report"),
+                    class_roles=_payload_get(d, "class_roles"),
+                )
             ),
         )
 
@@ -884,6 +897,7 @@ class EventDispatcher:
                             or metadata.get("subject_id")
                             or not_reported_label()
                         ),
+                        trial=live_trial.session_trial(metadata),
                     )
                 log.info(
                     "event_dispatcher.drain.analysis_metadata_applied",
@@ -1428,14 +1442,47 @@ class EventDispatcher:
         self._run_on_ui_thread(lambda: gui.status_var.set(message))
 
     def _on_analysis_window_state_changed(self, data: payloads.EventPayload) -> None:
-        """Show the live window's phase on the trigger banner and the status bar.
+        """Show where the analysis window is.
 
-        Published on the Tk thread by the live pipeline (``root.after``), but
-        routed through ``_run_on_ui_thread`` like every other widget write.
+        Live: on the trigger banner and the status bar. Pre-recorded: on the
+        Video Analysis tab (badge and progress-bar marks).
+
+        Published on the Tk thread (``root.after``), but routed through
+        ``_run_on_ui_thread`` like every other widget write.
         """
         gui = self._require_gui()
         state = str(_payload_get(data, "state", "") or "")
         t_s = _payload_get(data, "t_s")
+        if isinstance(data, payloads.AnalysisWindowStatePayload) and data.source == "video":
+            # A pre-recorded video: the live banner would say "Recording".
+            self.log.info(
+                "event_dispatcher.video_analysis_window_state_changed",
+                video=data.video_index,
+                aquarium_id=data.aquarium_id,
+                state=state,
+                start_t_s=data.start_t_s,
+                start_frame=data.start_frame,
+                t_s=t_s,
+                frame=data.frame,
+                reason=data.reason,
+            )
+            widget = getattr(gui, "analysis_display_widget", None)
+            if widget is None:
+                return
+            video = data
+            self._run_on_ui_thread(
+                lambda: widget.set_window_state(
+                    state,
+                    aquarium_id=video.aquarium_id,
+                    video_index=video.video_index,
+                    t_s=video.t_s,
+                    frame=video.frame,
+                    reason=video.reason,
+                    start_t_s=video.start_t_s,
+                    start_frame=video.start_frame,
+                )
+            )
+            return
         on_start_not_met = _payload_get(data, "on_start_not_met")
         self.log.info(
             "event_dispatcher.analysis_window_state_changed",

@@ -6,8 +6,16 @@ import pytest
 import structlog.dev
 import yaml
 
+from tests.helpers.structlog_state import restored_structlog
 from zebtrack.logging_config import configure_logging_levels
 from zebtrack.settings import load_settings
+
+
+@pytest.fixture(autouse=True)
+def _restore_structlog():
+    """These tests run the real ``configure_logging``."""
+    with restored_structlog():
+        yield
 
 
 @pytest.fixture

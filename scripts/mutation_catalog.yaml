@@ -4064,6 +4064,80 @@ _load_registry()"
         find: 'msg.get("total", 1)'
         replace: 'msg.get("total", 0)'
 
+  processing_worker_completion_thread:
+    source: src/zebtrack/core/video/processing_worker.py
+    tests:
+      - tests/core/test_processing_worker_unit.py
+    mutations:
+      - id: report-back-on-the-monitor-thread
+        description: "o relatorio volta a segurar os quadros do video seguinte"
+        find: 'self._jobs.put(job)'
+        replace: 'job()'
+      - id: batch-ends-before-the-reports
+        description: "o lote termina com relatorio ainda sendo escrito"
+        find: "        self._jobs.put(None)\n        self._thread.join()"
+        replace: '        self._jobs.put(None)'
+      - id: completion-failure-swallowed
+        description: "falha na conclusao de um video deixa de encerrar o lote com erro"
+        find: '            raise self._error'
+        replace: '            return'
+      - id: first-preview-through-the-shared-slot
+        description: "o primeiro quadro do video volta a poder ser sobrescrito antes de lido"
+        find: 'if self._shm_buffer is not None and first_preview_sent:'
+        replace: 'if self._shm_buffer is not None:'
+
+  processing_worker_preview_window:
+    source: src/zebtrack/core/video/processing_worker.py
+    tests:
+      - tests/core/test_processing_worker_unit.py
+    mutations:
+      - id: mixed-batch-keeps-the-last-state
+        description: "video sem janela num lote misto nao limpa o estado do anterior"
+        find: 'emit({"state": preview_window.STATE_NO_WINDOW, "aquarium_id": None})'
+        replace: 'pass'
+      - id: window-counters-dropped
+        description: "os contadores da janela nao acompanham o quadro"
+        find: 'stats.update(preview_window.counters())'
+        replace: 'pass'
+      - id: window-never-closed
+        description: "o fim do video nao fecha a janela mostrada"
+        find: 'preview_window.finish()'
+        replace: 'pass'
+
+  preview_window:
+    source: src/zebtrack/core/video/preview_window.py
+    tests:
+      - tests/core/video/test_preview_window.py
+    mutations:
+      - id: seg-overlap-uses-the-live-fallback
+        description: "sem mascaras a tela usa centroide e a analise usa a caixa"
+        find: 'rule = replace(rule, rule="bbox_intersects")'
+        replace: 'pass'
+      - id: counters-ignore-the-backdating
+        description: "contadores comecam depois do START retroativo"
+        find: 'first = bisect_left(self._frames, min(starts))'
+        replace: 'first = bisect_left(self._frames, min(starts)) + 1'
+      - id: counters-drop-the-stop-frame
+        description: "o quadro do STOP sai da contagem"
+        find: 'return bisect_right(self._frames, max(closed))'
+        replace: 'return bisect_left(self._frames, max(closed))'
+      - id: counters-close-with-the-first-aquarium
+        description: "contagem congela enquanto outro aquario ainda espera o START"
+        find: 'len(self._frames) if waiting else'
+        replace: 'len(self._frames) if False else'
+      - id: failure-keeps-evaluating
+        description: "depois de falhar o avaliador continua e repete o erro"
+        find: "        log.error(\"preview_window.failed\", exc_info=True)\n        self._streams = []"
+        replace: '        log.error("preview_window.failed", exc_info=True)'
+      - id: invalid-window-played-as-none
+        description: "janela invalida some em vez de ser avisada"
+        find: 'self._emit(unavailable_state(REASON_INVALID_SPEC))'
+        replace: 'pass'
+      - id: context-by-crop-tag
+        description: "objeto de contexto vai para o aquario do recorte e nao para o da posicao"
+        find: 'parts = partition_object_observations(observations, self._aquarium_polygons)'
+        replace: 'parts = {i: [o for o in observations if o.get("aquarium_id") == i] for i in self._aquarium_polygons}'
+
   processing_worker_frame_loop:
     source: src/zebtrack/core/video/processing_worker.py
     tests:
@@ -13086,6 +13160,317 @@ _load_registry()"
         description: "sem identidade, uma nota v2 manda regerar os videos da versao 1"
         find: "    elif has_v1 and not has_v2:"
         replace: "    elif True:"
+  analysis_line_trial_progress_notifier:
+    source: src/zebtrack/core/video/progress_notifier.py
+    tests:
+      - tests/core/test_video_processing_service_helpers.py
+    mutations:
+      - id: unknown-video-gets-trial-one
+        description: "um video fora do projeto aparece como tentativa 1"
+        find: "resolve_entry_trial(entry, project_data) if entry else None"
+        replace: "resolve_entry_trial(entry, project_data)"
+      - id: stored-trial-shown-without-trials
+        description: "projeto sem tentativas mostra a tentativa que sobrou no entry"
+        find: '            {"metadata": combined},'
+        replace: '            {"metadata": dict(combined)},'
+  analysis_line_trial_progress_tracking:
+    source: src/zebtrack/coordinators/progress_tracking_coordinator.py
+    tests:
+      - tests/coordinators/test_progress_tracking_coordinator.py
+    mutations:
+      - id: trial-not-published
+        description: "a troca de video publica a linha sem a tentativa"
+        find: '            {"metadata": combined},'
+        replace: '            {"metadata": dict(combined)},'
+      - id: unknown-video-gets-trial-one
+        description: "um video sem entry aparece como tentativa 1"
+        find: "resolve_entry_trial(entry, project_data) if entry else None"
+        replace: "resolve_entry_trial(entry, project_data)"
+  analysis_line_trial_live:
+    source: src/zebtrack/coordinators/live_camera_session_coordinator.py
+    tests:
+      - tests/coordinators/test_live_camera_session_coordinator.py
+    mutations:
+      - id: active-video-trial-wins
+        description: "ao vivo, a linha mostra a tentativa do video ativo, nao a gravada"
+        find: '        trial_policy.set_trial({"metadata": metadata}, trial)'
+        replace: "        pass"
+      - id: widget-fallback-without-trial
+        description: "sem controller, a linha ao vivo perde a tentativa"
+        find: "                    trial=live_trial.session_trial(metadata),"
+        replace: "                    trial=None,"
+  analysis_line_trial_synchronizer:
+    source: src/zebtrack/ui/components/state_synchronizer.py
+    tests:
+      - tests/ui/components/test_state_synchronizer.py
+    mutations:
+      - id: live-trial-replaced-by-active-video
+        description: "o modo de rastreamento troca a tentativa ao vivo pela do video ativo"
+        find: "                        self._displayed_trial\n                        if self._is_live_session_active()"
+        replace: "                        self._displayed_trial\n                        if False"
+      - id: widget-not-told
+        description: "o rotulo da tentativa nao e atualizado"
+        find: "                set_trial(trial)"
+        replace: "                pass"
+  analysis_line_trial_merge:
+    source: src/zebtrack/ui/components/analysis_view_controller.py
+    tests:
+      - tests/ui/components/test_analysis_view_controller_live.py
+    mutations:
+      - id: last-sessions-trial-kept
+        description: "uma sessao sem tentativa herda a da sessao anterior"
+        find: '        trial_policy.set_trial({"metadata": merged}, live_trial.session_trial(candidate))'
+        replace: "        pass"
+      - id: partial-payload-clears-trial
+        description: "um payload parcial apaga a tentativa da sessao"
+        find: "    if any(candidate.get(key) not in"
+        replace: "    if True or any(candidate.get(key) not in"
+  analysis_line_trial_dispatcher:
+    source: src/zebtrack/ui/components/event_dispatcher.py
+    tests:
+      - tests/ui/components/test_event_dispatcher_extended.py
+    mutations:
+      - id: backup-without-trial
+        description: "o caminho reserva escreve a linha sem a tentativa"
+        find: "                            trial=live_trial.session_trial(payload_metadata),"
+        replace: "                            trial=None,"
+      - id: replay-without-trial
+        description: "o replay para um widget tardio perde a tentativa"
+        find: "                        trial=live_trial.session_trial(metadata),"
+        replace: "                        trial=None,"
+  analysis_line_trial_widget:
+    source: src/zebtrack/ui/components/analysis_display.py
+    tests:
+      - tests/ui/components/test_analysis_display.py
+    mutations:
+      - id: trial-label-never-hidden
+        description: "o rotulo da tentativa continua na tela sem tentativa"
+        find: "            self.trial_label.pack_forget()"
+        replace: "            pass"
+      - id: trial-label-never-shown
+        description: "o rotulo da tentativa nunca aparece"
+        find: '            self.trial_label.pack(side="left", padx=(12, 0))'
+        replace: "            pass"
+  analysis_line_trial_video_selected:
+    source: src/zebtrack/ui/builders/analysis_widgets.py
+    tests:
+      - tests/ui/builders/test_analysis_widgets.py
+    mutations:
+      - id: selected-trial-not-resolved
+        description: "selecionar um video mostra a tentativa guardada mesmo sem tentativas"
+        find: '                    {"metadata": metadata},'
+        replace: '                    {"metadata": dict(metadata)},'
+      - id: unknown-video-gets-trial-one
+        description: "um video desconhecido aparece como tentativa 1"
+        find: "resolve_entry_trial(entry, pm.project_data) if entry else None"
+        replace: "resolve_entry_trial(entry, pm.project_data)"
+  progress_tracking_batch_end:
+    source: src/zebtrack/coordinators/progress_tracking_coordinator.py
+    tests:
+      - tests/coordinators/test_progress_tracking_coordinator.py
+    mutations:
+      - id: batch-counts-one-video
+        description: "o resumo do lote conta uma conclusao e nao os videos terminados"
+        find: 'batch["completed"] = max(0, batch["total"] - batch["failed"] - batch["skipped"])'
+        replace: 'batch["completed"] += 1'
+      - id: cancelled-batch-shows-a-summary
+        description: "um lote cancelado mostra o resumo de lote terminado"
+        find: "            if success:\n                self._show_batch_summary(final_ctx)"
+        replace: "            if True:\n                self._show_batch_summary(final_ctx)"
+      - id: delayed-stop-hides-the-new-run
+        description: "o fechamento atrasado esconde a execucao que comecou depois"
+        find: "if self.state_manager.get_processing_state().is_processing is True:"
+        replace: "if False:"
+  progress_tracking_batch_failures:
+    source: src/zebtrack/coordinators/progress_tracking_coordinator.py
+    tests:
+      - tests/coordinators/test_progress_tracking_coordinator.py
+    mutations:
+      - id: one-video-fails-twice
+        description: "o worker e o relatorio do mesmo video contam duas falhas"
+        find: 'if key not in ctx["failed_videos"]:'
+        replace: 'if True:'
+      - id: batch-keyed-by-name
+        description: "dois videos de mesmo nome em dias diferentes viram uma falha so"
+        find: "return os.path.normcase(os.path.normpath(str(video_path)))"
+        replace: "return os.path.basename(str(video_path))"
+      - id: foreign-video-enters-the-batch
+        description: "relatorio pedido a mao para outro video conta como falha do lote"
+        find: 'if ctx is None or (ctx["videos"] and key not in ctx["videos"]):'
+        replace: "if ctx is None:"
+      - id: batch-counts-tasks
+        description: "os aquarios em sequencia de um video contam como varios videos"
+        find: "total = len(videos) or total_videos"
+        replace: "total = total_videos"
+      - id: failure-recorded-without-the-lock
+        description: "a falha do relatorio mexe nos contadores sem a trava"
+        find: "        with self._batch_lock:\n            ctx = self._batch_context\n            if ctx is None"
+        replace: "        if True:\n            ctx = self._batch_context\n            if ctx is None"
+      - id: update-without-the-lock
+        description: "o erro do worker mexe nos contadores sem a trava"
+        find: "        with self._batch_lock:\n            if not self._batch_context:"
+        replace: "        if True:\n            if not self._batch_context:"
+  report_generation_batch_failures:
+    source: src/zebtrack/coordinators/report_generation_coordinator.py
+    tests:
+      - tests/coordinators/test_progress_tracking_coordinator.py
+    mutations:
+      - id: failed-report-not-in-the-batch
+        description: "o relatorio que falhou some do resumo do lote"
+        find: "if not self._record_batch_failure(path, reason):"
+        replace: "if not self._is_batch_processing():"
+      - id: failed-summary-only-logged
+        description: "o sumario parquet que falhou volta a so ir para o log"
+        find: '                    self._record_batch_failure(video["path"], str(msg))'
+        replace: "                    pass"
+      - id: foreign-failure-silent
+        description: "a falha de um video fora do lote fica muda durante o lote"
+        find: "if self._is_batch_processing() and not errors:"
+        replace: "if self._is_batch_processing():"
+  video_completion_batch_failures:
+    source: src/zebtrack/coordinators/_video_completion_mixin.py
+    tests:
+      - tests/coordinators/test_progress_tracking_coordinator.py
+    mutations:
+      - id: missing-trajectory-only-logged
+        description: "o video sem trajetoria conta como concluido no lote"
+        find: 'video_path, _("{name}: trajectory missing.").format(name=experiment_id)'
+        replace: '"", _("{name}: trajectory missing.").format(name=experiment_id)'
+      - id: completion-crash-not-in-the-batch
+        description: "a etapa de relatorio que quebra por fora do laco some do resumo"
+        find: 'if self._record_batch_failure(video_path, f"{experiment_id}: {e}"):'
+        replace: "if False:"
+  video_processing_batch_never_started:
+    source: src/zebtrack/coordinators/video_processing_coordinator.py
+    tests:
+      - tests/coordinators/test_video_processing_coordinator_full.py
+    mutations:
+      - id: failed-start-leaves-the-batch-open
+        description: "worker que nao nasce deixa o lote aberto e engole o proximo video"
+        find: "            if ptc:\n                ptc._finalize_batch_context()"
+        replace: "            pass"
+  video_processing_error_names_the_video:
+    source: src/zebtrack/coordinators/video_processing_coordinator.py
+    tests:
+      - tests/coordinators/test_progress_tracking_coordinator.py
+    mutations:
+      - id: worker-error-without-the-video
+        description: "o erro do worker nao diz de qual video veio"
+        find: '                    "video_path": video_path,'
+        replace: '                    "video_path": "",'
+  processing_worker_error_index:
+    source: src/zebtrack/core/video/processing_worker.py
+    tests:
+      - tests/core/test_processing_worker_unit.py
+    mutations:
+      - id: error-index-not-sent
+        description: "o processo filho nao diz qual video falhou"
+        find: "                            \"type\": \"error\",\n                            \"index\": index,"
+        replace: "                            \"type\": \"error\",\n                            \"index\": None,"
+      - id: error-index-dropped-by-the-monitor
+        description: "o monitor descarta o indice do video que falhou"
+        find: 'VideoProcessingError(msg["error"], msg.get("index"))'
+        replace: 'VideoProcessingError(msg["error"])'
+  event_dispatcher_worker_thread_updates:
+    source: src/zebtrack/ui/components/event_dispatcher.py
+    tests:
+      - tests/ui/components/test_event_dispatcher.py
+    mutations:
+      - id: stats-on-the-monitor-thread
+        description: "as estatisticas voltam a mexer no Tk pela thread do monitor"
+        find: "self._run_on_ui_thread(lambda: gui.state_synchronizer.update_processing_stats(**stats))"
+        replace: "gui.state_synchronizer.update_processing_stats(**stats)"
+  state_synchronizer_overview_teardown:
+    source: src/zebtrack/ui/components/state_synchronizer.py
+    tests:
+      - tests/ui/components/test_state_synchronizer.py
+    mutations:
+      - id: dead-overview-widget-survives
+        description: "fechar o projeto deixa a referencia da visao geral destruida"
+        find: "        self.gui.project_overview_widget = None\n"
+        replace: "        pass\n"
+      - id: live-session-loses-its-view
+        description: "o fim do processamento fecha a aba de uma sessao ao vivo"
+        find: 'if hasattr(self.gui, "analysis_view_controller") and not self._is_live_session_active():'
+        replace: 'if hasattr(self.gui, "analysis_view_controller"):'
+  video_frame_manager_loading:
+    source: src/zebtrack/ui/components/canvas/video_frame_manager.py
+    tests:
+      - tests/ui/components/test_video_frame_manager.py
+    mutations:
+      - id: path-object-is-refused
+        description: "um Path volta a falhar ao carregar o quadro"
+        find: "            video_path = str(video_path)\n            self.gui.controller.project_manager.set_active_zone_video(video_path)\n            self.gui.roi_template_manager"
+        replace: "            self.gui.controller.project_manager.set_active_zone_video(video_path)\n            self.gui.roi_template_manager"
+      - id: requested-frame-is-ignored
+        description: "o quadro pedido e ignorado e sai sempre o primeiro"
+        find: "cap.set(cv2.CAP_PROP_POS_FRAMES, frame_number)"
+        replace: "cap.set(cv2.CAP_PROP_POS_FRAMES, 0)"
+  event_dispatcher_replay:
+    source: src/zebtrack/ui/components/event_dispatcher.py
+    tests:
+      - tests/ui/components/test_event_dispatcher.py
+    mutations:
+      - id: last-projects-animal-is-replayed
+        description: "o projeto seguinte abre mostrando o animal do anterior"
+        find: "            self._pending_analysis_metadata = None\n"
+        replace: "            pass\n"
+      - id: last-projects-counters-are-replayed
+        description: "o projeto seguinte abre mostrando os contadores do anterior"
+        find: "            self._pending_processing_stats = None\n"
+        replace: "            pass\n"
+  analysis_display_window_indicator:
+    source: src/zebtrack/ui/components/analysis_display.py
+    tests:
+      - tests/ui/components/test_analysis_display.py
+    mutations:
+      - id: last-video-aquariums-linger
+        description: "o video seguinte herda os aquarios do anterior"
+        find: "if video_index != self._window_video_index:"
+        replace: "if False:"
+      - id: counters-linger-while-waiting
+        description: "os contadores do video anterior ficam na tela antes do START"
+        find: "self.update_progress_stats(processed_frames=0, detected_frames=0)"
+        replace: "pass"
+      - id: mark-keeps-the-old-total
+        description: "a marca do START usa o total de quadros do video anterior"
+        find: "                self._total_frames = total_frames\n                self._render_window_marks()"
+        replace: "                self._total_frames = total_frames"
+      - id: no-window-shows-unavailable
+        description: "um video sem janela aparece como estado indisponivel"
+        find: 'if state != "none":'
+        replace: "if True:"
+  state_synchronizer_window_counters:
+    source: src/zebtrack/ui/components/state_synchronizer.py
+    tests:
+      - tests/ui/components/test_state_synchronizer.py
+    mutations:
+      - id: zero-window-count-is-missing
+        description: "zero quadros na janela vira a contagem do video inteiro"
+        find: "processed_frames if window_processed_frames is None else window_processed_frames"
+        replace: "window_processed_frames or processed_frames"
+  event_dispatcher_video_window:
+    source: src/zebtrack/ui/components/event_dispatcher.py
+    tests:
+      - tests/ui/components/test_event_dispatcher.py
+    mutations:
+      - id: video-window-never-reaches-the-tab
+        description: "o estado da janela do video gravado nao chega a aba"
+        find: "lambda: widget.set_window_state("
+        replace: "lambda: dict("
+  progress_tracking_window_badge:
+    source: src/zebtrack/coordinators/progress_tracking_coordinator.py
+    tests:
+      - tests/coordinators/test_progress_tracking_coordinator.py
+    mutations:
+      - id: last-run-badge-stays
+        description: "o selo da janela da analise anterior fica na nova"
+        find: "display.clear_window_state()"
+        replace: "pass"
+      - id: status-counts-outside-the-window
+        description: "a barra de status conta as deteccoes de fora da janela"
+        find: "\"window_detected_frames\", progress_data.get(\"detected_frames\", 0)"
+        replace: "\"detected_frames\", 0"
   advanced_tab_trial_ceiling:
     source: src/zebtrack/ui/builders/analysis_widgets.py
     tests:
