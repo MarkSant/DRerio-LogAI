@@ -31,7 +31,7 @@ def _manager() -> tuple[Any, Any]:
 
 
 def _image(path, colour=(10, 20, 30)):
-    ok, data = cv2.imencode(".png", np.full((40, 60, 3), colour, dtype=np.uint8))
+    ok, data = cast(Any, cv2).imencode(".png", np.full((40, 60, 3), colour, dtype=np.uint8))
     assert ok
     path.write_bytes(data.tobytes())
     return path
