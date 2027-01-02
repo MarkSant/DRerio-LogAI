@@ -1199,6 +1199,8 @@ def test_a_video_that_fails_says_which_one_and_the_next_still_runs(worker_config
     monkeypatch.setattr(worker, "_initialize_detector", lambda: object())
     monkeypatch.setattr(worker, "_check_cancellation", lambda **_kwargs: False)
     monkeypatch.setattr(worker, "_process_single_video", process)
+    # The real one reconfigures structlog and the log files of this whole pytest process.
+    monkeypatch.setattr("zebtrack.logging_config.configure_logging", lambda **_kwargs: None)
 
     worker.run()
 

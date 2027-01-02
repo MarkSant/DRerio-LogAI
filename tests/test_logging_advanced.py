@@ -14,6 +14,15 @@ from unittest.mock import Mock, patch
 import pytest
 import structlog
 
+from tests.helpers.structlog_state import restored_structlog
+
+
+@pytest.fixture(autouse=True)
+def _restore_structlog():
+    """These tests run the real ``configure_logging``."""
+    with restored_structlog():
+        yield
+
 
 class TestLogHandlerSetup:
     """Test suite for handler types based on log file name."""
