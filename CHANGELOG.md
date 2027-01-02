@@ -459,6 +459,8 @@ zebrafish-em-aquário. Plano e contratos em `docs/tasks/v8.1/barnes/`; decisão 
   aquário, cujo desenho mudou. Mudar cor, grupo ou sujeito, ou desfazer o redesenho, não recalcula
   nada. **Projetos redesenhados antes desta versão não têm como ser reconhecidos:** gere os sumários
   deles de novo uma vez.
+- **Word do relatório unificado:** o arquivo não era criado quando uma métrica estava vazia em todos
+  os vídeos. Agora sai com uma frase no lugar desse gráfico.
 
 ### Removed
 

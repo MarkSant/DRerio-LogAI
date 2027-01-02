@@ -91,6 +91,26 @@ class TestProjectReporterExtended:
             _render_comparative_boxplots(doc, df)
         assert len(doc.paragraphs) > 0
 
+    def test_a_metric_empty_in_every_video_is_said_instead_of_drawn(self):
+        doc = Document()
+        df = pd.DataFrame(
+            {
+                "group_id": ["A", "B"],
+                "total_distance_cm": [10.0, 20.0],
+                "tortuosity": [float("nan"), 1.5],
+                "mean_angular_velocity_deg_s": [float("nan")] * 2,
+            }
+        )
+
+        _render_comparative_boxplots(doc, df)
+
+        lines = [p.text for p in doc.paragraphs]
+        empty = next(i for i, x in enumerate(lines) if x.startswith("Comparison of Mean Angular"))
+        assert lines[empty + 1] == "No video has a value for this metric."
+        assert lines.count("No video has a value for this metric.") == 1
+        # One figure for each of the other two, a metric with one empty group included.
+        assert len(doc.inline_shapes) == 2
+
     def test_export_multi_aquarium_reports_with_configs(self, tmp_path: Path):
         aq0_out = tmp_path / "aq0"
         aq1_out = tmp_path / "aq1"

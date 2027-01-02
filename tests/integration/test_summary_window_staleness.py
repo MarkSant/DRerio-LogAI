@@ -898,3 +898,26 @@ def test_a_summary_of_old_zones_that_was_not_recomputed_is_named(
         reports.generate_unified_report([path], replace_existing=True)
 
     assert STEM in _warnings(publish)[_OLD_VALUES]
+
+
+def test_a_metric_empty_in_every_video_keeps_the_word_document(
+    windowed_project: dict[str, Any],
+) -> None:
+    """A straight path has no angular velocity: its boxplot cost the whole .docx."""
+    from docx import Document
+
+    pm, path, reports = (
+        windowed_project["pm"],
+        windowed_project["path"],
+        windowed_project["reports"],
+    )
+    _summarize(reports, pm, path)
+    assert pd.isna(_summary_row(pm, path)["mean_angular_velocity_deg_s"])
+
+    reports.generate_unified_report([path], replace_existing=True)
+
+    root = Path(cast(Path, pm.project_path)) / "unified_reports" / "total"
+    (document,) = [Document(str(p)) for p in root.glob("*.docx")]
+    lines = [paragraph.text for paragraph in document.paragraphs]
+    title = next(i for i, x in enumerate(lines) if x.startswith("Comparison of Mean Angular"))
+    assert lines[title + 1] == "No video has a value for this metric."

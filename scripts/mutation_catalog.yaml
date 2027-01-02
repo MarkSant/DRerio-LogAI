@@ -12890,6 +12890,19 @@ _load_registry()"
         description: "um sumario exportado guarda a marca de um desenho em que nao foi medido"
         find: "                entry.pop(SUMMARY_ZONES_KEY, None)"
         replace: "                pass"
+  project_report_empty_metric:
+    source: src/zebtrack/analysis/reporters/project_reporter.py
+    tests:
+      - tests/analysis/reporters/test_project_reporter_extended.py
+    mutations:
+      - id: empty-metric-costs-the-document
+        description: "uma metrica vazia em todos os videos apaga o Word inteiro"
+        find: "            if aggregated_df[metric].isna().all():"
+        replace: "            if False:"
+      - id: one-empty-group-hides-the-plot
+        description: "um grupo sem valor tira o grafico dos outros"
+        find: "            if aggregated_df[metric].isna().all():"
+        replace: "            if aggregated_df[metric].isna().any():"
   ttkbootstrap_compat:
     source: src/zebtrack/ui/ttkbootstrap_compat.py
     tests:

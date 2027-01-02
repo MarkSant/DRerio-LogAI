@@ -211,6 +211,13 @@ def _per_animal_caption() -> str:
     )
 
 
+def _no_value_text() -> str:
+    """What stands for the boxplot of a metric that is empty everywhere (translated)."""
+    from zebtrack.analysis.reporters.reporter_context import _
+
+    return _("No video has a value for this metric.")
+
+
 def _descriptive_metric_names(
     aggregated_df: pd.DataFrame, *, protocol_frame: pd.DataFrame | None = None
 ) -> list[str]:
@@ -360,6 +367,11 @@ def _render_comparative_boxplots(document: Any, aggregated_df: pd.DataFrame) -> 
         if metric in aggregated_df.columns:
             display_name = DISPLAY_COLUMN_MAPPING.get(metric, metric.replace("_", " ").title())
             title = f"Comparison of {display_name}"
+            if aggregated_df[metric].isna().all():
+                # seaborn raises with nothing to draw, and that cost the whole document.
+                document.add_paragraph(title, style="Heading 3")
+                document.add_paragraph(_no_value_text())
+                continue
             boxplot_fig = VisualizationGenerator.generate_comparative_boxplot(
                 aggregated_df,
                 metric,
