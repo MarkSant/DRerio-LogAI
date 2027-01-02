@@ -176,6 +176,9 @@ def test_the_conftest_guard_fails_a_test_that_leaks_an_interpreter(tmp_path):
             "-c",
             str(REPO_ROOT / "pytest.ini"),
             f"--rootdir={tmp_path}",
+            # Without it pytest also lists the parents of tmp_path, the system temp
+            # folder included, and errors when another process deletes an entry there.
+            f"--confcutdir={tmp_path}",
         ],
         cwd=REPO_ROOT,
         capture_output=True,

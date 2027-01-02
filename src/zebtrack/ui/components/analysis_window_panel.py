@@ -1449,6 +1449,21 @@ class AnalysisWindowPanel(ttk.Frame):
         self._update_preview()
         self._set_status("")
 
+    def has_unsaved_edits(self) -> bool:
+        """Whether the editor holds lines that were not saved (:meth:`refresh` drops them)."""
+        return self._dirty
+
+    def adopt_stored_window(self) -> None:
+        """Show, and announce, a window someone else saved with the project.
+
+        The Advanced Settings tab rebuilds the Barnes window when the trial ceiling
+        changes. The project is already on disk: nothing is written here, and unsaved
+        lines are dropped (the caller asks first, :meth:`has_unsaved_edits`).
+        """
+        self.refresh()
+        self._set_status(_("Analysis window saved."))
+        self._publish_changed(self._stored_spec)
+
     # ------------------------------------------------------------------
     # Editing
     # ------------------------------------------------------------------
@@ -1614,7 +1629,8 @@ class AnalysisWindowPanel(ttk.Frame):
             return False
 
         project_data = self._project_data()
-        previous = project_data.get(PROJECT_KEY)
+        # A project that never had a window has no key: a rollback must not add one.
+        previous = {k: project_data[k] for k in (PROJECT_KEY,) if k in project_data}
         store_window_spec(project_data, spec)
         try:
             if self._session_only:
@@ -1627,7 +1643,8 @@ class AnalysisWindowPanel(ttk.Frame):
         # except Exception justified: disk/serialization errors must not crash the
         # UI; the in-memory value is rolled back so memory and disk agree.
         except Exception as exc:
-            project_data[PROJECT_KEY] = previous
+            project_data.pop(PROJECT_KEY, None)
+            project_data.update(previous)
             log.error("analysis_window_panel.save_failed", error=str(exc), exc_info=True)
             self._set_status(_("Error while saving: {error}").format(error=exc), error=True)
             return False
@@ -1664,7 +1681,7 @@ class AnalysisWindowPanel(ttk.Frame):
                     spec=None if spec is None else spec.model_dump(mode="json", by_alias=True),
                     spec_hash=None if spec is None else spec_hash(spec),
                 ),
-                source="AnalysisWindowPanel.save",
+                source="AnalysisWindowPanel",
             )
         )
 
