@@ -14,6 +14,7 @@ import json
 import math
 import shutil
 import sys
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -6322,3 +6323,22 @@ def test_the_import_may_replace_its_own_earlier_copy_and_use_a_folder_with_other
     videos = pd.read_csv(annotated.tmp / "checked" / "events.csv")["video"]
     assert set(videos) == {"rat2", "rat3"}
     assert (annotated.tmp / "checked" / "notes.txt").read_text(encoding="utf-8") == "keep"
+
+
+def test_who_a_sheet_row_names_decides_and_it_may_be_an_alias(tmp_path):
+    _, mapping, split = _four_animal_setup(tmp_path)
+    _unreadable_lab_cell(mapping, 4)
+    _add_lab_rows(mapping, [("blue", 2)])  # sheet row 6, a trial with no results
+    parsed = bv.load_mapping(mapping)
+    lab_tables, notes = bv.load_lab_tables(parsed)
+    data = json.loads(split.read_text(encoding="utf-8"))
+    # row 5 names the held-out animal although its video is another animal's
+    matches = {"latencies": bv.MatchResult([(3, 1)], [4], [], [])}
+
+    def told(aliases: dict[str, str]) -> list[str]:
+        spec = replace(parsed.match, aliases={"subject": aliases})
+        return bv.lab_notes_without(notes, lab_tables, matches, {3}, data, spec)
+
+    assert len(notes) == 2
+    assert told({"blue": "2"}) == ["latencies row 6: 'e' is not a time; left blank"]
+    assert told({"blue": "4"}) == told({}) == []
