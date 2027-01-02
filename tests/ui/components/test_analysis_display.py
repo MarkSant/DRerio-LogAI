@@ -633,3 +633,27 @@ class TestAnalysisWindowIndicator:
 
         assert self._badge(widget) is None
         assert self._marks(widget) == {}
+
+    def test_an_unknown_start_is_not_shown_as_zero(self, widget):
+        widget.set_window_state("finished", video_index=0, t_s=5.0, frame=50, reason="time")
+
+        assert self._badge(widget) == (
+            "✓ START --:-- · STOP 00:05.0 (frame 50): video time reached"
+        )
+        assert self._marks(widget) == {"STOP": 0.05}
+
+    def test_a_bar_that_is_gone_does_not_cost_the_badge(self, widget):
+        """A late state can find the tab's progress bar already torn down."""
+        widget.progress_bar = None
+
+        widget.set_window_state("in_analysis", video_index=0, start_t_s=1.0, start_frame=100)
+
+        assert self._badge(widget) == "▶ START at 00:01.0 (frame 100)"
+        assert widget._window_marks == []
+
+    def test_a_trial_without_its_label_is_still_stored(self, widget):
+        widget.trial_label = None
+
+        widget.set_trial(2)
+
+        assert widget.trial_var.get() == "Trial: 2"
