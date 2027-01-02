@@ -126,6 +126,9 @@ _PROJECT_VIDEO_FIELDS = (
     "sharp_turn_threshold_deg_s",
 )
 
+#: ``Settings`` sections a project stores whole (and every ``roi_*`` field).
+_PROJECT_SECTIONS = ("trajectory_smoothing", "behavioral_analysis")
+
 
 def project_form_settings(
     shared: Settings, project_data: dict[str, Any] | None, baseline: Any = None
@@ -141,7 +144,7 @@ def project_form_settings(
     for name in _PROJECT_VIDEO_FIELDS:
         form.video_processing.__dict__[name] = getattr(snapshot.video_processing, name)
     for name in type(snapshot).model_fields:
-        if name in ("trajectory_smoothing", "behavioral_analysis") or name.startswith("roi_"):
+        if name in _PROJECT_SECTIONS or name.startswith("roi_"):
             form.__dict__[name] = getattr(snapshot, name)
     return form
 
@@ -183,6 +186,23 @@ def session_settings_with(shared: Settings, changes: Mapping[str, Any]) -> Setti
                 error=str(exc),
             )
     return session
+
+
+def _without_project_values(edited: Mapping[str, Any]) -> dict[str, Any]:
+    """The edits of a project save that the project has no place for.
+
+    Everything else stays in the project: handed to the session, it became the value of
+    the next project that stores none, although the save says CURRENT PROJECT ONLY.
+    """
+    changes: dict[str, Any] = {}
+    for key, value in edited.items():
+        if key in _PROJECT_SECTIONS or key.startswith("roi_"):
+            continue
+        if key == "video_processing":
+            value = {k: v for k, v in value.items() if k not in _PROJECT_VIDEO_FIELDS}
+        if value != {}:
+            changes[key] = value
+    return changes
 
 
 def _adopt_settings(shared: Settings, source: Settings) -> None:
@@ -581,16 +601,25 @@ class AnalysisWidgetsBuilder:
         project stores (or, where it stores none, the clean settings its runs start
         from: an ad-hoc run may have written its own into ``shared``).
         """
-        controller = self.gui.controller
-        if not controller.project_manager.project_path:
+        project_manager = self.gui.controller.project_manager
+        if not project_manager.project_path:
             return shared
-        coordinator = getattr(controller, "processing_coordinator", None)
+        return project_form_settings(shared, project_manager.project_data, self._baseline())
+
+    def _baseline(self) -> Settings | None:
+        """The clean settings a project's runs and reports start from, if there are any."""
+        coordinator = getattr(self.gui.controller, "processing_coordinator", None)
         baseline = getattr(coordinator, "settings_baseline", None)
-        return project_form_settings(
-            shared,
-            controller.project_manager.project_data,
-            baseline if isinstance(baseline, Settings) else None,
-        )
+        return baseline if isinstance(baseline, Settings) else None
+
+    def _update_baseline(self, changes: Mapping[str, Any]) -> None:
+        """Give the baseline what the researcher saved, and nothing of an ad-hoc run.
+
+        In place: the coordinators and the live camera service hold this same object.
+        """
+        baseline = self._baseline()
+        if baseline is not None:
+            _adopt_settings(baseline, session_settings_with(baseline, changes))
 
     def reload_config_editor_values_widget(self) -> None:
         """Load current settings into ConfigEditorWidget."""
@@ -872,12 +901,10 @@ class AnalysisWidgetsBuilder:
         if shared is None:
             return
         project_data = self.gui.controller.project_manager.project_data
-        # Compared before the project is written: only what the researcher edited
-        # reaches the session, never the project's own values.
+        # Compared before the project is written: what the researcher edited.
         edited = _changed_values(self._form_settings(shared).model_dump(), validated.model_dump())
         metrics_changed = _changes_the_metrics(edited)
-        # The speed ceiling is the PROJECT's (#695): ad-hoc runs fall back to the session's.
-        edited.get("behavioral_analysis", {}).pop("max_plausible_speed_cm_s", None)
+        session_edits = _without_project_values(edited)
         ceiling_plan = self._plan_trial_ceiling(project_data, trial_ceiling)
         before = {k: deepcopy(project_data[k]) for k in _PROJECT_KEYS_WRITTEN if k in project_data}
         marks: list[tuple[MutableMapping[str, Any], dict[str, Any]]] = []
@@ -952,7 +979,8 @@ class AnalysisWidgetsBuilder:
 
             self.gui.controller.project_manager.save_project()
             saved = True
-            _adopt_settings(shared, session_settings_with(shared, edited))
+            _adopt_settings(shared, session_settings_with(shared, session_edits))
+            self._update_baseline(session_edits)
 
             if ceiling_plan is not None and ceiling_plan.window is not None:
                 panel = getattr(self.gui, "analysis_window_panel", None)
@@ -1034,6 +1062,7 @@ class AnalysisWidgetsBuilder:
 
         if self._settings is not None:
             _adopt_settings(self._settings, validated)
+        self._update_baseline(update_payload)
 
         # No "and it also updated the project" branch: this method ONLY runs
         # when NO project is open (it is the ``else`` of

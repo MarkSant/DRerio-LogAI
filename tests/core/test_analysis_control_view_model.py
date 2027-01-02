@@ -16,6 +16,7 @@ from zebtrack.analysis.time_base import (
     SOURCE_TRAJECTORY,
     TimeBase,
 )
+from zebtrack.core.viewmodels import analysis_control_view_model as module
 from zebtrack.core.viewmodels.analysis_control_view_model import AnalysisControlViewModel
 from zebtrack.ui import payloads
 from zebtrack.ui.event_bus_v2 import Event, UIEvents
@@ -31,6 +32,7 @@ def view_model():
     state_manager.get_processing_state.return_value = SimpleNamespace(is_processing=False)
 
     processing_coordinator = Mock()
+    processing_coordinator.settings_baseline = None
     processing_coordinator.processing_worker = None
     processing_coordinator.processing_thread = Mock()
     processing_coordinator.processing_thread.is_alive.return_value = False
@@ -241,6 +243,7 @@ def test_generate_summaries_hands_the_project_profile_to_the_protocol_hook(
     from zebtrack.analysis.analysis_service import AnalysisService
     from zebtrack.analysis.protocols import registry
     from zebtrack.analysis.protocols.base import ProtocolSpec
+    from zebtrack.analysis.summary_zones import SUMMARY_ZONES_KEY
     from zebtrack.core.services.experiment_profile import ProtocolId
     from zebtrack.settings import load_settings
 
@@ -276,6 +279,7 @@ def test_generate_summaries_hands_the_project_profile_to_the_protocol_hook(
         "experiment_id": "exp1",
         "metadata": {},
         "protocol_inputs": {"barnes": {"trial_type": "probe"}},
+        SUMMARY_ZONES_KEY: "the zones before",
     }
     pm.resolve_results_directory.return_value = str(tmp_path)
     pm.project_data = {"behavioral_config": {"protocol": "barnes"}, "calibration": {}}
@@ -285,10 +289,15 @@ def test_generate_summaries_hands_the_project_profile_to_the_protocol_hook(
         roi_names=["toca"],
         roi_colors=[],
     )
-    view_model.analysis_service = AnalysisService(settings_obj=load_settings())
+    view_model.settings = load_settings()
+    view_model.analysis_service = AnalysisService(settings_obj=view_model.settings)
+
+    pm.project_data["roi_settings"] = {"roi_inclusion_rule": "centroid_in"}
+    assert view_model.settings.roi_inclusion_rule != "centroid_in"
 
     with (
         patch("zebtrack.analysis.reporters.ReporterContext"),
+        patch(f"{module.__name__}.resolve_analysis_window", return_value=None) as window,
         patch("zebtrack.analysis.reporters.ExcelReporter"),
         patch("zebtrack.analysis.reporters.ParquetSummaryReporter"),
         patch("zebtrack.analysis.reporters.WordReporter"),
@@ -296,6 +305,9 @@ def test_generate_summaries_hands_the_project_profile_to_the_protocol_hook(
     ):
         view_model._generate_summaries_impl(["v.mp4"])
 
+    assert window.call_args.kwargs["roi_rule"].rule == "centroid_in"
+    # The exported summary was measured on the zones of now.
+    assert SUMMARY_ZONES_KEY not in pm.find_video_entry.return_value
     (context,) = seen
     assert context.profile.protocol is ProtocolId.BARNES
     assert dict(context.inputs) == {"trial_type": "probe"}
@@ -1336,3 +1348,31 @@ def test_the_tree_is_refreshed_even_when_a_video_failed(summaries):
 
     last = summaries.vm.ui_event_bus.publish.call_args.args[0]
     assert last.type == UIEvents.UI_REFRESH_PROJECT_VIEWS
+
+
+def test_exported_summaries_use_the_open_projects_settings(view_model, tmp_path):
+    """The shared service holds the session's rule: the project's own must win."""
+    from tests.helpers.prerecorded_pipeline import load_pristine_settings
+
+    from zebtrack.analysis.analysis_service import AnalysisService
+
+    settings = load_pristine_settings()
+    shared = AnalysisService(settings_obj=settings)
+    view_model.settings = settings
+    view_model.analysis_service = shared
+    view_model.processing_coordinator.settings_baseline = load_pristine_settings()
+    view_model.project_manager.project_path = str(tmp_path)
+    view_model.project_manager.project_data = {
+        "roi_settings": {"roi_inclusion_rule": "centroid_in"},
+        "behavioral_config": {"aquarium_perspective": "top_down"},
+    }
+
+    bound = view_model._project_analysis_service()
+
+    assert bound.resolve_roi_rule().rule == "centroid_in"
+    assert bound.settings.behavioral_analysis.aquarium_perspective == "top_down"
+    assert shared.resolve_roi_rule().rule == settings.roi_inclusion_rule != "centroid_in"
+
+    # An ad-hoc run has no project: what its dialog wrote in the session is the intent.
+    view_model.project_manager.project_path = None
+    assert view_model._project_analysis_service() is shared

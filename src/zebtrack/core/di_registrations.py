@@ -7,7 +7,7 @@ __main__.py focused on startup orchestration.
 from __future__ import annotations
 
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, TypeVar, cast
 
 import punq  # type: ignore[import-untyped]
@@ -77,6 +77,7 @@ class ContainerContext:
     #: own values would inherit an earlier ad-hoc run's numbers and report
     #: different metrics, silently. Project analysis resolves
     #: **project > baseline > default** instead of touching the live object.
+    #: The one later change is a save in Advanced Settings, applied in place.
     #:
     #: Left ``None`` by callers that do not care: the container copies the
     #: settings itself at build time, which is still before any UI exists.
@@ -96,8 +97,11 @@ def build_container(context: ContainerContext) -> punq.Container:
     """Create and configure the DI container with all registrations."""
     container = punq.Container()
     settings_obj = context.settings_obj
-    # Pristine copy for project-scoped analysis; see ``ContainerContext``.
-    settings_baseline = context.settings_baseline or settings_obj.model_copy(deep=True)
+    # Pristine copy for project-scoped analysis; see ``ContainerContext``. ONE object for
+    # every reader: a save in Advanced Settings updates it in place.
+    if context.settings_baseline is None:
+        context = replace(context, settings_baseline=settings_obj.model_copy(deep=True))
+    settings_baseline = context.settings_baseline
 
     container.register(EventBusV2, instance=context.event_bus)
     container.register(StateManager, instance=context.state_manager)
@@ -407,9 +411,7 @@ def _build_application_gui(
 
 
 def _register_processing_cluster(container: punq.Container, context: ContainerContext) -> None:
-    # Copied here when the caller did not supply one: container build still
-    # happens before any dialog exists, so this is a pristine baseline either way.
-    settings_baseline = context.settings_baseline or context.settings_obj.model_copy(deep=True)
+    settings_baseline = context.settings_baseline  # filled in by ``build_container``
     view = _resolve(container, ApplicationGUI)
     state_manager = _resolve(container, StateManager)
     project_manager = _resolve(container, ProjectManager)

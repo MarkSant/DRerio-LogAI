@@ -539,3 +539,40 @@ def test_the_case_rule_is_the_platforms():
     from zebtrack.coordinators import sequential_processing_coordinator as module
 
     assert module._CASE_INSENSITIVE_NAMES is (os.name == "nt")
+
+
+@patch("zebtrack.core.video.processing_worker.ProcessingWorker")
+@pytest.mark.parametrize("project_path", ["C:/proj", None])
+def test_sequential_aquarium_runs_with_the_projects_settings(
+    mock_worker_class, project_path, coordinator
+):
+    """The worker reads the ROI rule (masks) from the settings it is handed."""
+    from tests.helpers.prerecorded_pipeline import load_pristine_settings
+
+    settings = load_pristine_settings()
+    settings.video_processing.single_animal_per_aquarium = True
+    session = settings.model_dump()
+    coordinator.settings = settings
+    coordinator.project_manager.project_path = project_path
+    coordinator.project_manager.project_data = {
+        "roi_settings": {"roi_inclusion_rule": "seg_overlap"},
+        "single_animal_per_aquarium": False,
+    }
+    coordinator.project_manager.resolve_results_directory.return_value = "res_dir"
+    zone_data = MagicMock(video_width=100, video_height=100)
+    zone_data.to_zone_data.return_value = MagicMock(
+        polygon=[], roi_polygons=[], roi_names=[], roi_colors=[], metadata={}
+    )
+    ctx = {"video_path": "test.mp4", "multi_zone_data": zone_data, "current_index": 0}
+
+    with patch("cv2.VideoCapture"):
+        coordinator._start_single_aquarium_for_sequential(MagicMock(id=0, polygon=[]), ctx)
+
+    used = mock_worker_class.call_args.kwargs["context"].settings
+    if project_path is None:
+        assert used is settings
+    else:
+        assert used.roi_inclusion_rule == "seg_overlap"
+        # The animal count was resolved into the session already (#649).
+        assert used.video_processing.single_animal_per_aquarium is True
+    assert settings.model_dump() == session

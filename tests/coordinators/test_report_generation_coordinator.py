@@ -2141,3 +2141,52 @@ class TestMultiAquariumWithTrials:
             None,
         )
         assert "trial" not in context.call_args.kwargs["metadata"]
+
+
+class TestReportsMeasureWithTheProjectsSettings:
+    """The shared service holds the session's settings, not the open project's."""
+
+    def test_an_aquarium_report_uses_the_projects_service(self, coordinator):
+        coordinator._read_trajectory = MagicMock(return_value=_ten_fps_trajectory())
+        coordinator._build_aquarium_report_base = MagicMock(return_value="base")
+        coordinator._export_individual_outputs = MagicMock()
+        coordinator._prepare_background_image = MagicMock(return_value=None)
+        coordinator.analysis_service = MagicMock()
+        service = MagicMock()
+        out_info = {"results_dir": "dir", "parquet_files": {"trajectory": "traj.parquet"}}
+
+        with (
+            patch("os.path.exists", return_value=True),
+            patch.object(coordinator, "_project_service", return_value=service),
+        ):
+            coordinator._process_single_aquarium_in_multi(
+                "path", "exp_id", {}, 0, out_info, None, {}, 30.0, 100, 100, {}
+            )
+
+        service.run_full_analysis_as_dto.assert_called_once()
+        coordinator.analysis_service.run_full_analysis_as_dto.assert_not_called()
+
+    def test_the_window_reads_the_projects_roi_rule(self, coordinator, tmp_path):
+        from zebtrack.analysis.analysis_service import AnalysisService
+        from zebtrack.settings import load_settings
+
+        settings = load_settings()
+        coordinator.settings = coordinator.settings_baseline = settings
+        coordinator.analysis_service = AnalysisService(settings_obj=settings)
+        coordinator.project_manager.project_path = str(tmp_path)
+        coordinator.project_manager.project_data = {
+            "roi_settings": {"roi_inclusion_rule": "centroid_in"}
+        }
+
+        with patch(
+            "zebtrack.coordinators.report_generation_coordinator.resolve_analysis_window"
+        ) as resolve:
+            coordinator._resolve_window(
+                tmp_path / "3_CoordMovimento_v.parquet",
+                _ten_fps_trajectory(),
+                [],
+                time_base=MagicMock(source="trajectory"),
+            )
+
+        assert settings.roi_inclusion_rule != "centroid_in"
+        assert resolve.call_args.kwargs["roi_rule"].rule == "centroid_in"

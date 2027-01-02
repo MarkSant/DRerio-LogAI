@@ -686,6 +686,90 @@ class TestTheFormOfAnOpenProject(_ConfigForm):
 
         assert self._form(gui)["trajectory_smoothing"]["window_length"] == expected
 
+    def test_a_global_save_is_what_the_next_project_starts_from(self, tmp_path, monkeypatch):
+        """The startup copy kept the old value, and any project save stored it for good."""
+        monkeypatch.chdir(tmp_path)
+        data: dict[str, Any] = {}
+        builder, gui, settings = self._builder(data, project_path=None)
+        baseline = load_pristine_settings()
+        gui.controller.processing_coordinator.settings_baseline = baseline
+        freezing = baseline.video_processing.freezing_velocity_threshold
+        # An ad-hoc run left its own threshold in the session: no form field shows it.
+        settings.video_processing.freezing_velocity_threshold = freezing + 3
+
+        self._submit(builder, gui, trajectory_smoothing={"window_length": 11})
+        gui.controller.project_manager.project_path = "C:/proj"
+        self._submit(builder, gui, video_processing={"processing_interval": 5})
+
+        assert self._form(gui)["trajectory_smoothing"]["window_length"] == 11
+        assert data["analysis_parameters"]["smoothing_window_length"] == 11
+        assert data["analysis_parameters"]["freezing_vel_threshold"] == freezing
+        # The coordinators hold this object: a new one would reach none of them.
+        assert gui.controller.processing_coordinator.settings_baseline is baseline
+        assert baseline.trajectory_smoothing.window_length == 11
+
+    def test_a_failed_global_save_leaves_the_baseline_alone(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / "config.local.yaml").write_text("- a list\n", encoding="utf-8")
+        builder, gui, _settings = self._builder({}, project_path=None)
+        baseline = load_pristine_settings()
+        gui.controller.processing_coordinator.settings_baseline = baseline
+        before = baseline.model_dump()
+        builder.reload_config_editor_values_widget()
+        values = self._form(gui)
+        values.pop(PROFILE_VALUES_KEY)
+        values["trajectory_smoothing"]["window_length"] = 11
+
+        builder.on_save_global_config_from_widget(values)
+
+        gui.dialog_manager.show_error.assert_called_once()
+        assert baseline.model_dump() == before
+
+    @pytest.mark.parametrize(
+        "edit",
+        [
+            {"roi_inclusion_rule": "centroid_in"},
+            {"roi_min_bbox_overlap_ratio": 0.5},
+            {"trajectory_smoothing": {"window_length": 11}},
+            {"behavioral_analysis": {"default_thigmotaxis_distance_cm": 4.25}},
+            {"behavioral_analysis": {"aquarium_perspective": "top_down"}},
+            {"video_processing": {"processing_interval": 7, "display_interval": 7}},
+            {"video_processing": {"processing_offset": 3}},
+        ],
+    )
+    def test_what_project_a_saves_never_reaches_project_b(self, edit):
+        """Both opened in one run: B, which stores nothing, used A's values until a restart."""
+        builder, gui, settings = self._builder({})
+        baseline = load_pristine_settings()
+        gui.controller.processing_coordinator.settings_baseline = baseline
+        session, clean = settings.model_dump(), baseline.model_dump()
+        builder.reload_config_editor_values_widget()
+        fresh = self._form(gui)
+
+        self._submit(builder, gui, **edit)
+        saved = self._form(gui)
+        gui.controller.project_manager.project_data = {}
+        builder.reload_config_editor_values_widget()
+
+        assert saved != fresh, "project A lost its own edit"
+        assert self._form(gui) == fresh
+        assert settings.model_dump() == session
+        assert baseline.model_dump() == clean
+
+    def test_a_setting_without_a_place_in_the_project_reaches_its_runs(self):
+        """Project runs start from the baseline: "Save Masks" stayed off in them."""
+        builder, gui, settings = self._builder({})
+        baseline = load_pristine_settings()
+        gui.controller.processing_coordinator.settings_baseline = baseline
+
+        self._submit(
+            builder, gui, recorder={"persist_masks": True}, trajectory_smoothing={"polyorder": 2}
+        )
+
+        assert settings.recorder.persist_masks is True
+        assert baseline.recorder.persist_masks is True
+        assert baseline.trajectory_smoothing.polyorder != 2
+
     def test_an_edit_the_session_cannot_take_is_saved_in_the_project_only(self):
         """Interval 2 fits the project's offset 0, never the session's offset 5."""
         data: dict[str, Any] = {"analysis_interval_frames": 4, "analysis_offset_frames": 0}

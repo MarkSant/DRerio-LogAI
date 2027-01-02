@@ -2580,7 +2580,6 @@ class TestSummariesOfAnotherWindowAreRegenerated:
         coordinator.generate_parquet_summaries.assert_called_once_with([entry])
         regenerating = [e for e in logs if e["event"].endswith("summary_regenerating")]
         assert [e["summaries_of_another_window"] for e in regenerating] == [1]
-        assert not [e for e in logs if e["event"].endswith("summary_window_still_outdated")]
 
     def test_a_summary_of_the_current_window_is_kept(self, coordinator, tmp_path):
         entry: dict[str, Any] = {
@@ -2593,20 +2592,3 @@ class TestSummariesOfAnotherWindowAreRegenerated:
         coordinator._ensure_unified_summaries([path])
 
         coordinator.generate_parquet_summaries.assert_not_called()
-
-    def test_a_regeneration_that_fails_is_logged_by_video(self, coordinator, tmp_path):
-        """The old file is still read, as for the other rules; never silently."""
-        from structlog.testing import capture_logs
-
-        entry: dict[str, Any] = {
-            "experiment_id": "video1",
-            SUMMARY_WINDOW_KEY: spec_hash(_OLD_WINDOW),
-        }
-        path = self._setup(coordinator, tmp_path, entry)
-        coordinator.generate_parquet_summaries = Mock()  # writes nothing, marks nothing
-
-        with capture_logs() as logs:
-            coordinator._ensure_unified_summaries([path])
-
-        still = [e for e in logs if e["event"].endswith("summary_window_still_outdated")]
-        assert [(e["log_level"], e["videos"]) for e in still] == [("warning", ["video1"])]

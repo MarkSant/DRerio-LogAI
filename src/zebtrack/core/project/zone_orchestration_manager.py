@@ -353,7 +353,8 @@ class ZoneOrchestrationManager:
         zm = ZoneManager()
         key, _ = zm.resolve_zone_entry(project_data, video_path)
         if key and key in project_data["zones_by_video"]:
-            del project_data["zones_by_video"][key]
+            with zm.recording_zone_change(project_data, video_path):
+                del project_data["zones_by_video"][key]
 
         normalized_target = ZoneManager.normalize_video_path(video_path)
         active_zone_video = get_active_zone_video_fn()
