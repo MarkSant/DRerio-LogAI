@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import time
-from threading import Event
+from threading import Event, Thread
+from typing import Any, cast
 from unittest.mock import MagicMock, Mock
 
 import pytest
 
 from zebtrack.coordinators.progress_tracking_coordinator import ProgressTrackingCoordinator
+from zebtrack.coordinators.report_generation_coordinator import ReportGenerationCoordinator
+from zebtrack.coordinators.video_processing_coordinator import VideoProcessingCoordinator
+from zebtrack.core.video.processing_worker import VideoProcessingError
 from zebtrack.ui.event_bus_v2 import UIEvents
 
 
@@ -195,7 +199,7 @@ class TestProcessingLifecycle:
         coordinator._init_batch_context(3)
         coordinator._on_processing_error({"error": "some error", "video_path": "v.mp4"})
         assert coordinator._batch_context["failed"] == 1
-        assert "some error" in coordinator._batch_context["errors"]
+        assert coordinator._batch_context["errors"] == ["v.mp4: some error"]
 
     def test_on_processing_error_single(self, coordinator):
         coordinator._on_processing_error({"error": "some error", "video_path": "v.mp4"})
@@ -780,3 +784,257 @@ def test_a_run_that_finds_the_view_active_still_drops_the_last_badge(headless_co
 
     coordinator.view.analysis_view_controller.start_analysis_view_mode.assert_not_called()
     coordinator.view.analysis_display_widget.clear_window_state.assert_called_once_with()
+
+
+# =====================================================================
+# Batch failures: worker, report, summary and missing trajectory
+# =====================================================================
+
+
+class _Batch:
+    """Two videos through the real callbacks, batch context and report coordinator.
+
+    Only the worker process and the contents of a report are faked.
+    """
+
+    def __init__(self, progress, tmp_path):
+        self.progress = progress
+        self.bus = progress.event_bus
+        self.tasks = []
+        for day in (1, 2):
+            # A longitudinal design: both videos have the SAME name.
+            folder = tmp_path / f"Dia_{day}"
+            folder.mkdir()
+            (folder / "3_CoordMovimento_rat.parquet").write_text("rows")
+            self.tasks.append(
+                {
+                    "path": str(folder / "rat.mp4"),
+                    "results_dir": str(folder),
+                    "experiment_id": "rat",
+                }
+            )
+        project = MagicMock()
+        project.project_path = str(tmp_path)
+        project.find_video_entry.side_effect = lambda path: {"path": str(path)}
+
+        self.reports = ReportGenerationCoordinator(
+            state_manager=MagicMock(),
+            project_manager=project,
+            settings_obj=MagicMock(),
+            event_bus=self.bus,
+        )
+        self.reports._progress_coordinator = progress
+        self.broken_reports: set[str] = set()
+        self.broken_summaries: set[str] = set()
+        reports = cast(Any, self.reports)
+        reports._ensure_analysis_service_ready = MagicMock()
+        reports._find_project_roi_names = MagicMock(return_value=None)
+        reports._generate_single_video_reports = self._write_report
+        reports._process_summary_video = self._write_summary
+
+        videos = VideoProcessingCoordinator(
+            state_manager=MagicMock(),
+            project_manager=project,
+            detector_service=MagicMock(),
+            weight_manager=MagicMock(),
+            settings_obj=MagicMock(),
+            ui_coordinator=MagicMock(),
+            ui_state_controller=MagicMock(),
+            cancel_event=Event(),
+            video_selection_service=MagicMock(),
+            video_validation_service=MagicMock(),
+            video_classification_service=MagicMock(),
+            event_bus=self.bus,
+        )
+        videos._progress_coordinator = progress
+        videos._report_coordinator = self.reports
+        self.start(self.tasks)
+        self.callbacks = videos.create_processing_callbacks(self.tasks)
+
+    def start(self, tasks):
+        self.progress._init_batch_context(len(tasks), [task["path"] for task in tasks])
+
+    def _write_report(self, path):
+        if str(path) in self.broken_reports:
+            raise PermissionError("the .docx is open in Word")
+
+    def _write_summary(self, video, _expected):
+        if video["path"] in self.broken_summaries:
+            return "failed", "rat: summary not written", None, False
+        return "completed", "rat", "summary.parquet", True
+
+    def complete(self, *indexes):
+        for index in indexes:
+            self.callbacks.on_video_completed(index, 0, "rat", True)
+
+    def finish(self):
+        """End the run and return its summary event (type, message)."""
+        self.bus.publish.reset_mock()
+        self.callbacks.on_completed(False, "/out", None)
+        (summary,) = [
+            call.args[0]
+            for call in self.bus.publish.call_args_list
+            if call.args[0].type in (UIEvents.UI_SHOW_INFO, UIEvents.UI_SHOW_WARNING)
+        ]
+        return summary.type, summary.data.message
+
+    def warnings(self):
+        return [
+            call.args[0].data
+            for call in self.bus.publish.call_args_list
+            if call.args[0].type is UIEvents.UI_SHOW_WARNING
+        ]
+
+
+class TestBatchFailures:
+    @pytest.fixture
+    def batch(self, coordinator, tmp_path):
+        return _Batch(coordinator, tmp_path)
+
+    def test_a_clean_batch_finishes_every_video(self, batch):
+        batch.complete(0, 1)
+
+        kind, message = batch.finish()
+
+        assert kind is UIEvents.UI_SHOW_INFO
+        assert "Finished: 2" in message
+        assert "Failures" not in message
+
+    def test_a_failed_report_is_a_failed_video(self, batch):
+        batch.broken_reports = {batch.tasks[1]["path"]}
+        batch.complete(0, 1)
+
+        kind, message = batch.finish()
+
+        assert kind is UIEvents.UI_SHOW_WARNING
+        assert "Finished: 1" in message
+        assert "Failures: 1" in message
+        assert "rat.mp4: the .docx is open in Word" in message
+
+    def test_videos_with_the_same_name_are_two_failures(self, batch):
+        """``experiment_id`` is not an identity: both days recorded ``rat``."""
+        batch.broken_reports = {batch.tasks[0]["path"]}
+        batch.callbacks.on_error(VideoProcessingError("codec missing", 1), "rat")
+        batch.complete(0)
+
+        _kind, message = batch.finish()
+
+        assert "Finished: 0" in message
+        assert "Failures: 2" in message
+        assert "rat: codec missing" in message
+
+    def test_worker_and_report_of_one_video_count_once(self, batch):
+        """Two aquariums in sequence are two tasks of one video: one may fail in
+        the worker and the other in the report."""
+        batch.broken_reports = {batch.tasks[1]["path"]}
+        batch.complete(0, 1)
+        batch.callbacks.on_error(VideoProcessingError("codec missing", 1), "rat_aq2")
+
+        _kind, message = batch.finish()
+
+        assert "Finished: 1" in message
+        assert "Failures: 1" in message
+        assert "rat.mp4: the .docx is open in Word" in message
+        assert "rat_aq2: codec missing" in message
+
+    def test_a_failed_summary_and_report_count_once(self, batch):
+        batch.broken_summaries = {batch.tasks[1]["path"]}
+        batch.broken_reports = {batch.tasks[1]["path"]}
+        batch.complete(0, 1)
+
+        _kind, message = batch.finish()
+
+        assert "Finished: 1" in message
+        assert "Failures: 1" in message
+
+    def test_a_failed_summary_alone_is_a_failure(self, batch):
+        batch.broken_summaries = {batch.tasks[0]["path"]}
+        batch.complete(0, 1)
+
+        _kind, message = batch.finish()
+
+        assert "Finished: 1" in message
+        assert "Failures: 1" in message
+        assert "rat: summary not written" in message
+
+    def test_a_missing_trajectory_is_a_failure(self, batch, tmp_path):
+        (tmp_path / "Dia_2" / "3_CoordMovimento_rat.parquet").unlink()
+        batch.complete(0, 1)
+
+        _kind, message = batch.finish()
+
+        assert "Finished: 1" in message
+        assert "Failures: 1" in message
+        assert "rat: trajectory missing." in message
+
+    def test_a_report_step_that_dies_outside_the_video_loop_is_a_failure(self, batch):
+        """No pop-up in the middle of the batch: the summary tells it."""
+        cast(Any, batch.reports).generate_parquet_summaries = MagicMock(
+            side_effect=RuntimeError("project not saved")
+        )
+        batch.complete(1)
+        assert batch.warnings() == []
+
+        _kind, message = batch.finish()
+
+        assert "Failures: 1" in message
+        assert "rat: project not saved" in message
+
+    def test_a_video_with_two_aquarium_tasks_is_one_video(self, batch):
+        batch.start([batch.tasks[0], dict(batch.tasks[0])])
+        batch.broken_reports = {batch.tasks[0]["path"]}
+        batch.complete(0, 0)
+
+        _kind, message = batch.finish()
+
+        assert "Finished: 0" in message
+        assert "Failures: 1" in message
+        assert message.count("the .docx is open in Word") == 1
+
+    def test_a_report_asked_for_another_video_is_not_the_batchs_failure(self, batch):
+        """Asked by hand while the batch runs: the user is told right away."""
+        batch.broken_reports = {"elsewhere.mp4"}
+        batch.reports.generate_project_reports(["elsewhere.mp4"])
+
+        (warning,) = batch.warnings()
+        assert "elsewhere.mp4: the .docx is open in Word" in warning["message"]
+
+        batch.complete(0, 1)
+        kind, message = batch.finish()
+        assert kind is UIEvents.UI_SHOW_INFO
+        assert "Finished: 2" in message
+
+    def test_a_report_failing_after_the_cancel_still_warns(self, batch):
+        batch.progress._finalize_batch_context()
+        batch.broken_reports = {batch.tasks[0]["path"]}
+
+        batch.complete(0)
+
+        (warning,) = batch.warnings()
+        assert "rat.mp4: the .docx is open in Word" in warning["message"]
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            lambda c: c.record_batch_failure("v.mp4", "report failed"),
+            lambda c: c._update_batch_context(failed=True, error_msg="worker failed"),
+            lambda c: c._finalize_batch_context(),
+            lambda c: c._on_processing_complete({"videos_to_process": [], "success": True}),
+        ],
+        ids=["report", "worker", "finalize", "complete"],
+    )
+    def test_the_counters_change_only_under_the_lock(self, coordinator, change):
+        """Reports end on one thread while the monitor thread counts worker errors."""
+        coordinator._init_batch_context(2)
+        before = dict(coordinator._batch_context)
+        worker = Thread(target=change, args=(coordinator,), daemon=True)
+
+        with coordinator._batch_lock:
+            worker.start()
+            worker.join(timeout=0.2)
+            assert worker.is_alive()
+            assert coordinator._batch_context == before
+
+        worker.join(timeout=5)
+        assert not worker.is_alive()
+        assert coordinator._batch_context != before

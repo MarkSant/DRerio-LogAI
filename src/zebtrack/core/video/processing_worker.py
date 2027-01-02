@@ -117,6 +117,19 @@ class ProcessingContext:
     preview_windows: list[PreviewWindowRequest | None] = field(default_factory=list)
 
 
+class VideoProcessingError(Exception):
+    """One video of the run failed; the others go on.
+
+    ``video_index`` is its position in ``videos_to_process``: the experiment id
+    that travels beside it is not an identity (the same animal is recorded every
+    day under the same name). ``None`` when the worker did not say.
+    """
+
+    def __init__(self, message: str, video_index: int | None = None) -> None:
+        super().__init__(message)
+        self.video_index = video_index
+
+
 @dataclass
 class ProcessingCallbacks:
     """Callbacks for processing events."""
@@ -522,7 +535,8 @@ class ProcessingWorker:
                 elif msg_type == "error":
                     if self.callbacks.on_error is not None:
                         self.callbacks.on_error(
-                            Exception(msg["error"]), msg.get("experiment_id", "unknown")
+                            VideoProcessingError(msg["error"], msg.get("index")),
+                            msg.get("experiment_id", "unknown"),
                         )
 
                 elif msg_type == "fatal_error":
@@ -804,6 +818,7 @@ class _WorkerProcess(multiprocessing.Process):
                     self.result_queue.put(
                         {
                             "type": "error",
+                            "index": index,
                             "experiment_id": experiment_id,
                             "error": str(e),
                             "traceback": traceback.format_exc(),

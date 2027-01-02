@@ -13,7 +13,7 @@ from __future__ import annotations
 import os
 import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -74,6 +74,9 @@ class ProgressTrackingCoordinator(BaseCoordinator):
 
         # Batch processing context - suppresses per-video dialogs during batch
         self._batch_context: dict | None = None
+        # Two threads change it: reports end on the completion thread while the
+        # monitor thread counts worker errors.
+        self._batch_lock = threading.Lock()
 
         # Cross-coordinator references (set post-construction)
         self._video_processing_coordinator: Any = None
@@ -93,17 +96,54 @@ class ProgressTrackingCoordinator(BaseCoordinator):
         """Return True if we are inside a batch‑processing workflow."""
         return self._batch_context is not None
 
-    def _init_batch_context(self, total_videos: int) -> None:
-        """Initialize batch processing context to suppress per-video dialogs."""
-        self._batch_context = {
-            "total": total_videos,
-            "completed": 0,
-            "failed": 0,
-            "skipped": 0,
-            "errors": [],
-            "start_time": time.time(),
-        }
-        log.info("processing_coordinator.batch_context.initialized", total=total_videos)
+    @staticmethod
+    def _batch_video_key(video_path: Path | str) -> str:
+        """A video's identity inside the batch: its path, never its name."""
+        return os.path.normcase(os.path.normpath(str(video_path)))
+
+    def _init_batch_context(
+        self, total_videos: int, video_paths: Iterable[Path | str | None] | None = None
+    ) -> None:
+        """Initialize batch processing context to suppress per-video dialogs.
+
+        With ``video_paths`` the batch is counted in VIDEOS: the aquariums of one
+        video processed in sequence are several tasks of the same path.
+        """
+        videos = {self._batch_video_key(path) for path in video_paths or () if path}
+        total = len(videos) or total_videos
+        with self._batch_lock:
+            self._batch_context = {
+                "total": total,
+                "completed": 0,
+                "failed": 0,
+                "skipped": 0,
+                "errors": [],
+                "videos": videos,
+                "failed_videos": set(),
+                "start_time": time.time(),
+            }
+        log.info("processing_coordinator.batch_context.initialized", total=total)
+
+    def record_batch_failure(self, video_path: Path | str, reason: str) -> bool:
+        """Count ``video_path`` as failed in the running batch and keep the reason.
+
+        A video fails once however many of its steps failed (worker, summary,
+        report); each distinct reason is listed. Returns ``False`` when no batch
+        is running or the video is not part of it: the caller then tells the user
+        itself.
+        """
+        key = self._batch_video_key(video_path)
+        with self._batch_lock:
+            ctx = self._batch_context
+            if ctx is None or (ctx["videos"] and key not in ctx["videos"]):
+                return False
+            if key not in ctx["failed_videos"]:
+                ctx["failed_videos"].add(key)
+                ctx["failed"] += 1
+            if reason not in ctx["errors"]:
+                ctx["errors"].append(reason)
+        log.warning("processing_coordinator.batch_video_failed", video=key, reason=reason)
+        return True
 
     def _update_batch_context(
         self,
@@ -114,22 +154,24 @@ class ProgressTrackingCoordinator(BaseCoordinator):
         error_msg: str | None = None,
     ) -> None:
         """Update batch context counters."""
-        if not self._batch_context:
-            return
+        with self._batch_lock:
+            if not self._batch_context:
+                return
 
-        if completed:
-            self._batch_context["completed"] += 1
-        if failed:
-            self._batch_context["failed"] += 1
-        if skipped:
-            self._batch_context["skipped"] += 1
-        if error_msg:
-            self._batch_context.setdefault("errors", []).append(error_msg)
+            if completed:
+                self._batch_context["completed"] += 1
+            if failed:
+                self._batch_context["failed"] += 1
+            if skipped:
+                self._batch_context["skipped"] += 1
+            if error_msg:
+                self._batch_context.setdefault("errors", []).append(error_msg)
 
     def _finalize_batch_context(self) -> dict | None:
         """Finalize and return batch context, then clear it."""
-        ctx = self._batch_context
-        self._batch_context = None
+        with self._batch_lock:
+            ctx = self._batch_context
+            self._batch_context = None
         if ctx:
             ctx["elapsed"] = time.time() - ctx.get("start_time", time.time())
             log.info(
@@ -533,6 +575,9 @@ class ProgressTrackingCoordinator(BaseCoordinator):
             video=os.path.basename(video) if video else "unknown",
         )
 
+        name = error_data.get("experiment_id") or os.path.basename(video)
+        if video and self.record_batch_failure(video, f"{name}: {error_msg}"):
+            return
         if self._is_batch_processing():
             self._update_batch_context(failed=True, error_msg=error_msg)
         else:
@@ -636,10 +681,11 @@ class ProgressTrackingCoordinator(BaseCoordinator):
         # Handle batch context. One worker runs every video of the batch and
         # completes ONCE, so this is its end whatever the count: each video that
         # reported no error was finished. ``success`` is False only on a cancel.
-        batch = self._batch_context
-        if batch is not None:
-            if success:
+        with self._batch_lock:
+            batch = self._batch_context
+            if batch is not None and success:
                 batch["completed"] = max(0, batch["total"] - batch["failed"] - batch["skipped"])
+        if batch is not None:
             final_ctx = self._finalize_batch_context()
             if success:
                 self._show_batch_summary(final_ctx)

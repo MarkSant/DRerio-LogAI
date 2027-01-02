@@ -13150,6 +13150,65 @@ _load_registry()"
         description: "o fechamento atrasado esconde a execucao que comecou depois"
         find: "if self.state_manager.get_processing_state().is_processing is True:"
         replace: "if False:"
+  progress_tracking_batch_failures:
+    source: src/zebtrack/coordinators/progress_tracking_coordinator.py
+    tests:
+      - tests/coordinators/test_progress_tracking_coordinator.py
+    mutations:
+      - id: one-video-fails-twice
+        description: "o worker e o relatorio do mesmo video contam duas falhas"
+        find: 'if key not in ctx["failed_videos"]:'
+        replace: 'if True:'
+      - id: batch-keyed-by-name
+        description: "dois videos de mesmo nome em dias diferentes viram uma falha so"
+        find: "return os.path.normcase(os.path.normpath(str(video_path)))"
+        replace: "return os.path.basename(str(video_path))"
+      - id: foreign-video-enters-the-batch
+        description: "relatorio pedido a mao para outro video conta como falha do lote"
+        find: 'if ctx is None or (ctx["videos"] and key not in ctx["videos"]):'
+        replace: "if ctx is None:"
+      - id: batch-counts-tasks
+        description: "os aquarios em sequencia de um video contam como varios videos"
+        find: "total = len(videos) or total_videos"
+        replace: "total = total_videos"
+      - id: failure-recorded-without-the-lock
+        description: "a falha do relatorio mexe nos contadores sem a trava"
+        find: "        with self._batch_lock:\n            ctx = self._batch_context\n            if ctx is None"
+        replace: "        if True:\n            ctx = self._batch_context\n            if ctx is None"
+      - id: update-without-the-lock
+        description: "o erro do worker mexe nos contadores sem a trava"
+        find: "        with self._batch_lock:\n            if not self._batch_context:"
+        replace: "        if True:\n            if not self._batch_context:"
+  report_generation_batch_failures:
+    source: src/zebtrack/coordinators/report_generation_coordinator.py
+    tests:
+      - tests/coordinators/test_progress_tracking_coordinator.py
+    mutations:
+      - id: failed-report-not-in-the-batch
+        description: "o relatorio que falhou some do resumo do lote"
+        find: "if not self._record_batch_failure(path, reason):"
+        replace: "if not self._is_batch_processing():"
+      - id: failed-summary-only-logged
+        description: "o sumario parquet que falhou volta a so ir para o log"
+        find: '                    self._record_batch_failure(video["path"], str(msg))'
+        replace: "                    pass"
+      - id: foreign-failure-silent
+        description: "a falha de um video fora do lote fica muda durante o lote"
+        find: "if self._is_batch_processing() and not errors:"
+        replace: "if self._is_batch_processing():"
+  video_completion_batch_failures:
+    source: src/zebtrack/coordinators/_video_completion_mixin.py
+    tests:
+      - tests/coordinators/test_progress_tracking_coordinator.py
+    mutations:
+      - id: missing-trajectory-only-logged
+        description: "o video sem trajetoria conta como concluido no lote"
+        find: 'video_path, _("{name}: trajectory missing.").format(name=experiment_id)'
+        replace: '"", _("{name}: trajectory missing.").format(name=experiment_id)'
+      - id: completion-crash-not-in-the-batch
+        description: "a etapa de relatorio que quebra por fora do laco some do resumo"
+        find: 'if self._record_batch_failure(video_path, f"{experiment_id}: {e}"):'
+        replace: "if False:"
   video_processing_batch_never_started:
     source: src/zebtrack/coordinators/video_processing_coordinator.py
     tests:
@@ -13159,6 +13218,28 @@ _load_registry()"
         description: "worker que nao nasce deixa o lote aberto e engole o proximo video"
         find: "            if ptc:\n                ptc._finalize_batch_context()"
         replace: "            pass"
+  video_processing_error_names_the_video:
+    source: src/zebtrack/coordinators/video_processing_coordinator.py
+    tests:
+      - tests/coordinators/test_progress_tracking_coordinator.py
+    mutations:
+      - id: worker-error-without-the-video
+        description: "o erro do worker nao diz de qual video veio"
+        find: '                    "video_path": video_path,\n                }\n            )'
+        replace: '                    "video_path": "",\n                }\n            )'
+  processing_worker_error_index:
+    source: src/zebtrack/core/video/processing_worker.py
+    tests:
+      - tests/core/test_processing_worker_unit.py
+    mutations:
+      - id: error-index-not-sent
+        description: "o processo filho nao diz qual video falhou"
+        find: '                            "type": "error",\n                            "index": index,'
+        replace: '                            "type": "error",\n                            "index": None,'
+      - id: error-index-dropped-by-the-monitor
+        description: "o monitor descarta o indice do video que falhou"
+        find: 'VideoProcessingError(msg["error"], msg.get("index"))'
+        replace: 'VideoProcessingError(msg["error"])'
   event_dispatcher_worker_thread_updates:
     source: src/zebtrack/ui/components/event_dispatcher.py
     tests:

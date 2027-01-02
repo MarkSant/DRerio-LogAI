@@ -1180,6 +1180,40 @@ def test_worker_frame_messages_carry_the_detectors_role_map(tmp_path):
     assert all(m.get("class_roles") == expected for m in frames)
 
 
+def test_a_video_that_fails_says_which_one_and_the_next_still_runs(worker_config, monkeypatch):
+    """Two days of one animal share the experiment id: the index tells them apart."""
+    worker_config.tasks = [
+        {"path": "Dia_1/rat.mp4", "experiment_id": "rat"},
+        {"path": "Dia_2/rat.mp4", "experiment_id": "rat"},
+        {"path": "Dia_3/rat.mp4", "experiment_id": "rat"},
+    ]
+    sent: list[dict[str, Any]] = []
+    results = SimpleNamespace(put=sent.append)
+    worker = _WorkerProcess(worker_config, cast(Any, results), cast(Any, SimpleNamespace()))
+
+    def process(*, index, **_kwargs):
+        if index == 1:
+            raise OSError("codec missing")
+        return True
+
+    monkeypatch.setattr(worker, "_initialize_detector", lambda: object())
+    monkeypatch.setattr(worker, "_check_cancellation", lambda **_kwargs: False)
+    monkeypatch.setattr(worker, "_process_single_video", process)
+
+    worker.run()
+
+    ends = [
+        (m["type"], m["index"], m.get("error"))
+        for m in sent
+        if m["type"] in ("video_completed", "error")
+    ]
+    assert ends == [
+        ("video_completed", 0, None),
+        ("error", 1, "codec missing"),
+        ("video_completed", 2, None),
+    ]
+
+
 # ---------------------------------------------------------------------------
 # ProcessingWorker (parent side): start_in_thread / _monitor_loop / cancel
 # (TASK-087). Nothing here starts a process: the child is a scripted stand-in
@@ -1335,7 +1369,7 @@ class TestMonitorLoopMessages:
                     "class_roles": {0: "subject"},
                 },
                 {"type": "video_completed", "index": 4, "experiment_id": "E4", "success": False},
-                {"type": "error", "error": "disk full", "experiment_id": "E5"},
+                {"type": "error", "index": 5, "error": "disk full", "experiment_id": "E5"},
                 {"type": "error", "error": "no id"},
                 {"type": "completed", "cancelled": True, "summary": {"n": 1}},
                 {"type": "progress", "fraction": 1.0, "message": "never read"},
@@ -1359,6 +1393,8 @@ class TestMonitorLoopMessages:
         assert calls.named("video_completed") == [(4, 0, "E4", False)]
         errors = calls.named("error")
         assert [(str(e), exp) for e, exp in errors] == [("disk full", "E5"), ("no id", "unknown")]
+        # The index is the video's identity; the id may repeat across days.
+        assert [e.video_index for e, _exp in errors] == [5, None]
         # ``completed`` carries the PARENT's output dir and ends the loop: the
         # progress queued after it is never consumed.
         assert calls.named("completed") == [(True, "out_dir", {"n": 1})]

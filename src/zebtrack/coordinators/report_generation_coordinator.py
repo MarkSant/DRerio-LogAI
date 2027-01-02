@@ -323,6 +323,15 @@ class ReportGenerationCoordinator(BaseCoordinator, UnifiedReportMixin):
             return ptc._is_batch_processing()
         return False
 
+    def _record_batch_failure(self, video_path: Path | str, reason: str) -> bool:
+        """Hand a video's failure to the running batch, whose summary reports it.
+
+        ``False`` when there is no batch or the video is not in it: the failure
+        still has to be shown here.
+        """
+        record = getattr(self._progress_coordinator, "record_batch_failure", None)
+        return callable(record) and record(video_path, reason) is True
+
     # ========================================================================
     # Individual Video Reports
     # ========================================================================
@@ -350,7 +359,9 @@ class ReportGenerationCoordinator(BaseCoordinator, UnifiedReportMixin):
                 count += 1
             except Exception as e:  # except Exception justified: per-video error isolation in batch
                 log.exception("workflow.reports.video_failed", video=path, error=str(e))
-                errors.append(f"{os.path.basename(path)}: {e}")
+                reason = f"{os.path.basename(path)}: {e}"
+                if not self._record_batch_failure(path, reason):
+                    errors.append(reason)
 
         self._finalize_report_generation(count, errors)
 
@@ -724,7 +735,9 @@ class ReportGenerationCoordinator(BaseCoordinator, UnifiedReportMixin):
             payloads.StatusPayload(message=_("Reports generated.")),
         )
 
-        if self._is_batch_processing():
+        # ``errors`` holds only what the batch summary will NOT tell: a report
+        # asked by hand, during the batch, for a video outside it.
+        if self._is_batch_processing() and not errors:
             return
 
         if errors:
@@ -776,6 +789,8 @@ class ReportGenerationCoordinator(BaseCoordinator, UnifiedReportMixin):
             elif status == "failed":
                 failed += 1
                 log.warning("processing.summary.failed", message=msg)
+                if video.get("path"):
+                    self._record_batch_failure(video["path"], str(msg))
             else:
                 skipped += 1
 

@@ -428,6 +428,10 @@ zebrafish-em-aquário. Plano e contratos em `docs/tasks/v8.1/barnes/`; decisão 
   nesse intervalo.
 - **Lote que não chegou a começar:** se o worker não nascia, o lote ficava aberto e o próximo
   vídeo único terminava sem a própria mensagem de conclusão.
+- **Falhas no resumo do lote:** um vídeo cujo relatório ou sumário falhou (por exemplo, com o
+  `.docx` aberto no Word), ou que ficou sem trajetória, contava como concluído. Agora aparece
+  como falha, com o motivo e uma vez só, mesmo que mais de uma etapa falhe. Os aquários
+  processados em sequência contam como um vídeo.
 - **Aba de análise:** estatísticas, status da tarefa, resumo social e sobreposição de detecções
   vinham da thread do monitor direto para o Tk; agora passam pela thread principal.
 - **Fechar um projeto** descarta também a referência da visão geral; antes, uma atualização

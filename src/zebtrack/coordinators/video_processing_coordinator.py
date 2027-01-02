@@ -875,8 +875,22 @@ class VideoProcessingCoordinator(
                 ptc._on_processing_complete(result_data)
 
         def _on_error_wrapper(exc: Exception, msg: str) -> None:
-            if ptc:
-                ptc._on_processing_error({"error": str(exc), "message": msg})
+            if not ptc:
+                return
+            # ``msg`` is the experiment id, which two videos may share; the index
+            # says which video of the run it was.
+            index = getattr(exc, "video_index", None)
+            video_path = ""
+            if isinstance(index, int) and 0 <= index < len(videos_to_process):
+                video_path = str(videos_to_process[index].get("path") or "")
+            ptc._on_processing_error(
+                {
+                    "error": str(exc),
+                    "message": msg,
+                    "experiment_id": msg,
+                    "video_path": video_path,
+                }
+            )
 
         def _on_frame_processed_wrapper(frame: Any, detections: Any, frame_number: Any) -> None:
             if ptc:
@@ -1090,7 +1104,8 @@ class VideoProcessingCoordinator(
         self.cancel_event.clear()
         ptc = self._progress_coordinator
         if ptc:
-            ptc._init_batch_context(len(final_tasks))
+            # Before the worker exists: its first callback may come at once.
+            ptc._init_batch_context(len(final_tasks), [task.get("path") for task in final_tasks])
 
         try:
             callbacks = self.create_processing_callbacks(final_tasks)
