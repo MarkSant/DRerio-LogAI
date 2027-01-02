@@ -447,7 +447,8 @@ class EventDispatcher:
                     has_stats=bool(stats),
                 )
                 return
-            gui.state_synchronizer.update_processing_stats(**stats)
+            # Published by the worker's monitor thread; the widget belongs to Tk.
+            self._run_on_ui_thread(lambda: gui.state_synchronizer.update_processing_stats(**stats))
 
         event_bus.subscribe(
             UIEvents.UI_UPDATE_PROCESSING_STATS,
@@ -614,18 +615,24 @@ class EventDispatcher:
 
         event_bus.subscribe(
             UIEvents.UI_UPDATE_SOCIAL_SUMMARY,
-            lambda d: gui.state_synchronizer.update_social_summary(**_payload_to_dict(d)),
+            lambda d: self._run_on_ui_thread(
+                lambda: gui.state_synchronizer.update_social_summary(**_payload_to_dict(d))
+            ),
         )
         event_bus.subscribe(
             UIEvents.UI_UPDATE_ANALYSIS_TASK_STATUS,
-            lambda d: gui.state_synchronizer.update_analysis_task_status(**_payload_to_dict(d)),
+            lambda d: self._run_on_ui_thread(
+                lambda: gui.state_synchronizer.update_analysis_task_status(**_payload_to_dict(d))
+            ),
         )
         event_bus.subscribe(
             UIEvents.UI_UPDATE_DETECTION_OVERLAY,
-            lambda d: gui.analysis_view_controller.update_detection_overlay(
-                detections=_payload_get(d, "detections"),
-                report=_payload_get(d, "report"),
-                class_roles=_payload_get(d, "class_roles"),
+            lambda d: self._run_on_ui_thread(
+                lambda: gui.analysis_view_controller.update_detection_overlay(
+                    detections=_payload_get(d, "detections"),
+                    report=_payload_get(d, "report"),
+                    class_roles=_payload_get(d, "class_roles"),
+                )
             ),
         )
 

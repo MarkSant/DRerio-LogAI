@@ -13150,3 +13150,12 @@ _load_registry()"
         description: "o fechamento atrasado esconde a execucao que comecou depois"
         find: "if self.state_manager.get_processing_state().is_processing is True:"
         replace: "if False:"
+  event_dispatcher_worker_thread_updates:
+    source: src/zebtrack/ui/components/event_dispatcher.py
+    tests:
+      - tests/ui/components/test_event_dispatcher.py
+    mutations:
+      - id: stats-on-the-monitor-thread
+        description: "as estatisticas voltam a mexer no Tk pela thread do monitor"
+        find: "self._run_on_ui_thread(lambda: gui.state_synchronizer.update_processing_stats(**stats))"
+        replace: "gui.state_synchronizer.update_processing_stats(**stats)"

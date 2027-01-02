@@ -561,6 +561,55 @@ class TestAnalysisWindowSpecChanged:
         )
 
 
+class TestWorkerThreadUpdatesReachTkOnTheMainThread:
+    """The bus runs handlers on the PUBLISHING thread, and the worker's monitor publishes."""
+
+    @pytest.mark.parametrize(
+        ("event", "data", "target"),
+        [
+            (
+                UIEvents.UI_UPDATE_PROCESSING_STATS,
+                {"stats": {"processed_frames": 7}},
+                "state_synchronizer.update_processing_stats",
+            ),
+            (
+                UIEvents.UI_UPDATE_ANALYSIS_TASK_STATUS,
+                {"index": 1, "total": 3},
+                "state_synchronizer.update_analysis_task_status",
+            ),
+            (
+                UIEvents.UI_UPDATE_SOCIAL_SUMMARY,
+                {"profile": "default", "stats": None, "tracks": None},
+                "state_synchronizer.update_social_summary",
+            ),
+            (
+                UIEvents.UI_UPDATE_DETECTION_OVERLAY,
+                {"detections": [], "report": None},
+                "analysis_view_controller.update_detection_overlay",
+            ),
+        ],
+    )
+    def test_the_widget_is_touched_only_by_the_scheduled_callback(self, event, data, target):
+        gui = MagicMock()
+        del gui.subscribe  # with it, the dispatcher takes the GUI for a bus
+        EventDispatcher(cast(Any, gui)).subscribe_to_ui_events()
+        handlers = [
+            call.args[1] for call in gui.event_bus.subscribe.call_args_list if call.args[0] is event
+        ]
+        gui.root.after.reset_mock()
+        owner, method = target.split(".")
+        update = getattr(getattr(gui, owner), method)
+
+        for handler in handlers:
+            handler(data)
+        assert handlers
+        update.assert_not_called()
+
+        for call in gui.root.after.call_args_list:
+            call.args[1]()
+        update.assert_called_once()
+
+
 class TestAnalysisWindowStateChanged:
     """The live window's phase reaches the trigger banner through the real bus (v8 F5)."""
 
