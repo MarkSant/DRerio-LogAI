@@ -12982,11 +12982,11 @@ _load_registry()"
         replace: "                    pass"
       - id: old-summaries-reused
         description: "os sumarios do teto antigo voltam a ser reaproveitados em silencio"
-        find: "                    marks = _mark_summaries_of_another_ceiling(project_data)"
-        replace: "                    pass"
+        find: "            if metrics_changed or ceiling_changed:\n                # Aquariums"
+        replace: "            if metrics_changed:\n                # Aquariums"
       - id: failed-save-keeps-marks
         description: "um save que falha deixa os sumarios marcados"
-        find: "                _restore_summary_marks(marks)"
+        find: "                restore_summary_marks(marks)"
         replace: "                pass"
       - id: failed-save-keeps-project
         description: "um save que falha deixa teto e janela novos na memoria"
@@ -13107,6 +13107,49 @@ _load_registry()"
         description: "um config.local.yaml que e uma lista quebra o salvar"
         find: "            if not isinstance(override_content, dict):"
         replace: "            if False:"
+  advanced_tab_metric_settings:
+    source: src/zebtrack/ui/builders/analysis_widgets.py
+    tests:
+      - tests/ui/builders/test_analysis_widgets.py
+    mutations:
+      - id: metric-edit-reuses-summaries
+        description: "mudar regra de ROI ou suavizacao reaproveita os sumarios antigos em silencio"
+        find: "        metrics_changed = _changes_the_metrics(edited)"
+        replace: "        metrics_changed = False"
+      - id: any-edit-recomputes
+        description: "mudar o fps ou o intervalo obriga a recalcular todos os sumarios"
+        find: "        bool(_METRIC_VIDEO_FIELDS & value.keys())"
+        replace: "        True"
+      - id: aquarium-summaries-kept
+        description: "os sumarios de dois aquarios continuam com os valores antigos"
+        find: "aquariums=metrics_changed)"
+        replace: "aquariums=False)"
+  analysis_tab_handlers_replaced:
+    source: src/zebtrack/ui/builders/analysis_widgets.py
+    tests:
+      - tests/ui/builders/test_analysis_widgets_config_wiring.py
+    mutations:
+      - id: track-handler-piles-up
+        description: "cada projeto aberto soma um redesenho por trilha escolhida"
+        find: "(UIEvents.ANALYSIS_TRACK_SELECTED, \"analysis.track_selected\")"
+        replace: "(UIEvents.ANALYSIS_TRACK_SELECTED, \"analysis.nothing\")"
+      - id: video-handler-piles-up
+        description: "cada projeto aberto soma uma atualizacao de metadados"
+        find: "(UIEvents.PROJECT_VIDEO_SELECTED, \"analysis.video_selected_metadata\")"
+        replace: "(UIEvents.PROJECT_VIDEO_SELECTED, \"analysis.nothing\")"
+  summary_marks:
+    source: src/zebtrack/analysis/summary_window.py
+    tests:
+      - tests/ui/builders/test_analysis_widgets.py
+    mutations:
+      - id: mark-on-the-entry
+        description: "a marca vai para o video de dois aquarios, onde nada a le nem limpa"
+        find: "            if outputs:\n"
+        replace: "            if False:\n"
+      - id: marks-not-restored
+        description: "um save que falha perde a marca anterior do sumario"
+        find: "        owner.update(previous)"
+        replace: "        pass"
   analysis_window_panel_adopts:
     source: src/zebtrack/ui/components/analysis_window_panel.py
     tests:

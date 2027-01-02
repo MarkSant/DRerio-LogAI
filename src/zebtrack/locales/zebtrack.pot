@@ -5466,10 +5466,6 @@ msgstr ""
 msgid "Analysis window removed: the whole recording will be analysed."
 msgstr ""
 
-#: src/zebtrack/ui/components/event_dispatcher.py:1179
-msgid "Analysis window saved. Run the analysis again to apply it."
-msgstr ""
-
 #: src/zebtrack/ui/components/global_model_configuration_panel.py:31
 #: src/zebtrack/ui/dialogs/block_detail_dialog.py:1461
 #: src/zebtrack/ui/dialogs/block_detail_dialog.py:1533
@@ -15253,9 +15249,13 @@ msgid "The Barnes trial ceiling is now {ceiling} s."
 msgstr ""
 
 #: src/zebtrack/ui/builders/analysis_widgets.py
-msgid "Reports already on disk keep the old ceiling. The next unified report recomputes the summaries by itself; export the summaries or generate the individual reports again to update those files. No video is tracked again."
+msgid "Reports already on disk keep the old values. The next unified report recomputes the summaries by itself; export the summaries or generate the individual reports again to update those files. No video is tracked again."
 msgstr ""
 
 #: src/zebtrack/ui/builders/analysis_widgets.py
 msgid "the file does not hold 'name: value' settings"
+msgstr ""
+
+#: src/zebtrack/ui/components/event_dispatcher.py
+msgid "The next unified report recalculates the summaries; generate the individual reports again."
 msgstr ""

@@ -594,6 +594,71 @@ class TestTheFormOfAnOpenProject(_ConfigForm):
         before["recorder"].pop("flush_row_threshold")
         assert after == before
 
+    @pytest.mark.parametrize(
+        "edit",
+        [
+            {"trajectory_smoothing": {"window_length": 9}},
+            {"roi_min_bbox_overlap_ratio": 0.5},
+            {"behavioral_analysis": {"default_thigmotaxis_distance_cm": 4.25}},
+            {"behavioral_analysis": {"max_plausible_speed_cm_s": 33.0}},
+        ],
+    )
+    def test_a_setting_of_the_metrics_marks_every_summary(self, edit):
+        """The unified report reused summaries computed with the old values in silence."""
+        aquariums = {"0": {"summary_window": "old-hash"}, "1": {}}
+        videos: list[dict[str, Any]] = [
+            {"path": "a.mp4", "summary_window": "old-hash"},
+            {"path": "b.mp4"},
+            {"path": "c.mp4", "multi_aquarium_outputs": aquariums},
+        ]
+        builder, gui, _settings = self._builder(
+            {**deepcopy(self.PROJECT), "batches": [{"videos": videos}]}
+        )
+
+        self._submit(builder, gui, **edit)
+
+        for owner in (videos[0], videos[1], aquariums["0"], aquariums["1"]):
+            assert summary_window_outdated(owner, None) is True
+            assert owner["summary_window"] != "old-hash"
+        # The report asks the aquariums: a mark here would never be cleared.
+        assert "summary_window" not in videos[2]
+        assert "individual reports again" in gui.dialog_manager.show_info.call_args.args[1]
+
+    def test_a_setting_that_changes_no_metric_marks_nothing(self):
+        videos = [{"path": "a.mp4", "summary_window": "old-hash"}, {"path": "b.mp4"}]
+        builder, gui, _settings = self._builder(
+            {**deepcopy(self.PROJECT), "batches": [{"videos": videos}]}
+        )
+
+        self._submit(
+            builder,
+            gui,
+            video_processing={"fps": 25, "processing_interval": 5, "display_interval": 7},
+            recorder={"flush_row_threshold": 77},
+        )
+
+        assert videos == [{"path": "a.mp4", "summary_window": "old-hash"}, {"path": "b.mp4"}]
+        assert "individual reports" not in gui.dialog_manager.show_info.call_args.args[1]
+
+    def test_a_failed_save_puts_the_marks_back(self):
+        aquariums = {"0": {"summary_window": "old-hash"}, "1": {}}
+        videos: list[dict[str, Any]] = [
+            {"path": "a.mp4"},
+            {"path": "c.mp4", "multi_aquarium_outputs": aquariums},
+        ]
+        before = deepcopy(videos)
+        builder, gui, _settings = self._builder({"batches": [{"videos": videos}]})
+        gui.controller.project_manager.save_project.side_effect = ProjectInvalidError("disk full")
+        builder.reload_config_editor_values_widget()
+        shown = self._form(gui)
+        keys = ("video_processing", "trajectory_smoothing", "recorder", "behavioral_analysis")
+        values = {key: shown[key] for key in keys}
+
+        builder.on_save_global_config_from_widget({**values, "roi_min_bbox_overlap_ratio": 0.5})
+
+        gui.dialog_manager.show_error.assert_called_once()
+        assert videos == before
+
     def test_an_edited_offset_is_stored_where_the_project_runs_read_it(self):
         data = {"analysis_interval_frames": 4}
         builder, gui, _settings = self._builder(data)

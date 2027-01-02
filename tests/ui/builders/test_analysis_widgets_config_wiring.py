@@ -142,6 +142,24 @@ def tabs(tkinter_root):
     return gui, AnalysisWidgetsBuilder(gui, MagicMock(), settings_obj=None)
 
 
+def test_the_analysis_tab_handles_each_event_once_after_a_second_project(tabs):
+    """The old tab's local handlers stayed subscribed, one more per project opened."""
+    gui, builder = tabs
+    builder.create_analysis_tab_widget()
+    builder.create_analysis_tab_widget()
+
+    gui.event_bus.publish(UIEvents.ANALYSIS_CANCEL_REQUESTED, payloads.EmptyPayload())
+    gui.event_bus.publish(UIEvents.LIVE_SESSION_FINISH_REQUESTED, payloads.EmptyPayload())
+    gui.event_bus.publish(UIEvents.ANALYSIS_TRACK_SELECTED, payloads.TrackIdPayload(track_id=1))
+
+    gui.dialog_manager.ask_yes_no.assert_called_once()
+    gui.event_dispatcher.publish_event.assert_called_once()
+    coordinator = gui.controller.live_camera_session_coordinator
+    coordinator.stop_live_session.assert_called_once_with(discard=False)
+    gui.canvas_manager._render_last_analysis_frame.assert_called_once_with()
+    assert len(gui.event_bus._subscribers[UIEvents.PROJECT_VIDEO_SELECTED]) == 1
+
+
 def test_the_analysis_tab_takes_what_was_published_before_it_existed(tabs):
     gui, builder = tabs
 

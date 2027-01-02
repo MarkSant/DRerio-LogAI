@@ -6679,10 +6679,6 @@ msgstr "Papéis das classes salvos. Valem a partir da próxima detecção."
 msgid "Analysis window removed: the whole recording will be analysed."
 msgstr "Janela de análise removida: a gravação inteira será analisada."
 
-#: src/zebtrack/ui/components/event_dispatcher.py:1179
-msgid "Analysis window saved. Run the analysis again to apply it."
-msgstr "Janela de análise salva. Rode a análise de novo para aplicá-la."
-
 #: src/zebtrack/ui/components/global_model_configuration_panel.py:31
 #: src/zebtrack/ui/dialogs/block_detail_dialog.py:1461
 #: src/zebtrack/ui/dialogs/block_detail_dialog.py:1533
@@ -19941,9 +19937,13 @@ msgid "The Barnes trial ceiling is now {ceiling} s."
 msgstr "O teto da tentativa de Barnes agora é {ceiling} s."
 
 #: src/zebtrack/ui/builders/analysis_widgets.py
-msgid "Reports already on disk keep the old ceiling. The next unified report recomputes the summaries by itself; export the summaries or generate the individual reports again to update those files. No video is tracked again."
-msgstr "Os relatórios que já estão em disco mantêm o teto antigo. O próximo relatório unificado recalcula os sumários sozinho; exporte os sumários ou gere os relatórios individuais de novo para atualizar esses arquivos. Nenhum vídeo é rastreado de novo."
+msgid "Reports already on disk keep the old values. The next unified report recomputes the summaries by itself; export the summaries or generate the individual reports again to update those files. No video is tracked again."
+msgstr "Os relatórios que já estão em disco mantêm os valores antigos. O próximo relatório unificado recalcula os sumários sozinho; exporte os sumários ou gere os relatórios individuais de novo para atualizar esses arquivos. Nenhum vídeo é rastreado de novo."
 
 #: src/zebtrack/ui/builders/analysis_widgets.py
 msgid "the file does not hold 'name: value' settings"
 msgstr "o arquivo não contém configurações no formato 'nome: valor'"
+
+#: src/zebtrack/ui/components/event_dispatcher.py
+msgid "The next unified report recalculates the summaries; generate the individual reports again."
+msgstr "O próximo relatório unificado recalcula os sumários; gere os relatórios individuais de novo."

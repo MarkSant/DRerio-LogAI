@@ -429,7 +429,14 @@ zebrafish-em-aquário. Plano e contratos em `docs/tasks/v8.1/barnes/`; decisão 
     Salvar gravava esses valores (e os limiares de congelamento e de curva) por cima dos do
     projeto, mudando o próximo relatório. Agora o formulário parte do que o projeto guarda, e só
     o que foi editado muda;
-  - o offset editado agora vale também nas execuções do projeto.
+  - o offset editado agora vale também nas execuções do projeto;
+  - mudar a regra de ROI, a suavização ou outro parâmetro das métricas não marcava os sumários, e o
+    relatório unificado reaproveitava os antigos em silêncio. Agora ele os recalcula, e o app avisa
+    que os relatórios individuais precisam ser gerados de novo.
+- **Aba "Análise de Vídeo":** cada projeto aberto na mesma execução somava mais um tratamento de
+  cada evento da aba (redesenho, cancelar, encerrar). Agora a aba nova substitui a anterior.
+- **Janela de análise salva:** a mensagem diz o que acontece com os relatórios. O unificado recalcula
+  os sumários, e os individuais precisam ser gerados de novo.
 - **Config. Avançadas, com ou sem projeto:**
   - "Salvar Máscaras" aparecia sempre desligado, e qualquer Salvar desligava a gravação de
     máscaras;

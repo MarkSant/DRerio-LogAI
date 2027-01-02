@@ -7,5 +7,5 @@
   "Barnes Analysis Window": "Janela de Análise de Barnes",
   "The Barnes analysis window now stops at most {ceiling} s after the start.": "A janela de análise de Barnes agora termina no máximo {ceiling} s após o início.",
   "The Barnes trial ceiling is now {ceiling} s.": "O teto da tentativa de Barnes agora é {ceiling} s.",
-  "Reports already on disk keep the old ceiling. The next unified report recomputes the summaries by itself; export the summaries or generate the individual reports again to update those files. No video is tracked again.": "Os relatórios que já estão em disco mantêm o teto antigo. O próximo relatório unificado recalcula os sumários sozinho; exporte os sumários ou gere os relatórios individuais de novo para atualizar esses arquivos. Nenhum vídeo é rastreado de novo."
+  "Reports already on disk keep the old values. The next unified report recomputes the summaries by itself; export the summaries or generate the individual reports again to update those files. No video is tracked again.": "Os relatórios que já estão em disco mantêm os valores antigos. O próximo relatório unificado recalcula os sumários sozinho; exporte os sumários ou gere os relatórios individuais de novo para atualizar esses arquivos. Nenhum vídeo é rastreado de novo."
 }

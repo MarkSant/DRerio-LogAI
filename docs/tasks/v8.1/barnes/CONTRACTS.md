@@ -250,8 +250,8 @@ reader for the metrics, the wizard and the live dialog.
   exactly as applied, with another ceiling, the app offers (`askyesno`, "Barnes Analysis Window")
   to store `barnes_window_with_ceiling(window, max_s)`. On No, or for an edited window, the window
   stays and the result message names the two values and the one the metrics will use. Every changed
-  ceiling also marks the registered summaries as computed with another window
-  (`SUMMARY_OF_ANOTHER_CEILING` in `summary_window`), because the ceiling is not part of the
+  ceiling also marks the registered summaries as outdated (`mark_summaries_outdated` in
+  `analysis/summary_window.py`, as a changed ROI rule or smoothing does), because the ceiling is not part of the
   window's `spec_hash`: without the mark, the unified report would reuse the old ones after a No.
   A failed project save puts the ceiling, the window and the marks back. Nothing is re-detected.
 - **Live dialog.** Before Start, a Barnes session whose window ceiling differs from the field asks

@@ -294,3 +294,30 @@ def test_a_declined_barnes_ceiling_still_regenerates_the_summaries(
     regenerate.assert_called_once()
     expected = None if window is None else spec_hash(window)
     assert _entry(pm, path).get(SUMMARY_WINDOW_KEY) == expected
+
+
+def test_a_new_roi_rule_reaches_the_unified_report(windowed_project: dict[str, Any]) -> None:
+    """A metric setting changed in Advanced Settings: the old summary is not reused."""
+    pm, path, reports = (
+        windowed_project["pm"],
+        windowed_project["path"],
+        windowed_project["reports"],
+    )
+    _summarize(reports, pm, path)
+    old = _summary_row(pm, path)
+    settings = load_pristine_settings()
+    gui = MagicMock()
+    gui._extract_setting.side_effect = lambda _obj, _path, default: default
+    gui.controller.project_manager = pm
+    edited = settings.model_copy(deep=True)
+    edited.roi_inclusion_rule = "centroid_in"
+
+    AnalysisWidgetsBuilder(
+        gui, MagicMock(), settings_obj=settings
+    )._update_current_project_settings(edited)
+    reports.generate_unified_report([path], replace_existing=True)
+
+    new = _unified_row(pm)
+    changed = [c for c in old.index if c in new.index and ROI_NAMES[0] in c and old[c] != new[c]]
+    assert changed, "no ROI metric followed the new rule"
+    assert SUMMARY_WINDOW_KEY not in _entry(pm, path)

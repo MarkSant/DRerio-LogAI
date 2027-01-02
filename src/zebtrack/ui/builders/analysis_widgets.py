@@ -17,7 +17,7 @@ import yaml
 from pydantic import ValidationError
 
 from zebtrack.analysis.protocols.barnes.contract import parse_barnes_params, window_ceiling_s
-from zebtrack.analysis.summary_window import SUMMARY_WINDOW_KEY
+from zebtrack.analysis.summary_window import mark_summaries_outdated, restore_summary_marks
 from zebtrack.core.exceptions import ProjectError
 from zebtrack.core.services.experiment_profile import (
     ANIMAL_MODEL_KEY,
@@ -91,12 +91,6 @@ _PROJECT_KEYS_WRITTEN = (
     "roi_settings",
     ANALYSIS_WINDOW_KEY,
 )
-
-#: ``summary_window`` mark of a summary measured with another Barnes trial ceiling.
-#: It is no window's ``spec_hash``, so ``summary_window_outdated`` is true whatever
-#: window the project has (or has not), and the unified report regenerates the
-#: summary, which writes the real mark over this one. Persisted: never translated.
-SUMMARY_OF_ANOTHER_CEILING = "another_trial_ceiling"
 
 #: Two ceilings closer than this (s) are the same one.
 _CEILING_TOL_S = 1e-6
@@ -240,33 +234,21 @@ def trial_ceiling_notice(project_data: Mapping[str, Any] | None) -> str:
     ).format(window=f"{window:g}", ceiling=f"{ceiling:g}", used=f"{min(window, ceiling):g}")
 
 
-def _mark_summaries_of_another_ceiling(
-    project_data: Mapping[str, Any],
-) -> list[tuple[MutableMapping[str, Any], dict[str, Any]]]:
-    """Mark every video's summary as measured with another trial ceiling.
-
-    The ceiling is not part of the window's ``spec_hash``: with the window kept, the
-    unified report would reuse the old summaries in silence. Multi-aquarium outputs are
-    left alone: they have no Barnes metrics.
-
-    Returns:
-        ``(entry, its previous mark)`` of each video, for :func:`_restore_summary_marks`.
-    """
-    undo: list[tuple[MutableMapping[str, Any], dict[str, Any]]] = []
-    for batch in project_data.get("batches") or []:
-        for entry in batch.get("videos") or []:
-            previous = {k: entry[k] for k in (SUMMARY_WINDOW_KEY,) if k in entry}
-            undo.append((entry, previous))
-            entry[SUMMARY_WINDOW_KEY] = SUMMARY_OF_ANOTHER_CEILING
-    return undo
+#: ``Settings.video_processing`` fields the per-video metrics are computed with.
+_METRIC_VIDEO_FIELDS = frozenset(
+    {"freezing_velocity_threshold", "freezing_min_duration_s", "sharp_turn_threshold_deg_s"}
+)
 
 
-def _restore_summary_marks(
-    undo: list[tuple[MutableMapping[str, Any], dict[str, Any]]],
-) -> None:
-    for entry, previous in undo:
-        entry.pop(SUMMARY_WINDOW_KEY, None)
-        entry.update(previous)
+def _changes_the_metrics(edited: Mapping[str, Any]) -> bool:
+    """Whether an edit changes the metrics of a trajectory already on disk."""
+    return any(
+        bool(_METRIC_VIDEO_FIELDS & value.keys())
+        if name == "video_processing"
+        else name in ("trajectory_smoothing", "behavioral_analysis") or name.startswith("roi_")
+        for name, value in edited.items()
+        if value != {}
+    )
 
 
 class AnalysisWidgetsBuilder:
@@ -382,6 +364,16 @@ class AnalysisWidgetsBuilder:
                 )
 
         if self.gui.event_bus_v2:
+            # The tab is rebuilt with each project; its local handlers piled up.
+            self._drop_handlers(
+                self.gui.event_bus_v2,
+                (
+                    (UIEvents.ANALYSIS_TRACK_SELECTED, "analysis.track_selected"),
+                    (UIEvents.ANALYSIS_CANCEL_REQUESTED, "analysis.cancel_requested"),
+                    (UIEvents.LIVE_SESSION_FINISH_REQUESTED, "analysis.finish_requested"),
+                    (UIEvents.PROJECT_VIDEO_SELECTED, "analysis.video_selected_metadata"),
+                ),
+            )
 
             def track_handler(data):
                 return self.gui.canvas_manager._render_last_analysis_frame()
@@ -565,15 +557,22 @@ class AnalysisWidgetsBuilder:
         closures: after the second project, one click on Save saved (and showed every
         dialog, the trial-ceiling offer included) twice.
         """
-        for event, name in (
-            (UIEvents.CONFIG_SAVE_REQUESTED, "config.save_requested"),
-            (UIEvents.CONFIG_RESET_REQUESTED, "config.reset_requested"),
-            (UIEvents.CONFIG_OPEN_CALIBRATION_DIALOG, "config.open_calibration_dialog"),
-            (UIEvents.CONFIG_VALIDATION_ERROR, "config.validation_error"),
-        ):
+        self._drop_handlers(
+            self.gui.event_bus,
+            (
+                (UIEvents.CONFIG_SAVE_REQUESTED, "config.save_requested"),
+                (UIEvents.CONFIG_RESET_REQUESTED, "config.reset_requested"),
+                (UIEvents.CONFIG_OPEN_CALIBRATION_DIALOG, "config.open_calibration_dialog"),
+                (UIEvents.CONFIG_VALIDATION_ERROR, "config.validation_error"),
+            ),
+        )
+
+    def _drop_handlers(self, bus: Any, registered: tuple[tuple[UIEvents, str], ...]) -> None:
+        """Unsubscribe from ``bus`` the handlers an earlier build of a tab registered."""
+        for event, name in registered:
             handler = self.gui._event_bus_handlers.pop(name, None)
             if handler is not None:
-                self.gui.event_bus.unsubscribe(event, handler)
+                bus.unsubscribe(event, handler)
 
     def _form_settings(self, shared: Settings) -> Settings:
         """What the form shows and a save starts from: the open project's settings.
@@ -854,23 +853,12 @@ class AnalysisWidgetsBuilder:
             return ""
         ceiling = f"{plan.ceiling_s:g}"
         if plan.window is not None:
-            effect = _(
+            return _(
                 "The Barnes analysis window now stops at most {ceiling} s after the start."
             ).format(ceiling=ceiling)
-        else:
-            effect = trial_ceiling_notice(project_data) or _(
-                "The Barnes trial ceiling is now {ceiling} s."
-            ).format(ceiling=ceiling)
-        return "\n\n".join(
-            (
-                effect,
-                _(
-                    "Reports already on disk keep the old ceiling. The next unified report "
-                    "recomputes the summaries by itself; export the summaries or generate the "
-                    "individual reports again to update those files. No video is tracked again."
-                ),
-            )
-        )
+        return trial_ceiling_notice(project_data) or _(
+            "The Barnes trial ceiling is now {ceiling} s."
+        ).format(ceiling=ceiling)
 
     def _update_current_project_settings(
         self, validated: Settings, trial_ceiling: float | None = None
@@ -887,6 +875,7 @@ class AnalysisWidgetsBuilder:
         # Compared before the project is written: only what the researcher edited
         # reaches the session, never the project's own values.
         edited = _changed_values(self._form_settings(shared).model_dump(), validated.model_dump())
+        metrics_changed = _changes_the_metrics(edited)
         # The speed ceiling is the PROJECT's (#695): ad-hoc runs fall back to the session's.
         edited.get("behavioral_analysis", {}).pop("max_plausible_speed_cm_s", None)
         ceiling_plan = self._plan_trial_ceiling(project_data, trial_ceiling)
@@ -955,8 +944,11 @@ class AnalysisWidgetsBuilder:
                 )
                 if ceiling_plan.window is not None:
                     project_data[ANALYSIS_WINDOW_KEY] = ceiling_plan.window
-                if ceiling_plan.changed:
-                    marks = _mark_summaries_of_another_ceiling(project_data)
+
+            ceiling_changed = ceiling_plan is not None and ceiling_plan.changed
+            if metrics_changed or ceiling_changed:
+                # Aquariums have no Barnes metrics: a new ceiling changes nothing there.
+                marks = mark_summaries_outdated(project_data, aquariums=metrics_changed)
 
             self.gui.controller.project_manager.save_project()
             saved = True
@@ -971,10 +963,18 @@ class AnalysisWidgetsBuilder:
                 "The changes were saved to the CURRENT PROJECT ONLY.\n"
                 "The global file (config.local.yaml) was NOT modified."
             )
-            ceiling_text = self._trial_ceiling_result_text(project_data, ceiling_plan)
+            parts = [message, self._trial_ceiling_result_text(project_data, ceiling_plan)]
+            if metrics_changed or ceiling_changed:
+                parts.append(
+                    _(
+                        "Reports already on disk keep the old values. The next unified report "
+                        "recomputes the summaries by itself; export the summaries or generate "
+                        "the individual reports again to update those files. No video is "
+                        "tracked again."
+                    )
+                )
             self.dialog_manager.show_info(
-                _("Project Settings Updated"),
-                f"{message}\n\n{ceiling_text}" if ceiling_text else message,
+                _("Project Settings Updated"), "\n\n".join(part for part in parts if part)
             )
 
             self.reload_config_editor_values_widget()
@@ -982,7 +982,7 @@ class AnalysisWidgetsBuilder:
         # ``save_project`` wraps every disk or serialization failure in a ProjectError.
         except (OSError, ValueError, AttributeError, ProjectError) as e:
             if not saved:
-                _restore_summary_marks(marks)
+                restore_summary_marks(marks)
                 for key in _PROJECT_KEYS_WRITTEN:
                     project_data.pop(key, None)
                 project_data.update(before)
