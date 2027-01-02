@@ -1,5 +1,6 @@
 """Tests for StateSynchronizer helpers."""
 
+import tkinter as tk
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import Mock
@@ -520,3 +521,70 @@ def test_single_video_state_shares_the_zone_controls_variables():
     assert controls.analysis_interval_var.get() == "3"  # the configuration wins
     assert controls.display_interval_var.get() == "8"  # absent: what was on screen
     assert controls.stabilization_frames_var.get() == "9"
+
+
+def test_the_worker_rate_gives_the_remaining_time():
+    """200 of 1000 frames seen, 20 analysed at 2/s: 10 s spent, 80 analyses to go."""
+    gui = _make_gui()
+
+    StateSynchronizer(gui).update_processing_stats(
+        total_frames=1000, frame=200, processed_frames=20, fps=2.0
+    )
+
+    kwargs = gui.analysis_display_widget.update_progress_stats.call_args.kwargs
+    assert (kwargs["elapsed"], kwargs["eta"], kwargs["percent"]) == ("10s", "40s", "20.0%")
+    gui.analysis_display_widget.update_progress.assert_called_once_with(0.2)
+
+
+def test_the_start_time_gives_the_remaining_time(monkeypatch):
+    monkeypatch.setattr("time.time", lambda: 130.0)
+    gui = _make_gui()
+
+    StateSynchronizer(gui).update_processing_stats(
+        total_frames=400, current_frame=100, start_time=100.0
+    )
+
+    kwargs = gui.analysis_display_widget.update_progress_stats.call_args.kwargs
+    assert (kwargs["elapsed"], kwargs["eta"]) == ("30s", "1m 30s")
+
+
+def test_live_counters_without_a_total_leave_the_progress_alone():
+    gui = _make_gui()
+
+    StateSynchronizer(gui).update_processing_stats(processed_frames=12, detected_frames=9)
+
+    kwargs = gui.analysis_display_widget.update_progress_stats.call_args.kwargs
+    assert (kwargs["processed_frames"], kwargs["detected_frames"]) == (12, 9)
+    assert kwargs["percent"] is None
+    gui.analysis_display_widget.update_progress.assert_not_called()
+
+
+def test_resetting_the_tab_survives_widgets_tk_already_destroyed():
+    dead = Mock()
+    dead.winfo_exists.side_effect = tk.TclError("gone")
+    display = Mock()
+    gui = SimpleNamespace(
+        root=Mock(),
+        analysis_display_widget=display,
+        _analysis_overlay_image=object(),
+        hide_progress_bar=Mock(side_effect=tk.TclError("gone")),
+        analysis_status_var=Mock(),
+        analysis_task_var=Mock(),
+        video_display=None,
+        viz_frame=dead,
+        zone_tab_frame=dead,
+        notebook=None,
+        main_controls_frame=None,
+        status_frame=dead,
+        analysis_tab_frame=display,
+    )
+
+    StateSynchronizer(gui).reset_analysis_widgets()
+
+    display.clear_video_display.assert_called_once_with()
+    display.reset_to_defaults.assert_called_once_with()
+    gui.analysis_status_var.set.assert_called_once_with("No analysis in progress.")
+    assert gui._analysis_overlay_image is None
+    assert gui.viz_frame is None
+    assert gui.status_frame is None
+    assert gui.analysis_tab_frame is None

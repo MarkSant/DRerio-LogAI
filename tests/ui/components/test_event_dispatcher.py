@@ -1306,3 +1306,72 @@ class TestReplayToARebuiltAnalysisTab:
         gui.state_synchronizer.update_processing_stats.assert_not_called()
         gui.state_synchronizer.update_processing_mode.assert_not_called()
         assert dispatcher._last_analysis_metadata == {}
+
+
+class TestDialogResultsBecomeEvents:
+    """What a dialog returns is what the core receives; a cancel publishes nothing."""
+
+    @staticmethod
+    def _dispatcher():
+        gui = MagicMock()
+        del gui.subscribe  # with it, the dispatcher takes the GUI for a bus
+        return gui, EventDispatcher(cast(Any, gui))
+
+    def test_every_shape_of_aquarium_configuration_is_sent_as_a_dict(self):
+        from zebtrack.ui import payloads
+
+        gui, dispatcher = self._dispatcher()
+        model = MagicMock()
+        model.model_dump.return_value = {"aquarium_id": 0, "group": "A"}
+        plain = SimpleNamespace(aquarium_id=2, group="C", subject_id="9", day="3")
+        gui.dialog_manager.show_aquarium_assignment_dialog.return_value = (
+            [model, {"aquarium_id": 1, "group": "B"}, plain],
+            True,
+        )
+
+        dispatcher._on_show_aquarium_assignment_dialog(
+            cast(Any, {"video_path": "v.mp4", "available_groups": ["A"]})
+        )
+
+        ((event, payload), _kwargs) = gui.event_bus.publish.call_args
+        gui.event_bus.publish.assert_called_once()
+        assert event is UIEvents.ZONE_AQUARIUM_ASSIGNMENT_COMPLETED
+        assert isinstance(payload, payloads.ZoneAquariumAssignmentCompletedPayload)
+        assert (payload.apply_to_all, payload.video_path) == (True, "v.mp4")
+        assert payload.configs == [
+            {"aquarium_id": 0, "group": "A"},
+            {"aquarium_id": 1, "group": "B"},
+            {"aquarium_id": 2, "group": "C", "subject_id": "9", "day": "3"},
+        ]
+
+    def test_a_cancelled_assignment_publishes_nothing(self):
+        gui, dispatcher = self._dispatcher()
+        gui.dialog_manager.show_aquarium_assignment_dialog.return_value = (None, False)
+
+        dispatcher._on_show_aquarium_assignment_dialog(cast(Any, {"video_path": "v.mp4"}))
+
+        gui.event_bus.publish.assert_not_called()
+
+    @pytest.mark.parametrize(
+        ("selected", "result", "expected"),
+        [
+            ("chosen.mp4", {"video_path": "dialog.mp4"}, "chosen.mp4"),
+            (None, {"video_path": "dialog.mp4"}, "dialog.mp4"),
+            (None, {"interval": 5}, None),
+            ("chosen.mp4", None, None),
+        ],
+    )
+    def test_the_single_video_starts_on_the_selected_file(
+        self, monkeypatch, selected, result, expected
+    ):
+        gui, dispatcher = self._dispatcher()
+        monkeypatch.setattr(
+            "zebtrack.ui.dialogs.SingleVideoConfigDialog",
+            lambda *_args, **_kwargs: SimpleNamespace(result=result),
+        )
+
+        dispatcher.handle_analyze_single_video_clicked(selected)
+
+        calls = gui.event_bus.publish.call_args_list
+        sent = [(c.args[0], c.args[1].video_path, c.args[1].config["video_path"]) for c in calls]
+        assert sent == ([(UIEvents.VIDEO_ANALYZE_SINGLE, expected, expected)] if expected else [])
