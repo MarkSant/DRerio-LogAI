@@ -426,6 +426,8 @@ zebrafish-em-aquário. Plano e contratos em `docs/tasks/v8.1/barnes/`; decisão 
   estado de lote ficava aberto e calava a mensagem de conclusão do próximo vídeo único. O
   fechamento da aba, 0,5 s depois do fim, também não esconde mais uma execução que começou
   nesse intervalo.
+- **Lote que não chegou a começar:** se o worker não nascia, o lote ficava aberto e o próximo
+  vídeo único terminava sem a própria mensagem de conclusão.
 - **Aba de análise:** estatísticas, status da tarefa, resumo social e sobreposição de detecções
   vinham da thread do monitor direto para o Tk; agora passam pela thread principal.
 - **Fechar um projeto** descarta também a referência da visão geral; antes, uma atualização

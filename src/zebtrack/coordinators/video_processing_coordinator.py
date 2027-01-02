@@ -1102,6 +1102,10 @@ class VideoProcessingCoordinator(
             self.processing_thread = self.processing_worker.start_in_thread()
         except Exception as exc:  # except Exception justified: worker + multiprocessing + I/O
             log.exception("workflow.project_processing.worker_creation_failed", error=str(exc))
+            # Nothing runs, so nothing else would close the batch, and the next
+            # single video would be read as part of it.
+            if ptc:
+                ptc._finalize_batch_context()
             self._publish_event(
                 UIEvents.UI_SHOW_ERROR,
                 payloads.ErrorOccurredPayload(

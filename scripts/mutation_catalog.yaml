@@ -13150,6 +13150,15 @@ _load_registry()"
         description: "o fechamento atrasado esconde a execucao que comecou depois"
         find: "if self.state_manager.get_processing_state().is_processing is True:"
         replace: "if False:"
+  video_processing_batch_never_started:
+    source: src/zebtrack/coordinators/video_processing_coordinator.py
+    tests:
+      - tests/coordinators/test_video_processing_coordinator_full.py
+    mutations:
+      - id: failed-start-leaves-the-batch-open
+        description: "worker que nao nasce deixa o lote aberto e engole o proximo video"
+        find: "            if ptc:\n                ptc._finalize_batch_context()"
+        replace: "            pass"
   event_dispatcher_worker_thread_updates:
     source: src/zebtrack/ui/components/event_dispatcher.py
     tests:
