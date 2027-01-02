@@ -243,6 +243,7 @@ def test_generate_summaries_hands_the_project_profile_to_the_protocol_hook(
     from zebtrack.analysis.analysis_service import AnalysisService
     from zebtrack.analysis.protocols import registry
     from zebtrack.analysis.protocols.base import ProtocolSpec
+    from zebtrack.analysis.summary_zones import SUMMARY_ZONES_KEY
     from zebtrack.core.services.experiment_profile import ProtocolId
     from zebtrack.settings import load_settings
 
@@ -278,6 +279,7 @@ def test_generate_summaries_hands_the_project_profile_to_the_protocol_hook(
         "experiment_id": "exp1",
         "metadata": {},
         "protocol_inputs": {"barnes": {"trial_type": "probe"}},
+        SUMMARY_ZONES_KEY: "the zones before",
     }
     pm.resolve_results_directory.return_value = str(tmp_path)
     pm.project_data = {"behavioral_config": {"protocol": "barnes"}, "calibration": {}}
@@ -304,6 +306,8 @@ def test_generate_summaries_hands_the_project_profile_to_the_protocol_hook(
         view_model._generate_summaries_impl(["v.mp4"])
 
     assert window.call_args.kwargs["roi_rule"].rule == "centroid_in"
+    # The exported summary was measured on the zones of now.
+    assert SUMMARY_ZONES_KEY not in pm.find_video_entry.return_value
     (context,) = seen
     assert context.profile.protocol is ProtocolId.BARNES
     assert dict(context.inputs) == {"trial_type": "probe"}

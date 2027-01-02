@@ -25,6 +25,8 @@ import structlog
 
 from zebtrack.analysis.analysis_window_service import InvalidWindowSpecError, resolve_window_spec
 from zebtrack.analysis.summary_window import summary_window_outdated
+from zebtrack.analysis.summary_zones import SUMMARY_ZONES_KEY
+from zebtrack.core.project.zone_manager import ZoneManager
 from zebtrack.core.services.trial_policy import (
     SUPERSEDED_COLUMN,
     TRIAL_COLUMN,
@@ -296,7 +298,7 @@ class UnifiedReportMixin:
                     # One candidate per aquarium; a single-aquarium video is its own.
                     cell = process_entry.get(_CELL_KEY, entry)
                     produced.setdefault(id(cell), (cell, []))[1].append(before)
-            if len(dfs) > rows_before and self._summary_window_outdated(entry):
+            if len(dfs) > rows_before and self._summary_outdated(entry):
                 label = entry.get("experiment_id") or os.path.splitext(os.path.basename(path))[0]
                 outdated_summaries.append(f"{label} ({path})")
 
@@ -558,7 +560,7 @@ class UnifiedReportMixin:
         )
 
     def _warn_outdated_summaries(self, outdated: list[str]) -> None:
-        """Tell the user which rows still hold the values of an old window or setting.
+        """Tell the user which rows still hold the values of an old window, drawing or setting.
 
         The recomputation failed and the old file is still on disk, so the report reads
         it: its numbers look like the others and are not comparable with them.
@@ -571,9 +573,9 @@ class UnifiedReportMixin:
             payloads.MessagePayload(
                 title=_("Summaries with old values"),
                 message=_(
-                    "The analysis window or the settings changed, but the summaries of "
-                    "these videos could not be recomputed. The report has their old "
-                    "values, which cannot be compared with the others:\n\n"
+                    "The analysis window, the arena, the ROIs or the settings changed, but "
+                    "the summaries of these videos could not be recomputed. The report has "
+                    "their old values, which cannot be compared with the others:\n\n"
                     "{detail}{extra}\n\n"
                     "Check that their trajectories are still on disk and create the "
                     "report again."
@@ -819,6 +821,9 @@ class UnifiedReportMixin:
         project holds now (``_summary_window_outdated``): once the researcher saves
         a new window, every summary on disk still measures the old one.
 
+        The same goes for the arena and the ROIs: a video redrawn after its summary
+        (``_summary_zones_outdated``) is measured again on the new drawing.
+
         Returns:
             Lista de ``experiment_id`` que permanecem sem dados (sem sumário e
             sem trajetória) após a tentativa de regeneração.
@@ -828,6 +833,7 @@ class UnifiedReportMixin:
         stale_pixel: list[dict] = []
         stale_space: list[dict] = []
         stale_window: list[dict] = []
+        stale_zones: list[dict] = []
         for path in video_paths:
             entry = self.project_manager.find_video_entry(path=path)
             if not entry:
@@ -839,19 +845,23 @@ class UnifiedReportMixin:
                     stale_space.append(entry)
                 elif self._summary_window_outdated(entry):
                     stale_window.append(entry)
+                elif self._summary_zones_outdated(entry):
+                    stale_zones.append(entry)
                 continue
             to_regen.append(entry)
             regen_paths.append(path)
 
-        if to_regen or stale_pixel or stale_space or stale_window:
+        stale = stale_pixel + stale_space + stale_window + stale_zones
+        if to_regen or stale:
             log.info(
                 "workflow.unified_report.summary_regenerating",
                 count=len(to_regen),
                 pixel_summaries_now_calibrated=len(stale_pixel),
                 summaries_in_another_space=len(stale_space),
                 summaries_of_another_window=len(stale_window),
+                summaries_of_other_zones=len(stale_zones),
             )
-            self.generate_parquet_summaries(to_regen + stale_pixel + stale_space + stale_window)
+            self.generate_parquet_summaries(to_regen + stale)
 
         missing: list[str] = []
         for path, entry in zip(regen_paths, to_regen, strict=True):
@@ -913,6 +923,22 @@ class UnifiedReportMixin:
                 if isinstance(out, dict) and _summary_on_disk(out)
             )
         return summary_window_outdated(entry, spec)
+
+    def _summary_zones_outdated(self, entry: dict) -> bool:
+        """``entry``'s summary on disk was measured on an arena or ROIs redrawn since.
+
+        For a multi-aquarium entry, that any aquarium's was. An entry never redrawn
+        after its summary has no record, and its zones are not even read.
+        """
+        owners = [entry, *(entry.get("multi_aquarium_outputs") or {}).values()]
+        if not any(isinstance(owner, dict) and SUMMARY_ZONES_KEY in owner for owner in owners):
+            return False
+        project_data = self.project_manager.project_data
+        return ZoneManager().summaries_of_other_zones(project_data, str(entry.get("path") or ""))
+
+    def _summary_outdated(self, entry: dict) -> bool:
+        """``entry``'s summary on disk measures another window or other zones than now."""
+        return self._summary_window_outdated(entry) or self._summary_zones_outdated(entry)
 
     def _entry_summary_resolved(self, entry: dict, video_path: Path | str) -> bool:
         """Verifica/repara o caminho do sumário de um entry (standard ou multi).

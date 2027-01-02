@@ -18,6 +18,7 @@ form under ``project_data["analysis_window"]``).
 
 from __future__ import annotations
 
+import copy
 import json
 import shutil
 from pathlib import Path
@@ -39,9 +40,10 @@ from tests.helpers.prerecorded_pipeline import (
 )
 from zebtrack.analysis.analysis_service import AnalysisService
 from zebtrack.analysis.summary_window import SUMMARY_WINDOW_KEY
+from zebtrack.analysis.summary_zones import SUMMARY_ZONES_KEY
 from zebtrack.coordinators.report_generation_coordinator import ReportGenerationCoordinator
 from zebtrack.core.conditions import TimeReached, WindowSpec, spec_hash
-from zebtrack.core.detection import ZoneData
+from zebtrack.core.detection import AquariumData, MultiAquariumZoneData, ZoneData
 from zebtrack.core.project.project_manager import ProjectManager
 from zebtrack.core.state_manager import StateManager
 from zebtrack.ui.builders.analysis_widgets import AnalysisWidgetsBuilder
@@ -422,3 +424,477 @@ def test_an_outdated_summary_that_is_not_in_the_report_is_not_called_old(
     shown = _warnings(publish)
     assert path in shown["Videos left out of the report"]
     assert _OLD_VALUES not in shown
+
+
+# --- Zones redrawn after the summary -----------------------------------------
+#
+# The same defect with another input: the arena or the ROIs of a video were redrawn,
+# and the unified report went on reading the summary measured on the old drawing.
+
+
+def _widen(polygon: list[Any]) -> list[tuple[int, int]]:
+    """The same arena, twice as wide: every horizontal distance in cm halves."""
+    left = min(x for x, _y in polygon)
+    return [(int(left + 2 * (x - left)), int(y)) for x, y in polygon]
+
+
+def _reopen(pm: ProjectManager) -> tuple[ProjectManager, ReportGenerationCoordinator]:
+    settings = load_pristine_settings()
+    reopened = ProjectManager(settings_obj=settings)
+    reopened.load_project(cast(Path, pm.project_path))
+    return reopened, ReportGenerationCoordinator(
+        state_manager=StateManager(),
+        project_manager=reopened,
+        settings_obj=settings,
+        settings_baseline=settings,
+        analysis_service=AnalysisService(settings_obj=settings),
+    )
+
+
+def _entry_as_json(pm: ProjectManager, path: str) -> str:
+    return json.dumps(_entry(pm, path), sort_keys=True, default=str)
+
+
+def _regenerated(reports: ReportGenerationCoordinator, path: str) -> bool:
+    """Whether the unified report finds the summary on disk outdated."""
+    with patch.object(reports, "generate_parquet_summaries") as regenerate:
+        reports.generate_unified_report([path], replace_existing=True)
+    return bool(regenerate.called)
+
+
+def test_a_redrawn_arena_reaches_the_unified_report(windowed_project: dict[str, Any]) -> None:
+    """Twice the width, same tank: the distance in cm is half, also after a restart."""
+    pm, path, reports = (
+        windowed_project["pm"],
+        windowed_project["path"],
+        windowed_project["reports"],
+    )
+    _summarize(reports, pm, path)
+    before = _summary_row(pm, path)["total_distance_cm"]
+
+    zones = pm.get_zone_data(path)
+    zones.polygon = _widen(zones.polygon)
+    pm.save_zone_data(zones, path)
+    reopened, reopened_reports = _reopen(pm)
+    reopened_reports.generate_unified_report([path], replace_existing=True)
+
+    assert _unified_row(reopened)["total_distance_cm"] == pytest.approx(before / 2, rel=0.01)
+    # The new summary belongs to the new arena: the next report reuses it.
+    assert not _regenerated(reopened_reports, path)
+
+
+def test_redrawn_rois_reach_the_unified_report(windowed_project: dict[str, Any]) -> None:
+    pm, path, reports = (
+        windowed_project["pm"],
+        windowed_project["path"],
+        windowed_project["reports"],
+    )
+    _summarize(reports, pm, path)
+
+    zones = pm.get_zone_data(path)
+    zones.roi_names = ["Topo", *zones.roi_names[1:]]
+    pm.save_zone_data(zones, path)
+    reports.generate_unified_report([path], replace_existing=True)
+
+    columns = list(_unified_row(pm).index)
+    assert any("Topo" in column for column in columns)
+    assert not any(ROI_NAMES[0] in column for column in columns)
+
+
+def test_a_save_that_changes_no_measure_keeps_the_summary(
+    windowed_project: dict[str, Any],
+) -> None:
+    """Same drawing, another colour: the entry and the summary stay as they were."""
+    pm, path, reports = (
+        windowed_project["pm"],
+        windowed_project["path"],
+        windowed_project["reports"],
+    )
+    _summarize(reports, pm, path)
+    before = _entry_as_json(pm, path)
+
+    zones = pm.get_zone_data(path)
+    zones.roi_colors = [(1, 2, 3), (4, 5, 6)]
+    zones.polygon = [(float(x), float(y)) for x, y in zones.polygon]
+    pm.save_zone_data(zones, path)
+
+    assert _entry_as_json(pm, path) == before
+    assert not _regenerated(reports, path)
+
+
+def test_an_arena_put_back_keeps_the_summary(windowed_project: dict[str, Any]) -> None:
+    """Redrawn and undone (a refused Barnes layout does it): nothing to recompute."""
+    pm, path, reports = (
+        windowed_project["pm"],
+        windowed_project["path"],
+        windowed_project["reports"],
+    )
+    _summarize(reports, pm, path)
+    before = _entry_as_json(pm, path)
+
+    original = pm.get_zone_data(path)
+    redrawn = pm.get_zone_data(path)
+    redrawn.polygon = _widen(redrawn.polygon)
+    pm.save_zone_data(redrawn, path)
+    pm.save_zone_data(original, path)
+
+    assert _entry_as_json(pm, path) == before
+    assert not _regenerated(reports, path)
+
+
+def test_a_layout_rolled_back_by_its_caller_keeps_the_summary(
+    windowed_project: dict[str, Any],
+) -> None:
+    """A refused Barnes layout puts ``zones_by_video`` back without a save."""
+    pm, path, reports = (
+        windowed_project["pm"],
+        windowed_project["path"],
+        windowed_project["reports"],
+    )
+    _summarize(reports, pm, path)
+
+    snapshot = copy.deepcopy(pm.project_data["zones_by_video"])
+    zones = pm.get_zone_data(path)
+    zones.polygon = _widen(zones.polygon)
+    pm.save_zone_data(zones, path, persist=False)
+    pm.project_data["zones_by_video"] = snapshot
+
+    assert not _regenerated(reports, path)
+
+
+def test_a_summary_the_project_lost_track_of_is_outdated_too(
+    windowed_project: dict[str, Any],
+) -> None:
+    """The unified report finds such a file in the results folder and reads it."""
+    pm, path, reports = (
+        windowed_project["pm"],
+        windowed_project["path"],
+        windowed_project["reports"],
+    )
+    _summarize(reports, pm, path)
+    del _entry(pm, path)["parquet_files"]["summary"]
+
+    zones = pm.get_zone_data(path)
+    zones.polygon = _widen(zones.polygon)
+    pm.save_zone_data(zones, path)
+
+    assert _regenerated(reports, path)
+
+
+def test_zones_drawn_before_the_summary_leave_no_mark(windowed_project: dict[str, Any]) -> None:
+    """Zones, processing, summary: the normal order writes nothing new on the entry."""
+    pm, path, reports = (
+        windowed_project["pm"],
+        windowed_project["path"],
+        windowed_project["reports"],
+    )
+    before = _entry_as_json(pm, path)
+    zones = pm.get_zone_data(path)
+    zones.polygon = _widen(zones.polygon)
+    pm.save_zone_data(zones, path)
+    assert _entry_as_json(pm, path) == before
+
+    _summarize(reports, pm, path)
+
+    assert SUMMARY_ZONES_KEY not in _entry(pm, path)
+
+
+def test_zones_that_could_not_be_written_to_disk_are_still_recomputed(
+    windowed_project: dict[str, Any],
+) -> None:
+    """A failed project save keeps the new arena in memory, so the mark stays with it.
+
+    Undoing the mark alone would leave the new arena beside a summary of the old one.
+    """
+    pm, path, reports = (
+        windowed_project["pm"],
+        windowed_project["path"],
+        windowed_project["reports"],
+    )
+    _summarize(reports, pm, path)
+
+    zones = pm.get_zone_data(path)
+    zones.polygon = _widen(zones.polygon)
+    with (
+        patch.object(pm.project_service, "save_project_config", side_effect=OSError("disk full")),
+        pytest.raises(Exception, match="disk full"),
+    ):
+        pm.save_zone_data(zones, path)
+
+    assert _regenerated(reports, path)
+
+
+@pytest.mark.parametrize("clear", ["clear_zone_data_for_video", "clear_multi_aquarium_zone_data"])
+def test_zones_cleared_and_drawn_again_reach_the_unified_report(
+    windowed_project: dict[str, Any], clear: str
+) -> None:
+    """ "Redefine" clears first and saves later: the first drawing is the one to beat."""
+    pm, path, reports = (
+        windowed_project["pm"],
+        windowed_project["path"],
+        windowed_project["reports"],
+    )
+    _summarize(reports, pm, path)
+    before = _summary_row(pm, path)["total_distance_cm"]
+    zones = pm.get_zone_data(path)
+    zones.polygon = _widen(zones.polygon)
+
+    getattr(pm, clear)(path)
+    pm.save_zone_data(zones, path)
+    reports.generate_unified_report([path], replace_existing=True)
+
+    assert _unified_row(pm)["total_distance_cm"] == pytest.approx(before / 2, rel=0.01)
+
+
+def test_the_zones_of_another_video_change_nothing(windowed_project: dict[str, Any]) -> None:
+    pm, path, reports = (
+        windowed_project["pm"],
+        windowed_project["path"],
+        windowed_project["reports"],
+    )
+    _summarize(reports, pm, path)
+    before = _entry_as_json(pm, path)
+
+    zones = pm.get_zone_data(path)
+    zones.polygon = _widen(zones.polygon)
+    pm.save_zone_data(zones, str(Path(path).with_name("OTHER.mp4")))
+
+    assert _entry_as_json(pm, path) == before
+
+
+def _forget_own_zones(pm: ProjectManager, path: str) -> None:
+    """Leave the video as a live recording is: its zones only in its own folder."""
+    key, _stored = pm.zone_manager.resolve_zone_entry(pm.project_data, path)
+    del pm.project_data["zones_by_video"][key]
+    pm.set_active_zone_video(None)
+
+
+def test_a_new_global_arena_never_reaches_a_recorded_session(
+    windowed_project: dict[str, Any],
+) -> None:
+    """A live session is measured on the zones saved in its folder, never on the global.
+
+    The arena drawn for tomorrow's recordings must not recompute today's.
+    """
+    pm, path, reports = (
+        windowed_project["pm"],
+        windowed_project["path"],
+        windowed_project["reports"],
+    )
+    pm.project_data["project_type"] = "live"
+    zones = pm.get_zone_data(path)
+    _forget_own_zones(pm, path)
+    _summarize(reports, pm, path)
+    before = _summary_row(pm, path)["total_distance_cm"]
+    entry = _entry_as_json(pm, path)
+
+    zones.polygon = _widen(zones.polygon)
+    pm.save_zone_data(zones, None)
+
+    assert _entry_as_json(pm, path) == entry
+    _summarize(reports, pm, path)
+    assert _summary_row(pm, path)["total_distance_cm"] == pytest.approx(before)
+
+
+def test_the_first_drawing_on_a_recorded_session_is_a_change(
+    windowed_project: dict[str, Any],
+) -> None:
+    """Its zones were in its folder: importing them is no change, redrawing them is."""
+    pm, path, reports = (
+        windowed_project["pm"],
+        windowed_project["path"],
+        windowed_project["reports"],
+    )
+    pm.project_data["project_type"] = "live"
+    _summarize(reports, pm, path)
+    # The post-analysis of a session writes its summary and adds no zones to the project.
+    _forget_own_zones(pm, path)
+    before = _summary_row(pm, path)["total_distance_cm"]
+    entry = _entry_as_json(pm, path)
+
+    assert pm.import_zone_data_from_video_parquets(path)
+    assert _entry_as_json(pm, path) == entry
+
+    zones = pm.get_zone_data(path)
+    zones.polygon = _widen(zones.polygon)
+    pm.save_zone_data(zones, path)
+    reports.generate_unified_report([path], replace_existing=True)
+
+    assert _unified_row(pm)["total_distance_cm"] == pytest.approx(before / 2, rel=0.01)
+
+
+def test_zones_cleared_and_put_back_keep_the_summary(windowed_project: dict[str, Any]) -> None:
+    """Also with no zone files in the results folder to compare with in between."""
+    pm, path, reports = (
+        windowed_project["pm"],
+        windowed_project["path"],
+        windowed_project["reports"],
+    )
+    _summarize(reports, pm, path)
+    folder = Path(_entry(pm, path)["results_dir"])
+    for recorded in [*folder.glob("1_Processing*"), *folder.glob("2_Areas*")]:
+        recorded.unlink()
+    zones = pm.get_zone_data(path)
+
+    pm.clear_zone_data_for_video(path)
+    assert SUMMARY_ZONES_KEY in _entry(pm, path)
+    pm.save_zone_data(zones, path)
+
+    assert SUMMARY_ZONES_KEY not in _entry(pm, path)
+    assert not _regenerated(reports, path)
+
+
+def test_the_first_zones_of_a_video_that_had_none_are_a_change(
+    windowed_project: dict[str, Any],
+) -> None:
+    """Measured with no zones at all, neither its own nor in its folder."""
+    pm, path, reports = (
+        windowed_project["pm"],
+        windowed_project["path"],
+        windowed_project["reports"],
+    )
+    zones = pm.get_zone_data(path)
+    _summarize(reports, pm, path)
+    _forget_own_zones(pm, path)
+    folder = Path(_entry(pm, path)["results_dir"])
+    for recorded in [*folder.glob("1_Processing*"), *folder.glob("2_Areas*")]:
+        recorded.unlink()
+
+    pm.save_zone_data(zones, path)
+
+    assert _regenerated(reports, path)
+
+
+def _two_aquariums(pm: ProjectManager, path: str) -> MultiAquariumZoneData:
+    """Turn the fixture's video into a processed two-aquarium video."""
+    zones = pm.get_zone_data(path)
+    data = MultiAquariumZoneData(
+        aquariums=[
+            AquariumData(
+                id=index,
+                polygon=list(zones.polygon),
+                roi_polygons=[list(p) for p in zones.roi_polygons],
+                roi_names=list(zones.roi_names),
+                roi_colors=list(zones.roi_colors),
+                group="A",
+                subject_id=str(index + 1),
+                day=1,
+            )
+            for index in (0, 1)
+        ],
+        video_width=640,
+        video_height=480,
+    )
+    pm.save_multi_aquarium_zone_data(path, data)
+    entry = _entry(pm, path)
+    outputs = {}
+    for index in (0, 1):
+        folder = Path(entry["results_dir"]) / f"aquarium_{index + 1}"
+        folder.mkdir()
+        trajectory = folder / f"3_CoordMovimento_{STEM}_aquarium_{index + 1}.parquet"
+        _trajectory().to_parquet(trajectory)
+        outputs[str(index)] = {
+            "results_dir": str(folder),
+            "parquet_files": {"trajectory": str(trajectory)},
+            "group": "A",
+            "subject_id": str(index + 1),
+            "day": 1,
+        }
+    entry["multi_aquarium_outputs"] = outputs
+    pm.save_project()
+    return data
+
+
+def _aquarium_distances(pm: ProjectManager) -> list[float]:
+    root = Path(cast(Path, pm.project_path)) / "unified_reports" / "total"
+    unified = pd.read_parquet(sorted(root.glob("unified_summary_*.parquet"))[-1])
+    return list(unified.sort_values("aquarium_id")["total_distance_cm"])
+
+
+def test_only_the_redrawn_aquarium_is_outdated(windowed_project: dict[str, Any]) -> None:
+    pm, path, reports = (
+        windowed_project["pm"],
+        windowed_project["path"],
+        windowed_project["reports"],
+    )
+    _two_aquariums(pm, path)
+    _summarize(reports, pm, path)
+    reports.generate_unified_report([path], replace_existing=True)
+    first, second = _aquarium_distances(pm)
+    before = _entry_as_json(pm, path)
+
+    data = pm.get_multi_aquarium_zone_data(path)
+    assert data is not None
+    data.aquariums[1].group = "B"
+    pm.save_multi_aquarium_zone_data(path, data)
+    assert _entry_as_json(pm, path) == before
+
+    data.aquariums[1].polygon = _widen(data.aquariums[1].polygon)
+    pm.save_multi_aquarium_zone_data(path, data)
+    entry = _entry(pm, path)
+    assert SUMMARY_ZONES_KEY not in entry
+    assert SUMMARY_ZONES_KEY not in entry["multi_aquarium_outputs"]["0"]
+    assert SUMMARY_ZONES_KEY in entry["multi_aquarium_outputs"]["1"]
+
+    reports.generate_unified_report([path], replace_existing=True)
+
+    assert _aquarium_distances(pm) == [
+        pytest.approx(first),
+        pytest.approx(second / 2, rel=0.01),
+    ]
+    assert SUMMARY_ZONES_KEY not in entry["multi_aquarium_outputs"]["1"]
+
+
+def test_clearing_both_aquariums_outdates_only_the_one_with_a_summary(
+    windowed_project: dict[str, Any],
+) -> None:
+    pm, path, reports = (
+        windowed_project["pm"],
+        windowed_project["path"],
+        windowed_project["reports"],
+    )
+    _two_aquariums(pm, path)
+    _summarize(reports, pm, path)
+    outputs = _entry(pm, path)["multi_aquarium_outputs"]
+    Path(outputs["0"]["parquet_files"].pop("summary")).unlink()
+    # Still on disk, only out of the register: the unified report finds and reads it.
+    del outputs["1"]["parquet_files"]["summary"]
+
+    pm.clear_multi_aquarium_zone_data(path)
+
+    assert SUMMARY_ZONES_KEY not in outputs["0"]
+    assert SUMMARY_ZONES_KEY in outputs["1"]
+
+
+def test_an_aquarium_that_never_had_results_is_left_alone(
+    windowed_project: dict[str, Any],
+) -> None:
+    pm, path = windowed_project["pm"], windowed_project["path"]
+    _two_aquariums(pm, path)
+    _entry(pm, path)["multi_aquarium_outputs"] = {"0": {"group": "A"}, "1": {"group": "A"}}
+
+    pm.clear_multi_aquarium_zone_data(path)
+
+    assert _entry(pm, path)["multi_aquarium_outputs"] == {"0": {"group": "A"}, "1": {"group": "A"}}
+
+
+def test_a_summary_of_old_zones_that_was_not_recomputed_is_named(
+    windowed_project: dict[str, Any],
+) -> None:
+    pm, path, reports = (
+        windowed_project["pm"],
+        windowed_project["path"],
+        windowed_project["reports"],
+    )
+    _summarize(reports, pm, path)
+    zones = pm.get_zone_data(path)
+    zones.polygon = _widen(zones.polygon)
+    pm.save_zone_data(zones, path)
+
+    with (
+        patch.object(reports, "generate_parquet_summaries"),
+        patch.object(reports, "_publish_event") as publish,
+    ):
+        reports.generate_unified_report([path], replace_existing=True)
+
+    assert STEM in _warnings(publish)[_OLD_VALUES]

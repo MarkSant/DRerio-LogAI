@@ -12,6 +12,7 @@ from zebtrack.analysis.analysis_service import (
 )
 from zebtrack.analysis.analysis_window_service import resolve_analysis_window
 from zebtrack.analysis.protocols import protocol_inputs_of_entry
+from zebtrack.analysis.summary_zones import SUMMARY_ZONES_KEY
 from zebtrack.analysis.time_base import RECORDING_CLOCK_SOURCES, resolve_recording_time_base
 from zebtrack.core.project.output_registration_manager import resolve_entry_results_dir
 from zebtrack.core.services import trial_policy
@@ -565,6 +566,8 @@ class AnalysisControlViewModel:
                 # Parquet Summary (needed for unified project reports)
                 parquet_summary_path = os.path.join(results_dir, parquet_summary_filename)
                 ParquetSummaryReporter(ctx).export_summary(parquet_summary_path)
+                # Measured on the zones of now, whatever was redrawn before.
+                entry.pop(SUMMARY_ZONES_KEY, None)
 
                 # Word Report
                 docx_path = os.path.join(results_dir, docx_filename)

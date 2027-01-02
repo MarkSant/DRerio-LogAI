@@ -454,6 +454,11 @@ zebrafish-em-aquário. Plano e contratos em `docs/tasks/v8.1/barnes/`; decisão 
     dele. Agora vale até o app ser fechado (o projeto não guarda essa opção).
 - **Relatório unificado:** quando um sumário antigo não pode ser recalculado, o app mostra quais
   vídeos entraram com valores antigos. Antes isso só ia para o log.
+- **Arena ou ROIs redesenhadas depois do sumário:** o relatório unificado continuava com os números
+  medidos no desenho antigo, sem aviso. Agora recalcula sozinho os sumários dos vídeos, ou só do
+  aquário, cujo desenho mudou. Mudar cor, grupo ou sujeito, ou desfazer o redesenho, não recalcula
+  nada. **Projetos redesenhados antes desta versão não têm como ser reconhecidos:** gere os sumários
+  deles de novo uma vez.
 
 ### Removed
 

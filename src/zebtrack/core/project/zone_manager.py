@@ -15,12 +15,18 @@ from __future__ import annotations
 
 import os
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, cast
 
 import structlog
 
+from zebtrack.analysis.summary_zones import (
+    SUMMARY_ZONES_KEY,
+    summary_zones_outdated,
+    zones_fingerprint,
+)
 from zebtrack.core.detection import AquariumData, MultiAquariumZoneData, ZoneData
 from zebtrack.i18n import _
 
@@ -555,6 +561,135 @@ class ZoneManager:
 
         return project_type.strip().lower() == "live"
 
+    # ------------------------------------------------------------------
+    # Summaries measured on the previous zones
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _recorded_zones(entry: dict, path: Path | str) -> ZoneData:
+        """The zones saved in the video's own results folder; empty when there are none.
+
+        A live recording has no zones of its own in the project: they are in the files
+        the session wrote beside its trajectory.
+        """
+        folder = ZoneManager._results_folder(entry, path)
+        found = {
+            kind: next(iter(sorted(folder.glob(pattern))), None)
+            for kind, pattern in (
+                ("arena", "1_ProcessingArea_*.parquet"),
+                ("rois", "2_AreasOfInterest_*.parquet"),
+            )
+        }
+        if not any(found.values()):
+            return ZoneData()
+        recorded = ZoneManager.load_zones_from_parquet(
+            {"path": path, "parquet_files": {k: str(v) if v else None for k, v in found.items()}}
+        )
+        return recorded or ZoneData()
+
+    @staticmethod
+    def _results_folder(entry: dict, path: Path | str) -> Path:
+        """Where the video's results are: recorded folder, trajectory's, else the video's."""
+        from zebtrack.core.project.output_registration_manager import resolve_entry_results_dir
+
+        return resolve_entry_results_dir(
+            path, entry, resolve_results_directory_fn=lambda **_kwargs: Path(path).parent
+        )
+
+    def _summary_owners(
+        self, project_data: dict, video_path: Path | str | None
+    ) -> list[tuple[dict, str]]:
+        """``(owner, fingerprint of its zones now)`` of each summary of the video.
+
+        The owner is the video entry, or each aquarium output of a multi-aquarium
+        video. The zones are the ones a summary would be measured with now: the
+        video's own, else the ones recorded in its results folder. Never the global
+        ``detection_zones``: the summary path activates the video first, which empties
+        the global of a video without zones of its own (``set_active_zone_video``), so
+        a new global arena changes no summary.
+        """
+        from zebtrack.core.project.video_manager import VideoManager
+
+        path = str(video_path) if video_path else ""
+        entry = VideoManager.find_video_entry(project_data, path=path) if path else None
+        if entry is None:
+            return []
+
+        outputs = entry.get("multi_aquarium_outputs")
+        if outputs:
+            multi = self.get_multi_aquarium_zone_data(project_data, path)
+            drawn = {str(a.id): a for a in multi.aquariums} if multi else {}
+            return [
+                (out, self._fingerprint(drawn.get(str(aquarium_id))))
+                for aquarium_id, out in outputs.items()
+                if isinstance(out, dict)
+                and self._aquarium_has_summary(out, self._summary_stem(entry, path), aquarium_id)
+            ]
+
+        if not self._has_summary(entry, path):
+            return []
+        _key, stored = self.resolve_zone_entry(project_data, path)
+        zones = self.zone_data_from_dict(stored)
+        if not (zones.polygon or zones.roi_polygons):
+            zones = self._recorded_zones(entry, path)
+        return [(entry, self._fingerprint(zones))]
+
+    @staticmethod
+    def _has_summary(entry: dict, path: Path | str) -> bool:
+        """The entry registers a summary, or one is where the unified report looks for it."""
+        if (entry.get("parquet_files") or {}).get("summary"):
+            return True
+        name = f"{ZoneManager._summary_stem(entry, path)}_summary.parquet"
+        video_folder = Path(path).parent
+        folders = (ZoneManager._results_folder(entry, path), video_folder, video_folder.parent)
+        return any((folder / name).exists() for folder in folders)
+
+    @staticmethod
+    def _summary_stem(entry: dict, path: Path | str) -> str:
+        return str(entry.get("experiment_id") or Path(path).stem)
+
+    @staticmethod
+    def _aquarium_has_summary(output: dict, stem: str, aquarium_id: Any) -> bool:
+        """The aquarium registers a summary, or has one where the unified report looks."""
+        if (output.get("parquet_files") or {}).get("summary"):
+            return True
+        folder = output.get("results_dir")
+        if not folder or not str(aquarium_id).isdigit():
+            return False
+        return (Path(folder) / f"{stem}_aq{int(aquarium_id) + 1}_summary.parquet").exists()
+
+    @staticmethod
+    def _fingerprint(zones: ZoneData | AquariumData | None) -> str:
+        if zones is None:
+            return zones_fingerprint(None, None, None)
+        return zones_fingerprint(zones.polygon, zones.roi_polygons, zones.roi_names)
+
+    @contextmanager
+    def recording_zone_change(
+        self, project_data: dict, video_path: Path | str | None
+    ) -> Iterator[None]:
+        """Wrap a change of the video's zones: note the summaries it outdates.
+
+        Every writer of ``zones_by_video`` or ``multi_aquarium_zones`` for a real video
+        goes through it. The first change records the zones the summary was measured
+        with; drawing them again removes the record (``analysis.summary_zones``).
+        """
+        for owner, measured in self._summary_owners(project_data, video_path):
+            owner.setdefault(SUMMARY_ZONES_KEY, measured)
+        try:
+            yield
+        finally:
+            for owner, current in self._summary_owners(project_data, video_path):
+                if not summary_zones_outdated(owner, current):
+                    owner.pop(SUMMARY_ZONES_KEY, None)
+
+    def summaries_of_other_zones(self, project_data: dict, video_path: Path | str) -> bool:
+        """Whether a summary of the video was measured with other zones than its own now."""
+        return any(
+            summary_zones_outdated(owner, current)
+            for owner, current in self._summary_owners(project_data, video_path)
+        )
+
     def save_zone_data(
         self,
         project_data: dict,
@@ -601,8 +736,9 @@ class ZoneManager:
             # Ensure store_key is always a string (not Path object) for JSON serialization
             store_key = normalized or existing_key or str(Path(target_video).as_posix())
 
-            project_data["zones_by_video"][store_key] = serialized
-            self.deduplicate_zone_keys(project_data, store_key)
+            with self.recording_zone_change(project_data, target_video):
+                project_data["zones_by_video"][store_key] = serialized
+                self.deduplicate_zone_keys(project_data, store_key)
 
             self._last_zone_source_video = store_key
             self.update_video_zone_flags(project_data, target_video, zone_data)
@@ -630,7 +766,8 @@ class ZoneManager:
 
         key, _entry = self.resolve_zone_entry(project_data, video_path_str)
         if key and key in project_data["zones_by_video"]:
-            del project_data["zones_by_video"][key]
+            with self.recording_zone_change(project_data, video_path_str):
+                del project_data["zones_by_video"][key]
 
         normalized_target = self.normalize_video_path(video_path_str)
         if self._active_zone_video and normalized_target == self._active_zone_video:
@@ -974,14 +1111,16 @@ class ZoneManager:
             store_key = normalized or str(video_path.as_posix())
 
             serialized = self.multi_aquarium_zone_data_to_dict(data)
-            project_data["multi_aquarium_zones"][store_key] = serialized
+            with self.recording_zone_change(project_data, video_path):
+                project_data["multi_aquarium_zones"][store_key] = serialized
 
-            # Also update standard zones_by_video with first aquarium for compatibility
+                # Also update standard zones_by_video with first aquarium for compatibility
+                if data.aquariums:
+                    first_aquarium_zone = data.to_zone_data(0)
+                    project_data["zones_by_video"][store_key] = self.zone_data_to_dict(
+                        first_aquarium_zone
+                    )
             if data.aquariums:
-                first_aquarium_zone = data.to_zone_data(0)
-                project_data["zones_by_video"][store_key] = self.zone_data_to_dict(
-                    first_aquarium_zone
-                )
                 self.update_video_zone_flags(project_data, video_path, data)
 
             log.info(
@@ -1112,7 +1251,8 @@ class ZoneManager:
                         break
 
         if key_to_remove:
-            del multi_zones[key_to_remove]
+            with self.recording_zone_change(project_data, video_path):
+                del multi_zones[key_to_remove]
             log.info("zone_manager.multi_aquarium.cleared", video=key_to_remove)
 
         # Also clear standard zone data
