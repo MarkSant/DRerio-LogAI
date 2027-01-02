@@ -8,6 +8,7 @@ Legacy tests for pre-Phase 3 methods have been removed.
 """
 
 from threading import Event
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -451,3 +452,80 @@ class TestPreviewWindows:
         callbacks.on_window_state({"state": "in_analysis"})
 
         progress._on_window_state.assert_called_once_with({"state": "in_analysis"})
+
+
+def _add_and_process(coordinator, videos):
+    coordinator.view = MagicMock()
+    coordinator.view.ask_open_filenames.return_value = [videos[0]["path"]]
+    dialogs = coordinator.dialog_coordinator = MagicMock()
+    dialogs.handle_mixed_data_scenario.return_value = videos
+    coordinator.start_project_processing_workflow()
+
+
+def _process_pending(coordinator, videos):
+    pm = coordinator.project_manager
+    pm.get_all_videos.return_value = videos
+    pm.get_multi_aquarium_zone_data.return_value = None
+    coordinator.validate_can_start_processing = MagicMock(
+        return_value=ValidationResult(is_valid=True)
+    )
+    coordinator.video_selection_service.select_candidates.return_value = SimpleNamespace(
+        selection_mode="targeted", candidate_entries=videos
+    )
+    coordinator._handle_targeted_selection_errors = MagicMock(return_value=True)
+    coordinator._extract_and_validate_candidate_paths = MagicMock(
+        return_value=[video["path"] for video in videos]
+    )
+    coordinator.video_validation_service.scan_and_validate_paths.return_value = SimpleNamespace(
+        has_missing=False, missing_files=[], info_by_norm={}
+    )
+    coordinator.video_classification_service.classify_videos.return_value = SimpleNamespace(
+        ready_with_trajectory=[],
+        ready_with_zones=videos,
+        arena_only=[],
+        without_arena=[],
+        data_changed=False,
+    )
+    coordinator.select_eligible_videos = MagicMock(return_value=videos)
+    coordinator._load_zones_for_eligible_videos = MagicMock()
+    coordinator._explode_sequential_tasks = MagicMock(return_value=videos)
+    coordinator.process_pending_project_videos([video["path"] for video in videos])
+
+
+def _process_single(coordinator, videos):
+    coordinator.process_videos(videos, "out", single_video_config={})
+
+
+@pytest.mark.parametrize("start", [_add_and_process, _process_pending, _process_single])
+class TestTheWindowReachesTheWorkerOnEveryPath:
+    """Each entry point builds the worker's context; none may forget the window,
+    and a project without one must hand over the context it always did."""
+
+    @staticmethod
+    def _context(coordinator, start, project_data, monkeypatch):
+        contexts = []
+
+        def _worker(context, _callbacks):
+            contexts.append(context)
+            return MagicMock()
+
+        for module in ("video_processing_coordinator", "_single_video_mixin"):
+            monkeypatch.setattr(f"zebtrack.coordinators.{module}.ProcessingWorker", _worker)
+        pm = coordinator.project_manager
+        pm.project_data = project_data
+        pm.find_video_entry.side_effect = lambda *, path: {"path": path}
+        start(coordinator, [{"path": "a.mp4"}, {"path": "b.mp4"}])
+        (context,) = contexts
+        return context
+
+    def test_without_a_window(self, processing_coordinator, start, monkeypatch):
+        context = self._context(processing_coordinator, start, {"name": "P"}, monkeypatch)
+
+        assert context.preview_windows == [None, None]
+        assert [video["path"] for video in context.videos_to_process] == ["a.mp4", "b.mp4"]
+
+    def test_with_a_window(self, processing_coordinator, start, monkeypatch):
+        window = {"analysis_window": {"start": None, "stop": None}}
+        context = self._context(processing_coordinator, start, window, monkeypatch)
+
+        assert [request.spec is not None for request in context.preview_windows] == [True, True]

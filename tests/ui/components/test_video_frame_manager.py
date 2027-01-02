@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from unittest.mock import MagicMock
 
 import cv2
@@ -38,7 +38,7 @@ def _image(path, colour=(10, 20, 30)):
 
 
 def _video(path):
-    writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"MJPG"), 10, (64, 48))
+    writer = cv2.VideoWriter(str(path), cast(Any, cv2).VideoWriter_fourcc(*"MJPG"), 10, (64, 48))
     for value in (0, 255):
         writer.write(np.full((48, 64, 3), value, dtype=np.uint8))
     writer.release()
