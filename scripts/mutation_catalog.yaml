@@ -13225,8 +13225,8 @@ _load_registry()"
     mutations:
       - id: worker-error-without-the-video
         description: "o erro do worker nao diz de qual video veio"
-        find: '                    "video_path": video_path,\n                }\n            )'
-        replace: '                    "video_path": "",\n                }\n            )'
+        find: '                    "video_path": video_path,'
+        replace: '                    "video_path": "",'
   processing_worker_error_index:
     source: src/zebtrack/core/video/processing_worker.py
     tests:
@@ -13234,8 +13234,8 @@ _load_registry()"
     mutations:
       - id: error-index-not-sent
         description: "o processo filho nao diz qual video falhou"
-        find: '                            "type": "error",\n                            "index": index,'
-        replace: '                            "type": "error",\n                            "index": None,'
+        find: "                            \"type\": \"error\",\n                            \"index\": index,"
+        replace: "                            \"type\": \"error\",\n                            \"index\": None,"
       - id: error-index-dropped-by-the-monitor
         description: "o monitor descarta o indice do video que falhou"
         find: 'VideoProcessingError(msg["error"], msg.get("index"))'
