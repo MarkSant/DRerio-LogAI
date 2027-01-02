@@ -24,13 +24,18 @@ trajectory, not which window the summary was measured with.
   or an unmarked summary of a project that has one (written before this rule,
   so regenerated once).
 
+A setting the metrics use and the window's hash does not hold (the ROI rule, the
+smoothing, the Barnes trial ceiling) has no record of its own. Changing one calls
+``mark_summaries_outdated``, which writes ``SUMMARY_OF_OLD_SETTINGS`` as the mark:
+no window hashes to it, so the summary is outdated until it is written again.
+
 ``summary_window_outdated`` is the only place that compares them; the summary
 call sites record with ``record_summary_window`` and the unified report asks.
 """
 
 from __future__ import annotations
 
-from collections.abc import MutableMapping
+from collections.abc import Mapping, MutableMapping
 from typing import TYPE_CHECKING, Any
 
 from zebtrack.core.conditions import spec_hash
@@ -43,6 +48,13 @@ if TYPE_CHECKING:
 #: window its summary was computed with. Persisted in the project file: never
 #: translated. Absent when the summary was computed without a window.
 SUMMARY_WINDOW_KEY = "summary_window"
+
+#: Mark of a summary measured before a metric setting changed. Persisted in the
+#: project file: never translated.
+SUMMARY_OF_OLD_SETTINGS = "settings_changed"
+
+#: ``(owner, its previous mark)`` of each marked summary.
+SummaryMarks = list[tuple[MutableMapping[str, Any], dict[str, Any]]]
 
 
 def record_summary_window(
@@ -68,3 +80,37 @@ def summary_window_outdated(target: object, spec: WindowSpec | None) -> bool:
     recorded = target.get(SUMMARY_WINDOW_KEY) if isinstance(target, dict) else None
     current = None if spec is None else spec_hash(spec)
     return recorded != current
+
+
+def mark_summaries_outdated(project_data: Mapping[str, Any], *, aquariums: bool) -> SummaryMarks:
+    """Mark the summaries of every video: a setting their metrics use has changed.
+
+    The owner of a multi-aquarium video's summaries is each aquarium output, never
+    the entry: ``record_summary_window`` would not clear a mark left there.
+
+    Args:
+        project_data: The project, changed in place.
+        aquariums: Whether the setting also changes the metrics of multi-aquarium videos.
+
+    Returns:
+        What :func:`restore_summary_marks` needs to undo it.
+    """
+    undo: SummaryMarks = []
+    for batch in project_data.get("batches") or []:
+        for entry in batch.get("videos") or []:
+            outputs = entry.get("multi_aquarium_outputs")
+            owners = [entry]
+            if outputs:
+                owners = [o for o in outputs.values() if isinstance(o, dict)] if aquariums else []
+            for owner in owners:
+                previous = {k: owner[k] for k in (SUMMARY_WINDOW_KEY,) if k in owner}
+                undo.append((owner, previous))
+                owner[SUMMARY_WINDOW_KEY] = SUMMARY_OF_OLD_SETTINGS
+    return undo
+
+
+def restore_summary_marks(undo: SummaryMarks) -> None:
+    """Put back the marks ``mark_summaries_outdated`` replaced (the save failed)."""
+    for owner, previous in undo:
+        owner.pop(SUMMARY_WINDOW_KEY, None)
+        owner.update(previous)

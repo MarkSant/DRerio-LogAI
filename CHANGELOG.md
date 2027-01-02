@@ -123,6 +123,17 @@ zebrafish-em-aquário. Plano e contratos em `docs/tasks/v8.1/barnes/`; decisão 
   condição de START foi cumprida (tempo e quadro) e por que veio o STOP, com marcas na barra de
   progresso. "Processados" e "Frames Detectados" contam só os quadros da janela. É só exibição: as
   métricas continuam vindo do `7_AnalysisWindow`. Projeto sem janela fica como antes.
+- **Barnes: teto da tentativa num projeto já aberto.** Com um projeto de Barnes aberto, a aba
+  Config. Avançadas mostra "Teto da tentativa (s)". Antes, o teto só podia ser definido no
+  assistente de projeto.
+  - **Onde grava:** só naquele projeto, nunca nas configurações globais.
+  - **Janela de análise:** se ela é o preset de Barnes sem edição, com outro teto, o app oferece
+    refazê-la com o teto novo. Numa janela editada, ou se a resposta for Não, a janela fica como
+    está, e o app diz qual teto as métricas vão usar (o menor dos dois).
+  - **Sumários:** os que foram calculados com o teto antigo são refeitos no próximo relatório
+    unificado, mesmo que a janela não mude. Nenhuma detecção roda de novo.
+  - **Outros projetos:** sem Barnes, ou sem projeto aberto, a aba fica como era. O padrão de um
+    projeto novo continua 240 s.
 
 ### Changed
 
@@ -440,6 +451,29 @@ zebrafish-em-aquário. Plano e contratos em `docs/tasks/v8.1/barnes/`; decisão 
   "Error Displaying Frame"; agora vale como o texto do caminho.
 - **Trocar de projeto:** a aba de análise do projeto seguinte abria com o animal e os
   contadores do último vídeo do projeto anterior.
+- **Config. Avançadas com um projeto aberto:**
+  - um save do projeto que falhava não avisava e deixava os valores novos só na memória. Agora o
+    erro aparece, e o projeto volta ao que está no disco;
+  - depois de abrir um segundo projeto na mesma execução, um clique em Salvar salvava duas vezes;
+  - o formulário mostrava a regra de ROI e a suavização da sessão, não as do projeto, e qualquer
+    Salvar gravava esses valores (e os limiares de congelamento e de curva) por cima dos do
+    projeto, mudando o próximo relatório. Agora o formulário parte do que o projeto guarda, e só
+    o que foi editado muda;
+  - o offset editado agora vale também nas execuções do projeto;
+  - mudar a regra de ROI, a suavização ou outro parâmetro das métricas não marcava os sumários, e o
+    relatório unificado reaproveitava os antigos em silêncio. Agora ele os recalcula, e o app avisa
+    que os relatórios individuais precisam ser gerados de novo.
+- **Aba "Análise de Vídeo":** cada projeto aberto na mesma execução somava mais um tratamento de
+  cada evento da aba (redesenho, cancelar, encerrar). Agora a aba nova substitui a anterior.
+- **Janela de análise salva:** a mensagem diz o que acontece com os relatórios. O unificado recalcula
+  os sumários, e os individuais precisam ser gerados de novo.
+- **Config. Avançadas, com ou sem projeto:**
+  - "Salvar Máscaras" aparecia sempre desligado, e qualquer Salvar desligava a gravação de
+    máscaras;
+  - escolher a regra com buffer junto com o raio dava erro quando o raio antigo era 0;
+  - uma falha no meio da escrita cortava o `config.local.yaml`. Agora o arquivo antigo fica
+    intacto;
+  - o resumo "Modelo e Detecção" mostrava só traços. Agora mostra os valores em uso.
 
 ### Removed
 

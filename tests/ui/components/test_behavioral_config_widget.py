@@ -535,7 +535,7 @@ class TestTrialCeiling:
             if isinstance(child, ttk.Label)
         ]
 
-        assert any("The project wizard re-applies an unedited Barnes" in t for t in texts)
+        assert any("the project wizard re-applies it, and saving the Advanced" in t for t in texts)
         assert not any("The Barnes analysis window follows this value." in t for t in texts)
 
     def test_unreadable_text_is_no_ceiling(self, tkinter_root):
@@ -547,3 +547,87 @@ class TestTrialCeiling:
         assert built.trial_ceiling_s() is None
         assert built.get_protocol_params() == {}
         assert not built.validate()[0]
+
+
+@pytest.mark.gui
+class TestPerspectiveAndGeotaxis:
+    @staticmethod
+    def _pick(widget, token: str) -> None:
+        widget.perspective_combo.set(widget._perspective_reverse[token])
+        widget.perspective_combo.event_generate("<<ComboboxSelected>>")
+        widget.update()
+
+    def test_picking_the_top_view_turns_geotaxis_off_and_locks_it(self, widget):
+        widget.set_values({"aquarium_perspective": "lateral", "geotaxis_enabled": True})
+
+        self._pick(widget, "top_down")
+
+        values = widget.get_values()
+        assert values["aquarium_perspective"] == "top_down"
+        assert values["geotaxis_enabled"] is False
+        assert str(widget.geotaxis_check.cget("state")) == "disabled"
+        assert not widget.geotaxis_options_frame.winfo_manager()
+
+    def test_going_back_to_the_side_view_unlocks_it(self, widget):
+        self._pick(widget, "top_down")
+
+        self._pick(widget, "lateral")
+
+        assert widget.get_values()["aquarium_perspective"] == "lateral"
+        assert str(widget.geotaxis_check.cget("state")) == "normal"
+        widget.geotaxis_check.invoke()
+        assert widget.geotaxis_options_frame.winfo_manager() == "pack"
+
+    def test_only_the_fields_of_the_chosen_mode_are_shown(self, widget):
+        widget.set_values({"aquarium_perspective": "lateral", "geotaxis_enabled": True})
+
+        widget.distance_radio.invoke()
+        assert widget.distance_frame.winfo_manager() == "pack"
+        assert not widget.zones_frame.winfo_manager()
+
+        widget.zones_radio.invoke()
+        assert not widget.distance_frame.winfo_manager()
+        assert widget.zones_frame.winfo_manager() == "pack"
+
+    @pytest.mark.parametrize(
+        ("config", "named"),
+        [
+            ({"thigmotaxis_distance_cm": 0.0}, "Thigmotaxis"),
+            ({"geotaxis_mode": "distance", "geotaxis_distance_cm": 10.5}, "Geotaxis distance"),
+            ({"geotaxis_mode": "distance", "geotaxis_distance_cm": 0.0}, "Geotaxis distance"),
+            ({"geotaxis_mode": "zones", "geotaxis_num_zones": 11}, "number of zones"),
+            ({"geotaxis_mode": "zones", "geotaxis_num_zones": 1}, "number of zones"),
+            ({"geotaxis_mode": "zones", "geotaxis_bottom_zones": 0}, "number of bottom zones"),
+            ({"geotaxis_mode": "zones", "geotaxis_bottom_zones": 3}, "number of bottom zones"),
+        ],
+    )
+    def test_a_value_out_of_range_is_named(self, widget, config, named):
+        side_view = {"aquarium_perspective": "lateral", "geotaxis_enabled": True}
+        widget.set_values(side_view)
+        assert widget.validate() == (True, [])
+
+        widget.set_values({**side_view, **config})
+
+        valid, errors = widget.validate()
+        assert valid is False
+        assert len(errors) == 1
+        assert named in errors[0]
+
+    def test_more_bottom_zones_than_zones_is_refused(self, widget):
+        widget.set_values(
+            {
+                "aquarium_perspective": "lateral",
+                "geotaxis_enabled": True,
+                "geotaxis_mode": "zones",
+                "geotaxis_num_zones": 1,
+                "geotaxis_bottom_zones": 2,
+            }
+        )
+
+        assert "Bottom zones cannot exceed the total number of zones" in widget.validate()[1]
+
+    def test_geotaxis_left_on_by_a_caller_is_refused_in_the_top_view(self, widget):
+        widget.set_values({"aquarium_perspective": "top_down"})
+        widget.geotaxis_enabled_var.set(True)
+
+        assert widget.validate()[1] == ["Geotaxis can only be enabled for the side perspective"]

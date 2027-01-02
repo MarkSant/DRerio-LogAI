@@ -12,6 +12,7 @@ from typing import Any
 
 import structlog
 
+from zebtrack.core.services.experiment_profile import ProtocolId
 from zebtrack.core.services.roi_rule_resolver import (
     DEFAULT_BBOX_OVERLAP_BASIS,
     DEFAULT_BUFFER_RADIUS_VALUE,
@@ -26,6 +27,13 @@ from zebtrack.ui.event_bus_v2 import EventBusV2, UIEvents
 from zebtrack.ui.wizard.tooltip import create_help_label
 
 log = structlog.get_logger()
+
+#: Keys of the form's values that are NOT ``Settings`` fields: they carry the open
+#: PROJECT's Barnes trial to and from the form. The builder takes them out before the
+#: values are merged into ``Settings`` or written to ``config.local.yaml``.
+PROFILE_VALUES_KEY = "experiment_profile"
+TRIAL_CEILING_VALUE_KEY = "barnes_trial_ceiling_s"
+TRIAL_CEILING_NOTICE_KEY = "barnes_trial_ceiling_notice"
 
 
 def seg_overlap_missing_masks_warning() -> str:
@@ -122,10 +130,12 @@ class ConfigEditorWidget(BaseWidget):
         right_column.grid(row=0, column=1, sticky="nsew", padx=(5, 0))
 
         self._build_roi_section(right_column)
-        self._build_behavioral_analysis_section(right_column)
+        # The tab does not scroll and the right column is already full: the Barnes trial
+        # goes to the free space under the buttons, where the field is always on screen.
+        self._build_behavioral_analysis_section(right_column, trial_ceiling_parent=left_column)
         self._build_detection_summary_section(right_column)
 
-    def _build_behavioral_analysis_section(self, parent=None) -> None:
+    def _build_behavioral_analysis_section(self, parent=None, trial_ceiling_parent=None) -> None:
         """Build behavioral analysis default settings."""
         container = parent if parent else self
         behavioral_frame = ttk.LabelFrame(
@@ -140,6 +150,7 @@ class ConfigEditorWidget(BaseWidget):
             event_bus=self.event_bus,
             default_perspective="lateral",
             default_geotaxis_mode="zones",
+            trial_ceiling_parent=trial_ceiling_parent,
         )
         self.behavioral_config_widget.pack(fill="x", expand=True)
 
@@ -685,9 +696,11 @@ class ConfigEditorWidget(BaseWidget):
         Get all form values as nested dict matching Settings structure.
 
         Returns:
-            Dictionary with nested structure matching Settings model
+            Dictionary with nested structure matching Settings model, plus
+            ``TRIAL_CEILING_VALUE_KEY`` while the form shows a Barnes project
+            (``None`` when the field is unreadable: ``validate()`` refuses it).
         """
-        return {
+        values: dict[str, Any] = {
             "video_processing": {
                 "fps": int(self.fps_var.get().strip()),
                 "processing_interval": int(self.processing_interval_var.get().strip()),
@@ -709,6 +722,10 @@ class ConfigEditorWidget(BaseWidget):
             "roi_bbox_overlap_basis": self.roi_overlap_basis_var.get(),
             "behavioral_analysis": self._get_behavioral_values(),
         }
+        widget = self.behavioral_config_widget
+        if widget is not None and widget.current_profile().protocol is ProtocolId.BARNES:
+            values[TRIAL_CEILING_VALUE_KEY] = widget.trial_ceiling_s()
+        return values
 
     def _get_behavioral_values(self) -> dict[str, Any]:
         """Extract and map behavioral values."""
@@ -732,13 +749,20 @@ class ConfigEditorWidget(BaseWidget):
         Populate form from nested dict.
 
         Args:
-            values: Nested dictionary matching Settings structure
+            values: Nested dictionary matching Settings structure. It may also hold
+                the project's experiment profile (``PROFILE_VALUES_KEY``), which
+                shows or hides the Barnes trial ceiling, and the notice under that
+                field (``TRIAL_CEILING_NOTICE_KEY``).
         """
         self._set_video_processing(values.get("video_processing", {}))
         self._set_trajectory_smoothing(values.get("trajectory_smoothing", {}))
         self._set_recorder(values.get("recorder", {}))
         self._set_roi_settings(values)
-        self._set_behavioral_analysis(values.get("behavioral_analysis", {}))
+        self._set_behavioral_analysis(
+            values.get("behavioral_analysis", {}), values.get(PROFILE_VALUES_KEY)
+        )
+        if self.behavioral_config_widget is not None and TRIAL_CEILING_NOTICE_KEY in values:
+            self.behavioral_config_widget.set_trial_ceiling_notice(values[TRIAL_CEILING_NOTICE_KEY])
         self._refresh_seg_overlap_warning()
         self.update_detection_summary(values)
 
@@ -789,12 +813,14 @@ class ConfigEditorWidget(BaseWidget):
         if "roi_bbox_overlap_basis" in values:
             self.roi_overlap_basis_var.set(str(values["roi_bbox_overlap_basis"]))
 
-    def _set_behavioral_analysis(self, ba: dict[str, Any]) -> None:
-        """Populate behavioral analysis settings."""
+    def _set_behavioral_analysis(
+        self, ba: dict[str, Any], profile: dict[str, Any] | None = None
+    ) -> None:
+        """Populate behavioral analysis settings (and the project's profile, if given)."""
         if not ba or not self.behavioral_config_widget:
             return
 
-        widget_values = {}
+        widget_values: dict[str, Any] = dict(profile or {})
         # Map settings keys -> widget keys
         if "default_thigmotaxis_distance_cm" in ba:
             widget_values["thigmotaxis_distance_cm"] = ba["default_thigmotaxis_distance_cm"]

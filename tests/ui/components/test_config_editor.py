@@ -2,6 +2,7 @@
 Tests for ConfigEditorWidget component.
 """
 
+from typing import ClassVar
 from unittest.mock import Mock, patch
 
 import pytest
@@ -12,7 +13,12 @@ from zebtrack.core.services.roi_rule_resolver import (
     DEFAULT_MIN_BBOX_OVERLAP_RATIO,
     DEFAULT_ROI_INCLUSION_RULE,
 )
-from zebtrack.ui.components.config_editor import ConfigEditorWidget
+from zebtrack.ui.components.config_editor import (
+    PROFILE_VALUES_KEY,
+    TRIAL_CEILING_NOTICE_KEY,
+    TRIAL_CEILING_VALUE_KEY,
+    ConfigEditorWidget,
+)
 from zebtrack.ui.event_bus_v2 import EventBusV2, UIEvents
 
 pytestmark = pytest.mark.gui
@@ -417,3 +423,133 @@ class TestSaveClickSurfacesFailures:
         assert not errors
         assert len(saves) == 1
         assert saves[0].values["video_processing"]["fps"] == 30
+
+
+class TestBarnesTrialCeiling:
+    """A Barnes project shows its trial ceiling here; nothing else does."""
+
+    BARNES: ClassVar[dict] = {
+        "animal_model": "rodent",
+        "protocol": "barnes",
+        "protocol_params": {"barnes": {"max_trial_s": 200.0, "table_diameter_cm": 122.0}},
+    }
+    GENERIC: ClassVar[dict] = {"animal_model": "zebrafish", "protocol": "generic"}
+    BEHAVIOUR: ClassVar[dict] = {
+        "default_thigmotaxis_distance_cm": 15.0,
+        "aquarium_perspective": "top_down",
+        "max_plausible_speed_cm_s": 130.0,
+    }
+
+    @staticmethod
+    def _shown(widget) -> bool:
+        return bool(widget.behavioral_config_widget._trial_ceiling_frame.winfo_manager())
+
+    def _show(self, widget, profile: dict, **extra) -> None:
+        widget.set_values(
+            {"behavioral_analysis": self.BEHAVIOUR, PROFILE_VALUES_KEY: profile, **extra}
+        )
+
+    def test_without_a_profile_there_is_no_ceiling(self, config_widget):
+        config_widget.set_values({"behavioral_analysis": self.BEHAVIOUR})
+
+        assert not self._shown(config_widget)
+        assert TRIAL_CEILING_VALUE_KEY not in config_widget.get_values()
+
+    def test_a_barnes_project_shows_and_returns_its_ceiling(self, config_widget):
+        self._show(config_widget, self.BARNES)
+
+        assert self._shown(config_widget)
+        assert config_widget.get_values()[TRIAL_CEILING_VALUE_KEY] == 200.0
+
+    def test_the_project_values_win_over_the_rodent_defaults(self, config_widget):
+        self._show(config_widget, self.BARNES)
+
+        behaviour = config_widget.get_values()["behavioral_analysis"]
+        assert behaviour["max_plausible_speed_cm_s"] == 130.0
+        assert behaviour["default_thigmotaxis_distance_cm"] == 15.0
+
+    def test_the_next_generic_project_hides_it_again(self, config_widget):
+        self._show(config_widget, self.BARNES)
+        self._show(config_widget, self.GENERIC)
+
+        assert not self._shown(config_widget)
+        assert TRIAL_CEILING_VALUE_KEY not in config_widget.get_values()
+        combo = config_widget.behavioral_config_widget.perspective_combo
+        assert str(combo.cget("state")) == "readonly"
+
+    def test_the_field_sits_under_the_buttons_not_below_the_full_column(self, config_widget):
+        """The tab does not scroll: at the end of the right column it is off screen."""
+        self._show(config_widget, self.BARNES)
+        config_widget.pack(fill="both", expand=True)
+        config_widget.update_idletasks()
+        widget = config_widget.behavioral_config_widget
+
+        assert widget.trial_ceiling_spinbox.winfo_rootx() < widget.winfo_rootx()
+
+    def test_the_notice_is_shown_under_the_field(self, config_widget):
+        self._show(config_widget, self.BARNES, **{TRIAL_CEILING_NOTICE_KEY: "window at 240 s"})
+        notice = config_widget.behavioral_config_widget.trial_ceiling_notice_var
+
+        assert notice.get() == "window at 240 s"
+
+        self._show(config_widget, self.BARNES)
+        assert notice.get() == ""
+
+    @pytest.mark.parametrize("typed", ["abc", "0", "-5", "3601", "inf"])
+    def test_a_bad_ceiling_is_refused_on_save(self, config_widget, event_bus, typed):
+        errors: list = []
+        saves: list = []
+        event_bus.subscribe(UIEvents.CONFIG_VALIDATION_ERROR, errors.append)
+        event_bus.subscribe(UIEvents.CONFIG_SAVE_REQUESTED, saves.append)
+        self._show(config_widget, self.BARNES)
+        spinbox = config_widget.behavioral_config_widget.trial_ceiling_spinbox
+        spinbox.delete(0, "end")
+        spinbox.insert(0, typed)
+
+        config_widget._on_save_clicked()
+
+        assert not saves
+        assert "trial ceiling" in errors[0].error
+
+
+@pytest.mark.gui
+class TestDetectionSummaryAndFocus:
+    def test_the_summary_shows_the_settings_values(self, config_widget):
+        config_widget.set_values(
+            {
+                "yolo_model": {"confidence_threshold": 0.31, "nms_threshold": 0.42},
+                "bytetrack": {"track_threshold": 0.53, "match_threshold": 0.64},
+                "tracking": {"use_bytetrack": False},
+            }
+        )
+
+        shown = {key: lbl.cget("text") for key, lbl in config_widget._detection_labels.items()}
+        assert shown == {
+            "confidence": "0.31",
+            "nms": "0.42",
+            "bytetrack": "Disabled",
+            "track_thresh": "0.53",
+            "match_thresh": "0.64",
+        }
+
+    def test_the_calibration_button_asks_for_the_dialog(self, config_widget, event_bus):
+        asked: list = []
+        event_bus.subscribe(UIEvents.CONFIG_OPEN_CALIBRATION_DIALOG, asked.append)
+
+        config_widget._on_open_calibration_clicked()
+
+        assert len(asked) == 1
+
+    def test_the_zone_tab_shortcut_lands_on_the_roi_rule(self, config_widget):
+        with patch.object(config_widget._roi_rule_combo, "focus_set") as focus:
+            config_widget.focus_roi_section()
+
+        focus.assert_called_once_with()
+
+    def test_the_shortcut_survives_a_tab_being_torn_down(self, config_widget):
+        config_widget._roi_rule_combo.destroy()
+
+        with patch("zebtrack.ui.components.config_editor.log") as log:
+            config_widget.focus_roi_section()
+
+        log.debug.assert_called_once()

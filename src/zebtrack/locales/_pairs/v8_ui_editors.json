@@ -152,7 +152,7 @@
   "Class roles back to automatic. They apply from the next detection run.": "Papéis das classes de volta ao automático. Valem a partir da próxima detecção.",
   "Class roles saved. They apply from the next detection run.": "Papéis das classes salvos. Valem a partir da próxima detecção.",
   "Analysis window removed: the whole recording will be analysed.": "Janela de análise removida: a gravação inteira será analisada.",
-  "Analysis window saved. Run the analysis again to apply it.": "Janela de análise salva. Rode a análise de novo para aplicá-la.",
+  "The next unified report recalculates the summaries; generate the individual reports again.": "O próximo relatório unificado recalcula os sumários; gere os relatórios individuais de novo.",
   "Current target of '{name}': {target}": "Alvo atual de '{name}': {target}",
   "New target:": "Novo alvo:",
   "Class roles...": "Papéis das classes...",
