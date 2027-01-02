@@ -13048,3 +13048,27 @@ _load_registry()"
         description: "o nome com ponto volta a perder o final na copia conferida"
         find: '        hits = positions.get(fold(video)) or ('
         replace: '        hits = None or ('
+      - id: held-out-sheet-row-told
+        description: a nota da planilha volta a apontar a linha de um animal guardado
+        find: "not in hidden:"
+        replace: "not in set():"
+      - id: ambiguous-held-out-row-told
+        description: a linha que pode ser de um animal guardado volta a aparecer nas notas
+        find: "if out_of_bounds.intersection(a[\"candidates\"])]"
+        replace: "if False]"
+      - id: validate-tells-held-out-rows
+        description: o validate deixa de filtrar as notas dos animais guardados
+        find: "*lab_notes_without(notes, lab_tables, matches, _held_rows(app, keep)),"
+        replace: "*notes,"
+      - id: calibrate-tells-held-out-rows
+        description: o calibrate deixa de filtrar as notas dos animais guardados
+        find: "if outcome.validation_cases and not outcome.validation_revealed:"
+        replace: "if False:"
+      - id: reveal-still-hides-the-notes
+        description: a nota some mesmo quando os animais foram revelados
+        find: "return set() if keep is None else set(app.index) - set(keep)"
+        replace: "return set(app.index) - set(keep or [])"
+      - id: split-error-names-the-animal
+        description: o erro do split repetido volta a citar o animal
+        find: "\"an animal is in two sets of the split file"
+        replace: "f\"animal {key} is in two sets of the split file"

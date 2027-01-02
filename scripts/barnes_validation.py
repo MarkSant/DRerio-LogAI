@@ -2431,6 +2431,34 @@ def load_lab_tables(mapping: ValidationMapping) -> tuple[dict[str, pd.DataFrame]
     return tables, notes
 
 
+_LAB_NOTE_RE: Final = re.compile(r"(\w+) row (\d+): ")
+
+
+def lab_notes_without(
+    notes: Sequence[str],
+    lab_tables: Mapping[str, pd.DataFrame],
+    matches: Mapping[str, MatchResult],
+    held: Iterable[int],
+) -> list[str]:
+    """``notes`` of :func:`load_lab_tables` without the sheet rows of the ``held`` app rows.
+
+    The sheets are read whole, before anything knows which animals are held back, so a cell
+    that could not be read would point at a held-out animal's row in the report.
+    """
+    hidden: set[tuple[str, int]] = set()
+    out_of_bounds = set(held)
+    for name, result in matches.items():
+        rows = [li for li, ai in result.pairs if ai in out_of_bounds]
+        rows += [a["lab"] for a in result.ambiguous if out_of_bounds.intersection(a["candidates"])]
+        hidden |= {(name, int(lab_tables[name].at[li, "source_row"])) for li in rows}
+    kept = []
+    for note in notes:
+        found = _LAB_NOTE_RE.match(note)
+        if found is None or (found.group(1), int(found.group(2))) not in hidden:
+            kept.append(note)
+    return kept
+
+
 def match_all(
     lab_tables: Mapping[str, pd.DataFrame], app: pd.DataFrame, spec: MatchSpec
 ) -> dict[str, MatchResult]:
@@ -3532,7 +3560,10 @@ def _split_from_file(
         for item in sets[name]:
             key = _animal_key(item, -1)
             if key in owner:
-                raise ValidationInputError(f"animal {key} is in two sets of the split file")
+                # never which one: it may be a validation animal
+                raise ValidationInputError(
+                    "an animal is in two sets of the split file (or twice in one)"
+                )
             owner[key] = name
     animals = _animals_of(identities, indexes)
     unknown = sorted(key for key in animals if key not in owner)
@@ -6018,6 +6049,11 @@ def hold_back_validation(
     ]
 
 
+def _held_rows(app: pd.DataFrame, keep: Sequence[int] | None) -> set[int]:
+    """The app rows :func:`hold_back_validation` left out (none when it kept them all)."""
+    return set() if keep is None else set(app.index) - set(keep)
+
+
 def _split_spec_from(args: argparse.Namespace) -> SplitSpec | None:
     """The three-way split ``calibrate`` was asked for, ``None`` for the two-way fraction."""
     given = (
@@ -6082,7 +6118,15 @@ def _run_compare_annotations(
             mapping.match,
             mapping.sheets["latencies"].censor_at_s,
         )
-    result.notes.extend(lab_notes)
+        identities = recomputer.identity_table()
+        result.notes.extend(
+            lab_notes_without(
+                lab_notes,
+                lab_tables,
+                match_all(lab_tables, identities, mapping.match),
+                _held_rows(identities, annotation.cases),
+            )
+        )
     return write_annotation_comparison(args.out, result)
 
 
@@ -6127,7 +6171,7 @@ def run(argv: Sequence[str] | None = None) -> int:
             keep, hold_notes = hold_back_validation(app, matches, args)
             result = evaluate(lab_tables, app, matches, only_app_rows=keep)
             result.notes = [
-                *notes,
+                *lab_notes_without(notes, lab_tables, matches, _held_rows(app, keep)),
                 *app_notes,
                 *hold_notes,
                 *visit_rule_notes(app, keep),
@@ -6162,7 +6206,11 @@ def run(argv: Sequence[str] | None = None) -> int:
                     result = ValidationResult(summary={}, pair_tables={}, notes=notes)
                 else:
                     result = evaluate(lab_tables, app, matches, only_app_rows=keep)
-                    result.notes = [*lab_notes, *notes]
+                    held = _held_rows(identities, keep)
+                    result.notes = [
+                        *lab_notes_without(lab_notes, lab_tables, matches, held),
+                        *notes,
+                    ]
             title = f"Barnes validation — recompute {overrides or '(project params)'} vs lab"
             paths = write_outputs(args.out, result, title=title, app_table=app)
         else:
@@ -6190,6 +6238,13 @@ def run(argv: Sequence[str] | None = None) -> int:
                     cv=args.cv,
                     starting_overrides=starting,
                 )
+                if outcome.validation_cases and not outcome.validation_revealed:
+                    lab_notes = lab_notes_without(
+                        lab_notes,
+                        lab_tables,
+                        match_all(lab_tables, recomputer.identity_table(), mapping.match),
+                        outcome.validation_cases,
+                    )
                 result = ValidationResult(
                     summary=outcome.held_out_calibrated,
                     pair_tables={},

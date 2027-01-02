@@ -5624,3 +5624,126 @@ def test_a_video_name_with_a_dot_is_found_with_and_without_its_extension(video):
     rows = pd.DataFrame({"line": [2], "video": [video]})
 
     assert bv._keep_annotatable(rows, "events", [case], [0])["case"].tolist() == [0]
+
+
+def _unreadable_lab_cell(mapping: Path, animal: int) -> None:
+    """Make the lab's encounter cell of one animal something that is not a time."""
+    sheet = mapping.parent / "lat.csv"
+    table = pd.read_csv(sheet, dtype=str)
+    table.loc[table["s"] == str(animal), "e"] = "ilegivel"
+    table.to_csv(sheet, index=False)
+
+
+def test_no_command_tells_the_sheet_row_of_a_held_out_animal(annotated):
+    # rat 4 is the sheet's row 5; rat 2, which is not held out, is row 3
+    _unreadable_lab_cell(annotated.mapping, 4)
+    _unreadable_lab_cell(annotated.mapping, 2)
+    assert annotated.run_import() == 0
+    assert annotated.run_compare() == 0
+    common = ["--mapping", str(annotated.mapping), "--split-file", str(annotated.split)]
+    results = ["--results-root", str(annotated.root), "--project", str(annotated.project)]
+    out = annotated.tmp / "recomputed"
+    assert bv.run(["recompute", *common, *results, "--out", str(out)]) == 0
+
+    for folder in (annotated.tmp / "compared", out):
+        said = _all_text(folder)
+        assert "latencies row 3: 'e' is not a time" in said
+        assert "latencies row 5" not in said
+
+
+def test_calibrate_does_not_tell_the_sheet_row_of_a_held_out_animal(tmp_path, monkeypatch):
+    _, mapping, split = _four_animal_setup(tmp_path)
+    _unreadable_lab_cell(mapping, 4)
+    lab_tables, notes = bv.load_lab_tables(bv.load_mapping(mapping))
+    matches = {"latencies": bv.MatchResult([(0, 0), (1, 1), (2, 2), (3, 3)], [], [], [])}
+
+    assert notes == ["latencies row 5: 'e' is not a time; left blank"]
+    assert bv.lab_notes_without(notes, lab_tables, matches, {3}) == []
+    assert bv.lab_notes_without(notes, lab_tables, matches, {0, 1}) == notes
+
+
+def test_a_split_file_with_an_animal_in_two_sets_is_refused_without_naming_it(annotated, capsys):
+    split = json.loads(annotated.split.read_text(encoding="utf-8"))
+    split["sets"]["validation"] = [{"group": "Gsecret", "subject": "77"}] * 2
+    annotated.split.write_text(json.dumps(split), encoding="utf-8")
+
+    assert annotated.run_import() == 2
+
+    said = capsys.readouterr().err
+    assert "an animal is in two sets of the split file" in said
+    assert "77" not in said and "secret" not in said.lower()
+
+
+def test_a_name_two_held_out_videos_share_is_dropped_without_a_word(annotated, capsys):
+    _write_case(annotated.root, subject="4", day="2", base="rat4", script=_still_script())
+    annotated.events += _event_rows("rat4")
+
+    assert annotated.run_import() == 0
+
+    said = capsys.readouterr()
+    assert "rat4" not in said.out + said.err + _all_text(annotated.tmp / "checked")
+
+
+def test_the_comparison_does_not_repeat_the_notes_that_speak_of_every_video(annotated):
+    folder = next(annotated.root.rglob("3_CoordMovimento_rat4.parquet")).parent
+    (folder / "3_CoordMovimento_rat4_aquarium_1.parquet").write_bytes(b"never read")
+
+    assert annotated.run_import() == 0 and annotated.run_compare() == 0
+
+    assert "rat4" not in _all_text(annotated.tmp / "compared")
+
+
+def test_an_annotation_of_held_out_animals_only_has_nothing_to_use(annotated, capsys):
+    annotated.events, annotated.points = _event_rows("rat4"), _point_rows("rat4", _still_script())
+
+    assert annotated.run_import() == 2
+
+    said = capsys.readouterr().err
+    assert "no annotated video to use" in said and "rat4" not in said
+
+
+def test_validate_and_calibrate_do_not_tell_the_sheet_row_of_a_held_out_animal(annotated, capsys):
+    _unreadable_lab_cell(annotated.mapping, 4)
+    unified = pd.DataFrame(
+        {
+            "group": ["A"] * 4,
+            "day": ["1"] * 4,
+            "subject": ["1", "2", "3", "4"],
+            "experiment_id": ["rat1", "rat2", "rat3", "rat4"],
+            "barnes_status": ["ok"] * 4,
+            "barnes_encounter_latency_s": [11.0, 21.0, 31.0, 41.0],
+            "barnes_encounter_censored": [False] * 4,
+        }
+    )
+    unified.to_parquet(annotated.tmp / "unified_summary_20260101_000000_000009.parquet")
+    grid = annotated.tmp / "grid.yaml"
+    grid.write_text(yaml.safe_dump({name: [] for name in bv.DEFAULT_GRID}), encoding="utf-8")
+    common = ["--mapping", str(annotated.mapping), "--split-file", str(annotated.split)]
+    results = ["--results-root", str(annotated.root), "--project", str(annotated.project)]
+    runs = {
+        "validate": ["--unified", str(annotated.tmp)],
+        "calibrate": [*results, "--grid", str(grid)],
+    }
+    row = "latencies row 5: 'e' is not a time"
+
+    for command, extra in runs.items():
+        for name, reveal in (("held", []), ("shown", ["--reveal-validation"])):
+            out = annotated.tmp / f"{command}_{name}"
+            code = bv.run([command, *common, *extra, *reveal, "--out", str(out)])
+            assert code == 0, capsys.readouterr().err
+            # the same cell, told only when the run reveals the animal
+            assert (row in _all_text(out)) == (name == "shown"), command
+
+
+def test_the_note_of_a_sheet_row_that_may_be_a_held_out_animal_is_dropped_too(tmp_path):
+    _, mapping, _ = _four_animal_setup(tmp_path)
+    _unreadable_lab_cell(mapping, 4)
+    lab_tables, notes = bv.load_lab_tables(bv.load_mapping(mapping))
+    unsure = {"lab": 3, "rule": "key", "candidates": [2, 3], "reason": "several app rows fit"}
+    matches = {"latencies": bv.MatchResult([(0, 0)], [], [], [unsure])}
+
+    assert bv.lab_notes_without(notes, lab_tables, matches, {3}) == []
+    assert bv.lab_notes_without(notes, lab_tables, matches, {0}) == notes
+    assert bv.lab_notes_without(["a note of no row"], lab_tables, matches, {0, 3}) == [
+        "a note of no row"
+    ]
