@@ -3721,8 +3721,8 @@ _load_registry()"
     mutations:
       - id: project-ceiling-leaks-into-shared-settings
         description: "#695: salvar no projeto grava o teto de velocidade do projeto no Settings compartilhado"
-        find: 'shared.behavioral_analysis.max_plausible_speed_cm_s'
-        replace: 'value.max_plausible_speed_cm_s'
+        find: "        edited.get(\"behavioral_analysis\", {}).pop(\"max_plausible_speed_cm_s\", None)"
+        replace: "        edited.get(\"behavioral_analysis\", {}).pop(\"no_such_field\", None)"
       - id: unedited-keys-dropped
         description: "#695: salvar a aba apaga geotaxis_enabled do behavioral_config do projeto"
         find: 'merged = dict(existing) if isinstance(existing, dict) else {}'
