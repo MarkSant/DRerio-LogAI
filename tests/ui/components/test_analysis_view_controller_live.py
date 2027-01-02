@@ -342,3 +342,11 @@ def test_single_video_buttons_do_not_survive_into_a_project():
     assert gui.start_single_analysis_btn is None
     assert gui.new_single_video_btn is None
     gui.zone_controls.hide_single_analysis_options.assert_called_once_with()
+
+
+def test_the_end_of_a_run_removes_the_window_badge():
+    gui = _make_gui(is_live_session_active=False)
+
+    AnalysisViewController(gui).stop_analysis_view_mode()
+
+    gui.analysis_display_widget.clear_window_state.assert_called_once_with()

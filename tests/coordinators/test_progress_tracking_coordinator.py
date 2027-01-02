@@ -752,3 +752,31 @@ def test_window_state_without_a_root_is_dropped(headless_coordinator):
     headless_coordinator._publish_event = MagicMock()
     headless_coordinator._on_window_state({"state": "waiting_start"})
     headless_coordinator._publish_event.assert_not_called()
+
+
+@pytest.mark.parametrize(("window", "shown"), [({"window_detected_frames": 0}, 0), ({}, 40)])
+def test_the_status_bar_counts_the_detections_of_the_window(headless_coordinator, window, shown):
+    coordinator = headless_coordinator
+    coordinator.root, coordinator.view = MagicMock(), MagicMock()
+    coordinator._publish_event = MagicMock()
+    coordinator._update_ui_progress = MagicMock()
+
+    coordinator._on_processing_progress(
+        {"total_frames": 100, "processed_frames": 50, "detected_frames": 40, "fraction": 0.5}
+        | window
+    )
+    for call in coordinator.root.after.call_args_list:
+        call.args[1]()
+
+    coordinator._update_ui_progress.assert_called_once_with(0.5, 50, 100, shown)
+
+
+def test_a_run_that_finds_the_view_active_still_drops_the_last_badge(headless_coordinator):
+    """It starts within the pause of the previous run: no view start, no stop."""
+    coordinator = headless_coordinator
+    coordinator.view = MagicMock(analysis_active=True)
+
+    coordinator._update_ui_for_processing_start("v.mp4")
+
+    coordinator.view.analysis_view_controller.start_analysis_view_mode.assert_not_called()
+    coordinator.view.analysis_display_widget.clear_window_state.assert_called_once_with()

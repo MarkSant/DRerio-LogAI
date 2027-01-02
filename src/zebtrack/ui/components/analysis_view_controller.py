@@ -225,6 +225,7 @@ class AnalysisViewController:
         """Stop analysis — disable toggle and return to zones view."""
         self.gui.analysis_active = False
         if self._analysis_display:
+            self._analysis_display.clear_window_state()
             self._analysis_display.disable_cancel_button()
         self.gui.hide_progress_bar()
         self._analysis_status_var.set(_("No analysis in progress."))

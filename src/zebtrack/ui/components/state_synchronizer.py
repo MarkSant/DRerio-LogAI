@@ -336,8 +336,8 @@ class StateSynchronizer:
         # a reference to the destroyed widget would make the next refresh write on it.
         # (``project_overview_tree`` is a read-only property derived from the widget.)
         self.gui.project_overview_widget = None
-        self.gui._project_status_containers = {}
-        self.gui._last_overview_counts = {}
+        self.gui._project_status_containers.clear()
+        self.gui._last_overview_counts.clear()
         if getattr(self.gui, "status_frame", None):
             try:
                 if self.gui.status_frame.winfo_exists():
@@ -583,6 +583,8 @@ class StateSynchronizer:
         current_frame=None,
         fps=None,  # Added: FPS from stats
         frame=None,  # Added: Frame number from stats (alias for current_frame)
+        window_processed_frames=None,
+        window_detected_frames=None,
         **kwargs,  # Catch any other unexpected arguments
     ) -> None:
         """Update processing statistics in real-time during video analysis.
@@ -595,6 +597,9 @@ class StateSynchronizer:
             current_frame: Current position in video (deprecated, use frame)
             fps: Processing speed in frames per second
             frame: Current position in video
+            window_processed_frames: ``processed_frames`` inside the video's analysis
+                window; shown instead of it, and absent when there is no window
+            window_detected_frames: Same for ``detected_frames``
         """
         # Use processed_frames if available (new stats format)
         # Fall back to current_frame/frame for progress calculation only
@@ -665,8 +670,12 @@ class StateSynchronizer:
 
             self.gui.analysis_display_widget.update_progress_stats(
                 total_frames=total_frames,
-                processed_frames=processed_frames,
-                detected_frames=detected_frames,
+                processed_frames=(
+                    processed_frames if window_processed_frames is None else window_processed_frames
+                ),
+                detected_frames=(
+                    detected_frames if window_detected_frames is None else window_detected_frames
+                ),
                 percent=percent,
                 elapsed=elapsed_str,
                 eta=eta_str,

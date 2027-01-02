@@ -577,6 +577,8 @@ def test_resetting_the_tab_survives_widgets_tk_already_destroyed():
         main_controls_frame=None,
         status_frame=dead,
         analysis_tab_frame=display,
+        _project_status_containers={},
+        _last_overview_counts={},
     )
 
     StateSynchronizer(gui).reset_analysis_widgets()
@@ -588,3 +590,22 @@ def test_resetting_the_tab_survives_widgets_tk_already_destroyed():
     assert gui.viz_frame is None
     assert gui.status_frame is None
     assert gui.analysis_tab_frame is None
+
+
+def test_the_counters_shown_are_the_analysis_windows():
+    """0 before START is a count, not a missing value; the ETA keeps the real one."""
+    gui = _make_gui()
+
+    StateSynchronizer(gui).update_processing_stats(
+        total_frames=1000,
+        frame=200,
+        processed_frames=20,
+        detected_frames=15,
+        window_processed_frames=0,
+        window_detected_frames=0,
+        fps=2.0,
+    )
+
+    kwargs = gui.analysis_display_widget.update_progress_stats.call_args.kwargs
+    assert (kwargs["processed_frames"], kwargs["detected_frames"]) == (0, 0)
+    assert (kwargs["percent"], kwargs["eta"]) == ("20.0%", "40s")

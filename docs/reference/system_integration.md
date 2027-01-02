@@ -320,7 +320,7 @@ Parameters (`track_threshold`, `match_threshold`, `track_buffer`, `use_bytetrack
 | Event (UIEvents)               | Payload Keys        | Publishers            | Subscribers                    |
 | ------------------------------ | ------------------- | --------------------- | ------------------------------ |
 | `ANALYSIS_WINDOW_SPEC_CHANGED` | `spec`, `spec_hash` | `AnalysisWindowPanel` | `EventDispatcher` (status bar) |
-| `ANALYSIS_WINDOW_STATE_CHANGED` | `state`, `t_s`, `reason`, `on_start_not_met`, `on_stop`, `experiment_id`, `aquarium_id` (2+ aquariums, #656); `source="video"` adds `frame`, `start_t_s`, `start_frame`, `video_index` | live pipeline (`root.after`); `ProgressTrackingCoordinator._on_window_state` for a pre-recorded video | `EventDispatcher` → `DialogManager.show_analysis_window_state` (banner + status bar) |
+| `ANALYSIS_WINDOW_STATE_CHANGED` | `state`, `t_s`, `reason`, `on_start_not_met`, `on_stop`, `experiment_id`, `aquarium_id` (2+ aquariums, #656); `source="video"` adds `frame`, `start_t_s`, `start_frame`, `video_index` | live pipeline (`root.after`); `ProgressTrackingCoordinator._on_window_state` for a pre-recorded video | `EventDispatcher` → `DialogManager.show_analysis_window_state` (banner + status bar); `source="video"` → `AnalysisDisplayWidget.set_window_state` (badge + progress-bar marks) |
 
 `spec` is `project_data["analysis_window"]` as just saved (`None` = whole recording). The
 panel lives in the Zone Configuration tab's left column and is rebound on

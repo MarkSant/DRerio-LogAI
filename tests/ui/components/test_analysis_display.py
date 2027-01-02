@@ -504,3 +504,132 @@ class TestAnalysisDisplayWidget:
         # Reset for next analysis
         widget.reset_to_defaults()
         assert widget.status_var.get() == "No analysis in progress."
+
+
+@pytest.mark.gui
+class TestAnalysisWindowIndicator:
+    """The badge and the marks say when the video on screen entered its window."""
+
+    @pytest.fixture
+    def widget(self, tkinter_root):
+        widget = AnalysisDisplayWidget(tkinter_root, event_bus=MagicMock(spec=EventBusV2))
+        widget.update_progress_stats(total_frames=1000, processed_frames=70, detected_frames=60)
+        return widget
+
+    @staticmethod
+    def _badge(widget):
+        return widget.window_badge.cget("text") if widget.window_badge.winfo_manager() else None
+
+    @staticmethod
+    def _marks(widget):
+        """``{name: position on the bar}``, read from what Tk was told to draw."""
+        lines = [m for m in widget._window_marks if m.winfo_class() == "Frame"]
+        labels = [m for m in widget._window_marks if m.winfo_class() != "Frame"]
+        return {
+            str(label.cget("text")): float(line.place_info()["relx"])
+            for line, label in zip(lines, labels, strict=True)
+        }
+
+    def _counters(self, widget):
+        return [widget.progress_labels[key].get() for key in ("processed", "detected")]
+
+    def test_waiting_starts_the_counters_at_zero(self, widget):
+        widget.set_window_state("waiting_start", video_index=0)
+
+        assert self._badge(widget) == "◷ Waiting for START"
+        assert self._marks(widget) == {}
+        assert self._counters(widget) == ["0", "0"]
+
+    def test_start_is_dated_and_marked(self, widget):
+        widget.set_window_state("waiting_start", video_index=0)
+        widget.set_window_state(
+            "in_analysis", video_index=0, t_s=72.44, frame=250, start_t_s=72.44, start_frame=250
+        )
+
+        assert self._badge(widget) == "▶ START at 01:12.4 (frame 250)"
+        assert self._marks(widget) == {"START": 0.25}
+        assert widget.window_marks_frame.winfo_manager() == "grid"
+
+    def test_stop_keeps_the_start_and_gives_the_reason(self, widget):
+        widget.set_window_state(
+            "finished",
+            video_index=0,
+            t_s=119.96,
+            frame=800,
+            reason="burrow_entry",
+            start_t_s=12.4,
+            start_frame=100,
+        )
+
+        assert (
+            self._badge(widget) == "✓ START 00:12.4 · STOP 02:00.0 (frame 800): entered the burrow"
+        )
+        assert self._marks(widget) == {"START": 0.1, "STOP": 0.8}
+
+    def test_a_reason_it_does_not_know_is_left_out(self, widget):
+        widget.set_window_state(
+            "finished", t_s=2.0, frame=20, reason="brand_new", start_t_s=1.0, start_frame=10
+        )
+
+        assert self._badge(widget) == "✓ START 00:01.0 · STOP 00:02.0 (frame 20)"
+
+    @pytest.mark.parametrize(
+        ("state", "text"),
+        [
+            ("start_not_met", "START did not happen in this video"),
+            ("unavailable", "Window state unavailable"),
+        ],
+    )
+    def test_the_states_without_a_window_have_no_marks(self, widget, state, text):
+        widget.set_window_state("in_analysis", video_index=0, start_t_s=1.0, start_frame=10)
+        widget.set_window_state(state, video_index=0, reason="inputs_missing")
+
+        assert self._badge(widget) == text
+        assert self._marks(widget) == {}
+        assert self._counters(widget) == ["70", "60"]
+
+    def test_the_next_video_without_a_window_shows_nothing(self, widget):
+        widget.set_window_state("in_analysis", video_index=0, start_t_s=1.0, start_frame=10)
+        widget.set_window_state("none", video_index=1)
+
+        assert self._badge(widget) is None
+        assert self._marks(widget) == {}
+        assert widget.window_marks_frame.winfo_manager() == ""
+
+    def test_the_next_video_forgets_the_last_ones_aquariums(self, widget):
+        for aquarium in (0, 1):
+            widget.set_window_state("waiting_start", video_index=0, aquarium_id=aquarium)
+        widget.set_window_state("waiting_start", video_index=1, aquarium_id=0)
+
+        assert self._badge(widget) == "◷ Aquarium 1: Waiting for START"
+
+    def test_each_aquarium_has_its_own_line_and_marks(self, widget):
+        widget.set_window_state("waiting_start", video_index=0, aquarium_id=1)
+        widget.set_window_state(
+            "in_analysis", video_index=0, aquarium_id=0, start_t_s=1.0, start_frame=500
+        )
+
+        assert self._badge(widget) == (
+            "▶ Aquarium 1: START at 00:01.0 (frame 500)\n◷ Aquarium 2: Waiting for START"
+        )
+        assert self._marks(widget) == {"START 1": 0.5}
+        assert widget.window_badge.cget("bg") == "#FAEEDA"  # one still waits
+
+        widget.set_window_state("unavailable", video_index=0)
+        assert self._badge(widget) == "Window state unavailable"
+
+    def test_the_mark_follows_the_total_of_the_video_on_screen(self, widget):
+        """The START can arrive before the new video's first statistics."""
+        widget.set_window_state("in_analysis", video_index=1, start_t_s=1.0, start_frame=100)
+        widget.update_progress_stats(total_frames=200)
+
+        assert self._marks(widget) == {"START": 0.5}
+
+    @pytest.mark.parametrize("reset", ["reset_progress_stats", "reset_to_defaults"])
+    def test_a_reset_removes_it(self, widget, reset):
+        widget.set_window_state("in_analysis", video_index=0, start_t_s=1.0, start_frame=100)
+
+        getattr(widget, reset)()
+
+        assert self._badge(widget) is None
+        assert self._marks(widget) == {}

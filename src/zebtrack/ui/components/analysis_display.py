@@ -6,7 +6,9 @@ track selection, progress tracking, and video display area.
 """
 
 # Standard library imports
-from tkinter import Label, StringVar, TclError, ttk
+from dataclasses import dataclass
+from tkinter import Frame, Label, StringVar, TclError, ttk
+from typing import Literal
 
 # Third-party imports
 import structlog
@@ -22,6 +24,80 @@ from zebtrack.ui.sentinels import all_tracks_label
 from zebtrack.ui.wizard.tooltip import ToolTip, create_help_label
 
 log = structlog.get_logger()
+
+#: (background, foreground) of the analysis-window badge, by tone.
+_BADGE_COLORS = {
+    "waiting": ("#FAEEDA", "#633806"),
+    "running": ("#EAF3DE", "#27500A"),
+    "finished": ("#E6F1FB", "#0C447C"),
+    "neutral": ("#EFEFEF", "#444444"),
+}
+_TONE_BY_STATE = {
+    "waiting_start": "waiting",
+    "start_not_met": "waiting",
+    "in_analysis": "running",
+    "finished": "finished",
+}
+_ICON_BY_STATE = {
+    "waiting_start": "\N{WHITE CIRCLE WITH UPPER RIGHT QUADRANT}",
+    "in_analysis": "\N{BLACK RIGHT-POINTING TRIANGLE}",
+    "finished": "\N{CHECK MARK}",
+}
+
+
+@dataclass(frozen=True, slots=True)
+class _WindowState:
+    """Where one aquarium's analysis window is, as the video plays."""
+
+    state: str
+    start_t_s: float | None = None
+    start_frame: int | None = None
+    stop_t_s: float | None = None
+    stop_frame: int | None = None
+    reason: str | None = None
+
+
+def _video_clock(t_s: float | None) -> str:
+    """``mm:ss.s`` on the video's clock."""
+    if t_s is None:
+        return "--:--"
+    tenths = max(0, round(t_s * 10))
+    return f"{tenths // 600:02d}:{tenths % 600 / 10:04.1f}"
+
+
+def _stop_reason_text(reason: str | None) -> str | None:
+    """What closed the window; ``None`` for a reason this version cannot name."""
+    return {
+        "persist": _("condition met"),
+        "roi_edge": _("zone entered or left"),
+        "time": _("video time reached"),
+        "frame": _("frame reached"),
+        "delay": _("time limit"),
+        "external": _("external signal"),
+        "end_of_stream": _("end of the video"),
+        "burrow_entry": _("entered the burrow"),
+    }.get(reason or "")
+
+
+def _window_badge_text(window: _WindowState) -> str:
+    """The badge's sentence for one window."""
+    if window.state == "waiting_start":
+        return _("Waiting for START")
+    if window.state == "in_analysis":
+        return _("START at {time} (frame {frame})").format(
+            time=_video_clock(window.start_t_s), frame=window.start_frame
+        )
+    if window.state == "finished":
+        text = _("START {start} · STOP {stop} (frame {frame})").format(
+            start=_video_clock(window.start_t_s),
+            stop=_video_clock(window.stop_t_s),
+            frame=window.stop_frame,
+        )
+        reason = _stop_reason_text(window.reason)
+        return f"{text}: {reason}" if reason else text
+    if window.state == "start_not_met":
+        return _("START did not happen in this video")
+    return _("Window state unavailable")
 
 
 class AnalysisDisplayWidget(BaseWidget):
@@ -111,13 +187,26 @@ class AnalysisDisplayWidget(BaseWidget):
         self.video_container: ttk.Frame | None = None
         self.video_label: Label | None = None
 
+        # Analysis window of the pre-recorded video on screen (display only), by
+        # aquarium; ``None`` is a single-aquarium video. Empty: no badge, no marks.
+        self.window_badge: Label | None = None
+        self.window_marks_frame: ttk.Frame | None = None
+        self._window_states: dict[int | None, _WindowState] = {}
+        self._window_video_index: int | None = None
+        self._window_marks: list[Frame | ttk.Label] = []
+        self._total_frames = 0
+
         super().__init__(parent, event_bus=event_bus, **kwargs)
 
     def _build_ui(self) -> None:
         """Build the analysis display widget UI."""
         # Status label at top
-        self.status_label = ttk.Label(self, textvariable=self.status_var, padding=(0, 6))
-        self.status_label.pack(fill="x")
+        status_row = ttk.Frame(self)
+        status_row.pack(fill="x")
+        self.status_label = ttk.Label(status_row, textvariable=self.status_var, padding=(0, 6))
+        self.status_label.pack(side="left")
+        # Packed only while a video with an analysis window plays (set_window_state).
+        self.window_badge = Label(status_row, padx=10, pady=3, justify="right")
 
         # Metadata info grid
         self._build_metadata_info()
@@ -215,10 +304,12 @@ class AnalysisDisplayWidget(BaseWidget):
             sticky="ew",
             pady=(0, 3),
         )
+        # The names of the START/STOP marks; gridded under the bar while there are any.
+        self.window_marks_frame = ttk.Frame(self.progress_frame, height=18)
 
         # Statistics grid
         stats_container = ttk.Frame(self.progress_frame)
-        stats_container.grid(row=1, column=0, sticky="ew")
+        stats_container.grid(row=2, column=0, sticky="ew")
         stats_container.columnconfigure((0, 1, 2), weight=1, uniform="analysis_stats")
 
         stats_items = [
@@ -246,7 +337,7 @@ class AnalysisDisplayWidget(BaseWidget):
         # runs), "Cancel" throws the session away. Pre-recorded analysis has
         # nothing to keep, so only the cancel button is ever shown there.
         buttons_frame = ttk.Frame(self.progress_frame)
-        buttons_frame.grid(row=1, column=1, sticky="ne", padx=(12, 0))
+        buttons_frame.grid(row=2, column=1, sticky="ne", padx=(12, 0))
 
         self.finish_btn = ttk.Button(
             buttons_frame,
@@ -342,6 +433,117 @@ class AnalysisDisplayWidget(BaseWidget):
         else:
             self.trial_label.pack(side="left", padx=(12, 0))
 
+    def set_window_state(
+        self,
+        state: str,
+        *,
+        aquarium_id: int | None = None,
+        video_index: int | None = None,
+        t_s: float | None = None,
+        frame: int | None = None,
+        reason: str | None = None,
+        start_t_s: float | None = None,
+        start_frame: int | None = None,
+    ) -> None:
+        """Show where the video on screen is in its analysis window.
+
+        Takes the fields of an ``AnalysisWindowStatePayload`` with
+        ``source="video"``. Display only: the metrics come from the analysis that
+        runs after the recording.
+        """
+        if video_index != self._window_video_index:
+            self._window_states = {}
+            self._window_video_index = video_index
+        if aquarium_id is None:
+            self._window_states = {}  # a state about the whole video replaces them all
+        else:
+            self._window_states.pop(None, None)
+        if state != "none":
+            finished = state == "finished"
+            self._window_states[aquarium_id] = _WindowState(
+                state=state,
+                start_t_s=start_t_s,
+                start_frame=start_frame,
+                stop_t_s=t_s if finished else None,
+                stop_frame=frame if finished else None,
+                reason=reason if finished else None,
+            )
+        states = self._window_states.values()
+        if states and all(window.state == "waiting_start" for window in states):
+            # The counters are the window's: the last video's must not linger here.
+            self.update_progress_stats(processed_frames=0, detected_frames=0)
+        self._render_window()
+
+    def clear_window_state(self) -> None:
+        """Remove the badge and the marks (no window, or nothing playing)."""
+        self._window_states = {}
+        self._window_video_index = None
+        self._render_window()
+
+    def _render_window(self) -> None:
+        """Draw the badge and the marks for the current window states."""
+        if self.window_badge is not None and self.status_label is not None:
+            lines = []
+            for aquarium_id, window in sorted(
+                self._window_states.items(), key=lambda item: -1 if item[0] is None else item[0]
+            ):
+                text = _window_badge_text(window)
+                if aquarium_id is not None:
+                    text = _("Aquarium {number}: {message}").format(
+                        number=aquarium_id + 1, message=text
+                    )
+                lines.append(f"{_ICON_BY_STATE.get(window.state, '')} {text}".strip())
+            if lines:
+                tones = {
+                    _TONE_BY_STATE.get(w.state, "neutral") for w in self._window_states.values()
+                }
+                tone = next(t for t in _BADGE_COLORS if t in tones)
+                background, foreground = _BADGE_COLORS[tone]
+                self.window_badge.config(text="\n".join(lines), bg=background, fg=foreground)
+                # Before the status: a long status text must not squeeze the badge out.
+                self.window_badge.pack(side="right", pady=2, before=self.status_label)
+            else:
+                self.window_badge.config(text="")
+                self.window_badge.pack_forget()
+        self._render_window_marks()
+
+    def _render_window_marks(self) -> None:
+        """Place the START/STOP marks on the progress bar."""
+        for mark in self._window_marks:
+            mark.destroy()
+        self._window_marks = []
+        if self.progress_bar is None or self.window_marks_frame is None:
+            return
+        if self._total_frames > 0:
+            for aquarium_id, window in self._window_states.items():
+                suffix = "" if aquarium_id is None else f" {aquarium_id + 1}"
+                for name, frame in (
+                    (_("START"), window.start_frame),
+                    (_("STOP"), window.stop_frame),
+                ):
+                    if frame is not None:
+                        position = max(0.0, min(1.0, frame / self._total_frames))
+                        self._add_window_mark(self.progress_bar, name + suffix, position)
+        if self._window_marks:
+            self.window_marks_frame.grid(row=1, column=0, columnspan=2, sticky="ew")
+        else:
+            self.window_marks_frame.grid_remove()
+
+    def _add_window_mark(self, bar: ttk.Progressbar, name: str, position: float) -> None:
+        line = Frame(self.progress_frame, width=2)
+        line.config(bg="#222222")
+        line.place(in_=bar, relx=position, rely=0, relheight=1.0, anchor="n")
+        label = ttk.Label(self.window_marks_frame, text=name, font=("Arial", 8))
+        # Anchored by its own relative position, so a mark near an end stays inside.
+        label.place(relx=position, rely=0, anchor=self._mark_anchor(position))
+        self._window_marks += [line, label]
+
+    @staticmethod
+    def _mark_anchor(position: float) -> Literal["nw", "n", "ne"]:
+        if position < 0.05:
+            return "nw"
+        return "ne" if position > 0.95 else "n"
+
     def set_tracking_mode(self, mode: str) -> None:
         """Update the tracking mode display."""
         self.tracking_mode_var.set(_("Tracking mode: {value}").format(value=mode))
@@ -407,6 +609,9 @@ class AnalysisDisplayWidget(BaseWidget):
         """
         if total_frames is not None:
             self.progress_labels["total"].set(str(total_frames))
+            if total_frames != self._total_frames:
+                self._total_frames = total_frames
+                self._render_window_marks()
         if processed_frames is not None:
             self.progress_labels["processed"].set(str(processed_frames))
         if detected_frames is not None:
@@ -435,6 +640,7 @@ class AnalysisDisplayWidget(BaseWidget):
                 self.progress_labels[key].set("0")
         if self.progress_bar:
             self.progress_bar["value"] = 0
+        self.clear_window_state()
 
     def enable_cancel_button(self) -> None:
         """Enable the cancel button."""
@@ -513,6 +719,7 @@ class AnalysisDisplayWidget(BaseWidget):
         self.hide_progress()
         self.disable_cancel_button()
         self.clear_video_display()
+        self.clear_window_state()
 
         # Reset progress stats
         for var in self.progress_labels.values():

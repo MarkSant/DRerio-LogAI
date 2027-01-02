@@ -13198,3 +13198,55 @@ _load_registry()"
         description: "o projeto seguinte abre mostrando os contadores do anterior"
         find: "            self._pending_processing_stats = None\n"
         replace: "            pass\n"
+  analysis_display_window_indicator:
+    source: src/zebtrack/ui/components/analysis_display.py
+    tests:
+      - tests/ui/components/test_analysis_display.py
+    mutations:
+      - id: last-video-aquariums-linger
+        description: "o video seguinte herda os aquarios do anterior"
+        find: "if video_index != self._window_video_index:"
+        replace: "if False:"
+      - id: counters-linger-while-waiting
+        description: "os contadores do video anterior ficam na tela antes do START"
+        find: "self.update_progress_stats(processed_frames=0, detected_frames=0)"
+        replace: "pass"
+      - id: mark-keeps-the-old-total
+        description: "a marca do START usa o total de quadros do video anterior"
+        find: "                self._total_frames = total_frames\n                self._render_window_marks()"
+        replace: "                self._total_frames = total_frames"
+      - id: no-window-shows-unavailable
+        description: "um video sem janela aparece como estado indisponivel"
+        find: 'if state != "none":'
+        replace: "if True:"
+  state_synchronizer_window_counters:
+    source: src/zebtrack/ui/components/state_synchronizer.py
+    tests:
+      - tests/ui/components/test_state_synchronizer.py
+    mutations:
+      - id: zero-window-count-is-missing
+        description: "zero quadros na janela vira a contagem do video inteiro"
+        find: "processed_frames if window_processed_frames is None else window_processed_frames"
+        replace: "window_processed_frames or processed_frames"
+  event_dispatcher_video_window:
+    source: src/zebtrack/ui/components/event_dispatcher.py
+    tests:
+      - tests/ui/components/test_event_dispatcher.py
+    mutations:
+      - id: video-window-never-reaches-the-tab
+        description: "o estado da janela do video gravado nao chega a aba"
+        find: "lambda: widget.set_window_state("
+        replace: "lambda: dict("
+  progress_tracking_window_badge:
+    source: src/zebtrack/coordinators/progress_tracking_coordinator.py
+    tests:
+      - tests/coordinators/test_progress_tracking_coordinator.py
+    mutations:
+      - id: last-run-badge-stays
+        description: "o selo da janela da analise anterior fica na nova"
+        find: "display.clear_window_state()"
+        replace: "pass"
+      - id: status-counts-outside-the-window
+        description: "a barra de status conta as deteccoes de fora da janela"
+        find: "\"window_detected_frames\", progress_data.get(\"detected_frames\", 0)"
+        replace: "\"detected_frames\", 0"

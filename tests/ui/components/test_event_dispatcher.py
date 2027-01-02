@@ -664,6 +664,42 @@ class TestAnalysisWindowStateChanged:
         gui.external_trigger_notice_var.set.assert_not_called()
         gui.status_var.set.assert_not_called()
 
+    def test_a_pre_recorded_video_reaches_the_analysis_tab(self):
+        bus, gui = self._wired()
+        gui.analysis_display_widget = MagicMock()
+
+        self._publish(
+            bus,
+            state="finished",
+            source="video",
+            t_s=9.5,
+            frame=95,
+            reason="delay",
+            start_t_s=2.5,
+            start_frame=25,
+            aquarium_id=1,
+            video_index=2,
+        )
+
+        gui.analysis_display_widget.set_window_state.assert_called_once_with(
+            "finished",
+            aquarium_id=1,
+            video_index=2,
+            t_s=9.5,
+            frame=95,
+            reason="delay",
+            start_t_s=2.5,
+            start_frame=25,
+        )
+
+    def test_a_live_session_never_writes_on_the_analysis_tab(self):
+        bus, gui = self._wired()
+        gui.analysis_display_widget = MagicMock()
+
+        self._publish(bus, state="waiting_start")
+
+        gui.analysis_display_widget.set_window_state.assert_not_called()
+
     def test_open_window_shows_its_start_instant_without_highlight(self):
         bus, gui = self._wired()
 

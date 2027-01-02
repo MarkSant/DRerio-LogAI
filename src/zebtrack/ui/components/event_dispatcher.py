@@ -1438,10 +1438,13 @@ class EventDispatcher:
         self._run_on_ui_thread(lambda: gui.status_var.set(message))
 
     def _on_analysis_window_state_changed(self, data: payloads.EventPayload) -> None:
-        """Show the live window's phase on the trigger banner and the status bar.
+        """Show where the analysis window is.
 
-        Published on the Tk thread by the live pipeline (``root.after``), but
-        routed through ``_run_on_ui_thread`` like every other widget write.
+        Live: on the trigger banner and the status bar. Pre-recorded: on the
+        Video Analysis tab (badge and progress-bar marks).
+
+        Published on the Tk thread (``root.after``), but routed through
+        ``_run_on_ui_thread`` like every other widget write.
         """
         gui = self._require_gui()
         state = str(_payload_get(data, "state", "") or "")
@@ -1458,6 +1461,22 @@ class EventDispatcher:
                 t_s=t_s,
                 frame=data.frame,
                 reason=data.reason,
+            )
+            widget = getattr(gui, "analysis_display_widget", None)
+            if widget is None:
+                return
+            video = data
+            self._run_on_ui_thread(
+                lambda: widget.set_window_state(
+                    state,
+                    aquarium_id=video.aquarium_id,
+                    video_index=video.video_index,
+                    t_s=video.t_s,
+                    frame=video.frame,
+                    reason=video.reason,
+                    start_t_s=video.start_t_s,
+                    start_frame=video.start_frame,
+                )
             )
             return
         on_start_not_met = _payload_get(data, "on_start_not_met")

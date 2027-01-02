@@ -19921,3 +19921,65 @@ msgstr "Tentativa: {value}"
 #, python-brace-format
 msgid "Group: {group} | Day: {day} | Individual: {subject} | Trial: {trial}"
 msgstr "Grupo: {group} | Dia: {day} | Indivíduo: {subject} | Tentativa: {trial}"
+
+#: src/zebtrack/ui/components/analysis_display.py
+msgid "condition met"
+msgstr "condição cumprida"
+
+#: src/zebtrack/ui/components/analysis_display.py
+msgid "zone entered or left"
+msgstr "entrada ou saída de zona"
+
+#: src/zebtrack/ui/components/analysis_display.py
+msgid "video time reached"
+msgstr "tempo do vídeo atingido"
+
+#: src/zebtrack/ui/components/analysis_display.py
+msgid "frame reached"
+msgstr "quadro atingido"
+
+#: src/zebtrack/ui/components/analysis_display.py
+msgid "time limit"
+msgstr "limite de tempo"
+
+#: src/zebtrack/ui/components/analysis_display.py
+msgid "external signal"
+msgstr "sinal externo"
+
+#: src/zebtrack/ui/components/analysis_display.py
+msgid "end of the video"
+msgstr "fim do vídeo"
+
+#: src/zebtrack/ui/components/analysis_display.py
+msgid "entered the burrow"
+msgstr "entrou na toca"
+
+#: src/zebtrack/ui/components/analysis_display.py
+msgid "Waiting for START"
+msgstr "Aguardando START"
+
+#: src/zebtrack/ui/components/analysis_display.py
+#, python-brace-format
+msgid "START at {time} (frame {frame})"
+msgstr "START em {time} (quadro {frame})"
+
+#: src/zebtrack/ui/components/analysis_display.py
+#, python-brace-format
+msgid "START {start} · STOP {stop} (frame {frame})"
+msgstr "START {start} · STOP {stop} (quadro {frame})"
+
+#: src/zebtrack/ui/components/analysis_display.py
+msgid "START did not happen in this video"
+msgstr "START não ocorreu neste vídeo"
+
+#: src/zebtrack/ui/components/analysis_display.py
+msgid "Window state unavailable"
+msgstr "Estado da janela indisponível"
+
+#: src/zebtrack/ui/components/analysis_display.py
+msgid "START"
+msgstr "START"
+
+#: src/zebtrack/ui/components/analysis_display.py
+msgid "STOP"
+msgstr "STOP"

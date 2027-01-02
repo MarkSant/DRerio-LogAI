@@ -119,6 +119,10 @@ zebrafish-em-aquário. Plano e contratos em `docs/tasks/v8.1/barnes/`; decisão 
 - **Tentativa na aba Análise de Vídeo:** num projeto com tentativas, a linha de Grupo, Dia e
   Indivíduo mostra também "Tentativa: N", no pré-gravado e ao vivo. Sem tentativas a linha é a
   de sempre.
+- **Janela de análise na aba de vídeo:** um vídeo gravado toca inteiro, e um selo diz quando a
+  condição de START foi cumprida (tempo e quadro) e por que veio o STOP, com marcas na barra de
+  progresso. "Processados" e "Frames Detectados" contam só os quadros da janela. É só exibição: as
+  métricas continuam vindo do `7_AnalysisWindow`. Projeto sem janela fica como antes.
 
 ### Changed
 

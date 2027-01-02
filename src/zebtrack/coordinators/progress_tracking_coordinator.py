@@ -245,6 +245,12 @@ class ProgressTrackingCoordinator(BaseCoordinator):
             analysis_controller = getattr(self.view, "analysis_view_controller", None)
             already_active = getattr(self.view, "analysis_active", False)
 
+            # A run without windows announces none, and one that starts right after
+            # another keeps the view active: the last run's badge has to go here.
+            display = getattr(self.view, "analysis_display_widget", None)
+            if display is not None:
+                display.clear_window_state()
+
             if not already_active:
                 # Initialise analysis view (includes metadata defaults reset).
                 if analysis_controller and hasattr(analysis_controller, "start_analysis_view_mode"):
@@ -361,7 +367,10 @@ class ProgressTrackingCoordinator(BaseCoordinator):
         """Handle processing progress updates (callback from ProcessingWorker)."""
         total = progress_data.get("total_frames", 0)
         processed = progress_data.get("processed_frames", progress_data.get("current_frame", 0))
-        detected = progress_data.get("detected_frames", 0)
+        # The detections shown are the analysis window's, when the video has one.
+        detected = progress_data.get(
+            "window_detected_frames", progress_data.get("detected_frames", 0)
+        )
         fraction = progress_data.get("fraction", -1)
 
         # Detect video index change to re-publish metadata for the new video.
