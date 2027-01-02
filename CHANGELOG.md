@@ -415,6 +415,10 @@ zebrafish-em-aquário. Plano e contratos em `docs/tasks/v8.1/barnes/`; decisão 
   memória; Auto-detectar com dois aquários não dizia nada ao falhar; os botões de benchmark e
   de conversão OpenVINO não davam retorno; uma máquina de 16 GB era classificada um nível
   abaixo; OpenVINO esticava as máscaras com o letterbox e trocava altura e largura.
+- `scripts/barnes_validation.py`: a lab cell that cannot be read is reported for counts, numbers and
+  yes/no columns too (a count such as `3,0` was dropped in silence), the reports no longer point at
+  the sheet row of a held-out animal, an annotation error gives the file's own line after a blank
+  one, and a mapping or project file of the wrong shape is refused with a message.
 
 ### Removed
 

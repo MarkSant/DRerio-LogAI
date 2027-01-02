@@ -902,6 +902,8 @@ def load_mapping(path: str | Path) -> ValidationMapping:
             f"match.keys may only use group/day/subject/trial, got {bad_keys}"
         )
     aliases_raw = match_raw.get("aliases") or {}
+    if not isinstance(aliases_raw, Mapping):
+        raise ValidationInputError("match.aliases must be an object")
     aliases: dict[str, dict[str, str]] = {}
     for field_name, table in aliases_raw.items():
         if field_name not in _KEY_FIELDS or not isinstance(table, Mapping):
@@ -913,6 +915,8 @@ def load_mapping(path: str | Path) -> ValidationMapping:
         }
     name_pattern, app_defaults = _parse_name_identity(match_raw)
     app_raw = raw.get("app") or {}
+    if not isinstance(app_raw, Mapping):
+        raise ValidationInputError("'app' must be an object")
     app_columns = {str(k): str(v) for k, v in (app_raw.get("columns") or {}).items()}
     unknown_app = [k for k in app_columns if k not in UNIFIED_COLUMNS]
     if unknown_app:
@@ -1002,9 +1006,10 @@ def _parse_sheet(name: str, block: Any, *, base: Path) -> SheetSpec:
                 f"use one of {STRATEGY_LABELS}"
             )
         label_map[fold(lab_label)] = str(canonical)
-    header_row = int(block.get("header_row", 1))
-    if header_row < 1:
+    header_number = parse_number(block.get("header_row", 1))
+    if not header_number >= 1:  # also true for what is not a number
         raise ValidationInputError(f"sheets.{name}.header_row is 1-based")
+    header_row = int(header_number)
     sheet_value = block.get("sheet")
     return SheetSpec(
         name=name,
@@ -1085,22 +1090,27 @@ def read_lab_sheet(spec: SheetSpec) -> tuple[pd.DataFrame, list[str]]:
     notes: list[str] = []
     out = pd.DataFrame(index=frame.index)
     out["source_row"] = frame.index + spec.header_row + 1
+
+    def tell_unreadable(wanted: str, unreadable: pd.Series, what: str) -> None:
+        for row in out.loc[unreadable, "source_row"]:
+            notes.append(f"{spec.name} row {row}: '{wanted}' is not a {what}; left blank")
+
     out.attrs["censor_at_s"] = spec.censor_at_s
     for canonical, wanted in spec.columns.items():
         header = _resolve_header(frame, wanted, where=f"sheets.{spec.name}")
         column = frame[header]
         if canonical in _TIME_FIELDS:
             parsed = column.map(parse_seconds)
-            bad = column.notna() & parsed.isna()
-            for row in out.loc[bad, "source_row"]:
-                notes.append(f"{spec.name} row {row}: '{wanted}' is not a time; left blank")
+            tell_unreadable(wanted, column.notna() & parsed.isna(), "time")
             out[canonical] = parsed.astype(float)
-        elif canonical in _COUNT_FIELDS:
-            out[canonical] = pd.to_numeric(column, errors="coerce").astype(float)
-        elif canonical in _NUMBER_FIELDS:
-            out[canonical] = column.map(parse_number).astype(float)
+        elif canonical in (*_COUNT_FIELDS, *_NUMBER_FIELDS):
+            numbers = column.map(parse_number).astype(float)
+            tell_unreadable(wanted, column.notna() & numbers.isna(), "number")
+            out[canonical] = numbers
         elif canonical in _FLAG_FIELDS:
-            out[canonical] = column.map(parse_flag)
+            flags = column.map(parse_flag)
+            tell_unreadable(wanted, column.notna() & flags.isna(), "yes or no")
+            out[canonical] = flags
         elif canonical == "strategy":
             out["strategy_raw"] = column
             out["strategy"] = column.map(lambda v: _strategy_label(v, spec.label_map))
@@ -4777,7 +4787,8 @@ def _annotatable_cases(identities: pd.DataFrame, split_file: str) -> list[int]:
 def _read_annotation_csv(path: Path, columns: Sequence[str]) -> pd.DataFrame:
     """A CSV of the annotation tool with every cell as text, and its line numbers."""
     try:
-        frame = pd.read_csv(path, dtype=str, encoding="utf-8-sig")
+        # blank lines are read, then dropped, so that "line N" is the file's own line
+        frame = pd.read_csv(path, dtype=str, encoding="utf-8-sig", skip_blank_lines=False)
     except (OSError, ValueError) as exc:
         raise ValidationInputError(f"cannot read the annotation file {path}: {exc}") from exc
     missing = [c for c in columns if c not in frame.columns]
@@ -4787,7 +4798,7 @@ def _read_annotation_csv(path: Path, columns: Sequence[str]) -> pd.DataFrame:
         )
     frame = frame[list(columns)].copy()
     frame.insert(0, "line", range(2, 2 + len(frame)))
-    return frame
+    return frame.dropna(how="all", subset=list(columns)).reset_index(drop=True)
 
 
 def _raise_problems(name: str, problems: Sequence[str]) -> None:
@@ -5501,7 +5512,8 @@ def compare_annotation(
         for column in _RATER_COLUMNS:
             trials[f"{name}_{column}"] = frame[column]
     still_table.insert(0, "experiment_id", trials["experiment_id"])
-    unmatched = int(lab["entry_latency_s"].isna().sum())
+    unscored = lab["entry_latency_s"].isna().to_numpy() & ~_as_flags(lab["entry_censored"])
+    unmatched = int(unscored.sum())
     notes = [
         *annotation.notes,
         f"Ceiling {ceiling_s:g} s on the three sides.",
@@ -5771,7 +5783,7 @@ def _load_project(path: str | None) -> dict[str, Any]:
         target = target / "project_config.json"
     try:
         return dict(json.loads(target.read_text(encoding="utf-8")))
-    except (OSError, ValueError) as exc:
+    except (OSError, TypeError, ValueError) as exc:  # TypeError: not a JSON object
         raise ValidationInputError(f"cannot read the project file {target}: {exc}") from exc
 
 

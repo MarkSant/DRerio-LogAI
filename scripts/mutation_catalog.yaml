@@ -13072,3 +13072,15 @@ _load_registry()"
         description: o erro do split repetido volta a citar o animal
         find: "\"an animal is in two sets of the split file"
         replace: "f\"animal {key} is in two sets of the split file"
+      - id: blank-line-shifts-the-number
+        description: uma linha em branco desloca o numero da linha do erro
+        find: "skip_blank_lines=False)"
+        replace: "skip_blank_lines=True)"
+      - id: censored-blank-called-missing
+        description: uma tentativa censurada com a celula vazia conta como sem latencia
+        find: " & ~_as_flags(lab[\"entry_censored\"])"
+        replace: ""
+      - id: unreadable-number-not-told
+        description: uma contagem ilegivel volta a sumir sem aviso
+        find: "tell_unreadable(wanted, column.notna() & numbers.isna(), \"number\")"
+        replace: "pass"
