@@ -38,6 +38,7 @@ from __future__ import annotations
 from collections.abc import Mapping, MutableMapping
 from typing import TYPE_CHECKING, Any
 
+from zebtrack.analysis.summary_zones import SUMMARY_ZONES_KEY
 from zebtrack.core.conditions import spec_hash
 
 if TYPE_CHECKING:
@@ -63,8 +64,10 @@ def record_summary_window(
     """Mark ``target`` with the window its summary was just computed with.
 
     Call it only once the summary file is written: a failed export must leave
-    the mark of the file still on disk, so the unified report tries again.
+    the mark of the file still on disk, so the unified report tries again. The new
+    file was also measured with the zones of now, so that mark goes too.
     """
+    target.pop(SUMMARY_ZONES_KEY, None)
     if window is None:
         target.pop(SUMMARY_WINDOW_KEY, None)
     else:

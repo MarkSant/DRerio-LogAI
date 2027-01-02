@@ -892,3 +892,7 @@ msgstr ""
 #, python-brace-format
 msgid "{old} of {total} Barnes trials in this report were measured with versions 1 (DRerio 8.1) and 2 of the Barnes metrics, the others with version {version}."
 msgstr ""
+
+#: src/zebtrack/analysis/reporters/project_reporter.py
+msgid "No video has a value for this metric."
+msgstr ""

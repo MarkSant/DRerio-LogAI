@@ -32,11 +32,13 @@ from zebtrack.core.di_registrations import (
     build_container,
 )
 from zebtrack.core.project.project_workflow_service import ProjectWorkflowService
+from zebtrack.core.recording.live_camera_service import LiveCameraService
 from zebtrack.core.services.model_override_service import ModelOverrideService
 from zebtrack.core.services.model_service import ModelService
 from zebtrack.core.services.weight_manager import WeightManager
 from zebtrack.core.state_manager import StateManager
 from zebtrack.core.ui_scheduler import UIScheduler
+from zebtrack.core.video.video_processing_service import VideoProcessingService
 from zebtrack.io.recorder_factory import RecorderFactory
 from zebtrack.settings import load_settings
 from zebtrack.ui.event_bus_v2 import EventBusV2
@@ -127,3 +129,20 @@ class TestDiRegistrationsExtended:
 
             bootstrapper = _resolve(container, ApplicationBootstrapper)
             assert bootstrapper is not None
+
+    def test_every_reader_of_the_baseline_holds_the_same_one(
+        self, container_context: ContainerContext
+    ):
+        """A global save updates it in place: a second copy would keep the old values."""
+        with patch("zebtrack.core.di_registrations._build_application_gui") as mock_gui:
+            mock_gui.return_value = MagicMock(spec=ApplicationGUI)
+            container = build_container(container_context)
+
+            processing = _resolve(container, VideoProcessingCoordinator)
+            baseline = processing.settings_baseline
+            reports = processing._report_coordinator
+            assert reports is not None
+            assert reports.settings_baseline is baseline
+            assert _resolve(container, VideoProcessingService).settings_baseline is baseline
+            assert _resolve(container, LiveCameraService).settings_baseline is baseline
+            assert baseline is not container_context.settings_obj

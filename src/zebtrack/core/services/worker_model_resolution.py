@@ -262,9 +262,11 @@ def resolve_worker_model(
     """
     method = resolve_project_animal_method(project_data, settings_obj)
     use_openvino = _resolve_use_openvino(project_data, settings_obj)
-    perspective = getattr(
-        getattr(settings_obj, "behavioral_analysis", None), "aquarium_perspective", None
-    )
+    # The project's own perspective first: it is saved in the project only.
+    behavioral = project_data.get("behavioral_config") if project_data else None
+    perspective = (
+        behavioral.get("aquarium_perspective") if isinstance(behavioral, Mapping) else None
+    ) or getattr(getattr(settings_obj, "behavioral_analysis", None), "aquarium_perspective", None)
     if not isinstance(perspective, str):
         perspective = None
 

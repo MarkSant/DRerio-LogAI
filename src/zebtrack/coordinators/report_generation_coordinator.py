@@ -54,6 +54,7 @@ from zebtrack.core.detection.calibration import Calibration
 from zebtrack.core.project.output_registration_manager import resolve_entry_results_dir
 from zebtrack.core.services.project_settings_snapshot import (
     build_project_settings_snapshot,
+    project_analysis_service,
 )
 from zebtrack.core.services.trial_policy import (
     SUPERSEDED_COLUMN,
@@ -268,12 +269,12 @@ class ReportGenerationCoordinator(BaseCoordinator, UnifiedReportMixin):
 
         ``df`` and ``rois`` must be in the SAME pixel space (each call site
         passes the pair it hands to the analysis, or the raw pair). The ROI
-        rule is the analysis service's, so a ``RoiInside`` condition agrees
-        with the report's ROI numbers. ``local_offset`` is the arena offset the
+        rule is the one the project's reports use, so a ``RoiInside`` condition
+        agrees with their ROI numbers. ``local_offset`` is the arena offset the
         pair was shifted by; the ``3b`` masks are moved by it too (#640).
         """
         project_data = getattr(self.project_manager, "project_data", {}) or {}
-        service = self.analysis_service
+        service = self._project_service()
         roi_rule = service.resolve_roi_rule() if service is not None else None
         return resolve_analysis_window(
             project_data,
@@ -391,7 +392,7 @@ class ReportGenerationCoordinator(BaseCoordinator, UnifiedReportMixin):
             log.error("workflow.reports.service_not_ready")
             return
 
-        analysis_params = self.analysis_service.collect_analysis_parameters(project_data)
+        analysis_params = self._project_service().collect_analysis_parameters(project_data)
         calib = project_data.get("calibration", {})
         fps = float(self.settings.video_processing.fps)
         probed_w, probed_h = self._probe_video_dimensions(str(path))
@@ -523,7 +524,7 @@ class ReportGenerationCoordinator(BaseCoordinator, UnifiedReportMixin):
         else:
             frame_crop_for_viz = frame_crop
 
-        service = self.analysis_service
+        service = self._project_service()
         if not service:
             return
 
@@ -642,7 +643,7 @@ class ReportGenerationCoordinator(BaseCoordinator, UnifiedReportMixin):
         zone_data = self.project_manager.get_zone_data(video_path=path)
         project_data = getattr(self.project_manager, "project_data", {}) or {}
 
-        service = self.analysis_service
+        service = self._project_service()
         if service:
             analysis_params = service.collect_analysis_parameters(project_data)
         else:
@@ -684,7 +685,7 @@ class ReportGenerationCoordinator(BaseCoordinator, UnifiedReportMixin):
             path, exp_id, str(results_path), frame_crop
         )
 
-        service = self.analysis_service
+        service = self._project_service()
         if not service:
             return
 
@@ -989,9 +990,11 @@ class ReportGenerationCoordinator(BaseCoordinator, UnifiedReportMixin):
 
         behavioral_config = {}
         if self.analysis_service:
-            behavioral_config = self.analysis_service.collect_analysis_parameters(
-                self.project_manager.project_data
-            ).get("behavioral_config", {})
+            behavioral_config = (
+                self._project_service()
+                .collect_analysis_parameters(self.project_manager.project_data)
+                .get("behavioral_config", {})
+            )
 
         # ``df`` and ``window_rois`` share one space: raw pixels (the context warps
         # the trajectory itself) or the arena-local pair the analysis receives.
@@ -1143,7 +1146,7 @@ class ReportGenerationCoordinator(BaseCoordinator, UnifiedReportMixin):
             if trial is not None:
                 meta[TRIAL_COLUMN] = trial
             behavioral_config = {}
-            service = self.analysis_service
+            service = self._project_service()
             if service:
                 behavioral_config = service.collect_analysis_parameters(
                     self.project_manager.project_data
@@ -1283,6 +1286,15 @@ class ReportGenerationCoordinator(BaseCoordinator, UnifiedReportMixin):
             self.analysis_service = AnalysisService(settings_obj=self.settings)
         elif self.analysis_service.settings is None:
             self.analysis_service.settings = self.settings
+
+    def _project_service(self) -> Any:
+        """The analysis service measuring with the open project's own settings."""
+        return project_analysis_service(
+            self.analysis_service,
+            self.settings,
+            self.project_manager,
+            baseline=getattr(self, "settings_baseline", None),
+        )
 
     def _create_project_settings_snapshot(self) -> Any:
         """Settings for THIS project: a copy, never the shared object.

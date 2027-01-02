@@ -334,3 +334,27 @@ def build_project_settings_snapshot(
     apply_roi_rule_to_settings(snapshot, resolve_roi_rule(data, settings_obj))
 
     return snapshot
+
+
+def project_analysis_service(
+    service: Any, settings_obj: Any, project_manager: Any, *, baseline: Any = None
+) -> Any:
+    """``service`` measuring with the open project's settings.
+
+    The application has one ``AnalysisService``, over the session's settings. A project
+    keeps its ROI rule, smoothing and behavioural thresholds to itself, so its reports
+    need a service that reads them. Without an open project the session's own values are
+    what the researcher asked for, and ``service`` is returned as it is.
+    """
+    from zebtrack.analysis.analysis_service import AnalysisService
+
+    project_data = getattr(project_manager, "project_data", None)
+    if (
+        not isinstance(service, AnalysisService)
+        or not getattr(project_manager, "project_path", None)
+        or not isinstance(project_data, dict)
+    ):
+        return service
+    bound = copy.copy(service)
+    bound.settings = build_project_settings_snapshot(settings_obj, project_data, baseline=baseline)
+    return bound

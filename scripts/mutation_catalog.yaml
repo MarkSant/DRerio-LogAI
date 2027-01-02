@@ -3721,8 +3721,8 @@ _load_registry()"
     mutations:
       - id: project-ceiling-leaks-into-shared-settings
         description: "#695: salvar no projeto grava o teto de velocidade do projeto no Settings compartilhado"
-        find: "        edited.get(\"behavioral_analysis\", {}).pop(\"max_plausible_speed_cm_s\", None)"
-        replace: "        edited.get(\"behavioral_analysis\", {}).pop(\"no_such_field\", None)"
+        find: "        if key in _PROJECT_SECTIONS or key.startswith(\"roi_\"):"
+        replace: "        if key == \"trajectory_smoothing\" or key.startswith(\"roi_\"):"
       - id: unedited-keys-dropped
         description: "#695: salvar a aba apaga geotaxis_enabled do behavioral_config do projeto"
         find: 'merged = dict(existing) if isinstance(existing, dict) else {}'
@@ -12736,8 +12736,8 @@ _load_registry()"
         replace: "                elif False:"
       - id: outdated-summary-not-regenerated
         description: "o sumario defasado e detectado mas nao e regenerado"
-        find: "            self.generate_parquet_summaries(to_regen + stale_pixel + stale_space + stale_window)"
-        replace: "            self.generate_parquet_summaries(to_regen + stale_pixel + stale_window)"
+        find: "        stale = stale_pixel + stale_space + stale_window + stale_zones"
+        replace: "        stale = stale_pixel + stale_window + stale_zones"
 
 # ADR-011: a summary records the window it was computed with, and the unified
 # report regenerates a summary of another window (saved, removed or unmarked).
@@ -12806,11 +12806,11 @@ _load_registry()"
         replace: "                elif False:"
       - id: window-outdated-summary-not-regenerated
         description: "o sumario da janela anterior e detectado mas nao e regenerado"
-        find: "            self.generate_parquet_summaries(to_regen + stale_pixel + stale_space + stale_window)"
-        replace: "            self.generate_parquet_summaries(to_regen + stale_pixel + stale_space)"
+        find: "        stale = stale_pixel + stale_space + stale_window + stale_zones"
+        replace: "        stale = stale_pixel + stale_space + stale_zones"
       - id: window-outdated-gate-ignored
         description: "so um sumario de outra janela nao dispara a regeneracao"
-        find: "        if to_regen or stale_pixel or stale_space or stale_window:"
+        find: "        if to_regen or stale:"
         replace: "        if to_regen or stale_pixel or stale_space:"
       - id: probe-ignores-the-videos-window
         description: "a sonda ignora a janela propria do video e compara com a do projeto"
@@ -12838,14 +12838,145 @@ _load_registry()"
         description: "um caminho de sumario que nao existe mais conta como sumario em disco"
         find: "    return bool(summary) and os.path.exists(str(summary))"
         replace: "    return bool(summary)"
-      - id: still-outdated-not-logged
-        description: "uma regeneracao que falha deixa o sumario antigo no relatorio em silencio"
-        find: "        if still:\n            log.warning("
-        replace: "        if False:\n            log.warning("
-      - id: still-outdated-lists-every-video
-        description: "o aviso de sumario ainda defasado cita videos que a regeneracao consertou"
-        find: "            if self._summary_window_outdated(entry)\n        ]"
-        replace: "            if True\n        ]"
+      - id: still-outdated-not-shown
+        description: "um sumario que nao foi recalculado entra no relatorio sem aviso"
+        find: "        if outdated_summaries:"
+        replace: "        if False:"
+      - id: current-summaries-called-old
+        description: "um sumario em dia e anunciado como antigo"
+        find: "            if len(dfs) > rows_before and self._summary_outdated(entry):"
+        replace: "            if len(dfs) > rows_before:"
+      - id: missing-video-called-old
+        description: "um video fora do relatorio e anunciado como se estivesse nele"
+        find: "            if len(dfs) > rows_before and self._summary_outdated(entry):"
+        replace: "            if self._summary_outdated(entry):"
+  unified_report_summary_zones:
+    source: src/zebtrack/coordinators/_unified_report_mixin.py
+    tests:
+      - tests/integration/test_summary_window_staleness.py
+    mutations:
+      - id: redrawn-arena-ignored
+        description: "o unificado le o sumario medido na arena antiga"
+        find: "                elif self._summary_zones_outdated(entry):"
+        replace: "                elif False:"
+      - id: redrawn-arena-not-regenerated
+        description: "o sumario da arena antiga e reconhecido mas nao e recalculado"
+        find: "        stale = stale_pixel + stale_space + stale_window + stale_zones"
+        replace: "        stale = stale_pixel + stale_space + stale_window"
+      - id: old-zones-not-warned
+        description: "um sumario da arena antiga que nao foi recalculado entra sem aviso"
+        find: "        return self._summary_window_outdated(entry) or self._summary_zones_outdated(entry)"
+        replace: "        return self._summary_window_outdated(entry)"
+  summary_zones_rule:
+    source: src/zebtrack/analysis/summary_zones.py
+    tests:
+      - tests/analysis/test_summary_zones.py
+    mutations:
+      - id: arena-left-out
+        description: "redesenhar a arena nao conta como mudanca"
+        find: "        points(polygon),\n"
+        replace: "        [],\n"
+      - id: rois-left-out
+        description: "redesenhar uma ROI nao conta como mudanca"
+        find: "        [points(outline) for outline in roi_polygons or []],"
+        replace: "        [],"
+      - id: roi-names-left-out
+        description: "renomear uma ROI nao conta como mudanca"
+        find: "        [str(name) for name in roi_names or []],"
+        replace: "        [],"
+      - id: number-type-is-a-change
+        description: "40 e 40.0 viram desenhos diferentes e reabrir o projeto recalcula tudo"
+        find: "            return [[float(value) for value in point] for point in listed]"
+        replace: "            return [[value for value in point] for point in listed]"
+      - id: unmarked-summary-outdated
+        description: "todo sumario sem marca passa a ser recalculado"
+        find: "    return owner.get(SUMMARY_ZONES_KEY, current) != current"
+        replace: "    return owner.get(SUMMARY_ZONES_KEY) != current"
+  summary_zones_cleared_with_the_summary:
+    source: src/zebtrack/analysis/summary_window.py
+    tests:
+      - tests/integration/test_summary_window_staleness.py
+    mutations:
+      - id: zones-mark-kept-by-a-new-summary
+        description: "um sumario recalculado continua marcado e e refeito a cada relatorio"
+        find: "    target.pop(SUMMARY_ZONES_KEY, None)"
+        replace: "    pass"
+  summary_zones_recorded:
+    source: src/zebtrack/core/project/zone_manager.py
+    tests:
+      - tests/integration/test_summary_window_staleness.py
+    mutations:
+      - id: zone-save-not-recorded
+        description: "salvar a arena nova nao marca o sumario"
+        find: "            with self.recording_zone_change(project_data, target_video):"
+        replace: "            with self.recording_zone_change(project_data, None):"
+      - id: aquarium-save-not-recorded
+        description: "salvar a arena de um aquario nao marca o sumario dele"
+        find: "            with self.recording_zone_change(project_data, video_path):\n                project_data[\"multi_aquarium_zones\"][store_key] = serialized"
+        replace: "            with self.recording_zone_change(project_data, None):\n                project_data[\"multi_aquarium_zones\"][store_key] = serialized"
+      - id: aquarium-clear-not-recorded
+        description: "apagar as zonas dos aquarios nao marca os sumarios"
+        find: "            with self.recording_zone_change(project_data, video_path):\n                del multi_zones[key_to_remove]"
+        replace: "            with self.recording_zone_change(project_data, None):\n                del multi_zones[key_to_remove]"
+      - id: second-drawing-replaces-the-first
+        description: "no segundo redesenho a marca esquece as zonas em que o sumario foi medido"
+        find: "            owner.setdefault(SUMMARY_ZONES_KEY, measured)"
+        replace: "            owner[SUMMARY_ZONES_KEY] = measured"
+      - id: unchanged-save-marks
+        description: "salvar o mesmo desenho deixa a marca no projeto"
+        find: "                if not summary_zones_outdated(owner, current):"
+        replace: "                if False:"
+      - id: video-without-summary-marked
+        description: "um video ainda sem sumario ganha a marca"
+        find: "        if not self._has_summary(entry, path):"
+        replace: "        if False:"
+      - id: lost-summary-not-marked
+        description: "um sumario em disco fora do registro nao e marcado e o unificado o le"
+        find: "        return any((folder / name).exists() for folder in folders)"
+        replace: "        return False"
+      - id: aquarium-without-summary-marked
+        description: "um aquario sem sumario ganha a marca"
+        find: "                and self._aquarium_has_summary(out, self._summary_stem(entry, path), aquarium_id)"
+        replace: "                and True"
+      - id: lost-aquarium-summary-not-marked
+        description: "o sumario de um aquario fora do registro nao e marcado e o unificado o le"
+        find: "        return (Path(folder) / f\"{stem}_aq{int(aquarium_id) + 1}_summary.parquet\").exists()"
+        replace: "        return False"
+      - id: recorded-zones-ignored
+        description: "importar as zonas da pasta da sessao ao vivo conta como redesenho"
+        find: "            zones = self._recorded_zones(entry, path)"
+        replace: "            pass"
+  summary_zones_recorded_on_removal:
+    source: src/zebtrack/core/project/zone_orchestration_manager.py
+    tests:
+      - tests/integration/test_summary_window_staleness.py
+    mutations:
+      - id: removal-not-recorded
+        description: "apagar e redesenhar a arena nao marca o sumario"
+        find: "            with zm.recording_zone_change(project_data, video_path):"
+        replace: "            with zm.recording_zone_change(project_data, None):"
+  exported_summary_measures_the_current_zones:
+    source: src/zebtrack/core/viewmodels/analysis_control_view_model.py
+    tests:
+      - tests/core/test_analysis_control_view_model.py
+    mutations:
+      - id: export-keeps-the-zones-mark
+        description: "um sumario exportado guarda a marca de um desenho em que nao foi medido"
+        find: "                entry.pop(SUMMARY_ZONES_KEY, None)"
+        replace: "                pass"
+  project_report_empty_metric:
+    source: src/zebtrack/analysis/reporters/project_reporter.py
+    tests:
+      - tests/analysis/reporters/test_project_reporter_extended.py
+    mutations:
+      - id: empty-metric-costs-the-document
+        description: "uma metrica vazia em todos os videos apaga o Word inteiro"
+        find: "            if aggregated_df[metric].isna().all():"
+        replace: "            if False:"
+      - id: one-empty-group-hides-the-plot
+        description: "um grupo sem valor tira o grafico dos outros"
+        find: "            if aggregated_df[metric].isna().all():"
+        replace: "            if aggregated_df[metric].isna().any():"
   ttkbootstrap_compat:
     source: src/zebtrack/ui/ttkbootstrap_compat.py
     tests:
@@ -13462,8 +13593,8 @@ _load_registry()"
         replace: "        edited = validated.model_dump()"
       - id: ad-hoc-run-reaches-the-form
         description: "uma analise avulsa contamina o formulario do projeto"
-        find: "            baseline if isinstance(baseline, Settings) else None,"
-        replace: "            None,"
+        find: "        return baseline if isinstance(baseline, Settings) else None"
+        replace: "        return None"
       - id: offset-not-stored
         description: "o offset editado nao chega onde o projeto o le"
         find: "            if \"processing_offset\" in edited.get(\"video_processing\", {}):"
@@ -13474,7 +13605,7 @@ _load_registry()"
         replace: "current, (\"recorder\", \"no_such_field\"), False"
       - id: session-edit-lost
         description: "o que so a sessao guarda (fps, gravador) deixa de valer"
-        find: "            _adopt_settings(shared, session_settings_with(shared, edited))"
+        find: "            _adopt_settings(shared, session_settings_with(shared, session_edits))"
         replace: "            pass"
       - id: cut-config-file
         description: "uma escrita pela metade corta o config.local.yaml"
@@ -13492,6 +13623,35 @@ _load_registry()"
         description: "um config.local.yaml que e uma lista quebra o salvar"
         find: "            if not isinstance(override_content, dict):"
         replace: "            if False:"
+  advanced_tab_project_isolation:
+    source: src/zebtrack/ui/builders/analysis_widgets.py
+    tests:
+      - tests/ui/builders/test_analysis_widgets.py
+    mutations:
+      - id: project-save-reaches-the-next-project
+        description: "salvar no projeto A muda o projeto B ate reiniciar"
+        find: "        session_edits = _without_project_values(edited)"
+        replace: "        session_edits = edited"
+      - id: roi-rule-reaches-the-next-project
+        description: "a regra de ROI do projeto A vale no projeto B"
+        find: "        if key in _PROJECT_SECTIONS or key.startswith(\"roi_\"):"
+        replace: "        if key in _PROJECT_SECTIONS:"
+      - id: interval-reaches-the-session
+        description: "o intervalo do projeto A vira o da sessao"
+        find: "            value = {k: v for k, v in value.items() if k not in _PROJECT_VIDEO_FIELDS}"
+        replace: "            pass"
+      - id: global-save-forgotten-by-projects
+        description: "um projeto aberto depois de salvar o global mostra e grava o valor antigo"
+        find: "        self._update_baseline(update_payload)"
+        replace: "        pass"
+      - id: ad-hoc-value-reaches-the-baseline
+        description: "salvar o global leva o limiar de uma analise avulsa para os projetos"
+        find: "        self._update_baseline(update_payload)"
+        replace: "        self._update_baseline(validated.model_dump())"
+      - id: masks-never-recorded-in-a-project
+        description: "Salvar Mascaras com projeto aberto nao chega as execucoes dele"
+        find: "            self._update_baseline(session_edits)"
+        replace: "            pass"
   advanced_tab_metric_settings:
     source: src/zebtrack/ui/builders/analysis_widgets.py
     tests:
@@ -13552,3 +13712,87 @@ _load_registry()"
         description: "um save que falha cria a chave da janela num projeto sem janela"
         find: "            project_data.update(previous)"
         replace: "            project_data[PROJECT_KEY] = previous.get(PROJECT_KEY)"
+  one_settings_baseline:
+    source: src/zebtrack/core/di_registrations.py
+    tests:
+      - tests/core/test_di_registrations_extended.py
+    mutations:
+      - id: second-baseline-copy
+        description: "os coordenadores e a camera ao vivo voltam a ter copias diferentes da base"
+        find: "    settings_baseline = context.settings_baseline  # filled in by ``build_container``"
+        replace: "    settings_baseline = context.settings_obj.model_copy(deep=True)"
+      - id: baseline-is-the-session
+        description: "a base vira o proprio objeto da sessao"
+        find: "settings_baseline=settings_obj.model_copy(deep=True)"
+        replace: "settings_baseline=settings_obj"
+  project_analysis_service:
+    source: src/zebtrack/core/services/project_settings_snapshot.py
+    tests:
+      - tests/core/test_analysis_control_view_model.py
+      - tests/integration/test_summary_window_staleness.py
+    mutations:
+      - id: report-with-the-session-settings
+        description: "o relatorio do projeto mede com a regra da sessao"
+        find: "    bound.settings = build_project_settings_snapshot(settings_obj, project_data, baseline=baseline)"
+        replace: "    bound.settings = settings_obj"
+      - id: shared-service-changed
+        description: "gerar um relatorio do projeto muda o servico de todos"
+        find: "    bound = copy.copy(service)"
+        replace: "    bound = service"
+      - id: ad-hoc-run-with-the-projects-settings
+        description: "sem projeto aberto a analise avulsa ignora o que o dialogo pediu"
+        find: "        or not getattr(project_manager, \"project_path\", None)"
+        replace: "        or False"
+  reports_with_the_projects_service:
+    source: src/zebtrack/coordinators/report_generation_coordinator.py
+    tests:
+      - tests/coordinators/test_report_generation_coordinator.py
+      - tests/integration/test_summary_window_staleness.py
+    mutations:
+      - id: window-with-the-sessions-rule
+        description: "a janela de analise usa a regra de ROI da sessao"
+        find: "        service = self._project_service()\n        roi_rule ="
+        replace: "        service = self.analysis_service\n        roi_rule ="
+      - id: aquarium-report-with-the-session
+        description: "o relatorio por aquario mede com as configuracoes da sessao"
+        find: "            frame_crop_for_viz = frame_crop\n\n        service = self._project_service()"
+        replace: "            frame_crop_for_viz = frame_crop\n\n        service = self.analysis_service"
+      - id: individual-report-with-the-session
+        description: "o relatorio individual mede com as configuracoes da sessao"
+        find: "            path, exp_id, str(results_path), frame_crop\n        )\n\n        service = self._project_service()"
+        replace: "            path, exp_id, str(results_path), frame_crop\n        )\n\n        service = self.analysis_service"
+  exported_summaries_with_the_projects_service:
+    source: src/zebtrack/core/viewmodels/analysis_control_view_model.py
+    tests:
+      - tests/core/test_analysis_control_view_model.py
+    mutations:
+      - id: exported-summaries-with-the-session
+        description: "Exportar sumarios mede com a regra da sessao"
+        find: "        analysis_service = self._project_analysis_service()"
+        replace: "        analysis_service = self.analysis_service"
+  sequential_pass_with_the_projects_settings:
+    source: src/zebtrack/coordinators/sequential_processing_coordinator.py
+    tests:
+      - tests/coordinators/test_sequential_processing_coordinator.py
+    mutations:
+      - id: sequential-with-the-session
+        description: "a passada por aquario ignora a regra de ROI e o offset do projeto"
+        find: "        worker_settings = self._worker_settings(project_data)"
+        replace: "        worker_settings = self.settings"
+      - id: sequential-single-animal-lost
+        description: "a passada por aquario perde o modo de um animal ja resolvido"
+        find: "            self.settings.video_processing.single_animal_per_aquarium\n        )\n        return settings"
+        replace: "            settings.video_processing.single_animal_per_aquarium\n        )\n        return settings"
+      - id: ad-hoc-sequential-copied
+        description: "sem projeto a passada deixa de usar a configuracao da execucao"
+        find: "        if not self.project_manager.project_path or not isinstance(project_data, dict):"
+        replace: "        if not isinstance(project_data, dict):"
+  worker_weight_by_project_perspective:
+    source: src/zebtrack/core/services/worker_model_resolution.py
+    tests:
+      - tests/core/services/test_worker_model_resolution.py
+    mutations:
+      - id: project-perspective-ignored
+        description: "o peso padrao sai da perspectiva da sessao, nao da do projeto"
+        find: "        behavioral.get(\"aquarium_perspective\") if isinstance(behavioral, Mapping) else None"
+        replace: "        None"

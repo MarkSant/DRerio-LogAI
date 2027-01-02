@@ -15331,3 +15331,12 @@ msgstr ""
 #: src/zebtrack/ui/components/event_dispatcher.py
 msgid "The next unified report recalculates the summaries; generate the individual reports again."
 msgstr ""
+
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+msgid "Summaries with old values"
+msgstr ""
+
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+#, python-brace-format
+msgid "The analysis window, the arena, the ROIs or the settings changed, but the summaries of these videos could not be recomputed. The report has their old values, which cannot be compared with the others:\n\n{detail}{extra}\n\nCheck that their trajectories are still on disk and create the report again."
+msgstr ""

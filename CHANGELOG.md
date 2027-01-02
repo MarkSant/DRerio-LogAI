@@ -474,6 +474,23 @@ zebrafish-em-aquário. Plano e contratos em `docs/tasks/v8.1/barnes/`; decisão 
   - uma falha no meio da escrita cortava o `config.local.yaml`. Agora o arquivo antigo fica
     intacto;
   - o resumo "Modelo e Detecção" mostrava só traços. Agora mostra os valores em uso.
+- **Configurações que passavam de um projeto para outro:**
+  - salvar num projeto levava a regra de ROI, a suavização e os parâmetros de comportamento para a
+    sessão, e o projeto aberto em seguida os usava até o app reiniciar. Agora ficam só no projeto,
+    e os relatórios dele leem de lá;
+  - depois de salvar as configurações globais, um projeto aberto na mesma execução ainda partia
+    dos valores do início do app, e qualquer Salvar os gravava nele. Agora parte dos novos;
+  - "Salvar Máscaras", ligado com um projeto aberto, não tinha efeito no processamento em lote
+    dele. Agora vale até o app ser fechado (o projeto não guarda essa opção).
+- **Relatório unificado:** quando um sumário antigo não pode ser recalculado, o app mostra quais
+  vídeos entraram com valores antigos. Antes isso só ia para o log.
+- **Arena ou ROIs redesenhadas depois do sumário:** o relatório unificado continuava com os números
+  medidos no desenho antigo, sem aviso. Agora recalcula sozinho os sumários dos vídeos, ou só do
+  aquário, cujo desenho mudou. Mudar cor, grupo ou sujeito, ou desfazer o redesenho, não recalcula
+  nada. **Projetos redesenhados antes desta versão não têm como ser reconhecidos:** gere os sumários
+  deles de novo uma vez.
+- **Word do relatório unificado:** o arquivo não era criado quando uma métrica estava vazia em todos
+  os vídeos. Agora sai com uma frase no lugar desse gráfico.
 
 ### Removed
 

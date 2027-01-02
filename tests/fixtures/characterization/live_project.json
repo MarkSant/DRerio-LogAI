@@ -384,26 +384,142 @@
     "artifacts": {
      "csv": "str",
      "excel": "str",
-     "parquet": "str"
+     "parquet": "str",
+     "word": "str"
     },
     "created_at": "str",
-    "failures": [
-     "str"
-    ],
+    "failures": [],
     "row_count": "int",
     "run_id": "str",
     "scope": "str"
    },
+   "project/unified_reports/total/unified_report_<TS>.docx": [
+    [
+     "Heading 1",
+     "Aggregated Project Report"
+    ],
+    [
+     "Heading 2",
+     "Descriptive Statistics by Group"
+    ],
+    [
+     "Heading 3",
+     "Statistics for Entries in Esquerda:"
+    ],
+    [
+     "Heading 3",
+     "Statistics for Geotaxis Bottom Zones (%):"
+    ],
+    [
+     "Heading 3",
+     "Statistics for Geotaxis Zone 1 (%):"
+    ],
+    [
+     "Heading 3",
+     "Statistics for Geotaxis Zone 2 (%):"
+    ],
+    [
+     "Heading 3",
+     "Statistics for Geotaxis Zone 3 (%):"
+    ],
+    [
+     "Heading 3",
+     "Statistics for Max Angular Velocity (°/s):"
+    ],
+    [
+     "Heading 3",
+     "Statistics for Max Speed (cm/s):"
+    ],
+    [
+     "Heading 3",
+     "Statistics for Mean Angular Velocity (°/s):"
+    ],
+    [
+     "Heading 3",
+     "Statistics for Mean Speed (cm/s):"
+    ],
+    [
+     "Heading 3",
+     "Statistics for Sharp Turns (count):"
+    ],
+    [
+     "Heading 3",
+     "Statistics for Thigmotaxis Near Wall (%):"
+    ],
+    [
+     "Heading 3",
+     "Statistics for Time in Esquerda (s):"
+    ],
+    [
+     "Heading 3",
+     "Statistics for Tortuosity:"
+    ],
+    [
+     "Heading 3",
+     "Statistics for Total Distance (cm):"
+    ],
+    [
+     "Heading 3",
+     "Statistics for Total Frames Analyzed:"
+    ],
+    [
+     "Heading 3",
+     "Statistics for Total ROI Entries:"
+    ],
+    [
+     "Heading 3",
+     "Statistics for Video Duration (s):"
+    ],
+    [
+     "Heading 2",
+     "Comparative Plots"
+    ],
+    [
+     "Heading 3",
+     "Comparison of Total Distance (cm)"
+    ],
+    [
+     "Heading 3",
+     "Comparison of Mean Speed (cm/s)"
+    ],
+    [
+     "Heading 3",
+     "Comparison of Max Speed (cm/s)"
+    ],
+    [
+     "Heading 3",
+     "Comparison of Tortuosity"
+    ],
+    [
+     "Heading 3",
+     "Comparison of Mean Angular Velocity (°/s)"
+    ],
+    [
+     "Heading 3",
+     "Comparison of Sharp Turns (count)"
+    ],
+    [
+     "Heading 3",
+     "Comparison of Sharp Turns (per min)"
+    ],
+    [
+     "Heading 3",
+     "Comparison of Total ROI Entries"
+    ],
+    [
+     "Heading 2",
+     "Descriptive Statistics Summary (Group × Day)"
+    ]
+   ],
    "project/unified_reports/total/unified_run_<TS>.json": {
     "artifacts": {
      "csv": "str",
      "excel": "str",
-     "parquet": "str"
+     "parquet": "str",
+     "word": "str"
     },
     "created_at": "str",
-    "failures": [
-     "str"
-    ],
+    "failures": [],
     "row_count": "int",
     "run_id": "str",
     "scope": "str"
@@ -901,6 +1017,7 @@
    "project/unified_reports/",
    "project/unified_reports/total/",
    "project/unified_reports/total/latest_unified_run.json",
+   "project/unified_reports/total/unified_report_<TS>.docx",
    "project/unified_reports/total/unified_run_<TS>.json",
    "project/unified_reports/total/unified_summary_<TS>.csv",
    "project/unified_reports/total/unified_summary_<TS>.parquet",
