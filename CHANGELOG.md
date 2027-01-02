@@ -426,6 +426,8 @@ zebrafish-em-aquário. Plano e contratos em `docs/tasks/v8.1/barnes/`; decisão 
   vinham da thread do monitor direto para o Tk; agora passam pela thread principal.
 - **Fechar um projeto** descarta também a referência da visão geral; antes, uma atualização
   tardia podia escrever num widget já destruído.
+- **Quadro de referência das zonas:** carregar um vídeo ou imagem por um `Path` falhava com
+  "Error Displaying Frame"; agora vale como o texto do caminho.
 
 ### Removed
 

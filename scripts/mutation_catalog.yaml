@@ -13172,3 +13172,16 @@ _load_registry()"
         description: "o fim do processamento fecha a aba de uma sessao ao vivo"
         find: 'if hasattr(self.gui, "analysis_view_controller") and not self._is_live_session_active():'
         replace: 'if hasattr(self.gui, "analysis_view_controller"):'
+  video_frame_manager_loading:
+    source: src/zebtrack/ui/components/canvas/video_frame_manager.py
+    tests:
+      - tests/ui/components/test_video_frame_manager.py
+    mutations:
+      - id: path-object-is-refused
+        description: "um Path volta a falhar ao carregar o quadro"
+        find: "            video_path = str(video_path)\n            self.gui.controller.project_manager.set_active_zone_video(video_path)\n            self.gui.roi_template_manager"
+        replace: "            self.gui.controller.project_manager.set_active_zone_video(video_path)\n            self.gui.roi_template_manager"
+      - id: requested-frame-is-ignored
+        description: "o quadro pedido e ignorado e sai sempre o primeiro"
+        find: "cap.set(cv2.CAP_PROP_POS_FRAMES, frame_number)"
+        replace: "cap.set(cv2.CAP_PROP_POS_FRAMES, 0)"
