@@ -45,6 +45,7 @@ from zebtrack.core.detection import ZoneData
 from zebtrack.core.project.project_manager import ProjectManager
 from zebtrack.core.state_manager import StateManager
 from zebtrack.ui.builders.analysis_widgets import AnalysisWidgetsBuilder
+from zebtrack.ui.event_bus_v2 import UIEvents
 
 pytestmark = pytest.mark.integration
 
@@ -321,3 +322,78 @@ def test_a_new_roi_rule_reaches_the_unified_report(windowed_project: dict[str, A
     changed = [c for c in old.index if c in new.index and ROI_NAMES[0] in c and old[c] != new[c]]
     assert changed, "no ROI metric followed the new rule"
     assert SUMMARY_WINDOW_KEY not in _entry(pm, path)
+
+
+def _warnings(publish: MagicMock) -> dict[str, str]:
+    """Title -> text of every warning the user is shown."""
+    shown = [c.args[1] for c in publish.call_args_list if c.args[0] is UIEvents.UI_SHOW_WARNING]
+    return {warning.title: warning.message for warning in shown}
+
+
+_OLD_VALUES = "Summaries with old values"
+
+
+def test_a_summary_that_could_not_be_recomputed_is_named_to_the_user(
+    windowed_project: dict[str, Any],
+) -> None:
+    """The old values stay in the report: the log alone told nobody."""
+    pm, path, reports = (
+        windowed_project["pm"],
+        windowed_project["path"],
+        windowed_project["reports"],
+    )
+    _store(pm, _window(OLD_STOP_S))
+    _summarize(reports, pm, path)
+    _store(pm, _window(NEW_STOP_S))
+
+    with (
+        patch.object(reports, "generate_parquet_summaries"),
+        patch.object(reports, "_publish_event") as publish,
+    ):
+        reports.generate_unified_report([path], replace_existing=True)
+
+    assert _unified_row(pm)["window_stop_s"] == pytest.approx(OLD_STOP_S, abs=0.2)
+    assert path in _warnings(publish)[_OLD_VALUES]
+
+    with patch.object(reports, "_publish_event") as publish:
+        reports.generate_unified_report([path], replace_existing=True)
+
+    assert _OLD_VALUES not in _warnings(publish)
+
+
+def test_an_outdated_summary_that_is_not_in_the_report_is_not_called_old(
+    windowed_project: dict[str, Any],
+) -> None:
+    """Unreadable and not recomputed: it is missing, and only that is said."""
+    pm, path, reports = (
+        windowed_project["pm"],
+        windowed_project["path"],
+        windowed_project["reports"],
+    )
+    _store(pm, _window(OLD_STOP_S))
+    _summarize(reports, pm, path)
+    current = Path(path).with_name("CURRENT.mp4")
+    summary = Path(_entry(pm, path)["parquet_files"]["summary"])
+    copied = summary.with_name("CURRENT_summary.parquet")
+    shutil.copyfile(summary, copied)
+    pm.project_data["batches"][0]["videos"].append(
+        {
+            "path": str(current),
+            "experiment_id": "CURRENT",
+            "metadata": {"group": "A", "day": 1, "subject": 2},
+            "parquet_files": {"summary": str(copied)},
+            SUMMARY_WINDOW_KEY: spec_hash(_window(NEW_STOP_S)),
+        }
+    )
+    _store(pm, _window(NEW_STOP_S))
+    summary.write_bytes(b"cut")
+
+    with (
+        patch.object(reports, "generate_parquet_summaries"),
+        patch.object(reports, "_publish_event") as publish,
+    ):
+        reports.generate_unified_report([path, str(current)], replace_existing=True)
+
+    shown = _warnings(publish)
+    assert path in shown["Videos left out of the report"]
+    assert _OLD_VALUES not in shown

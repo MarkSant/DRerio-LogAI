@@ -444,6 +444,8 @@ zebrafish-em-aquário. Plano e contratos em `docs/tasks/v8.1/barnes/`; decisão 
   - uma falha no meio da escrita cortava o `config.local.yaml`. Agora o arquivo antigo fica
     intacto;
   - o resumo "Modelo e Detecção" mostrava só traços. Agora mostra os valores em uso.
+- **Relatório unificado:** quando um sumário antigo não pode ser recalculado, o app mostra quais
+  vídeos entraram com valores antigos. Antes isso só ia para o log.
 
 ### Removed
 

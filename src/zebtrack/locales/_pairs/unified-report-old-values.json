@@ -1,0 +1,6 @@
+{
+  "_comment": "Unified report: summaries that could not be recomputed after a new window or setting.",
+  "_domain": "zebtrack",
+  "Summaries with old values": "Sumários com valores antigos",
+  "The analysis window or the settings changed, but the summaries of these videos could not be recomputed. The report has their old values, which cannot be compared with the others:\n\n{detail}{extra}\n\nCheck that their trajectories are still on disk and create the report again.": "A janela de análise ou as configurações mudaram, mas não foi possível recalcular os sumários destes vídeos. O relatório traz os valores antigos deles, que não podem ser comparados com os outros:\n\n{detail}{extra}\n\nConfira se as trajetórias ainda estão em disco e crie o relatório de novo."
+}

@@ -19947,3 +19947,12 @@ msgstr "o arquivo não contém configurações no formato 'nome: valor'"
 #: src/zebtrack/ui/components/event_dispatcher.py
 msgid "The next unified report recalculates the summaries; generate the individual reports again."
 msgstr "O próximo relatório unificado recalcula os sumários; gere os relatórios individuais de novo."
+
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+msgid "Summaries with old values"
+msgstr "Sumários com valores antigos"
+
+#: src/zebtrack/coordinators/_unified_report_mixin.py
+#, python-brace-format
+msgid "The analysis window or the settings changed, but the summaries of these videos could not be recomputed. The report has their old values, which cannot be compared with the others:\n\n{detail}{extra}\n\nCheck that their trajectories are still on disk and create the report again."
+msgstr "A janela de análise ou as configurações mudaram, mas não foi possível recalcular os sumários destes vídeos. O relatório traz os valores antigos deles, que não podem ser comparados com os outros:\n\n{detail}{extra}\n\nConfira se as trajetórias ainda estão em disco e crie o relatório de novo."

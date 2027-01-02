@@ -12764,14 +12764,18 @@ _load_registry()"
         description: "um caminho de sumario que nao existe mais conta como sumario em disco"
         find: "    return bool(summary) and os.path.exists(str(summary))"
         replace: "    return bool(summary)"
-      - id: still-outdated-not-logged
-        description: "uma regeneracao que falha deixa o sumario antigo no relatorio em silencio"
-        find: "        if still:\n            log.warning("
-        replace: "        if False:\n            log.warning("
-      - id: still-outdated-lists-every-video
-        description: "o aviso de sumario ainda defasado cita videos que a regeneracao consertou"
-        find: "            if self._summary_window_outdated(entry)\n        ]"
-        replace: "            if True\n        ]"
+      - id: still-outdated-not-shown
+        description: "um sumario que nao foi recalculado entra no relatorio sem aviso"
+        find: "        if outdated_summaries:"
+        replace: "        if False:"
+      - id: current-summaries-called-old
+        description: "um sumario em dia e anunciado como antigo"
+        find: "            if len(dfs) > rows_before and self._summary_window_outdated(entry):"
+        replace: "            if len(dfs) > rows_before:"
+      - id: missing-video-called-old
+        description: "um video fora do relatorio e anunciado como se estivesse nele"
+        find: "            if len(dfs) > rows_before and self._summary_window_outdated(entry):"
+        replace: "            if self._summary_window_outdated(entry):"
   ttkbootstrap_compat:
     source: src/zebtrack/ui/ttkbootstrap_compat.py
     tests:
