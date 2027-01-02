@@ -73,7 +73,7 @@ DRerio LogAI utilizes two coexisting event bus systems to separate domain logic 
 | ------------------------------ | --------------------------------------------------- | ---------------------------------------- |
 | `ANALYSIS_WINDOW_SPEC_CHANGED` | `AnalysisWindowSpecChangedPayload(spec, spec_hash)` | The project's analysis window was saved. |
 
-- **Publisher:** `AnalysisWindowPanel.save()` (`ui/components/analysis_window_panel.py`), on the
+- **Publisher:** `AnalysisWindowPanel.save()` and `adopt_stored_window()` (`ui/components/analysis_window_panel.py`), on the
   Tk thread, after `project_data["analysis_window"]` was written (and persisted, when the
   project has a path).
 - **Payload:** `spec` is `WindowSpec.model_dump(mode="json")` exactly as stored, or `None` for

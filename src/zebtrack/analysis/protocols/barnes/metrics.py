@@ -195,12 +195,10 @@ def _cut_entry_t(
     end_t = float(window.stop.t_s)
     if end_t >= t0 + params.max_trial_s - _TIME_TOL_S:
         return None
-    target = next((hole for hole in layout.holes if hole.offset == 0), None)
-    if target is None:
-        return None
+    # ``resolve_layout`` gives no layout without a usable ``toca`` or with a hole of no
+    # area, so the target exists and the median area is positive.
+    target = next(hole for hole in layout.holes if hole.offset == 0)
     hole_area = float(np.median([hole.area_px for hole in layout.holes]))
-    if not hole_area > 0.0:
-        return None
     seen = (samples.t_s >= t0) & (samples.t_s <= end_t + _TIME_TOL_S)
     t_s = samples.t_s[seen]
     if t_s.size == 0 or end_t - float(t_s[-1]) >= params.entry_absent_s:

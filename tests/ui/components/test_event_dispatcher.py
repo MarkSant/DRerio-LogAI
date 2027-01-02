@@ -540,7 +540,8 @@ class TestAnalysisWindowSpecChanged:
         )
 
         status_var.set.assert_called_once_with(
-            "Analysis window saved. Run the analysis again to apply it."
+            "Analysis window saved. The next unified report recalculates the summaries; "
+            "generate the individual reports again."
         )
 
     def test_removed_window_means_whole_recording(self):
@@ -557,7 +558,8 @@ class TestAnalysisWindowSpecChanged:
         )
 
         status_var.set.assert_called_once_with(
-            "Analysis window removed: the whole recording will be analysed."
+            "Analysis window removed: the whole recording will be analysed. The next unified "
+            "report recalculates the summaries; generate the individual reports again."
         )
 
 

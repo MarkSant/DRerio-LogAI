@@ -1078,6 +1078,53 @@ class TestAnalysisWindowPanel:
         bus.publish.assert_not_called()
         assert "disk full" in panel._status.cget("text")  # type: ignore[union-attr]
 
+    def test_a_failed_write_adds_no_key_to_a_project_without_a_window(
+        self, tkinter_root: Any
+    ) -> None:
+        data: dict[str, Any] = {}
+        panel, pm, _bus = self._panel(tkinter_root, data)
+        pm.save_project.side_effect = OSError("disk full")
+
+        assert panel.save() is False
+        assert data == {}
+
+    def test_adding_a_line_without_a_condition_says_so(self, tkinter_root: Any) -> None:
+        panel, _pm, _bus = self._panel(tkinter_root, {})
+        panel.row_kind.set("")
+
+        panel.add_line()
+
+        assert panel._status.cget("text") == "Choose a condition."  # type: ignore[union-attr]
+        assert panel.drafts["start"].rows == ()
+        assert panel.has_unsaved_edits() is False
+
+    def test_removing_or_moving_needs_a_selected_line(self, tkinter_root: Any) -> None:
+        data = {PROJECT_KEY: _fixture_spec().model_dump(mode="json", by_alias=True)}
+        panel, _pm, _bus = self._panel(tkinter_root, data)
+        before = dict(panel.drafts)
+
+        panel.remove_selected("start")
+        panel.move_selected("start", -1)
+        panel._trees["start"].selection_set("0")
+        panel.move_selected("start", -1)
+
+        assert panel.drafts == before
+        assert panel.has_unsaved_edits() is False
+
+    def test_closing_the_editor_keeps_the_unsaved_lines(self, tkinter_root: Any) -> None:
+        data = {PROJECT_KEY: _fixture_spec().model_dump(mode="json", by_alias=True)}
+        panel, _pm, _bus = self._panel(tkinter_root, data)
+        panel.clear_all()
+
+        panel.close_editor()
+        panel.remove_selected("start")
+        panel.move_selected("start", -1)
+        panel.open_editor()
+
+        assert panel.has_unsaved_edits() is True
+        assert self._tree_rows(panel, "start") == []
+        assert "not saved yet" in panel._preview.cget("text")  # type: ignore[union-attr]
+
     def test_clearing_saves_none(self, tkinter_root: Any) -> None:
         data = {PROJECT_KEY: _fixture_spec().model_dump(mode="json", by_alias=True)}
         panel, _pm, bus = self._panel(tkinter_root, data)
@@ -1278,6 +1325,27 @@ class TestAnalysisWindowPanel:
         panel.refresh()
 
         assert panel.is_alive() is False
+
+    def test_a_window_saved_elsewhere_is_shown_and_announced(self, tkinter_root: Any) -> None:
+        """The Advanced Settings tab rebuilt the Barnes window and saved the project."""
+        data: dict[str, Any] = {}
+        store_window_spec(data, barnes_maze_preset(max_s=240.0))
+        panel, pm, bus = self._panel(tkinter_root, data)
+        panel.drafts["start"] = _section(ConditionRow(kind="manual"))
+        panel._on_draft_changed()
+        assert panel.has_unsaved_edits() is True
+        rebuilt = barnes_maze_preset(max_s=180.0)
+        store_window_spec(data, rebuilt)
+
+        panel.adopt_stored_window()
+
+        assert panel.has_unsaved_edits() is False
+        assert panel.current_spec() == rebuilt
+        assert "180" in str(panel._preview.cget("text"))  # type: ignore[union-attr]
+        assert panel._status.cget("text") == "Analysis window saved."  # type: ignore[union-attr]
+        [payload] = _published_payloads(bus)
+        assert payload.spec_hash == spec_hash(rebuilt)
+        pm.save_project.assert_not_called()
 
 
 @pytest.mark.gui

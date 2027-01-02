@@ -3721,8 +3721,8 @@ _load_registry()"
     mutations:
       - id: project-ceiling-leaks-into-shared-settings
         description: "#695: salvar no projeto grava o teto de velocidade do projeto no Settings compartilhado"
-        find: 'shared.behavioral_analysis.max_plausible_speed_cm_s'
-        replace: 'value.max_plausible_speed_cm_s'
+        find: "        edited.get(\"behavioral_analysis\", {}).pop(\"max_plausible_speed_cm_s\", None)"
+        replace: "        edited.get(\"behavioral_analysis\", {}).pop(\"no_such_field\", None)"
       - id: unedited-keys-dropped
         description: "#695: salvar a aba apaga geotaxis_enabled do behavioral_config do projeto"
         find: 'merged = dict(existing) if isinstance(existing, dict) else {}'
@@ -12955,3 +12955,215 @@ _load_registry()"
         description: "sem identidade, uma nota v2 manda regerar os videos da versao 1"
         find: "    elif has_v1 and not has_v2:"
         replace: "    elif True:"
+  advanced_tab_trial_ceiling:
+    source: src/zebtrack/ui/builders/analysis_widgets.py
+    tests:
+      - tests/ui/builders/test_analysis_widgets.py
+    mutations:
+      - id: ceiling-not-stored
+        description: "o teto digitado nas Config. Avancadas nao chega ao projeto"
+        find: "ProtocolId.BARNES, MAX_TRIAL_KEY, ceiling_plan.ceiling_s"
+        replace: "ProtocolId.BARNES, MAX_TRIAL_KEY, 240.0"
+      - id: ceiling-in-the-global-file
+        description: "sem projeto, o teto de Barnes vai para o config.local.yaml"
+        find: "trial_ceiling = values.pop(TRIAL_CEILING_VALUE_KEY, None)"
+        replace: "trial_ceiling = values.get(TRIAL_CEILING_VALUE_KEY)"
+      - id: declined-window-replaced
+        description: "responder Nao troca a janela mesmo assim"
+        find: "window=rebuilt if accepted else None"
+        replace: "window=rebuilt"
+      - id: accepted-window-dropped
+        description: "responder Sim nao guarda a janela refeita"
+        find: "                    project_data[ANALYSIS_WINDOW_KEY] = ceiling_plan.window"
+        replace: "                    pass"
+      - id: panel-not-told
+        description: "o painel da janela continua mostrando o teto antigo"
+        find: "                    panel.adopt_stored_window()"
+        replace: "                    pass"
+      - id: old-summaries-reused
+        description: "os sumarios do teto antigo voltam a ser reaproveitados em silencio"
+        find: "            if metrics_changed or ceiling_changed:\n                # Aquariums"
+        replace: "            if metrics_changed:\n                # Aquariums"
+      - id: failed-save-keeps-marks
+        description: "um save que falha deixa os sumarios marcados"
+        find: "                restore_summary_marks(marks)"
+        replace: "                pass"
+      - id: failed-save-keeps-project
+        description: "um save que falha deixa teto e janela novos na memoria"
+        find: "                project_data.update(before)"
+        replace: "                pass"
+      - id: failed-save-silent
+        description: "a falha real do save (ProjectError) volta a escapar sem aviso"
+        find: "(OSError, ValueError, AttributeError, ProjectError)"
+        replace: "(OSError, ValueError, AttributeError)"
+      - id: rollback-after-save
+        description: "uma falha depois do save desfaz na memoria o que esta no disco"
+        find: "            saved = True"
+        replace: "            saved = False"
+      - id: untouched-field-asks
+        description: "um campo intocado passa a gravar e perguntar"
+        find: "            return None if raw == stored else TrialCeilingPlan(ceiling, changed=False)"
+        replace: "            return TrialCeilingPlan(ceiling, changed=True)"
+      - id: bad-stored-ceiling-kept
+        description: "um teto guardado invalido nao e substituido pelo mostrado"
+        find: "            return None if raw == stored else TrialCeilingPlan(ceiling, changed=False)"
+        replace: "            return None"
+      - id: aligned-window-asks
+        description: "uma janela ja no teto pedido gera pergunta"
+        find: "        if window_s is None or math.isclose(window_s, ceiling, abs_tol=_CEILING_TOL_S):"
+        replace: "        if window_s is None:"
+      - id: unsaved-lines-not-named
+        description: "a pergunta nao diz que descarta linhas nao salvas do painel"
+        find: "if panel is not None and panel.has_unsaved_edits():"
+        replace: "if False:"
+      - id: generic-project-asks
+        description: "um projeto generico grava um teto de Barnes"
+        find: "        if ceiling is None or profile.protocol is not ProtocolId.BARNES:"
+        replace: "        if ceiling is None:"
+      - id: profile-without-a-project
+        description: "sem projeto aberto o formulario mostra o teto de Barnes"
+        find: "        open_project = project_data if self.gui.controller.project_manager.project_path else None"
+        replace: "        open_project = project_data"
+      - id: notice-not-shown
+        description: "teto e janela diferentes sem aviso sob o campo"
+        find: "            values[TRIAL_CEILING_NOTICE_KEY] = notice"
+        replace: "            pass"
+  advanced_tab_handlers_replaced:
+    source: src/zebtrack/ui/builders/analysis_widgets.py
+    tests:
+      - tests/ui/builders/test_analysis_widgets_config_wiring.py
+    mutations:
+      - id: old-handlers-kept
+        description: "abrir um segundo projeto faz um Salvar salvar (e perguntar) duas vezes"
+        find: "            self._drop_previous_config_handlers()"
+        replace: "            pass"
+  config_editor_trial_ceiling:
+    source: src/zebtrack/ui/components/config_editor.py
+    tests:
+      - tests/ui/components/test_config_editor.py
+    mutations:
+      - id: ceiling-for-everyone
+        description: "um projeto que nao e de Barnes devolve um teto de tentativa"
+        find: "        if widget is not None and widget.current_profile().protocol is ProtocolId.BARNES:"
+        replace: "        if widget is not None:"
+      - id: profile-not-shown
+        description: "o perfil do projeto nao chega ao formulario e o teto fica escondido"
+        find: "widget_values: dict[str, Any] = dict(profile or {})"
+        replace: "widget_values: dict[str, Any] = {}"
+      - id: notice-dropped
+        description: "o aviso de tetos diferentes nao aparece sob o campo"
+        find: "            self.behavioral_config_widget.set_trial_ceiling_notice(values[TRIAL_CEILING_NOTICE_KEY])"
+        replace: "            pass"
+      - id: ceiling-off-screen
+        description: "o campo do teto volta para o fim da coluna direita, fora da tela"
+        find: "trial_ceiling_parent=left_column"
+        replace: "trial_ceiling_parent=None"
+  advanced_tab_project_form:
+    source: src/zebtrack/ui/builders/analysis_widgets.py
+    tests:
+      - tests/ui/builders/test_analysis_widgets.py
+    mutations:
+      - id: form-shows-the-session
+        description: "com projeto aberto o formulario mostra (e grava) os valores da sessao"
+        find: "        current = self._form_settings(self._settings)"
+        replace: "        current = self._settings"
+      - id: save-starts-from-the-session
+        description: "salvar troca os limiares do projeto que o formulario nao mostra"
+        find: "            self._form_settings(self._settings).model_dump(), update_payload"
+        replace: "            self._settings.model_dump(), update_payload"
+      - id: project-values-leak
+        description: "salvar leva os valores do projeto para a sessao"
+        find: "        edited = _changed_values(self._form_settings(shared).model_dump(), validated.model_dump())"
+        replace: "        edited = validated.model_dump()"
+      - id: ad-hoc-run-reaches-the-form
+        description: "uma analise avulsa contamina o formulario do projeto"
+        find: "            baseline if isinstance(baseline, Settings) else None,"
+        replace: "            None,"
+      - id: offset-not-stored
+        description: "o offset editado nao chega onde o projeto o le"
+        find: "            if \"processing_offset\" in edited.get(\"video_processing\", {}):"
+        replace: "            if False:"
+      - id: masks-turned-off
+        description: "salvar desliga a gravacao de mascaras"
+        find: "current, (\"recorder\", \"persist_masks\"), False"
+        replace: "current, (\"recorder\", \"no_such_field\"), False"
+      - id: session-edit-lost
+        description: "o que so a sessao guarda (fps, gravador) deixa de valer"
+        find: "            _adopt_settings(shared, session_settings_with(shared, edited))"
+        replace: "            pass"
+      - id: cut-config-file
+        description: "uma escrita pela metade corta o config.local.yaml"
+        find: "with open(partial_path, \"w\", encoding=\"utf-8\")"
+        replace: "with open(override_path, \"w\", encoding=\"utf-8\")"
+      - id: partial-file-left
+        description: "uma escrita que falha deixa o arquivo temporario"
+        find: "            partial_path.unlink(missing_ok=True)"
+        replace: "            pass"
+      - id: field-by-field
+        description: "a regra com buffer e recusada contra o raio antigo"
+        find: "        shared.__dict__[name] = getattr(source, name)"
+        replace: "        setattr(shared, name, getattr(source, name))"
+      - id: list-config-file
+        description: "um config.local.yaml que e uma lista quebra o salvar"
+        find: "            if not isinstance(override_content, dict):"
+        replace: "            if False:"
+  advanced_tab_metric_settings:
+    source: src/zebtrack/ui/builders/analysis_widgets.py
+    tests:
+      - tests/ui/builders/test_analysis_widgets.py
+    mutations:
+      - id: metric-edit-reuses-summaries
+        description: "mudar regra de ROI ou suavizacao reaproveita os sumarios antigos em silencio"
+        find: "        metrics_changed = _changes_the_metrics(edited)"
+        replace: "        metrics_changed = False"
+      - id: any-edit-recomputes
+        description: "mudar o fps ou o intervalo obriga a recalcular todos os sumarios"
+        find: "        bool(_METRIC_VIDEO_FIELDS & value.keys())"
+        replace: "        True"
+      - id: aquarium-summaries-kept
+        description: "os sumarios de dois aquarios continuam com os valores antigos"
+        find: "aquariums=metrics_changed)"
+        replace: "aquariums=False)"
+  analysis_tab_handlers_replaced:
+    source: src/zebtrack/ui/builders/analysis_widgets.py
+    tests:
+      - tests/ui/builders/test_analysis_widgets_config_wiring.py
+    mutations:
+      - id: track-handler-piles-up
+        description: "cada projeto aberto soma um redesenho por trilha escolhida"
+        find: "(UIEvents.ANALYSIS_TRACK_SELECTED, \"analysis.track_selected\")"
+        replace: "(UIEvents.ANALYSIS_TRACK_SELECTED, \"analysis.nothing\")"
+      - id: video-handler-piles-up
+        description: "cada projeto aberto soma uma atualizacao de metadados"
+        find: "(UIEvents.PROJECT_VIDEO_SELECTED, \"analysis.video_selected_metadata\")"
+        replace: "(UIEvents.PROJECT_VIDEO_SELECTED, \"analysis.nothing\")"
+  summary_marks:
+    source: src/zebtrack/analysis/summary_window.py
+    tests:
+      - tests/ui/builders/test_analysis_widgets.py
+    mutations:
+      - id: mark-on-the-entry
+        description: "a marca vai para o video de dois aquarios, onde nada a le nem limpa"
+        find: "            if outputs:\n"
+        replace: "            if False:\n"
+      - id: marks-not-restored
+        description: "um save que falha perde a marca anterior do sumario"
+        find: "        owner.update(previous)"
+        replace: "        pass"
+  analysis_window_panel_adopts:
+    source: src/zebtrack/ui/components/analysis_window_panel.py
+    tests:
+      - tests/ui/components/test_analysis_window_panel.py
+    mutations:
+      - id: window-not-reloaded
+        description: "o painel nao recarrega a janela refeita"
+        find: "        self.refresh()\n        self._set_status(_(\"Analysis window saved.\"))"
+        replace: "        self._set_status(_(\"Analysis window saved.\"))"
+      - id: window-not-announced
+        description: "a janela refeita nao e anunciada"
+        find: "        self._publish_changed(self._stored_spec)"
+        replace: "        pass"
+      - id: rollback-adds-a-key
+        description: "um save que falha cria a chave da janela num projeto sem janela"
+        find: "            project_data.update(previous)"
+        replace: "            project_data[PROJECT_KEY] = previous.get(PROJECT_KEY)"

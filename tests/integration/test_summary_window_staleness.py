@@ -18,10 +18,11 @@ form under ``project_data["analysis_window"]``).
 
 from __future__ import annotations
 
+import json
 import shutil
 from pathlib import Path
 from typing import Any, cast
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pandas as pd
@@ -43,6 +44,7 @@ from zebtrack.core.conditions import TimeReached, WindowSpec, spec_hash
 from zebtrack.core.detection import ZoneData
 from zebtrack.core.project.project_manager import ProjectManager
 from zebtrack.core.state_manager import StateManager
+from zebtrack.ui.builders.analysis_widgets import AnalysisWidgetsBuilder
 
 pytestmark = pytest.mark.integration
 
@@ -251,3 +253,71 @@ def test_a_project_without_a_window_is_unchanged(windowed_project: dict[str, Any
         reports.generate_unified_report([path], replace_existing=True)
 
     regenerate.assert_not_called()
+
+
+@pytest.mark.parametrize("window", [None, _window(OLD_STOP_S)])
+def test_a_declined_barnes_ceiling_still_regenerates_the_summaries(
+    windowed_project: dict[str, Any], window: WindowSpec | None
+) -> None:
+    """The ceiling changed and the window did not: its hash cannot tell, the mark does.
+
+    Saved through the Advanced Settings builder on the real project, then reopened from
+    disk; the unified report recomputes the summary once and the real mark comes back.
+    """
+    pm, path, reports = (
+        windowed_project["pm"],
+        windowed_project["path"],
+        windowed_project["reports"],
+    )
+    pm.project_data["behavioral_config"] = {"animal_model": "rodent", "protocol": "barnes"}
+    _store(pm, window)
+    _summarize(reports, pm, path)
+    settings = load_pristine_settings()
+    gui = MagicMock()
+    gui._extract_setting.side_effect = lambda _obj, _path, default: default
+    gui.controller.project_manager = pm
+    builder = AnalysisWidgetsBuilder(gui, MagicMock(), settings_obj=settings)
+
+    builder._update_current_project_settings(settings.model_copy(deep=True), 180.0)
+
+    stored = json.loads(
+        next(Path(cast(Path, pm.project_path)).glob("project_config.json")).read_text("utf-8")
+    )
+    assert stored["behavioral_config"]["protocol_params"] == {"barnes": {"max_trial_s": 180.0}}
+    assert SUMMARY_WINDOW_KEY in stored["batches"][0]["videos"][0]
+    with patch.object(
+        reports, "generate_parquet_summaries", wraps=reports.generate_parquet_summaries
+    ) as regenerate:
+        reports.generate_unified_report([path], replace_existing=True)
+        reports.generate_unified_report([path], replace_existing=True)
+
+    regenerate.assert_called_once()
+    expected = None if window is None else spec_hash(window)
+    assert _entry(pm, path).get(SUMMARY_WINDOW_KEY) == expected
+
+
+def test_a_new_roi_rule_reaches_the_unified_report(windowed_project: dict[str, Any]) -> None:
+    """A metric setting changed in Advanced Settings: the old summary is not reused."""
+    pm, path, reports = (
+        windowed_project["pm"],
+        windowed_project["path"],
+        windowed_project["reports"],
+    )
+    _summarize(reports, pm, path)
+    old = _summary_row(pm, path)
+    settings = load_pristine_settings()
+    gui = MagicMock()
+    gui._extract_setting.side_effect = lambda _obj, _path, default: default
+    gui.controller.project_manager = pm
+    edited = settings.model_copy(deep=True)
+    edited.roi_inclusion_rule = "centroid_in"
+
+    AnalysisWidgetsBuilder(
+        gui, MagicMock(), settings_obj=settings
+    )._update_current_project_settings(edited)
+    reports.generate_unified_report([path], replace_existing=True)
+
+    new = _unified_row(pm)
+    changed = [c for c in old.index if c in new.index and ROI_NAMES[0] in c and old[c] != new[c]]
+    assert changed, "no ROI metric followed the new rule"
+    assert SUMMARY_WINDOW_KEY not in _entry(pm, path)
