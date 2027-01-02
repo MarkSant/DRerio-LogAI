@@ -13159,3 +13159,16 @@ _load_registry()"
         description: "as estatisticas voltam a mexer no Tk pela thread do monitor"
         find: "self._run_on_ui_thread(lambda: gui.state_synchronizer.update_processing_stats(**stats))"
         replace: "gui.state_synchronizer.update_processing_stats(**stats)"
+  state_synchronizer_overview_teardown:
+    source: src/zebtrack/ui/components/state_synchronizer.py
+    tests:
+      - tests/ui/components/test_state_synchronizer.py
+    mutations:
+      - id: dead-overview-widget-survives
+        description: "fechar o projeto deixa a referencia da visao geral destruida"
+        find: "        self.gui.project_overview_widget = None\n"
+        replace: "        pass\n"
+      - id: live-session-loses-its-view
+        description: "o fim do processamento fecha a aba de uma sessao ao vivo"
+        find: 'if hasattr(self.gui, "analysis_view_controller") and not self._is_live_session_active():'
+        replace: 'if hasattr(self.gui, "analysis_view_controller"):'

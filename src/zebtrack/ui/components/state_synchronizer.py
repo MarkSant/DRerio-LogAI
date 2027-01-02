@@ -332,6 +332,12 @@ class StateSynchronizer:
                     log.debug("state_sync.overview_refresh_cancel.suppressed", exc_info=True)
                 self.gui._overview_refresh_job = None
             self.gui.project_overview_frame = None
+        # The overview lived inside the notebook. Its readers all guard with None, so
+        # a reference to the destroyed widget would make the next refresh write on it.
+        # (``project_overview_tree`` is a read-only property derived from the widget.)
+        self.gui.project_overview_widget = None
+        self.gui._project_status_containers = {}
+        self.gui._last_overview_counts = {}
         if getattr(self.gui, "status_frame", None):
             try:
                 if self.gui.status_frame.winfo_exists():
@@ -353,34 +359,6 @@ class StateSynchronizer:
                 self.gui.analysis_status_var.set(message)
             except (tk.TclError, AttributeError):
                 log.debug("state_sync.analysis_status_set.suppressed", exc_info=True)
-            # Note: project_overview_tree is a read-only property derived from
-            # project_overview_widget. Clear the widget reference instead.
-            if hasattr(self.gui, "project_overview_widget"):
-                self.gui.project_overview_widget = None
-            # Safely reset overview status caches only if they still exist
-            try:
-                if (
-                    hasattr(self.gui, "project_status_vars")
-                    and self.gui.project_status_vars is not None
-                ):
-                    self.gui.project_status_vars.clear()
-            except (AttributeError, TypeError):
-                log.debug("state_sync.project_status_vars_clear.suppressed", exc_info=True)
-
-            try:
-                if (
-                    hasattr(self.gui, "_project_status_containers")
-                    and self.gui._project_status_containers is not None
-                ):
-                    self.gui._project_status_containers.clear()
-            except (AttributeError, TypeError):
-                log.debug("state_sync.status_containers_clear.suppressed", exc_info=True)
-
-            try:
-                if hasattr(self.gui, "_last_overview_counts"):
-                    self.gui._last_overview_counts = {}
-            except AttributeError:
-                log.debug("state_sync.overview_counts_reset.suppressed", exc_info=True)
 
     # ========================================================================
     # Reset Methods - Analysis Controls

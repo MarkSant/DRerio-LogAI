@@ -1,6 +1,7 @@
 """Tests for StateSynchronizer helpers."""
 
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import Mock
 
 from zebtrack.core.video.processing_mode import ProcessingMode
@@ -320,3 +321,202 @@ def test_the_mode_update_of_a_live_session_keeps_the_published_trial():
     gui.analysis_metadata_var.set.assert_called_with(
         "Group: GC | Day: 1 | Individual: 1 | Trial: 2"
     )
+
+
+class _StateManager:
+    """Keeps the observers the synchronizer registers."""
+
+    def __init__(self, *, live: bool = False):
+        self.observers: dict[str, Any] = {}
+        self._live = live
+
+    def subscribe(self, category, callback):
+        self.observers[category.name] = callback
+
+    def get_processing_state(self):
+        return SimpleNamespace(is_live_session_active=self._live)
+
+
+def _observed_gui(**extra):
+    """A GUI whose ``root.after`` queue runs only when the test drains it."""
+    queue = []
+    gui = SimpleNamespace(
+        root=SimpleNamespace(after=lambda _delay, fn, *args: queue.append((fn, args))),
+        start_rec_btn=Mock(),
+        stop_rec_btn=Mock(),
+        process_video_btn=Mock(),
+        arduino_dashboard_widget=Mock(),
+        status_frame=None,
+        analysis_view_controller=Mock(),
+        **extra,
+    )
+
+    def drain():
+        while queue:
+            fn, args = queue.pop(0)
+            fn(*args)
+
+    return gui, queue, drain
+
+
+def _observed(*, live: bool = False):
+    gui, queue, drain = _observed_gui()
+    state_manager = _StateManager(live=live)
+    StateSynchronizer(gui, state_manager=state_manager).subscribe_to_state_changes()
+    return gui, state_manager.observers, queue, drain
+
+
+def test_recording_state_swaps_the_buttons_on_the_tk_thread():
+    gui, observers, queue, drain = _observed()
+
+    observers["RECORDING"](None, "is_recording", False, True)
+    gui.start_rec_btn.config.assert_not_called()  # observers run on a thread pool
+    assert len(queue) == 1
+    drain()
+    gui.start_rec_btn.config.assert_called_once_with(state="disabled")
+    gui.stop_rec_btn.config.assert_called_once_with(state="normal")
+
+    observers["RECORDING"](None, "is_recording", True, False)
+    drain()
+    gui.start_rec_btn.config.assert_called_with(state="normal")
+    gui.stop_rec_btn.config.assert_called_with(state="disabled")
+
+
+def test_arduino_state_reaches_the_dashboard():
+    gui, observers, _queue, drain = _observed()
+
+    observers["RECORDING"](None, "arduino_connected", False, True)
+    drain()
+
+    gui.arduino_dashboard_widget.update_status.assert_called_once_with(True, None)
+
+
+def test_the_end_of_processing_reenables_the_button_and_closes_the_view():
+    gui, observers, _queue, drain = _observed()
+
+    observers["PROCESSING"](None, "is_processing", False, True)
+    drain()
+    gui.process_video_btn.config.assert_called_once_with(state="disabled")
+    gui.analysis_view_controller.stop_analysis_view_mode.assert_not_called()
+
+    observers["PROCESSING"](None, "is_processing", True, False)
+    drain()
+    gui.process_video_btn.config.assert_called_with(state="normal")
+    gui.analysis_view_controller.stop_analysis_view_mode.assert_called_once_with()
+
+
+def test_the_end_of_processing_keeps_the_view_of_a_live_session():
+    gui, observers, _queue, drain = _observed(live=True)
+
+    observers["PROCESSING"](None, "is_processing", True, False)
+    drain()
+
+    gui.process_video_btn.config.assert_called_once_with(state="normal")
+    gui.analysis_view_controller.stop_analysis_view_mode.assert_not_called()
+
+
+def test_other_state_keys_schedule_nothing():
+    _gui, observers, queue, _drain = _observed()
+
+    for category in ("RECORDING", "PROCESSING", "DETECTOR", "PROJECT"):
+        observers[category](None, "some_other_key", 0, 1)
+
+    assert queue == []
+
+
+def test_closing_the_project_destroys_the_status_frame():
+    gui, observers, _queue, drain = _observed()
+    frame = gui.status_frame = Mock()
+
+    observers["PROJECT"](None, "project_path", None, "C:/p")
+    drain()
+    frame.destroy.assert_not_called()
+
+    observers["PROJECT"](None, "project_path", "C:/p", None)
+    drain()
+    frame.destroy.assert_called_once_with()
+    assert gui.status_frame is None
+
+
+def test_destroying_the_notebook_drops_the_dead_overview_widget():
+    """The overview lives inside the notebook: a refresh after the close would
+    write on a destroyed widget, and its readers all guard with ``None``."""
+    notebook, controls = Mock(), Mock()
+    gui = SimpleNamespace(
+        root=Mock(),
+        notebook=notebook,
+        main_controls_frame=controls,
+        external_trigger_notice_var=Mock(),
+        _overview_refresh_job="job",
+        status_frame=None,
+        project_overview_widget=Mock(),
+        _project_status_containers={"total": Mock()},
+        _last_overview_counts={"total": 3},
+    )
+
+    StateSynchronizer(gui)._destroy_notebook_and_main_controls()
+
+    notebook.destroy.assert_called_once_with()
+    controls.destroy.assert_called_once_with()
+    gui.root.after_cancel.assert_called_once_with("job")
+    assert gui.project_overview_widget is None
+    assert gui._project_status_containers == {}
+    assert gui._last_overview_counts == {}
+
+
+def test_a_status_message_leaves_the_overview_alone():
+    overview = object()
+    gui = SimpleNamespace(analysis_status_var=Mock(), project_overview_widget=overview)
+
+    StateSynchronizer(gui).update_status("Camera reconnected")
+
+    gui.analysis_status_var.set.assert_called_once_with("Camera reconnected")
+    assert gui.project_overview_widget is overview
+
+
+def test_task_status_clamps_the_progress_and_shows_the_given_design():
+    widget = Mock()
+    gui = SimpleNamespace(analysis_display_widget=widget, analysis_metadata_var=Mock())
+
+    StateSynchronizer(gui).update_analysis_task_status(
+        step="step: Saving", progress_fraction=1.7, group="CBD", day="2", subject=""
+    )
+
+    widget.task_var.set.assert_called_once_with("• Saving")
+    widget.update_progress.assert_called_once_with(1.0)
+    widget.group_var.set.assert_called_once_with("Group: CBD")
+    widget.subject_var.set.assert_called_once_with("Individual: Not reported")
+
+
+class _Var:
+    def __init__(self, value=""):
+        self.value = value
+
+    def get(self):
+        return self.value
+
+    def set(self, value):
+        self.value = value
+
+
+def test_single_video_state_shares_the_zone_controls_variables():
+    controls = SimpleNamespace(
+        show_single_analysis_options=Mock(),
+        analysis_interval_var=_Var(),
+        display_interval_var=_Var(),
+        stabilization_frames_var=_Var(),
+    )
+    gui = SimpleNamespace(
+        zone_controls=controls,
+        analysis_interval_var=_Var("7"),
+        display_interval_var=_Var("8"),
+        stabilization_frames_var=_Var("9"),
+    )
+
+    StateSynchronizer(gui).prepare_single_video_ui_state({"analysis_interval_frames": 3})
+
+    controls.show_single_analysis_options.assert_called_once_with()
+    assert gui.analysis_interval_var is controls.analysis_interval_var
+    assert controls.analysis_interval_var.get() == "3"  # the configuration wins
+    assert controls.display_interval_var.get() == "8"  # absent: what was on screen
+    assert controls.stabilization_frames_var.get() == "9"

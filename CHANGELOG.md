@@ -424,6 +424,8 @@ zebrafish-em-aquário. Plano e contratos em `docs/tasks/v8.1/barnes/`; decisão 
   nesse intervalo.
 - **Aba de análise:** estatísticas, status da tarefa, resumo social e sobreposição de detecções
   vinham da thread do monitor direto para o Tk; agora passam pela thread principal.
+- **Fechar um projeto** descarta também a referência da visão geral; antes, uma atualização
+  tardia podia escrever num widget já destruído.
 
 ### Removed
 
