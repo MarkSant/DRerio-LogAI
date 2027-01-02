@@ -17,6 +17,10 @@ Modes (``python scripts/barnes_validation.py <mode> --help``)::
                   on a held-out subset, and print a suggested ``protocol_params.barnes``
                   block. Never overwrites the project's settings. ``--cv loso`` adds a
                   leave-one-animal-out cross-validation inside the calibration set.
+    import-annotations   Check a manual annotation (events and body points) against the results
+                  it describes; the held-out animals of ``--split-file`` are never read.
+    compare-annotations  Lab, annotator and tool on the annotated videos, and what the box does
+                  while the rat is still (#651).
 
 Conventions that hold in every report:
 
@@ -898,6 +902,8 @@ def load_mapping(path: str | Path) -> ValidationMapping:
             f"match.keys may only use group/day/subject/trial, got {bad_keys}"
         )
     aliases_raw = match_raw.get("aliases") or {}
+    if not isinstance(aliases_raw, Mapping):
+        raise ValidationInputError("match.aliases must be an object")
     aliases: dict[str, dict[str, str]] = {}
     for field_name, table in aliases_raw.items():
         if field_name not in _KEY_FIELDS or not isinstance(table, Mapping):
@@ -909,6 +915,8 @@ def load_mapping(path: str | Path) -> ValidationMapping:
         }
     name_pattern, app_defaults = _parse_name_identity(match_raw)
     app_raw = raw.get("app") or {}
+    if not isinstance(app_raw, Mapping):
+        raise ValidationInputError("'app' must be an object")
     app_columns = {str(k): str(v) for k, v in (app_raw.get("columns") or {}).items()}
     unknown_app = [k for k in app_columns if k not in UNIFIED_COLUMNS]
     if unknown_app:
@@ -998,9 +1006,10 @@ def _parse_sheet(name: str, block: Any, *, base: Path) -> SheetSpec:
                 f"use one of {STRATEGY_LABELS}"
             )
         label_map[fold(lab_label)] = str(canonical)
-    header_row = int(block.get("header_row", 1))
-    if header_row < 1:
+    header_number = parse_number(block.get("header_row", 1))
+    if not header_number >= 1:  # also true for what is not a number
         raise ValidationInputError(f"sheets.{name}.header_row is 1-based")
+    header_row = int(header_number)
     sheet_value = block.get("sheet")
     return SheetSpec(
         name=name,
@@ -1081,22 +1090,27 @@ def read_lab_sheet(spec: SheetSpec) -> tuple[pd.DataFrame, list[str]]:
     notes: list[str] = []
     out = pd.DataFrame(index=frame.index)
     out["source_row"] = frame.index + spec.header_row + 1
+
+    def tell_unreadable(wanted: str, unreadable: pd.Series, what: str) -> None:
+        for row in out.loc[unreadable, "source_row"]:
+            notes.append(f"{spec.name} row {row}: '{wanted}' is not a {what}; left blank")
+
     out.attrs["censor_at_s"] = spec.censor_at_s
     for canonical, wanted in spec.columns.items():
         header = _resolve_header(frame, wanted, where=f"sheets.{spec.name}")
         column = frame[header]
         if canonical in _TIME_FIELDS:
             parsed = column.map(parse_seconds)
-            bad = column.notna() & parsed.isna()
-            for row in out.loc[bad, "source_row"]:
-                notes.append(f"{spec.name} row {row}: '{wanted}' is not a time; left blank")
+            tell_unreadable(wanted, column.notna() & parsed.isna(), "time")
             out[canonical] = parsed.astype(float)
-        elif canonical in _COUNT_FIELDS:
-            out[canonical] = pd.to_numeric(column, errors="coerce").astype(float)
-        elif canonical in _NUMBER_FIELDS:
-            out[canonical] = column.map(parse_number).astype(float)
+        elif canonical in (*_COUNT_FIELDS, *_NUMBER_FIELDS):
+            numbers = column.map(parse_number).astype(float)
+            tell_unreadable(wanted, column.notna() & numbers.isna(), "number")
+            out[canonical] = numbers
         elif canonical in _FLAG_FIELDS:
-            out[canonical] = column.map(parse_flag)
+            flags = column.map(parse_flag)
+            tell_unreadable(wanted, column.notna() & flags.isna(), "yes or no")
+            out[canonical] = flags
         elif canonical == "strategy":
             out["strategy_raw"] = column
             out["strategy"] = column.map(lambda v: _strategy_label(v, spec.label_map))
@@ -2427,6 +2441,63 @@ def load_lab_tables(mapping: ValidationMapping) -> tuple[dict[str, pd.DataFrame]
     return tables, notes
 
 
+_LAB_NOTE_RE: Final = re.compile(r"(\w+) row (\d+): ")
+
+
+def lab_notes_without(
+    notes: Sequence[str],
+    lab_tables: Mapping[str, pd.DataFrame],
+    matches: Mapping[str, MatchResult],
+    held: Iterable[int],
+    split: Mapping[str, Any],
+    spec: MatchSpec,
+) -> list[str]:
+    """``notes`` of :func:`load_lab_tables` without the sheet rows of held-out animals.
+
+    The sheets are read whole, before anything knows which animals are held back, so a cell
+    that could not be read would point at a held-out animal's row in the report. A row is told
+    only when it is known to be another animal's: it matched an app row that is not ``held``,
+    or (a trial with no results) its group and subject are in the calibration or test set of
+    ``split``, the ``split.json`` data. A row that names a validation animal, or whose animal
+    cannot be read, is never told.
+    """
+    sets = split["sets"]
+    guarded = {_animal_key(item, -1) for item in sets["validation"]}
+    open_animals = {_animal_key(item, -1) for s in ("calibration", "test") for item in sets[s]}
+    out_of_bounds = set(held)
+    told: set[tuple[str, int]] = set()
+    for name, result in matches.items():
+        table = lab_tables[name]
+        app_row = dict(result.pairs)
+        unsure = {a["lab"] for a in result.ambiguous if out_of_bounds.intersection(a["candidates"])}
+        for li in table.index:
+            if _is_animal_of(table.loc[li], guarded, spec) or li in unsure:
+                continue
+            if li in app_row:
+                known = app_row[li] not in out_of_bounds
+            else:
+                known = _is_animal_of(table.loc[li], open_animals, spec)
+            if known:
+                told.add((name, int(table.at[li, "source_row"])))
+    kept = []
+    for note in notes:
+        found = _LAB_NOTE_RE.match(note)
+        if found is None or (found.group(1), int(found.group(2))) in told:
+            kept.append(note)
+    return kept
+
+
+def _is_animal_of(
+    row: Mapping[str, Any], animals: Iterable[tuple[str, str]], spec: MatchSpec
+) -> bool:
+    """Whether a lab row's (group, subject) is one of ``animals``; a blank group fits any."""
+    group, subject = (
+        spec.aliases.get(key, {}).get(token, token) if token is not None else None
+        for key, token in ((k, normalize_token(row.get(k))) for k in ("group", "subject"))
+    )
+    return any(s == subject and (not g or not group or g == group) for g, s in animals)
+
+
 def match_all(
     lab_tables: Mapping[str, pd.DataFrame], app: pd.DataFrame, spec: MatchSpec
 ) -> dict[str, MatchResult]:
@@ -2575,11 +2646,11 @@ def discover_cases(root: str | Path) -> tuple[list[CaseFiles], list[str]]:
     if not base_dir.is_dir():
         raise ValidationInputError(f"results folder not found: {base_dir}")
     cases: list[CaseFiles] = []
-    notes: list[str] = []
+    skipped = 0
     for trajectory in sorted(base_dir.rglob(f"{_TRAJECTORY_PREFIX}*.parquet")):
         base = trajectory.name[len(_TRAJECTORY_PREFIX) : -len(".parquet")]
         if re.search(r"_aquarium_\d+$", base):
-            notes.append(f"{trajectory}: multi-aquarium trajectory skipped (Barnes is one arena)")
+            skipped += 1
             continue
         arena = trajectory.with_name(f"{_ARENA_PREFIX}{base}.parquet")
         rois = trajectory.with_name(f"{_ROIS_PREFIX}{base}.parquet")
@@ -2604,7 +2675,45 @@ def discover_cases(root: str | Path) -> tuple[list[CaseFiles], list[str]]:
                 **identity,
             )
         )
+    # counted, never named: a path could be a validation animal's
+    notes = (
+        [f"{skipped} multi-aquarium trajectory file(s) skipped (Barnes is one arena)."]
+        if skipped
+        else []
+    )
     return cases, notes
+
+
+def case_identities(
+    cases: Sequence[CaseFiles],
+    match: MatchSpec | None,
+    entries: Sequence[Mapping[str, Any] | None] | None = None,
+) -> tuple[pd.DataFrame, list[str]]:
+    """One app row per case: group/day/subject/trial/experiment/video path, and the notes.
+
+    The trial comes from a ``Tentativa_*`` folder or the project entry, else from the name
+    (``match.name_pattern``, ``..._Trial_2``, a ``_t2`` suffix), and only with
+    ``match.trial_from_order`` from the order within group/day/subject
+    (:func:`derive_identity`); how many of each is in the notes.
+    """
+    rows = []
+    for case, entry in zip(cases, entries or [None] * len(cases), strict=True):
+        stored_trial = normalize_token(((entry or {}).get("metadata") or {}).get("trial"))
+        rows.append(
+            {
+                **{column: None for column in APP_COLUMNS},
+                **{column: math.nan for column in _APP_NUMERIC},
+                "group": case.group,
+                "day": case.day,
+                "subject": case.subject,
+                "trial": case.trial if case.trial is not None else stored_trial,
+                "experiment_id": case.base,
+                "video_path": (entry or {}).get("path"),
+            }
+        )
+    return derive_identity(
+        coerce_app_frame(pd.DataFrame(rows, columns=list(APP_COLUMNS))), match, label="results"
+    )
 
 
 def check_override_keys(overrides: Mapping[str, Any]) -> None:
@@ -2735,6 +2844,11 @@ class Recomputer:
     # -- public API --------------------------------------------------------------
 
     @property
+    def cases(self) -> list[CaseFiles]:
+        """The result files of each case, in the order every ``index`` refers to."""
+        return list(self._cases)
+
+    @property
     def base_params(self) -> dict[str, Any]:
         """The EFFECTIVE ``BarnesParams`` of the project: its own block over the defaults.
 
@@ -2746,39 +2860,13 @@ class Recomputer:
         return parse_barnes_params(self._base_params)[0].model_dump(mode="python")
 
     def identity_table(self) -> pd.DataFrame:
-        """One identity-only app row per case (group/day/subject/trial/experiment/video path).
-
-        The trial comes from a ``Tentativa_*`` folder or the project entry, else from the name
-        (``match.name_pattern``, ``..._Trial_2``, a ``_t2`` suffix), and only with
-        ``match.trial_from_order`` from the order within group/day/subject
-        (:func:`derive_identity`); how many of each is in ``notes``.
-        """
-        if self._identity is not None:
-            return self._identity.copy()
-        rows = []
-        for case in self._cases:
-            entry = self._project_entry(case)
-            stored_trial = normalize_token(((entry or {}).get("metadata") or {}).get("trial"))
-            rows.append(
-                {
-                    **{column: None for column in APP_COLUMNS},
-                    **{column: math.nan for column in _APP_NUMERIC},
-                    "group": case.group,
-                    "day": case.day,
-                    "subject": case.subject,
-                    "trial": case.trial if case.trial is not None else stored_trial,
-                    "experiment_id": case.base,
-                    "video_path": (entry or {}).get("path"),
-                }
+        """One identity-only app row per case (:func:`case_identities`); its notes in ``notes``."""
+        if self._identity is None:
+            self._identity, identity_notes = case_identities(
+                self._cases, self._match, [self._project_entry(case) for case in self._cases]
             )
-        frame, trial_notes = derive_identity(
-            coerce_app_frame(pd.DataFrame(rows, columns=list(APP_COLUMNS))),
-            self._match,
-            label="results",
-        )
-        self.notes.extend(trial_notes)
-        self._identity = frame
-        return frame.copy()
+            self.notes.extend(identity_notes)
+        return self._identity.copy()
 
     def add_starting_values(self, overrides: Mapping[str, Any]) -> None:
         """Make ``overrides`` part of the starting values (``calibrate --set``), validated.
@@ -2845,6 +2933,53 @@ class Recomputer:
         for column in IDENTITY_APP_COLUMNS:
             frame[column] = identity.loc[frame.index, column]
         return coerce_app_frame(frame.reset_index(drop=True)).set_axis(frame.index)
+
+    def pixel_per_cm(self, index: int) -> tuple[float, float]:
+        """The horizontal and vertical scale one case is analysed with."""
+        prepared = self._prepare(index)
+        return float(prepared["px"]), float(prepared["py"])
+
+    def tool_series(self, index: int, heartbeat: pd.Series) -> pd.DataFrame:
+        """What the tool saw, row by row, over one whole recording (no window, no protocol).
+
+        Columns: ``frame``; ``t_s`` (``heartbeat``'s time of that frame, the annotation's clock);
+        ``box_x_px``/``box_y_px`` (centre of the detected box in raw video pixels);
+        ``x_cm``/``y_cm`` (the smoothed position distance and speed are computed from) and
+        ``freezing`` (the row belongs to a freezing episode of the report).
+        """
+        prepared, analysis = self._prepare(index), self._analysis
+        behavioral = {**dict(analysis.get("behavioral_config") or {}), "protocol": "generic"}
+        report, analyzer, *_rest = self._service.run_full_analysis(
+            trajectory_df=prepared["df"],
+            pixelcm_x=prepared["px"],
+            pixelcm_y=prepared["py"],
+            video_height_px=int(prepared["height"]),
+            arena_polygon_px=prepared["arena"],
+            rois=[],
+            fps=prepared["fps"],
+            freezing_vel_threshold=analysis.get("freezing_vel_threshold", 1.0),
+            freezing_min_duration=analysis.get("freezing_min_duration", 1.0),
+            smoothing_window_length=analysis.get("smoothing_window_length"),
+            smoothing_polyorder=analysis.get("smoothing_polyorder"),
+            behavioral_config=behavioral,
+        )
+        rows = analyzer.trajectory_data
+        freezing = np.zeros(len(rows), dtype=bool)
+        for episode in report["comportamento_geral"]["episodios_congelamento"]:
+            freezing |= (rows.index >= episode["start_time"]) & (rows.index <= episode["end_time"])
+        raw = pd.read_parquet(self._cases[index].trajectory).drop_duplicates("frame")
+        boxes = raw.set_index("frame").loc[rows["frame"], ["x1", "y1", "x2", "y2"]]
+        return pd.DataFrame(
+            {
+                "frame": rows["frame"].to_numpy(dtype=int),
+                "t_s": heartbeat.reindex(rows["frame"]).to_numpy(dtype=float),
+                "box_x_px": ((boxes["x1"] + boxes["x2"]) / 2.0).to_numpy(dtype=float),
+                "box_y_px": ((boxes["y1"] + boxes["y2"]) / 2.0).to_numpy(dtype=float),
+                "x_cm": rows["x_cm_smoothed"].to_numpy(dtype=float),
+                "y_cm": rows["y_cm_smoothed"].to_numpy(dtype=float),
+                "freezing": freezing,
+            }
+        )
 
     # -- internals ---------------------------------------------------------------
 
@@ -3476,13 +3611,17 @@ def _split_from_file(
         for item in sets[name]:
             key = _animal_key(item, -1)
             if key in owner:
-                raise ValidationInputError(f"animal {key} is in two sets of the split file")
+                # never which one: it may be a validation animal
+                raise ValidationInputError(
+                    "an animal is in two sets of the split file (or twice in one)"
+                )
             owner[key] = name
     animals = _animals_of(identities, indexes)
-    unknown = sorted(key for key in animals if key not in owner)
+    unknown = [key for key in animals if key not in owner]
+    # never which ones: a validation animal whose folders are missing would be named
     if unknown:
         raise ValidationInputError(
-            f"{len(unknown)} matched animal(s) are not in the split file (e.g. {unknown[:3]}): "
+            f"{len(unknown)} matched animal(s) are not in the split file: "
             "it was written for another set of animals"
         )
     by_set: dict[str, list[tuple[str, str]]] = {name: [] for name in SPLIT_SETS}
@@ -4619,6 +4758,1030 @@ def write_outputs(
 
 
 # =============================================================================
+# Manual annotation (#651 and the second human rater; VALIDATION.md §8)
+# =============================================================================
+
+ANNOTATION_EVENTS: Final = ("start", "poke", "entry", "still_start", "still_end")
+ANNOTATION_POINTS: Final = ("nose", "body", "tail_base")
+ANNOTATION_EVENT_COLUMNS: Final = ("video", "event", "frame_idx", "pts_s", "hole", "note")
+ANNOTATION_POINT_COLUMNS: Final = (
+    "video",
+    "frame_idx",
+    "pts_s",
+    "point",
+    "x_px",
+    "y_px",
+    "visible",
+    "annotator",
+)
+#: Shortest immobility the protocol annotates (s); also the app's freezing minimum duration.
+MIN_STILL_S: Final = 1.0
+#: The seed and the size of the bootstrap over animals (:func:`cluster_ratio`).
+_BOOTSTRAP_SEED: Final = 651
+_BOOTSTRAP_N: Final = 2000
+#: Below this many animals a bootstrap over animals says nothing and no interval is given.
+_BOOTSTRAP_MIN_ANIMALS: Final = 5
+#: Ceiling of an input error's list of problems (the rest is counted).
+_MAX_LISTED_PROBLEMS: Final = 15
+
+
+@dataclass(frozen=True)
+class Annotation:
+    """One annotator's validated events and points, dated on the app's own clock.
+
+    ``case`` (in both tables) is the position of the video in the results' cases; ``pts_s`` is
+    the heartbeat's time of ``frame_idx``, not the annotation tool's (they are checked equal
+    within half a frame first).
+    """
+
+    annotator: str
+    events: pd.DataFrame
+    points: pd.DataFrame
+    heartbeat: dict[int, pd.Series]
+    notes: list[str]
+
+    @property
+    def cases(self) -> list[int]:
+        """The annotated videos, as case positions."""
+        return sorted(self.heartbeat)
+
+
+def _case_of_video(cases: Sequence[CaseFiles]) -> dict[str, list[int]]:
+    """Case positions by folded video stem (a stem two folders share keeps both)."""
+    positions: dict[str, list[int]] = {}
+    for index, case in enumerate(cases):
+        positions.setdefault(fold(case.base), []).append(index)
+    return positions
+
+
+def _annotatable_cases(identities: pd.DataFrame, split_file: str) -> tuple[list[int], list[str]]:
+    """The cases an annotation may be read for, and what to say of the rest.
+
+    The calibration and test animals only, by the same split logic as everywhere else
+    (:func:`split_by_subject` over the split file), with no way to reveal the validation
+    animals here. An animal the file does not list (a pilot) is left out like them, and only
+    counted; the calibration commands stop on it instead, since there it would change the sets.
+    """
+    data = _read_split_file(split_file)
+    sets = data.get("sets")
+    listed = (
+        {_animal_key(item, -1) for name in SPLIT_SETS for item in sets[name]}
+        if isinstance(sets, Mapping) and set(sets) == set(SPLIT_SETS)
+        else set()  # split_by_subject says what is wrong with the file
+    )
+    animals = _animals_of(identities, list(identities.index))
+    known = sorted(i for key, members in animals.items() if key in listed for i in members)
+    split = split_by_subject(identities, known, SplitSpec(from_file=data))
+    if not known:
+        raise ValidationInputError(
+            "none of the split file's animals has results here (when the animal is only in the "
+            "video's name, --mapping says how to read it)"
+        )
+    unlisted = len(identities) - len(known)
+    notes = (
+        [
+            f"{unlisted} video(s) of the results left out: the split file does not list their "
+            "animals."
+        ]
+        if unlisted
+        else []
+    )
+    return sorted([*split.calibration, *split.test]), notes
+
+
+def _read_annotation_csv(path: Path, columns: Sequence[str]) -> pd.DataFrame:
+    """A CSV of the annotation tool with every cell as text, and its line numbers."""
+    try:
+        # blank lines are read, then dropped, so that "line N" is the file's own line
+        frame = pd.read_csv(path, dtype=str, encoding="utf-8-sig", skip_blank_lines=False)
+    except (OSError, ValueError) as exc:
+        raise ValidationInputError(f"cannot read the annotation file {path}: {exc}") from exc
+    missing = [c for c in columns if c not in frame.columns]
+    if missing:
+        raise ValidationInputError(
+            f"{path.name}: missing column(s) {missing}; expected {list(columns)}"
+        )
+    frame = frame[list(columns)].copy()
+    frame.insert(0, "line", range(2, 2 + len(frame)))
+    return frame.dropna(how="all", subset=list(columns)).reset_index(drop=True)
+
+
+def _raise_problems(name: str, problems: Sequence[str]) -> None:
+    if not problems:
+        return
+    listed = "\n  - ".join(problems[:_MAX_LISTED_PROBLEMS])
+    rest = len(problems) - _MAX_LISTED_PROBLEMS
+    more = f"\n  ... and {rest} more" if rest > 0 else ""
+    raise ValidationInputError(f"{name}: {len(problems)} problem(s):\n  - {listed}{more}")
+
+
+def _keep_annotatable(
+    frame: pd.DataFrame, name: str, cases: Sequence[CaseFiles], allowed: Iterable[int]
+) -> pd.DataFrame:
+    """``frame`` with its ``case``; rows of animals outside the allowed sets are dropped.
+
+    Dropped BEFORE any check, so no message can name such a video. A video the results do not
+    have, or whose name two folders share, stops the run; it is told by its line only, because
+    it may be a validation animal's.
+    """
+    positions = _case_of_video(cases)
+    permitted = set(allowed)
+    found: list[int | None] = []
+    problems: list[str] = []
+    for line, video in zip(frame["line"], frame["video"], strict=True):
+        parts = path_parts(video)
+        # the whole name first: the checked copy has no extension, and "rat.1" is not "rat"
+        hits = positions.get(fold(video)) or (positions.get(parts[-1], []) if parts else [])
+        if len(hits) == 1:
+            found.append(hits[0] if hits[0] in permitted else None)
+            continue
+        found.append(None)
+        if not hits:
+            problems.append(f"line {line}: the results have no video of this name")
+        elif permitted.intersection(hits):
+            problems.append(f"line {line}: {len(hits)} videos of the results have this name")
+    _raise_problems(name, problems)
+    out = frame.copy()
+    out["case"] = pd.array(found, dtype="Int64")
+    out = out[out["case"].notna()].copy()
+    out["case"] = out["case"].astype(int)
+    return out.reset_index(drop=True)
+
+
+def heartbeat_times(case: CaseFiles) -> pd.Series:
+    """``frame -> time (s)`` of every frame the app processed (the ``3c`` heartbeat)."""
+    from zebtrack.io.object_sidecar import (
+        HEARTBEAT_CLASS_ID,
+        read_object_sidecar,
+        resolve_object_sidecar,
+    )
+
+    objects = read_object_sidecar(resolve_object_sidecar(case.trajectory))
+    if objects is None:
+        raise ValidationInputError(
+            f"{case.base}: no readable 3c_Objetos sidecar; the annotation cannot be dated"
+        )
+    beat = objects[objects["class_id"] == HEARTBEAT_CLASS_ID].drop_duplicates("frame")
+    times = pd.Series(
+        beat["t_event_s"].to_numpy(dtype=float), index=beat["frame"].to_numpy(dtype=int)
+    ).sort_index()
+    if len(times) < 2 or not np.isfinite(times.to_numpy()).all():
+        raise ValidationInputError(f"{case.base}: the 3c_Objetos heartbeat has no usable times")
+    return times
+
+
+def _date_rows(frame: pd.DataFrame, heartbeat: Mapping[int, pd.Series]) -> list[str]:
+    """Parse ``frame_idx``/``pts_s``, check them against the heartbeat and re-date the rows.
+
+    The frame index is the identity of a moment; a PTS more than half a frame away from the
+    app's own means the two programs did not count the same frames.
+    """
+    problems: list[str] = []
+    frames: list[int] = []
+    times: list[float] = []
+    for row in frame.itertuples(index=False):
+        number = parse_number(row.frame_idx)
+        beat = heartbeat[row.case]
+        where = f"line {row.line} ({row.video})"
+        if not math.isfinite(number) or number != int(number):
+            problems.append(f"{where}: frame_idx '{row.frame_idx}' is not a whole number")
+            frames.append(-1)
+            times.append(_NAN)
+            continue
+        index = int(number)
+        frames.append(index)
+        if index not in beat.index:
+            problems.append(
+                f"{where}: the app did not process frame {index} "
+                f"(it has {beat.index[0]}..{beat.index[-1]})"
+            )
+            times.append(_NAN)
+            continue
+        expected = float(beat.loc[index])
+        given = parse_number(row.pts_s)
+        half_frame = float(np.median(np.diff(beat.to_numpy()))) / 2.0
+        if not abs(given - expected) < half_frame:  # also true for a PTS that is not a number
+            problems.append(
+                f"{where}: pts_s '{row.pts_s}' of frame {index}, but the app dates it "
+                f"{expected:.3f} s: the two did not count the same frames"
+            )
+        times.append(expected)
+    frame["frame_idx"] = frames
+    frame["pts_s"] = times
+    return problems
+
+
+def _hole_offsets(case: CaseFiles) -> set[int]:
+    """The hole offsets of the video's own layout (the ROI names are the contract)."""
+    from zebtrack.analysis.protocols.barnes.contract import infer_n_holes, parse_barnes_roi_name
+
+    names = [] if case.rois is None else pd.read_parquet(case.rois)["roi_name"].unique().tolist()
+    n_holes = infer_n_holes(names)
+    parsed = [parse_barnes_roi_name(name, n_holes) for name in names] if n_holes else []
+    return {p.offset for p in parsed if p is not None and p.offset is not None}
+
+
+def _check_event_order(video: str, rows: pd.DataFrame) -> list[str]:
+    """The rules one video's events must follow (``rows`` sorted by frame)."""
+    problems: list[str] = []
+    starts = rows.loc[rows["event"] == "start", "frame_idx"]
+    entries = rows.loc[rows["event"] == "entry", "frame_idx"]
+    if len(starts) != 1:
+        problems.append(f"{video}: {len(starts)} 'start' events, expected exactly one")
+    elif (rows["frame_idx"] < starts.iloc[0]).any():
+        problems.append(f"{video}: an event comes before the 'start'")
+    if len(entries) > 1:
+        problems.append(f"{video}: {len(entries)} 'entry' events, expected at most one")
+    elif len(entries) == 1:
+        pokes = rows.loc[rows["event"] == "poke", "frame_idx"]
+        if (pokes > entries.iloc[0]).any():
+            problems.append(f"{video}: a 'poke' comes after the 'entry'")
+    still = rows[rows["event"].isin(("still_start", "still_end"))]
+    # at one same frame an interval ends before the next one starts
+    still = still.assign(_rank=(still["event"] == "still_start").astype(int))
+    still = still.sort_values(["frame_idx", "_rank"])
+    opened: float | None = None
+    for event, time in zip(still["event"], still["pts_s"], strict=True):
+        if (event == "still_start") != (opened is None):
+            problems.append(f"{video}: 'still_start'/'still_end' out of order near {time:.1f} s")
+            return problems
+        if event == "still_start":
+            opened = float(time)
+            continue
+        assert opened is not None
+        if time - opened < MIN_STILL_S:
+            problems.append(
+                f"{video}: the immobility at {opened:.1f} s lasts under {MIN_STILL_S:g} s"
+            )
+        opened = None
+    if opened is not None:
+        problems.append(f"{video}: the 'still_start' at {opened:.1f} s has no 'still_end'")
+    return problems
+
+
+def _validate_events(
+    frame: pd.DataFrame, cases: Sequence[CaseFiles], heartbeat: Mapping[int, pd.Series]
+) -> pd.DataFrame:
+    problems = _date_rows(frame, heartbeat)
+    offsets = {case: _hole_offsets(cases[case]) for case in frame["case"].unique()}
+    holes: list[float] = []
+    for row in frame.itertuples(index=False):
+        where = f"line {row.line} ({row.video})"
+        hole = parse_number(row.hole)
+        holes.append(hole)
+        if row.event not in ANNOTATION_EVENTS:
+            problems.append(f"{where}: unknown event '{row.event}'; use {list(ANNOTATION_EVENTS)}")
+        elif row.event == "poke" and hole not in offsets[row.case]:
+            problems.append(
+                f"{where}: hole '{row.hole}' is not in the layout (0 = toca, clockwise positive; "
+                f"it has {sorted(offsets[row.case])})"
+            )
+        elif row.event != "poke" and not _is_missing(row.hole):
+            problems.append(f"{where}: only a 'poke' has a hole")
+    frame["hole"] = holes
+    repeated = frame.duplicated(["case", "event", "frame_idx"])
+    problems += [
+        f"line {line}: '{event}' repeated at the same frame"
+        for line, event in frame.loc[repeated, ["line", "event"]].itertuples(index=False)
+    ]
+    if not problems:
+        for case, rows in frame.groupby("case"):
+            problems += _check_event_order(cases[case].base, rows.sort_values("frame_idx"))
+    _raise_problems("events", problems)
+    return frame.sort_values(["case", "frame_idx"], kind="stable").reset_index(drop=True)
+
+
+def _validate_points(
+    frame: pd.DataFrame, annotator: str, heartbeat: Mapping[int, pd.Series]
+) -> pd.DataFrame:
+    problems = _date_rows(frame, heartbeat)
+    xs, ys, seen = [], [], []
+    for row in frame.itertuples(index=False):
+        where = f"line {row.line} ({row.video})"
+        x, y, visible = parse_number(row.x_px), parse_number(row.y_px), parse_flag(row.visible)
+        placed = math.isfinite(x) and math.isfinite(y)
+        if row.point not in ANNOTATION_POINTS:
+            problems.append(f"{where}: unknown point '{row.point}'; use {list(ANNOTATION_POINTS)}")
+        if row.annotator != annotator:
+            problems.append(f"{where}: annotator '{row.annotator}', expected '{annotator}'")
+        if visible is None:
+            problems.append(f"{where}: visible must be 1 or 0, got '{row.visible}'")
+        elif visible and not (placed and x >= -0.5 and y >= -0.5):
+            problems.append(f"{where}: a visible point needs coordinates inside the image")
+        elif not visible and not (_is_missing(row.x_px) and _is_missing(row.y_px)):
+            problems.append(f"{where}: a point that is not visible has coordinates (never guess)")
+        xs.append(x)
+        ys.append(y)
+        seen.append(bool(visible))
+    frame["x_px"], frame["y_px"], frame["visible"] = xs, ys, seen
+    repeated = frame.duplicated(["case", "frame_idx", "point"])
+    problems += [
+        f"line {line}: '{point}' repeated at the same frame"
+        for line, point in frame.loc[repeated, ["line", "point"]].itertuples(index=False)
+    ]
+    _raise_problems("points", problems)
+    return frame.sort_values(["case", "frame_idx"], kind="stable").reset_index(drop=True)
+
+
+def load_annotation(
+    events_path: str | Path,
+    points_path: str | Path | None,
+    *,
+    annotator: str,
+    cases: Sequence[CaseFiles],
+    allowed: Iterable[int],
+) -> Annotation:
+    """Read and validate one annotator's CSVs against the results they describe.
+
+    Raises:
+        ValidationInputError: every problem found, with its line in the CSV.
+    """
+    permitted = list(allowed)
+    events = _keep_annotatable(
+        _read_annotation_csv(Path(events_path), ANNOTATION_EVENT_COLUMNS),
+        "events",
+        cases,
+        permitted,
+    )
+    points = pd.DataFrame(columns=["line", *ANNOTATION_POINT_COLUMNS, "case"])
+    if points_path is not None:
+        points = _keep_annotatable(
+            _read_annotation_csv(Path(points_path), ANNOTATION_POINT_COLUMNS),
+            "points",
+            cases,
+            permitted,
+        )
+    if events.empty:
+        raise ValidationInputError("events: no annotated video to use")
+    extra = sorted({cases[i].base for i in set(points["case"]) - set(events["case"])})
+    if extra:
+        raise ValidationInputError(f"points: {extra} have points but no events (level A is first)")
+    heartbeat = {int(i): heartbeat_times(cases[i]) for i in sorted(events["case"].unique())}
+    events = _validate_events(events, cases, heartbeat)
+    points = _validate_points(points, annotator, heartbeat)
+    notes = [
+        f"Annotator {annotator}: {len(heartbeat)} video(s), {len(events)} event(s), "
+        f"{len(points)} point(s).",
+        "Only the calibration and test animals of the split file are read; rows of any other "
+        "animal are never used.",
+    ]
+    per_frame = points.groupby(["case", "frame_idx"]).size()
+    incomplete = int((per_frame < len(ANNOTATION_POINTS)).sum())
+    if incomplete:
+        notes.append(f"{incomplete} of {len(per_frame)} annotated frame(s) lack one or two points.")
+    for case, rows in events.groupby("case"):
+        entry = rows.loc[rows["event"] == "entry"]
+        if len(entry) and not ((rows["event"] == "poke") & (rows["hole"] == 0)).any():
+            notes.append(
+                f"{cases[case].base}: an entry with no poke in the toca; the encounter is taken "
+                "at the entry (the app's rule)."
+            )
+    return Annotation(annotator, events, points, heartbeat, notes)
+
+
+def annotated_trials(annotation: Annotation, ceiling_s: float) -> pd.DataFrame:
+    """Each annotated video scored by the protocol's rules, indexed by case.
+
+    Same columns and rules as the app's row: latencies from the annotated START; the encounter
+    is the first poke in the toca, else the entry; the first-hole score is ``|hole| + 1`` up to
+    10; primary errors are the decoy pokes before the encounter and total errors those before
+    the entry. What did not happen before ``ceiling_s`` is censored at it.
+    """
+    from zebtrack.analysis.protocols.barnes.contract import BarnesParams, error_score
+
+    cap = BarnesParams().probe_score_cap
+    rows: dict[int, dict[str, Any]] = {}
+    for case, events in annotation.events.groupby("case"):
+        t0 = float(events.loc[events["event"] == "start", "pts_s"].iloc[0])
+        inside = events[events["pts_s"] - t0 < ceiling_s - _CENSOR_TOLERANCE_S]
+        pokes = inside[inside["event"] == "poke"]
+        entries = inside.loc[inside["event"] == "entry", "pts_s"]
+        target = pokes.loc[pokes["hole"] == 0, "pts_s"]
+        entry = float(entries.iloc[0]) if len(entries) else math.inf
+        encounter = float(target.iloc[0]) if len(target) else entry
+        decoys = pokes.loc[pokes["hole"] != 0, "pts_s"]
+        if len(pokes):
+            score = float(error_score(int(pokes["hole"].iloc[0]), cap))
+        else:
+            score = 1.0 if math.isfinite(entry) else _NAN
+        rows[int(case)] = {
+            "t_start_s": t0,
+            "encounter_latency_s": min(encounter - t0, ceiling_s),
+            "encounter_censored": not math.isfinite(encounter),
+            "entry_latency_s": min(entry - t0, ceiling_s),
+            "entry_censored": not math.isfinite(entry),
+            "first_hole_score": score,
+            "primary_errors": float((decoys < encounter).sum()),
+            "total_errors": float((decoys < entry).sum()),
+        }
+    return pd.DataFrame.from_dict(rows, orient="index").sort_index()
+
+
+def lab_trials(
+    lab_tables: Mapping[str, pd.DataFrame],
+    matches: Mapping[str, MatchResult],
+    cases: Sequence[int],
+) -> pd.DataFrame:
+    """The lab sheet's row of each case, with the columns :func:`compare_raters` reads."""
+    out = pd.DataFrame(index=pd.Index(cases), columns=list(_RATER_COLUMNS), dtype=object)
+    for name, fields_read in (
+        (
+            "latencies",
+            (
+                "encounter_latency_s",
+                "encounter_censored",
+                "entry_latency_s",
+                "entry_censored",
+                "primary_errors",
+                "total_errors",
+            ),
+        ),
+        ("probe", ("first_hole_score",)),
+    ):
+        if name not in lab_tables:
+            continue
+        for lab_index, case in matches[name].pairs:
+            if case in out.index:
+                for column in fields_read:
+                    if column in lab_tables[name].columns:
+                        out.at[case, column] = lab_tables[name].at[lab_index, column]
+    return out
+
+
+_RATER_COLUMNS: Final = (
+    "t_start_s",
+    "encounter_latency_s",
+    "encounter_censored",
+    "entry_latency_s",
+    "entry_censored",
+    "first_hole_score",
+    "primary_errors",
+    "total_errors",
+)
+
+
+def animal_bias(diff: Numbers, animals: Sequence[str]) -> dict[str, Any]:
+    """The mean difference with the ANIMAL as the unit: one mean per animal, then a t interval.
+
+    Trials of one rat are not independent, so the interval of a Bland-Altman bias over trials is
+    too narrow; this one has as many observations as animals.
+    """
+    values = pd.Series(np.asarray(diff, dtype=float)).groupby(list(animals)).mean().dropna()
+    n = len(values)
+    bias = float(values.mean()) if n else _NAN
+    half = _NAN
+    if n >= 2:
+        half = float(sp_stats.t.ppf(0.975, n - 1)) * float(values.std(ddof=1)) / math.sqrt(n)
+    return {
+        "n_animals": n,
+        "bias": bias,
+        "bias_ci_lower": bias - half,
+        "bias_ci_upper": bias + half,
+    }
+
+
+def cluster_ratio(
+    numerator: Numbers, denominator: Numbers, animals: Sequence[str]
+) -> dict[str, Any]:
+    """``sum(numerator) / sum(denominator)`` with the animal as the sampling unit.
+
+    Every quantity of the #651 part is such a ratio (path per minute, seconds of immobility
+    caught over seconds of immobility, ...). Frames and seconds of one rat are heavily
+    correlated, so the 95 % interval is a percentile bootstrap that resamples ANIMALS; with
+    fewer than five there is none. The median and the range over the animals say whether one
+    rat makes the pooled value.
+    """
+    table = pd.DataFrame(
+        {
+            "a": list(animals),
+            "n": np.asarray(numerator, dtype=float),
+            "d": np.asarray(denominator, dtype=float),
+        }
+    )
+    totals = table.dropna().groupby("a")[["n", "d"]].sum()
+    totals = totals[totals["d"] > 0]
+    count = len(totals)
+    if count == 0:
+        keys = ("value", "ci_lower", "ci_upper", "animal_median", "animal_min", "animal_max")
+        return {"n_animals": 0, **dict.fromkeys(keys, _NAN)}
+    top, bottom = totals["n"].to_numpy(), totals["d"].to_numpy()
+    each = top / bottom
+    lower = upper = _NAN
+    if count >= _BOOTSTRAP_MIN_ANIMALS:
+        drawn = np.random.default_rng(_BOOTSTRAP_SEED).integers(0, count, (_BOOTSTRAP_N, count))
+        ratios = top[drawn].sum(axis=1) / bottom[drawn].sum(axis=1)
+        lower, upper = (float(v) for v in np.percentile(ratios, [2.5, 97.5]))
+    return {
+        "n_animals": count,
+        "value": float(top.sum() / bottom.sum()),
+        "ci_lower": lower,
+        "ci_upper": upper,
+        "animal_median": float(np.median(each)),
+        "animal_min": float(each.min()),
+        "animal_max": float(each.max()),
+    }
+
+
+def compare_raters(
+    first: pd.DataFrame, second: pd.DataFrame, animals: Mapping[int, str], ceiling_s: float
+) -> dict[str, Any]:
+    """Agreement of two raters over the same trials; every difference is ``first - second``.
+
+    The statistics are the file's own (:func:`latency_comparison`, :func:`count_block`), so a
+    human-human figure and a tool-human figure are read on one scale.
+    """
+    labels = [animals[int(i)] for i in first.index]
+    block: dict[str, Any] = {"n_trials": len(first), "n_animals": len(set(labels))}
+    for event in ("encounter", "entry"):
+        value, flag = f"{event}_latency_s", f"{event}_censored"
+        result = latency_comparison(
+            first[value], first[flag], second[value], second[flag], lab_ceiling=ceiling_s
+        )
+        a = pd.to_numeric(first[value], errors="coerce").to_numpy(dtype=float)
+        b = pd.to_numeric(second[value], errors="coerce").to_numpy(dtype=float)
+        out = _as_flags(first[flag]) | _as_flags(second[flag])
+        result["by_animal"] = animal_bias(np.where(out, _NAN, a - b), labels)
+        block[event] = result
+    for column in ("first_hole_score", "primary_errors", "total_errors"):
+        block[column] = count_block(
+            pd.to_numeric(first[column], errors="coerce").to_numpy(dtype=float),
+            pd.to_numeric(second[column], errors="coerce").to_numpy(dtype=float),
+        )
+    block["start_offset"] = asdict(
+        start_offset_distribution(
+            pd.to_numeric(first["t_start_s"], errors="coerce").to_numpy(dtype=float),
+            pd.to_numeric(second["t_start_s"], errors="coerce").to_numpy(dtype=float),
+        )
+    )
+    return block
+
+
+# --- #651: what the box does while the rat is still ---------------------------
+
+
+def still_intervals(events: pd.DataFrame) -> list[tuple[float, float]]:
+    """``(start, end)`` of each annotated immobility of ONE video (validated events)."""
+    starts = events.loc[events["event"] == "still_start", "pts_s"].sort_values()
+    ends = events.loc[events["event"] == "still_end", "pts_s"].sort_values()
+    return [(float(a), float(b)) for a, b in zip(starts, ends, strict=True)]
+
+
+def _bout_of(times: np.ndarray, intervals: Sequence[tuple[float, float]]) -> np.ndarray:
+    """The interval each time falls in (``start <= t < end``), ``-1`` outside all."""
+    bout = np.full(len(times), -1, dtype=int)
+    for number, (start, end) in enumerate(intervals):
+        bout[(times >= start) & (times < end)] = number
+    return bout
+
+
+def _path_within(
+    x: np.ndarray, y: np.ndarray, times: np.ndarray, group: np.ndarray, max_gap_s: float
+) -> tuple[float, float]:
+    """``(length, seconds)`` over consecutive samples of one same group (``-1`` is no group)."""
+    if len(times) < 2:
+        return 0.0, 0.0
+    step = np.hypot(np.diff(x), np.diff(y))
+    dt = np.diff(times)
+    use = (group[1:] == group[:-1]) & (group[1:] >= 0) & (dt <= max_gap_s) & np.isfinite(step)
+    return float(step[use].sum()), float(dt[use].sum())
+
+
+def stillness_row(
+    series: pd.DataFrame,
+    events: pd.DataFrame,
+    points: pd.DataFrame,
+    *,
+    pixel_per_cm: tuple[float, float],
+    trial_s: tuple[float, float],
+) -> dict[str, float]:
+    """The #651 measures of one video.
+
+    Args:
+        series: The tool's rows (:meth:`Recomputer.tool_series`), dated like the annotation.
+        events: The video's annotated events.
+        points: The video's annotated points (may be empty: a level-A video).
+        pixel_per_cm: Horizontal and vertical scale of the tool.
+        trial_s: ``(START, end of the trial)``; freezing is judged only inside it.
+
+    Three families, all in the tool's own centimetres:
+
+    * ``still_*`` from the events alone: the path the tool adds while the rat is still, as it is
+      reported (smoothed) and as detected (``raw``).
+    * ``tp_s`` / ``fn_s`` / ``fp_s`` / ``tn_s``: seconds the tool called freezing, or not,
+      against the annotator's immobility. Time without a detection is counted apart
+      (``undetected_s``): it says nothing about the box.
+    * ``box_*`` / ``body_*`` from the clicked body centre, always on the SAME sampled frames. The
+      body path of a still rat is the clicking noise: the floor a better point could reach.
+    """
+    px, py = pixel_per_cm
+    intervals = still_intervals(events)
+    times = series["t_s"].to_numpy(dtype=float)
+    frame_s = float(np.median(np.diff(times))) if len(times) > 1 else _NAN
+    gap = 2.5 * frame_s
+    bout = _bout_of(times, intervals)
+    row: dict[str, float] = {}
+    for label, x, y in (
+        ("still_path_cm", series["x_cm"], series["y_cm"]),
+        ("still_raw_path_cm", series["box_x_px"] / px, series["box_y_px"] / py),
+    ):
+        row[label], row["still_min"] = _path_within(
+            x.to_numpy(dtype=float), y.to_numpy(dtype=float), times, bout, gap
+        )
+    row["still_min"] /= 60.0
+
+    start, end = trial_s
+    inside = (times >= start) & (times < end)
+    weight = np.minimum(np.diff(times, append=times[-1:] + frame_s), end - times)
+    weight = np.where(weight > gap, frame_s, weight)
+    human, tool = bout >= 0, series["freezing"].to_numpy(dtype=bool)
+    for name, chosen in (
+        ("tp_s", human & tool),
+        ("fn_s", human & ~tool),
+        ("fp_s", ~human & tool),
+        ("tn_s", ~human & ~tool),
+    ):
+        row[name] = float(weight[inside & chosen].sum())
+    row["undetected_s"] = max(end - start - float(weight[inside].sum()), 0.0)
+
+    body = points[(points["point"] == "body") & points["visible"].astype(bool)]
+    both = body.merge(
+        series[["frame", "t_s", "box_x_px", "box_y_px"]].rename(columns={"frame": "frame_idx"}),
+        on="frame_idx",
+    ).sort_values("frame_idx")
+    row["offset_frames"] = float(len(both))
+    when = both["t_s"].to_numpy(dtype=float)
+    bx = both["x_px"].to_numpy(dtype=float) / px
+    by = both["y_px"].to_numpy(dtype=float) / py
+    dx = both["box_x_px"].to_numpy(dtype=float) / px - bx
+    dy = both["box_y_px"].to_numpy(dtype=float) / py - by
+    sampled = _bout_of(when, intervals)
+    still = sampled >= 0
+    offset = np.hypot(dx, dy)
+    row["still_offset_frames"] = float(still.sum())
+    row["still_offset_median_cm"] = float(np.median(offset[still])) if still.any() else _NAN
+    row["still_offset_p95_cm"] = float(np.percentile(offset[still], 95)) if still.any() else _NAN
+    wobble = [
+        (dx[sampled == b] - dx[sampled == b].mean()) ** 2
+        + (dy[sampled == b] - dy[sampled == b].mean()) ** 2
+        for b in np.unique(sampled[still])
+        if (sampled == b).sum() >= 2
+    ]
+    row["still_offset_wobble_cm"] = (
+        float(np.sqrt(np.concatenate(wobble).mean())) if wobble else _NAN
+    )
+    step = float(np.median(np.diff(when))) if len(when) > 1 else _NAN
+    for state, group in (("still", sampled), ("moving", np.where(still, -1, 0))):
+        for name, x, y in (("box", bx + dx, by + dy), ("body", bx, by)):
+            length, seconds = _path_within(x, y, when, group, 1.5 * step)
+            row[f"{name}_{state}_path_cm"] = length
+        row[f"sampled_{state}_min"] = seconds / 60.0
+    return row
+
+
+def compare_stillness(table: pd.DataFrame, animals: Sequence[str]) -> dict[str, Any]:
+    """The #651 summary over the videos of ``table`` (rows of :func:`stillness_row`)."""
+
+    def ratio(top: pd.Series, bottom: pd.Series) -> dict[str, Any]:
+        return cluster_ratio(top.to_numpy(), bottom.to_numpy(), animals)
+
+    def over_animals(column: str) -> dict[str, Any]:
+        each = table[column].groupby(list(animals)).median().dropna()
+        return {
+            "n_animals": len(each),
+            "animal_median": float(each.median()) if len(each) else _NAN,
+            "animal_min": float(each.min()) if len(each) else _NAN,
+            "animal_max": float(each.max()) if len(each) else _NAN,
+        }
+
+    human, tool = table["tp_s"] + table["fn_s"], table["tp_s"] + table["fp_s"]
+    return {
+        "videos": len(table),
+        "animals": len(set(animals)),
+        "still_minutes": float(table["still_min"].sum()),
+        "spurious_cm_per_min": {
+            "reported": ratio(table["still_path_cm"], table["still_min"]),
+            "raw_box": ratio(table["still_raw_path_cm"], table["still_min"]),
+            "sampled_box": ratio(table["box_still_path_cm"], table["sampled_still_min"]),
+            "sampled_body_clicks": ratio(table["body_still_path_cm"], table["sampled_still_min"]),
+        },
+        "offset_still_cm": {
+            "frames": int(table["still_offset_frames"].sum()),
+            "median": over_animals("still_offset_median_cm"),
+            "p95": over_animals("still_offset_p95_cm"),
+            "wobble": over_animals("still_offset_wobble_cm"),
+        },
+        "moving_path_box_over_body": ratio(
+            table["box_moving_path_cm"], table["body_moving_path_cm"]
+        ),
+        "freezing": {
+            "sensitivity": ratio(table["tp_s"], human),
+            "specificity": ratio(table["tn_s"], table["tn_s"] + table["fp_s"]),
+            "seconds": {k: float(table[k].sum()) for k in ("tp_s", "fn_s", "fp_s", "tn_s")},
+            "undetected_s": float(table["undetected_s"].sum()),
+            "total_s": {
+                **agreement_block(tool.to_numpy(), human.to_numpy()),
+                "by_animal": animal_bias((tool - human).to_numpy(), animals),
+            },
+        },
+    }
+
+
+def _refuse_to_overwrite(paths: Iterable[Path], inputs: Iterable[str | Path]) -> None:
+    """Stop when writing ``paths`` would replace something that cannot be made again.
+
+    That is an input of this run (the same file under any spelling or link), or a file in a
+    folder that is not an earlier output of this command.
+    """
+    taken = [path for path in paths if path.exists()]
+    sources = [Path(p) for p in inputs]
+    for path in taken:
+        if any(source.exists() and path.samefile(source) for source in sources):
+            raise ValidationInputError(
+                f"--out would write over the annotation being read ({path}); choose another --out"
+            )
+    if taken:
+        try:
+            _read_imported(taken[0].parent)
+        except ValidationInputError as exc:
+            raise ValidationInputError(
+                f"{taken[0]} was not written by import-annotations; choose another --out"
+            ) from exc
+
+
+def write_annotation_import(
+    out_dir: str | Path,
+    annotation: Annotation,
+    cases: Sequence[CaseFiles],
+    *,
+    inputs: Iterable[str | Path] = (),
+) -> dict[str, Path]:
+    """Write the checked annotation: ``events.csv``, ``points.csv`` and ``annotation.json``.
+
+    Raises:
+        ValidationInputError: an output is one of ``inputs``, or belongs to someone else
+            (:func:`_refuse_to_overwrite`); nothing is written then.
+    """
+    folder = Path(out_dir)
+    paths = {
+        "events": folder / "events.csv",
+        "points": folder / "points.csv",
+        "annotation": folder / "annotation.json",
+    }
+    _refuse_to_overwrite(paths.values(), inputs)
+    folder.mkdir(parents=True, exist_ok=True)
+    events, points = annotation.events.copy(), annotation.points.copy()
+    points["visible"] = points["visible"].astype(int)
+    for frame, columns, target in (
+        (events, ANNOTATION_EVENT_COLUMNS, paths["events"]),
+        (points, ANNOTATION_POINT_COLUMNS, paths["points"]),
+    ):
+        frame["video"] = [cases[i].base for i in frame["case"]]
+        frame[list(columns)].to_csv(target, index=False, encoding="utf-8")
+    paths["annotation"].write_text(
+        json.dumps(
+            {"annotator": annotation.annotator, "notes": annotation.notes},
+            indent=2,
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    return paths
+
+
+def _read_imported(folder: str | Path) -> tuple[Path, Path, str]:
+    """The files of an ``import-annotations`` output folder and its annotator."""
+    base = Path(folder)
+    try:
+        annotator = json.loads((base / "annotation.json").read_text(encoding="utf-8"))["annotator"]
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise ValidationInputError(
+            f"{base} is not the output of import-annotations (annotation.json): {exc}"
+        ) from exc
+    return base / "events.csv", base / "points.csv", str(annotator)
+
+
+@dataclass(frozen=True)
+class AnnotationComparison:
+    """Everything ``compare-annotations`` found."""
+
+    summary: dict[str, Any]
+    trials: pd.DataFrame
+    stillness: pd.DataFrame
+    notes: list[str]
+
+
+def compare_annotation(
+    annotation: Annotation,
+    recomputer: Recomputer,
+    lab_tables: Mapping[str, pd.DataFrame],
+    match: MatchSpec,
+    ceiling_s: float,
+) -> AnnotationComparison:
+    """Lab, annotator and tool on the annotated videos, and the #651 measures."""
+    identities = recomputer.identity_table()
+    # the notes so far speak of every video of the results, the held-out animals' included
+    already_said = len(recomputer.notes)
+    cases = annotation.cases
+    animals = {i: "/".join(_animal_key(identities.loc[i], i)) for i in cases}
+    human = annotated_trials(annotation, ceiling_s)
+    lab = lab_trials(lab_tables, match_all(lab_tables, identities, match), cases)
+    tool, _counts = apply_ceiling(recomputer.run_all(indexes=cases), ceiling_s)
+    stillness: dict[int, dict[str, float]] = {}
+    for i in cases:
+        t0 = float(human.at[i, "t_start_s"])
+        last = float(annotation.heartbeat[i].iloc[-1])
+        stillness[i] = stillness_row(
+            recomputer.tool_series(i, annotation.heartbeat[i]),
+            annotation.events[annotation.events["case"] == i],
+            annotation.points[annotation.points["case"] == i],
+            pixel_per_cm=recomputer.pixel_per_cm(i),
+            trial_s=(t0, min(t0 + float(human.at[i, "entry_latency_s"]), last)),
+        )
+    still_table = pd.DataFrame.from_dict(stillness, orient="index")
+    labels = [animals[i] for i in cases]
+    summary = {
+        "annotator_vs_lab": compare_raters(human, lab, animals, ceiling_s),
+        "tool_vs_lab": compare_raters(tool, lab, animals, ceiling_s),
+        "tool_vs_annotator": compare_raters(tool, human, animals, ceiling_s),
+        "stillness": compare_stillness(still_table, labels),
+    }
+    trials = identities.loc[cases, ["experiment_id", "group", "subject", "trial"]].copy()
+    for name, frame in (("lab", lab), ("annotator", human), ("tool", tool)):
+        for column in _RATER_COLUMNS:
+            trials[f"{name}_{column}"] = frame[column]
+    still_table.insert(0, "experiment_id", trials["experiment_id"])
+    unscored = lab["entry_latency_s"].isna().to_numpy() & ~_as_flags(lab["entry_censored"])
+    unmatched = int(unscored.sum())
+    notes = [
+        *annotation.notes,
+        f"Ceiling {ceiling_s:g} s on the three sides.",
+        "The lab sheet is rater 1 and is never corrected: the tool's target is the "
+        "annotator-lab difference, not zero.",
+        "The videos were chosen by stratum, not at random: these figures describe them and are "
+        "not the error rate of every trial.",
+    ]
+    if unmatched:
+        notes.append(f"{unmatched} annotated video(s) have no entry latency in the lab's sheet.")
+    return AnnotationComparison(
+        summary, trials, still_table, [*notes, *recomputer.notes[already_said:]]
+    )
+
+
+_RATER_TITLES: Final = {
+    "annotator_vs_lab": "Annotator - lab (human noise)",
+    "tool_vs_lab": "Tool - lab",
+    "tool_vs_annotator": "Tool - annotator",
+}
+
+
+def _interval(block: Mapping[str, Any], low: str, high: str, digits: int = 2) -> str:
+    return f"[{_fmt(block.get(low), digits)}, {_fmt(block.get(high), digits)}]"
+
+
+def render_annotation(result: AnnotationComparison) -> str:
+    """``report.md`` of ``compare-annotations``."""
+    pairs = {key: result.summary[key] for key in _RATER_TITLES}
+    lines = ["# Barnes validation - manual annotation", ""]
+    lines += [f"- {note}" for note in result.notes]
+    for event in ("encounter", "entry"):
+        rows = []
+        for key, block in pairs.items():
+            part = block[event]
+            ba, icc = part["observed"]["bland_altman"], part["observed"]["icc_2_1"]
+            by_animal = part["by_animal"]
+            rows.append(
+                [
+                    _RATER_TITLES[key],
+                    f"{ba['n']} / {by_animal['n_animals']}",
+                    ba["bias"],
+                    _interval(by_animal, "bias_ci_lower", "bias_ci_upper"),
+                    _interval(ba, "loa_lower", "loa_upper"),
+                    ba["mean_abs_diff"],
+                    f"{_fmt(icc['icc'])} {_interval(icc, 'ci_lower', 'ci_upper')}",
+                    f"{_fmt(part['censoring']['agreement'])} ({part['censoring']['n']})",
+                    part["censoring"]["kappa"],
+                ]
+            )
+        headers = ["difference (s)", "n trials / animals", "bias", "95 % CI over animals"]
+        headers += ["95 % limits", "MAD", "ICC(2,1)", "censoring agrees (n)", "kappa"]
+        lines += ["", f"## {event.capitalize()} latency (both observed)", ""]
+        lines.append(md_table(headers, rows))
+    lines += ["", "## First hole and errors", ""]
+    rows = [
+        [
+            _RATER_TITLES[key],
+            column,
+            block[column]["n"],
+            block[column]["exact_agreement"],
+            block[column]["within_1"],
+            block[column]["bias"],
+        ]
+        for column in ("first_hole_score", "primary_errors", "total_errors")
+        for key, block in pairs.items()
+        if block[column]["n"]
+    ]
+    lines.append(md_table(["difference", "count", "n", "exact", "within ±1", "bias"], rows))
+    offset = pairs["tool_vs_annotator"]["start_offset"]
+    lines += [
+        "",
+        f"START, tool - annotator: n {offset['n']}, median {_fmt(offset['median'])} s, "
+        f"range {_interval(offset, 'minimum', 'maximum')} s.",
+    ]
+    still = result.summary["stillness"]
+    lines += [
+        "",
+        "## Immobility (#651)",
+        "",
+        f"{still['videos']} videos of {still['animals']} animals; "
+        f"{_fmt(still['still_minutes'], 1)} min annotated as still. Intervals resample animals.",
+        "",
+    ]
+    rows = [
+        [
+            label,
+            b["n_animals"],
+            b["value"],
+            _interval(b, "ci_lower", "ci_upper"),
+            b["animal_median"],
+            _interval(b, "animal_min", "animal_max"),
+        ]
+        for label, b in (
+            (
+                "Distance added while still, as reported (cm/min)",
+                still["spurious_cm_per_min"]["reported"],
+            ),
+            ("... raw box centre, every frame (cm/min)", still["spurious_cm_per_min"]["raw_box"]),
+            (
+                "... raw box centre, sampled frames (cm/min)",
+                still["spurious_cm_per_min"]["sampled_box"],
+            ),
+            (
+                "... clicked body centre, same frames = clicking noise (cm/min)",
+                still["spurious_cm_per_min"]["sampled_body_clicks"],
+            ),
+            (
+                "Path while moving, box / body centre, same frames",
+                still["moving_path_box_over_body"],
+            ),
+            ("Freezing sensitivity (share of still seconds)", still["freezing"]["sensitivity"]),
+            ("Freezing specificity (share of moving seconds)", still["freezing"]["specificity"]),
+        )
+    ]
+    headers = ["measure", "animals", "pooled", "95 % CI", "median of animals", "range"]
+    lines.append(md_table(headers, rows))
+    offsets = still["offset_still_cm"]
+    lines += ["", f"Box centre - body centre while still ({offsets['frames']} frames), cm:", ""]
+    rows = [
+        [label, b["n_animals"], b["animal_median"], _interval(b, "animal_min", "animal_max")]
+        for label, b in (
+            ("median offset", offsets["median"]),
+            ("95th percentile", offsets["p95"]),
+            ("wobble around each bout's mean (RMS)", offsets["wobble"]),
+        )
+    ]
+    lines.append(md_table(["measure", "animals", "median of animals", "range"], rows))
+    total = still["freezing"]["total_s"]
+    lines += [
+        "",
+        f"Immobility per trial, tool - annotator: bias {_fmt(total['bland_altman']['bias'])} s "
+        f"(95 % CI over animals "
+        f"{_interval(total['by_animal'], 'bias_ci_lower', 'bias_ci_upper')}), limits "
+        f"{_interval(total['bland_altman'], 'loa_lower', 'loa_upper')} s. "
+        f"Time without a detection, left out of both shares: "
+        f"{_fmt(still['freezing']['undetected_s'], 1)} s.",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def write_annotation_comparison(
+    out_dir: str | Path, result: AnnotationComparison
+) -> dict[str, Path]:
+    """Write ``report.md``, ``comparison.xlsx`` and ``summary.json`` of the comparison."""
+    folder = Path(out_dir)
+    folder.mkdir(parents=True, exist_ok=True)
+    paths = {
+        "report": folder / "report.md",
+        "workbook": folder / "comparison.xlsx",
+        "summary": folder / "summary.json",
+    }
+    paths["report"].write_text(render_annotation(result), encoding="utf-8")
+    paths["summary"].write_text(
+        json.dumps(
+            {"summary": jsonable(result.summary), "notes": result.notes},
+            indent=2,
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    with pd.ExcelWriter(paths["workbook"], engine="openpyxl") as writer:
+        flatten_summary(result.summary).to_excel(writer, sheet_name="Summary", index=False)
+        result.trials.to_excel(writer, sheet_name="trials", index=False)
+        result.stillness.to_excel(writer, sheet_name="stillness", index=False)
+    return paths
+
+
+# =============================================================================
 # CLI
 # =============================================================================
 
@@ -4718,7 +5881,7 @@ def _load_project(path: str | None) -> dict[str, Any]:
         target = target / "project_config.json"
     try:
         return dict(json.loads(target.read_text(encoding="utf-8")))
-    except (OSError, ValueError) as exc:
+    except (OSError, TypeError, ValueError) as exc:  # TypeError: not a JSON object
         raise ValidationInputError(f"cannot read the project file {target}: {exc}") from exc
 
 
@@ -4837,6 +6000,41 @@ def _build_parser() -> argparse.ArgumentParser:
         "--set visit_rule=head_point --set heading_window_s=0.5",
     )
     hold_back_args(recompute)
+
+    importer = sub.add_parser(
+        "import-annotations",
+        help="check a manual annotation (events.csv / points.csv) against the results",
+    )
+    importer.add_argument("--events", required=True, help="the annotator's events CSV")
+    importer.add_argument("--points", help="the annotator's body-point CSV (level B)")
+    importer.add_argument("--annotator", required=True, help="who annotated (as in the points CSV)")
+    importer.add_argument("--results-root", required=True, help="folder with the app's results")
+    importer.add_argument(
+        "--split-file",
+        required=True,
+        help="split.json: only its calibration and test animals are read",
+    )
+    importer.add_argument(
+        "--mapping",
+        help="the lab mapping: its match section says which animal a video is when the results "
+        "have no Grupo_/Sujeito_ folders (as in the other commands)",
+    )
+    importer.add_argument("--out", required=True, help="folder for the checked copy")
+
+    comparer = sub.add_parser(
+        "compare-annotations",
+        help="lab vs annotator vs tool on the annotated videos, and the box while the rat is still",
+    )
+    common(comparer, mapping_required=True)
+    recompute_args(comparer)
+    comparer.add_argument(
+        "--annotations", required=True, help="the output folder of import-annotations"
+    )
+    comparer.add_argument(
+        "--split-file",
+        required=True,
+        help="split.json: only its calibration and test animals are read",
+    )
 
     calibrate_p = sub.add_parser("calibrate", help="grid-search thresholds, hold out the rest")
     common(calibrate_p, mapping_required=True)
@@ -4966,6 +6164,23 @@ def hold_back_validation(
     ]
 
 
+def _notes_to_tell(
+    notes: Sequence[str],
+    lab_tables: Mapping[str, pd.DataFrame],
+    matches: Mapping[str, MatchResult],
+    app: pd.DataFrame,
+    keep: Sequence[int] | None,
+    args: argparse.Namespace,
+    spec: MatchSpec,
+) -> list[str]:
+    """The lab notes a run may tell, given the app rows :func:`hold_back_validation` kept."""
+    if keep is None:
+        return list(notes)
+    held = set(app.index) - set(keep)
+    split = _read_split_file(args.split_file)
+    return lab_notes_without(notes, lab_tables, matches, held, split, spec)
+
+
 def _split_spec_from(args: argparse.Namespace) -> SplitSpec | None:
     """The three-way split ``calibrate`` was asked for, ``None`` for the two-way fraction."""
     given = (
@@ -4989,6 +6204,61 @@ def _split_spec_from(args: argparse.Namespace) -> SplitSpec | None:
     )
 
 
+def _run_import_annotations(args: argparse.Namespace) -> dict[str, Path]:
+    cases, _notes = discover_cases(args.results_root)
+    if not cases:
+        raise ValidationInputError(f"no 3_CoordMovimento_* trajectories under {args.results_root}")
+    match = load_mapping(args.mapping).match if args.mapping else None
+    identities, _identity_notes = case_identities(cases, match)
+    allowed, left_out = _annotatable_cases(identities, args.split_file)
+    annotation = load_annotation(
+        args.events, args.points, annotator=args.annotator, cases=cases, allowed=allowed
+    )
+    annotation.notes.extend(left_out)
+    paths = write_annotation_import(
+        args.out, annotation, cases, inputs=[p for p in (args.events, args.points) if p]
+    )
+    for note in annotation.notes:
+        print(note)
+    return paths
+
+
+def _run_compare_annotations(
+    args: argparse.Namespace, mapping: ValidationMapping
+) -> dict[str, Path]:
+    if "latencies" not in mapping.sheets:
+        raise ValidationInputError("compare-annotations needs the mapping's 'latencies' sheet")
+    events, points, annotator = _read_imported(args.annotations)
+    lab_tables, lab_notes = load_lab_tables(mapping)
+    with _recomputer_from(args, mapping) as recomputer:
+        identities = recomputer.identity_table()
+        allowed, left_out = _annotatable_cases(identities, args.split_file)
+        annotation = load_annotation(
+            events, points, annotator=annotator, cases=recomputer.cases, allowed=allowed
+        )
+        annotation.notes.extend(left_out)
+        result = compare_annotation(
+            annotation,
+            recomputer,
+            lab_tables,
+            mapping.match,
+            mapping.sheets["latencies"].censor_at_s,
+        )
+        matches = match_all(lab_tables, identities, mapping.match)
+        result.notes.extend(
+            _notes_to_tell(
+                lab_notes,
+                lab_tables,
+                matches,
+                identities,
+                annotation.cases,
+                args,
+                mapping.match,
+            )
+        )
+    return write_annotation_comparison(args.out, result)
+
+
 def run(argv: Sequence[str] | None = None) -> int:
     """CLI entry. Exit code 0 on success, 2 when an input cannot be used."""
     args = _build_parser().parse_args(argv)
@@ -5006,6 +6276,10 @@ def run(argv: Sequence[str] | None = None) -> int:
             for line in wide.notes[:3]:
                 print(line)
             for label, path in paths.items():
+                print(f"{label}: {path}")
+            return 0
+        if args.mode == "import-annotations":
+            for label, path in _run_import_annotations(args).items():
                 print(f"{label}: {path}")
             return 0
         mapping = _with_ceiling(
@@ -5026,7 +6300,7 @@ def run(argv: Sequence[str] | None = None) -> int:
             keep, hold_notes = hold_back_validation(app, matches, args)
             result = evaluate(lab_tables, app, matches, only_app_rows=keep)
             result.notes = [
-                *notes,
+                *_notes_to_tell(notes, lab_tables, matches, app, keep, args, mapping.match),
                 *app_notes,
                 *hold_notes,
                 *visit_rule_notes(app, keep),
@@ -5035,6 +6309,9 @@ def run(argv: Sequence[str] | None = None) -> int:
             paths = write_outputs(
                 args.out, result, title="Barnes validation — unified report vs lab"
             )
+        elif args.mode == "compare-annotations":
+            assert mapping is not None
+            paths = _run_compare_annotations(args, mapping)
         elif args.mode == "recompute":
             overrides = _parse_overrides(args.set)
             with _recomputer_from(args, mapping) as recomputer:
@@ -5058,7 +6335,10 @@ def run(argv: Sequence[str] | None = None) -> int:
                     result = ValidationResult(summary={}, pair_tables={}, notes=notes)
                 else:
                     result = evaluate(lab_tables, app, matches, only_app_rows=keep)
-                    result.notes = [*lab_notes, *notes]
+                    told = _notes_to_tell(
+                        lab_notes, lab_tables, matches, identities, keep, args, mapping.match
+                    )
+                    result.notes = [*told, *notes]
             title = f"Barnes validation — recompute {overrides or '(project params)'} vs lab"
             paths = write_outputs(args.out, result, title=title, app_table=app)
         else:
@@ -5086,6 +6366,17 @@ def run(argv: Sequence[str] | None = None) -> int:
                     cv=args.cv,
                     starting_overrides=starting,
                 )
+                # the file's own sets: an animal with no results is not in the outcome's
+                used = (split_spec.from_file if split_spec else None) or outcome.split
+                if used["sets"]["validation"] and not args.reveal_validation:
+                    lab_notes = lab_notes_without(
+                        lab_notes,
+                        lab_tables,
+                        match_all(lab_tables, recomputer.identity_table(), mapping.match),
+                        outcome.validation_cases,
+                        used,
+                        mapping.match,
+                    )
                 result = ValidationResult(
                     summary=outcome.held_out_calibrated,
                     pair_tables={},

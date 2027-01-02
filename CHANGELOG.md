@@ -116,6 +116,11 @@ zebrafish-em-aquário. Plano e contratos em `docs/tasks/v8.1/barnes/`; decisão 
   validação fora de todos os modos até `--reveal-validation`; o pareamento é por
   (grupo, animal, dia, tentativa), nunca pela ordem das linhas; lê os nomes de métricas Barnes
   v2 e 8.1. Passo a passo para processar e validar em `VALIDATION.md` §7.
+- `scripts/barnes_validation.py import-annotations` e `compare-annotations` (#651): conferem uma
+  anotação manual (eventos e pontos do corpo) contra os resultados do app e comparam planilha,
+  anotador e ferramenta nas mesmas tentativas; medem também a distância que a caixa soma e o
+  congelamento que ela esconde com o rato parado. Protocolo em `VALIDATION.md` §8; ainda sem
+  resultados.
 - **Barnes: teto da tentativa num projeto já aberto.** Com um projeto de Barnes aberto, a aba
   Config. Avançadas mostra "Teto da tentativa (s)". Antes, o teto só podia ser definido no
   assistente de projeto.
@@ -421,6 +426,12 @@ zebrafish-em-aquário. Plano e contratos em `docs/tasks/v8.1/barnes/`; decisão 
   memória; Auto-detectar com dois aquários não dizia nada ao falhar; os botões de benchmark e
   de conversão OpenVINO não davam retorno; uma máquina de 16 GB era classificada um nível
   abaixo; OpenVINO esticava as máscaras com o letterbox e trocava altura e largura.
+- `scripts/barnes_validation.py`: a lab cell that cannot be read is reported for counts, numbers and
+  yes/no columns too (a count such as `3,0` was dropped in silence), the reports no longer point at
+  the sheet row of a held-out animal, an annotation error gives the file's own line after a blank
+  one, and a mapping or project file of the wrong shape is refused with a message. No message names
+  an animal the split file does not list or a video the results do not have; `import-annotations`
+  never writes over the annotation it reads, and takes `--mapping` for results without folders.
 - **Config. Avançadas com um projeto aberto:**
   - um save do projeto que falhava não avisava e deixava os valores novos só na memória. Agora o
     erro aparece, e o projeto volta ao que está no disco;
